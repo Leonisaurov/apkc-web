@@ -221,25 +221,26 @@ var inversaBranquia = map[byte]byte{
 // verdad; la segunda con esa cuenta como base, que es lo que fija dónde caen los argumentos y por
 // tanto las palabras definitivas.
 type traduce struct {
-	t         *dexTables
-	x         poolIndex
-	clase     classFull
-	m         classMethod
-	base      int          // primer registro de los locales: cuántos temporales se usan
-	locales   int          // m.LocalCount, medido sobre el .class
-	enPila    []int        // registro de cada entrada de la pila JVM
-	pilaTipo  []byte       // tipo de arreglo primitivo de cada entrada (0 si no lo es o no se sabe)
-	pilaAncho []bool       // la entrada ocupa dos palabras (`long`/`double`), para las permutaciones
-	pilaMove  []byte       // move con el que se copia la entrada si hay que desalojarla (0 si no se sabe)
-	tipoLocal map[int]byte // por ranura de local JVM: tipo de arreglo primitivo (0 si no)
-	libres    []int        // temporales ya muertos
-	renom     map[int]int  // local JVM -> registro que lo guarda, cuando d8 lo fundió con otro
-	fijos     map[int]bool // temporal que quedó atado a un local: ya no es reusable
-	kindFijo  map[int]byte // move (opMueve/Objeto/Wide) con el que se copió un registro atado, para desalojarlo
-	altos     map[int]bool // registro ALTO de un par vivo: no se libera hasta que muera el par
-	pcs       map[int]int  // pc JVM -> unidad dalvik donde cae su instrucción, para resolver saltos
-	promover  map[int]byte // pc JVM -> escalón de la branquia: 16, 32 o condicional con 32
-	saltos    []parcheDEX  // branquias abiertas: dónde va el desplazamiento y a qué pc apunta
+	t             *dexTables
+	x             poolIndex
+	clase         classFull
+	m             classMethod
+	base          int          // primer registro de los locales: cuántos temporales se usan
+	locales       int          // m.LocalCount, medido sobre el .class
+	enPila        []int        // registro de cada entrada de la pila JVM
+	pilaTipo      []byte       // tipo de arreglo primitivo de cada entrada (0 si no lo es o no se sabe)
+	pilaAncho     []bool       // la entrada ocupa dos palabras (`long`/`double`), para las permutaciones
+	pilaMove      []byte       // move con el que se copia la entrada si hay que desalojarla (0 si no se sabe)
+	tipoLocal     map[int]byte // por ranura de local JVM: tipo de arreglo primitivo (0 si no)
+	ultimaLectura map[int]int  // por ranura de local JVM: último pc en que se lee, para no pisarlo con /2addr
+	libres        []int        // temporales ya muertos
+	renom         map[int]int  // local JVM -> registro que lo guarda, cuando d8 lo fundió con otro
+	fijos         map[int]bool // temporal que quedó atado a un local: ya no es reusable
+	kindFijo      map[int]byte // move (opMueve/Objeto/Wide) con el que se copió un registro atado, para desalojarlo
+	altos         map[int]bool // registro ALTO de un par vivo: no se libera hasta que muera el par
+	pcs           map[int]int  // pc JVM -> unidad dalvik donde cae su instrucción, para resolver saltos
+	promover      map[int]byte // pc JVM -> escalón de la branquia: 16, 32 o condicional con 32
+	saltos        []parcheDEX  // branquias abiertas: dónde va el desplazamiento y a qué pc apunta
 
 	// la reconciliación del reparto en los puntos de unión (dexunion.go): los pc donde empieza un
 	// bloque, los que se alcanzan cayendo, el reparto canónico de cada comienzo, los saltos que llegan
@@ -464,7 +465,7 @@ func (p *traduce) cuentaAncha(in jvmInstr) {
 				return true
 			}
 		}
-		return false
+		return p.vivoLocal(r, in.pc)
 	}
 	// la forma de dos registros exige que los dos operandos quepan en un nibble; si no, la de tres
 	// registros (23x) es la única que los puede nombrar, y es la que escribe `d8` (§130). Con un
@@ -1612,6 +1613,34 @@ func indiceDeStore(nombre string, in jvmInstr) (int, bool) {
 	return 0, false
 }
 
+// indiceDeLoad: el hueco que lee cualquiera de las cuatro familias de carga. Dame el pc de la
+// última lectura de cada local para decidir si un registro sigue vivo cuando se emite una cuenta.
+func indiceDeLoad(nombre string, in jvmInstr) (int, bool) {
+	for _, familia := range []string{"iload", "fload", "aload", "lload", "dload"} {
+		if nombre == familia {
+			return int(in.ops[0]), true
+		}
+		if len(nombre) == len(familia)+2 && nombre[:len(familia)] == familia &&
+			nombre[len(familia)] == '_' && nombre[len(familia)+1] >= '0' && nombre[len(familia)+1] <= '3' {
+			return int(nombre[len(familia)+1]) - '0', true
+		}
+	}
+	return 0, false
+}
+
+// vivoLocal: el registro guarda un local JVM que se volverá a leer después de este pc. Los
+// argumentos no están en la pila entre dos lecturas, así que mirar solo `enPila` deja creer
+// que el registro está muerto y `/2addr` borra el valor que la lectura posterior necesita:
+// medido en `lienzo`, `cy` se lee en `cy - 180` y en `cy + 180`, y la resta daba y2=320.
+func (p *traduce) vivoLocal(r int, pc int) bool {
+	for n, ultimo := range p.ultimaLectura {
+		if ultimo > pc && p.local(n) == r {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *traduce) local(n int) int {
 	if r, ok := p.renom[n]; ok {
 		return r
@@ -2582,6 +2611,14 @@ func (p *traduce) recorre() error {
 	lista, err := walkJvmCode(p.m.Code)
 	if err != nil {
 		return err
+	}
+	// La última lectura de cada local se mide sobre el Code entero, antes de escribir nada:
+	// decide si un registro puede usarse como destino de `/2addr` sin borrar un valor vivo.
+	p.ultimaLectura = map[int]int{}
+	for _, in := range lista {
+		if n, ok := indiceDeLoad(in.name, in); ok {
+			p.ultimaLectura[n] = in.pc
+		}
 	}
 	// los puntos de unión y los pc a los que se llega cayendo: son los mismos que usa el
 	// StackMapTable (§65) y los que necesita la reconciliación del reparto (dexunion.go)
