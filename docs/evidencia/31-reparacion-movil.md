@@ -31,6 +31,7 @@ Causa: `style.css:2880` dejaba `.previa-cuerpo-vista` con `flex-direction:column
 
 - `prueba-navegador.js` conserva 3 problemas preexistentes y no empeora: las pestañas, la barra de actividad y el punto de la pestaña que no cae sobre el canvas del panel (`prueba-navegador-final.txt:3-4`, `:7` y `:10`).
 - A 360x640 el canvas queda 113x201 px: visible, pero no aprovecha el ancho (`verificacion-final.txt:1`).
+- En 360×640 el canvas mide 113×201 px dentro del viewport: cumple la visibilidad medida, pero no aprovecha todo el ancho; no se afirma legibilidad plena sin CDP con wasm y APK cargados.
 - No se afirma parecido con la app real: solo se mide el rect del canvas y su contención.
 - Sin gate, sin publicación y sin peticiones fuera del origen.
 
