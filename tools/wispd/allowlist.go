@@ -17,13 +17,22 @@ var origenesDesarrollo = []string{
 }
 
 type allowlist struct {
-	permitidos map[string]struct{}
+	// Dos claves de consentimiento independientes: la de Maven y la del
+	// endpoint general. La segunda arranca vacía: ni el origen de producción
+	// ni los de desarrollo se heredan, aunque -dev esté activo.
+	permitidos        map[string]struct{}
+	permitidosGeneral map[string]struct{}
 }
 
 // nuevaAllowlist fija el origen de producción y, solo con -dev, los tres
-// orígenes locales. -origenes añade orígenes explícitos del operador.
-func nuevaAllowlist(dev bool, extras []string) (*allowlist, error) {
-	a := &allowlist{permitidos: map[string]struct{}{origenProduccion: {}}}
+// orígenes locales. -origenes añade orígenes explícitos al endpoint Maven;
+// -origenes-generales añade orígenes explícitos al endpoint general, y solo
+// a él. Un mismo operador debe consentir por separado cada nivel de acceso.
+func nuevaAllowlist(dev bool, extras, generales []string) (*allowlist, error) {
+	a := &allowlist{
+		permitidos:        map[string]struct{}{origenProduccion: {}},
+		permitidosGeneral: map[string]struct{}{},
+	}
 	if dev {
 		for _, origen := range origenesDesarrollo {
 			a.permitidos[origen] = struct{}{}
@@ -35,6 +44,13 @@ func nuevaAllowlist(dev bool, extras []string) (*allowlist, error) {
 			return nil, fmt.Errorf("origen adicional %q: %w", origen, err)
 		}
 		a.permitidos[normalizado] = struct{}{}
+	}
+	for _, origen := range generales {
+		normalizado, err := normalizarOrigen(origen)
+		if err != nil {
+			return nil, fmt.Errorf("origen general adicional %q: %w", origen, err)
+		}
+		a.permitidosGeneral[normalizado] = struct{}{}
 	}
 	return a, nil
 }
@@ -68,5 +84,16 @@ func (a *allowlist) permite(origen string) bool {
 		return false
 	}
 	_, ok := a.permitidos[normalizado]
+	return ok
+}
+
+// permiteGeneral exige consentimiento explícito para el endpoint general:
+// comparte la normalización, pero nunca la lista del endpoint Maven.
+func (a *allowlist) permiteGeneral(origen string) bool {
+	normalizado, err := normalizarOrigen(origen)
+	if err != nil {
+		return false
+	}
+	_, ok := a.permitidosGeneral[normalizado]
 	return ok
 }

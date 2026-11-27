@@ -26,16 +26,23 @@ func urlWS(urlHTTP string) string {
 
 func abrirCliente(t *testing.T, urlBase, origen string) *clientePrueba {
 	t.Helper()
+	return abrirClienteRuta(t, urlBase, origen, "/wisp/")
+}
+
+// abrirClienteRuta habla el mismo protocolo por cualquiera de los dos paths;
+// el path lo elige el test, no el cliente.
+func abrirClienteRuta(t *testing.T, urlBase, origen, ruta string) *clientePrueba {
+	t.Helper()
 	cabeceras := http.Header{}
 	cabeceras.Set("Origin", origen)
 	d := websocket.Dialer{HandshakeTimeout: 3 * time.Second}
-	ws, resp, err := d.Dial(urlWS(urlBase)+"/wisp/", cabeceras)
+	ws, resp, err := d.Dial(urlWS(urlBase)+ruta, cabeceras)
 	if err != nil {
-		t.Fatalf("dial con Origin %q: resp=%v err=%v", origen, resp, err)
+		t.Fatalf("dial a %s con Origin %q: resp=%v err=%v", ruta, origen, resp, err)
 	}
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		_ = ws.Close()
-		t.Fatalf("Origin %q: status=%d, quería 101", origen, resp.StatusCode)
+		t.Fatalf("%s con Origin %q: status=%d, quería 101", ruta, origen, resp.StatusCode)
 	}
 	cl := &clientePrueba{t: t, ws: ws}
 	t.Cleanup(func() { _ = ws.Close() })

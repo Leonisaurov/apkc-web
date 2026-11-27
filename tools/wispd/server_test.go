@@ -21,7 +21,7 @@ func servidorPruebaProduccion(t *testing.T) (*httptest.Server, string) {
 
 func servidorPruebaCon(t *testing.T, destinos politicaDestinos, credito uint32) (*httptest.Server, string) {
 	t.Helper()
-	allow, err := nuevaAllowlist(false, nil)
+	allow, err := nuevaAllowlist(false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,12 +78,17 @@ func ecoUDP(t *testing.T) (string, uint16) {
 // handshake. El cliente la cierra en cuanto la ha leido.
 func intentarHandshake(t *testing.T, urlBase, origen string) (*http.Response, error) {
 	t.Helper()
+	return intentarHandshakeRuta(t, urlBase, origen, "/wisp/")
+}
+
+func intentarHandshakeRuta(t *testing.T, urlBase, origen, ruta string) (*http.Response, error) {
+	t.Helper()
 	cabeceras := http.Header{}
 	if origen != "" {
 		cabeceras.Set("Origin", origen)
 	}
 	ws, resp, err := (&websocket.Dialer{HandshakeTimeout: 3 * time.Second}).
-		Dial(urlWS(urlBase)+"/wisp/", cabeceras)
+		Dial(urlWS(urlBase)+ruta, cabeceras)
 	if ws != nil {
 		_ = ws.Close()
 	}
@@ -253,7 +258,7 @@ func TestLimiteConexiones(t *testing.T) {
 }
 
 func TestAllowlistNormaliza(t *testing.T) {
-	a, err := nuevaAllowlist(false, nil)
+	a, err := nuevaAllowlist(false, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +274,7 @@ func TestAllowlistNormaliza(t *testing.T) {
 	if a.permite("http://127.0.0.1:8801") {
 		t.Fatal("el origen de desarrollo se aceptó sin -dev")
 	}
-	dev, err := nuevaAllowlist(true, nil)
+	dev, err := nuevaAllowlist(true, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

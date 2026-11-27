@@ -13,10 +13,11 @@ cd tools/wispd
 ./wispd -addr :443 -cert /ruta/cert.pem -key /ruta/key.pem
 ```
 
-Sin `-cert`/`-key` el servidor habla `ws://` (para pruebas locales). La URL del
-WebSocket termina en `/` (por ejemplo `wss://wisp.dolci-vita.link/wisp/`), y
-solo se atienden rutas que terminen en barra. `-origenes` solo **añade** orígenes;
-el de producción ya está incluido.
+Sin `-cert`/`-key` el servidor habla `ws://` (para pruebas locales). Hay dos
+paths **exactos**: `/wisp/` (siempre) y `/wisp-general/` (solo con
+`-destinos general`); cualquier otra ruta recibe 404. `-origenes` solo **añade**
+orígenes al primer path; el de producción ya está incluido. El segundo path
+exige su propia clave de consentimiento con `-origenes-generales`.
 
 El límite de memoria se fija dentro del proceso con `debug.SetMemoryLimit(512<<20)`
 en `main.go:14-18`. Es el único mecanismo: no hace falta exportar `GOMEMLIMIT`.
@@ -27,7 +28,9 @@ en `main.go:14-18`. Es el único mecanismo: no hace falta exportar `GOMEMLIMIT`.
 | Bandera | Por defecto | Qué hace |
 | --- | --- | --- |
 | `-addr` | `127.0.0.1:8800` | dirección de escucha |
-| `-origenes` | vacío | orígenes adicionales separados por comas |
+| `-destinos` | `maven` | `maven` sirve solo `/wisp/`; `general` añade `/wisp-general/` |
+| `-origenes` | vacío | orígenes adicionales para `/wisp/`, separados por comas |
+| `-origenes-generales` | vacío | orígenes autorizados en `/wisp-general/`, separados por comas |
 | `-cert` / `-key` | vacíos | TLS; si faltan, sirve `ws://` |
 | `-credito` | `64` | paquetes del `CONTINUE` inicial (`streamID=0`) |
 | `-maxstreams` | `8` | flujos máximos por conexión |
@@ -38,14 +41,29 @@ en producción. El dominio del servidor (`wisp.dolci-vita.link`) no es un origen
 del navegador y no se incluye. Un `Origin` vacío, `null` o ajeno recibe 403.
 Es falsificable con `curl`, así que **no es autenticación**.
 
-La allowlist de **destinos** (`destinos.go`) es la que impide el proxy abierto:
-solo `repo1.maven.org:443` y `repo.maven.apache.org:443` por TCP, resolvidos y
-comprobados antes de dialear: las IP públicas resueltas pasan y las reservadas
-se rechazan. Se deniegan explícitamente literales IP, loopback
-(`127/8`, `::1`), privadas (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`),
-link-local (`169.254/16`, `fe80::/10`) y cualquier otro puerto. Los CONNECT
-denegados reciben `CLOSE 0x41` (datos inválidos/reservados) o `0x48` (destino
-bloqueado). No hay bandera que permita destinos adicionales.
+Hay **dos niveles de acceso independientes**. `/wisp/` mantiene la política
+Maven: solo `repo1.maven.org:443` y `repo.maven.apache.org:443` por TCP.
+`/wisp-general/` solo existe con `-destinos general` y exige, además, un
+`Origin` de `-origenes-generales`: con `-destinos general` pero sin esa lista,
+el path general recibe 403 aunque el `Origin` valga para Maven. Tampoco se
+heredan los orígenes de producción ni los de `-dev`, y un `Origin` general no
+abre `/wisp/`. **No hay proxy abierto por defecto.**
+
+La allowlist de **destinos** (`destinos.go`) es la que impide el proxy abierto.
+En el nivel general admite cualquier nombre DNS bien formado (expresión literal
+en `destinos.go`, con al menos dos etiquetas, sin guiones en los extremos y
+hasta 253 caracteres **de host**, sin contar el puerto) por el puerto 443 y TCP,
+siempre que **todas** las IP resueltas sean globalmente enrutables. Se mide el
+criterio «no enrutable globalmente», no «público»: se deniegan literales IP,
+loopback (`127/8`, `::1`), privadas (`10/8`, `172.16/12`, `192.168/16`,
+`fc00::/7`), link-local (`169.254/16`, `fe80::/10`), multicast, la dirección no
+especificada y los bloques `100.64.0.0/10`, `192.0.0.0/24`, `192.0.2.0/24`,
+`198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `240.0.0.0/4` y
+`2001:db8::/32`. `localhost` (con o sin punto final) no pasa la expresión; los
+nombres totalmente cualificados como `example.com.` **sí se normalizan**
+quitando el punto final, igual que en la política Maven, antes de validarlos.
+Los CONNECT denegados reciben `CLOSE 0x41` (datos inválidos/reservados) o `0x48`
+(destino bloqueado, p. ej. UDP o un host ajeno a Maven).
 
 ## Cotas y crédito
 
@@ -72,6 +90,15 @@ ading2210). Se usa `0x01` sin especificar, `0x02` voluntario, `0x03` error de
 red, `0x41` información inválida/dirección reservada, `0x42` host inalcanzable,
 `0x43` tiempo de espera, `0x44` conexión rechazada, `0x47` transferencia TCP
 agotada, `0x48` destino bloqueado por el proxy y `0x49` conexión limitada.
+
+## Alcance de esta fase
+
+El relay queda listo y fail-closed: no se ha desplegado ni medido nada. El
+núcleo `apkc/depswisp.go` sigue pidiendo `/wisp/` por comparación exacta, así
+que la pestaña todavía no puede usar `/wisp-general/`; habilitar al cliente y
+su consentimiento explícito es trabajo posterior. Tampoco se ha medido
+`example.com`: esa comprobación y el arranque con `-destinos general` quedan
+pendientes.
 
 ## Pruebas
 

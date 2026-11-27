@@ -6,10 +6,16 @@ package main
 //
 // Los dos hosts salen de apkc/depswisp.go:90-93. El puerto es 443 porque TLS
 // va de punta a punta entre la pestaña y el espejo de Maven Central.
+//
+// El segundo nivel de acceso (/wisp-general/) acepta cualquier nombre DNS
+// bien formado por 443, siempre que resuelva a direcciones globalmente
+// enrutables. No es un proxy abierto: no se activa por defecto y exige una
+// allowlist de Origin propia.
 
 import (
 	"context"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -21,6 +27,11 @@ var destinosProduccion = map[string]uint16{
 	"repo.maven.apache.org": puertoDestino,
 }
 
+// nombreDNS es literal: exige un nombre con al menos dos etiquetas,
+// sin guiones en los extremos y sin caracteres fuera de [A-Za-z0-9-]. Un punto
+// final se normaliza antes de aplicar la expresión, como en la política Maven.
+var nombreDNS = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$`)
+
 // politicaDestinos separa la comprobación del nombre de la de la dirección
 // resuelta. Así se puede inyectar una política de loopback en los tests sin
 // añadir ninguna bandera que abra el relay en producción.
@@ -29,12 +40,46 @@ type politicaDestinos struct {
 	ip   func(ip net.IP, puerto uint16, tipo byte) byte
 }
 
-// direccionReservada cubre literal IP, loopback (127/8 y ::1), privadas
-// (10/8, 172.16/12, 192.168/16 y fc00::/7) y link-local (169.254/16 y
-// fe80::/10), además de multicast y la dirección no especificada.
+// redesNoEnrutables amplía la lista con CGNAT, los bloques de documentación y
+// prueba, el de benchmarking y el espacio reservado, que no son destinos
+// globalmente enrutables aunque no sean privados según net.IP.IsPrivate.
+var redesNoEnrutables = redesDeCIDR(
+	"100.64.0.0/10",
+	"192.0.0.0/24",
+	"192.0.2.0/24",
+	"198.18.0.0/15",
+	"198.51.100.0/24",
+	"203.0.113.0/24",
+	"240.0.0.0/4",
+	"2001:db8::/32",
+)
+
+func redesDeCIDR(cidrs ...string) []net.IPNet {
+	redes := make([]net.IPNet, 0, len(cidrs))
+	for _, cidr := range cidrs {
+		_, red, err := net.ParseCIDR(cidr)
+		if err != nil {
+			panic("CIDR no enrutable inválido: " + cidr)
+		}
+		redes = append(redes, *red)
+	}
+	return redes
+}
+
+// direccionReservada cubre la dirección no especificada, loopback (127/8 y
+// ::1), privadas (10/8, 172.16/12, 192.168/16 y fc00::/7), link-local
+// (169.254/16 y fe80::/10), multicast y los bloques de redesNoEnrutables.
 func direccionReservada(ip net.IP) bool {
-	return ip == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsPrivate() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()
+	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsPrivate() ||
+		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+		return true
+	}
+	for _, red := range redesNoEnrutables {
+		if red.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 var politicaProduccion = politicaDestinos{
@@ -64,6 +109,35 @@ var politicaProduccion = politicaDestinos{
 		// El nombre y el puerto ya pasaron la allowlist; aquí solo se descartan
 		// direcciones reservadas. Bloquear también las públicas impediría los dos
 		// CONNECT legítimos a los espejos de Maven Central.
+		return 0
+	},
+}
+
+// politicaGeneral es el segundo nivel de acceso: cualquier nombre DNS bien
+// formado por 443 y TCP, con la misma comprobación de todas las IP resueltas
+// que la política Maven. El punto final de los nombres totalmente cualificados
+// se normaliza igual que en aquella, y la longitud se mide sobre el host solo.
+var politicaGeneral = politicaDestinos{
+	host: func(host string, puerto uint16, tipo byte) byte {
+		if puerto != puertoDestino {
+			return motivoInfoInvalida
+		}
+		if tipo != tipoFlujoTCP {
+			return motivoDestinoBloqueado
+		}
+		normalizado := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+		if len(normalizado) > 253 || !nombreDNS.MatchString(normalizado) {
+			return motivoInfoInvalida
+		}
+		if net.ParseIP(normalizado) != nil {
+			return motivoInfoInvalida
+		}
+		return 0
+	},
+	ip: func(ip net.IP, puerto uint16, tipo byte) byte {
+		if direccionReservada(ip) {
+			return motivoInfoInvalida
+		}
 		return 0
 	},
 }

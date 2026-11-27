@@ -15,7 +15,6 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -41,6 +40,10 @@ type servidor struct {
 	destinos  politicaDestinos
 	credito   uint32
 	maxFlujos int
+
+	// El segundo endpoint no existe salvo que el operador lo active con
+	// -destinos general. No comparte la allowlist ni la política del primero.
+	generalHabilitado bool
 
 	// Inyeccion de tests: nil en producción. No hay bandera que las active.
 	resolver func(context.Context, string) ([]net.IPAddr, error)
@@ -73,31 +76,61 @@ func nuevoServidor(a *allowlist, credito uint32, maxFlujos int) *servidor {
 		maxFlujos = 8
 	}
 	return &servidor{
-		allow:      a,
-		destinos:   politicaProduccion,
-		credito:    credito,
-		maxFlujos:  maxFlujos,
-		tokens:     make(chan struct{}, cupoGlobal),
-		conexiones: make(chan struct{}, maxConexiones),
+		allow:             a,
+		destinos:          politicaProduccion,
+		credito:           credito,
+		maxFlujos:         maxFlujos,
+		generalHabilitado: false,
+		tokens:            make(chan struct{}, cupoGlobal),
+		conexiones:        make(chan struct{}, maxConexiones),
 	}
 }
 
 func (s *servidor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// La URL del relay WISP termina siempre en barra.
-	if !strings.HasSuffix(r.URL.Path, "/") {
+	// Los dos endpoints son paths exactos: cualquier otra ruta, incluida una
+	// variante sin la barra final, no existe. El general ni se registra cuando
+	// el operador no lo activó.
+	general := false
+	switch r.URL.Path {
+	case "/wisp/":
+	case "/wisp-general/":
+		if !s.generalHabilitado {
+			http.NotFound(w, r)
+			return
+		}
+		general = true
+	default:
 		http.NotFound(w, r)
 		return
 	}
+
+	// Un Origin válido para Maven no autoriza el endpoint general. La misma
+	// función se usa en el 403 previo y en CheckOrigin, para que un handshake
+	// con cabeceras distintas no pueda colarse.
+	valido := s.allow.permite
+	if general {
+		valido = s.allow.permiteGeneral
+	}
 	origenes := r.Header.Values("Origin")
-	if len(origenes) != 1 || !s.allow.permite(origenes[0]) {
+	if len(origenes) != 1 || !valido(origenes[0]) {
 		http.Error(w, "origen no autorizado", http.StatusForbidden)
 		return
+	}
+
+	// Copia superficial: comparte semáforos y contadores, pero cambia la
+	// política que resolverDestino consulta en esta conexión. Así el código
+	// de resolución y dial queda intacto para los dos endpoints.
+	srv := s
+	if general {
+		copia := *s
+		copia.destinos = politicaGeneral
+		srv = &copia
 	}
 	up := websocket.Upgrader{
 		ReadBufferSize:  tamMaxDatos,
 		WriteBufferSize: tamMaxDatos,
 		CheckOrigin: func(req *http.Request) bool {
-			return s.allow.permite(req.Header.Get("Origin"))
+			return valido(req.Header.Get("Origin"))
 		},
 	}
 	ws, err := up.Upgrade(w, r, nil)
@@ -115,7 +148,7 @@ func (s *servidor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() { <-s.conexiones }()
 
 	c := &conexion{
-		srv:    s,
+		srv:    srv,
 		ws:     ws,
 		done:   make(chan struct{}),
 		flujos: make(map[uint32]*flujo),

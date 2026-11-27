@@ -20,7 +20,9 @@ func fijarLimiteMemoria() int64 {
 func main() {
 	fijarLimiteMemoria()
 	addr := flag.String("addr", "127.0.0.1:8800", "direccion de escucha")
-	origenes := flag.String("origenes", "", "origenes adicionales separados por comas")
+	destinos := flag.String("destinos", "maven", "destinos permitidos: maven o general")
+	origenes := flag.String("origenes", "", "origenes adicionales para /wisp/ separados por comas")
+	origenesGenerales := flag.String("origenes-generales", "", "origenes para /wisp-general/ separados por comas")
 	cert := flag.String("cert", "", "certificado TLS; vacio sirve ws://")
 	key := flag.String("key", "", "clave privada TLS; vacia sirve ws://")
 	credito := flag.Uint("credito", 64, "credito inicial en paquetes del CONTINUE de streamID=0")
@@ -28,6 +30,9 @@ func main() {
 	dev := flag.Bool("dev", false, "permite tambien los origenes locales de desarrollo")
 	flag.Parse()
 
+	if *destinos != "maven" && *destinos != "general" {
+		log.Fatal("-destinos debe ser maven o general")
+	}
 	if (*cert == "") != (*key == "") {
 		log.Fatal("-cert y -key deben ir juntos")
 	}
@@ -44,18 +49,28 @@ func main() {
 			extras = append(extras, origen)
 		}
 	}
-	allow, err := nuevaAllowlist(*dev, extras)
+	generales := make([]string, 0)
+	for _, origen := range strings.Split(*origenesGenerales, ",") {
+		if origen = strings.TrimSpace(origen); origen != "" {
+			generales = append(generales, origen)
+		}
+	}
+	allow, err := nuevaAllowlist(*dev, extras, generales)
 	if err != nil {
 		log.Fatal(err)
 	}
 
+	relay := nuevoServidor(allow, uint32(*credito), int(*maxStreams))
+	if *destinos == "general" {
+		relay.generalHabilitado = true
+	}
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           nuevoServidor(allow, uint32(*credito), int(*maxStreams)),
+		Handler:           relay,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	log.Printf("wispd escuchando en %s", *addr)
+	log.Printf("wispd escuchando en %s (destinos %s)", *addr, *destinos)
 	if *cert != "" {
 		log.Fatal(srv.ListenAndServeTLS(*cert, *key))
 	}
