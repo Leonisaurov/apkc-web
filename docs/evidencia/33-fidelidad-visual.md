@@ -152,6 +152,22 @@ Límites de la medición:
   no aparece en el `diagnostico-gestor.txt` conservado (22 líneas) y queda sin
   verificar aquí.
 
+**Nota del 2026-11-27 — decoro del Gestor (`DECORO_SISTEMA`).** La calificación
+pasa de «hipótesis de una sola captura» a «hipótesis falsada con segunda captura;
+insets medidos». Segunda captura del cell en otro display virtual:
+`~/.cache/apkc-web/gestor-oraculo/gestor-5.png`, PNG 960×640 RGBA, SHA-256
+`f1dbd552fcfeac361b0e6dd1c43cc8201622d2056c71463768d3d76aa9dc8db9`, `cmp` =
+byte-idéntica a `gestor-4.png`. `top-resumed-5.txt`, guardado antes del screencap:
+`topResumedActivity=…simplefileexplorer/.MainActivity t207`; ID de 64 bits distinto
+(`11529215050130816198`), device virtual `gestor-falsar-5` cerrado al final y cell
+`running`. PIL: banda superior 48 px `#000000` alpha 255 en 960/960 px, inferior
+24 px idem; fila 48 dominante `#3c3c3c` (793/960 px) y fila 616 `#000000` (960/960).
+`logcat-5.txt:156`: `WindowInsets changed: 960x640 statusBars:[0,48,0,0]
+navigationBars:[0,0,0,24] mandatorySystemGestures:[0,0,0,24]` — causa probable
+SystemUI de AOSP, no contenido de la app. Esto no rehabilita `salida-gestor.png`:
+no afirma que la app funcione ni parecido 1:1, y la paridad a tamaño real sigue en
+verificación.
+
 ### Fronteras
 
 No se afirma parecido 1:1, superponibilidad píxel a píxel, ni que las apps
