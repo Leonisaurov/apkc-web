@@ -3,7 +3,7 @@
 Plan propuesto: convierte la fidelidad estructural ya medida en `§407` en paridad de píxeles
 falsable. Registra una hoja de ruta, **no una medición nueva**: la única falsación cerrada que se
 cita aquí es la de la rejilla ya ejecutada por el frente del oráculo visual (sección 3). Ninguna
-fase F1-F6 se marca hecha (sección 7).
+fase F1-F6 ni la del Gestor se marca hecha (sección 7).
 
 ## 1. Objetivo
 
@@ -16,7 +16,7 @@ criterio de paso explícito y falsable. Línea base, transferida de
 | Termux | `0,8305` | **Engañoso**: el canvas del emulador es `#040404` uniforme y no muestra texto; la cifra alta no implica fidelidad |
 | NewPipe | `0,0034` | Falla de fidelidad |
 | ApkShare | `0,4297` | Divergencia CONFIRMADA |
-| Gestor | sin captura válida | Fotograma byte-idéntico al de ApkShare y `NullPointerException` en `MainActivity.onCreate` |
+| Gestor | Fotograma byte-idéntico al de ApkShare y `NullPointerException` en `MainActivity.onCreate` (línea base transferida de `§407`) | Ya hay captura válida `gestor-4.png` (sha `f1dbd552…`); SSIM `360x640` `0,719875` y `paridad=false`, sin prueba nativa aún (sección 4) |
 
 La cifra de Termux es el motivo de la métrica compuesta de la sección 2: un SSIM alto sobre un
 canvas vacío no debe contar como paridad.
@@ -38,6 +38,19 @@ Cómputo propuesto sobre los artefactos fechados del oráculo
 - **Bbox de colores clave**: caja envolvente de los colores dominantes
   (`oracle.py:69-75`), comparada con tolerancia.
 
+**Criterio de paridad estricta (mismo tamaño)**: la prueba de 1:1 no se hace
+reescalando. Se compara el cell y el canvas a **960×640 nativos** —la resolución del
+framebuffer del cell— sin remuestreo, con
+`python3 tools/oracle-paridad.py --cell … --emu … --rejilla 960x640 --app … --out …`
+(`tools/oracle-paridad.py:301` acepta `--rejilla`). La rejilla `360x640` queda como
+**medición de contexto**, no como prueba de 1:1. La razón es la diferencia de tamaño:
+el cell entrega 960×640 frente a los 197×353 del canvas y a su rejilla `360x640`; el
+remuestreo puede enmascarar o inventar semejanza. Ya está medido en la sección 3:
+Termux da `0,8305` recortado y `0,7401` en rejilla, y cambia de lado del umbral
+hipotético `0,75` solo por el muestreo. Para que la comparación nativa cuente, el
+canvas se fuerza a `960x640` de backing y CSS antes de capturar y el JSON debe registrar
+`tamano_cell` y `tamano_emu` iguales a `[960, 640]`; si no, la fase sigue pendiente.
+
 **Umbrales marcados como HIPÓTESIS** (no medidos, no cerrados). Condición de paso compuesta:
 
 ```
@@ -48,6 +61,15 @@ ssim >= 0,75  Y  frac_no_fondo_emu > 0  Y  tinta_emu > 0
 Ningún término se puede sustituir por otro. **Nota**: Termux con el canvas vacío no debe pasar
 aunque su SSIM de recorte sea `0,8305`: `frac_no_fondo_emu = 0` y `tinta_emu = 0` invalidan la
 condición compuesta. La tolerancia del bbox queda sin fijar hasta F1.
+
+**Criterio de «hecho»**: además del umbral compuesto y de la paridad estricta a
+`960x640`, una fase solo se marca hecha cuando coinciden la geometría de la pantalla y
+los detalles visibles: la barra superior, el campo de filtro, los botones, los iconos y
+drawables del APK, los colores del tema (`#2c2c2c`, `#3c3c3c`, `#ededed` y `#5f5f5f`
+en el Gestor), la tipografía y el espaciado entre filas. Cada detalle se deriva del
+modelo/AXML de la APK; no se admiten números fijos por app ni valores ajustados a una
+captura concreta. Sin esa coincidencia, aunque el SSIM suba, la fase queda pendiente o
+en verificación (regla 11 de `AGENTS.md`).
 
 ## 3. Falsación de la rejilla ya ejecutada (cerrada)
 
@@ -88,7 +110,7 @@ for a in ("termux", "newpipe", "apkshare"):
 Los umbrales de la sección 2 **siguen siendo hipótesis**; lo único cerrado en esta sección es la
 falsación de la rejilla.
 
-## 4. Fases F1-F6
+## 4. Fases F1-F6 y Gestor
 
 | Fase | Objetivo falsable | Entrada / frontera |
 | --- | --- | --- |
@@ -98,6 +120,18 @@ falsación de la rejilla.
 | **F4** | Tipografía y cabecera: `fillText` sin `maxWidth`, piso de `6` a `12` px y tinta de `152` a `541` px (`docs/evidencia/33-fidelidad-visual.md:96-104`), con cifra cell/pestaña | Sin compresión contrafactual aplicada |
 | **F5** | Iconos y colores: ids por identidad de vista (`0x7f020003`, `0x7f020005`, `mipmap/ic_launcher` a 160) y bbox de colores clave | Sin CDP, sin afirmación sobre lo que se ve |
 | **F6** | Termux: exigir `frac_no_fondo_emu > 0` y `tinta_emu > 0` sobre el canvas `#040404`; sin eso la cifra `0,7401` no cuenta | En paralelo con F1; usa la condición compuesta de la sección 2 |
+| **Gestor** | Paridad nativa del Gestor: usar la captura válida y exigir `960x640` sin remuestreo, con geometría y detalles visibles derivados del modelo/AXML | Línea base que está midiendo el frente `gestor-mismo-tamano`: SSIM `360x640` actual `0,719875` y `paridad=false`; no marcar hecha hasta que la medición nativa y los detalles pasen |
+
+**Fase del Gestor**: la captura válida es
+`~/.cache/apkc-web/gestor-oraculo/gestor-4.png` (sha
+`f1dbd552fcfeac361b0e6dd1c43cc8201622d2056c71463768d3d76aa9dc8db9`, el mismo contenido
+que `gestor-3.png`) y su estado de ventana quedó guardado en
+`~/.cache/apkc-web/gestor-oraculo/top-resumed.txt`. La línea base numérica es la del
+oráculo a `360x640`, SSIM `0,719875` y `paridad=false`
+(`~/.cache/apkc-web/gestor-baseline/oracle-gestor.json`), tomada mientras el frente
+`gestor-mismo-tamano` mide la línea base nativa a `960x640`. Ninguna de las dos cifras
+demuestra 1:1: la fase sigue abierta hasta que la medición nativa y la coincidencia de
+geometría y detalles de la sección 2 pasen juntas.
 
 **Corrección de ubicación**: `studio/lienzo.js` **no existe** (`ls studio/lienzo.js`: «No such
 file or directory»). El pintado está en `studio/vista-previa.js:666` (`pintarModelo`) y se
@@ -120,9 +154,12 @@ cambio de pintado se dirige a esos ficheros, no a un `lienzo.js` inexistente.
 
 ## 6. Prohibición literal
 
-No afirmar «la app funciona», «100 %» ni «parecido 1:1». La forma permitida de reportar un avance
-es: «SSIM subió de X a Y en la rejilla 360×640 con tinta/bbox dentro del umbral», con X e Y
-medidas y la condición compuesta verificada. Sin gate, publicación ni red sin autorización;
+No afirmar «la app funciona», «100 %» ni «parecido 1:1» sin oráculo que lo mida. Ninguna fase se
+marca hecha por analogía, por una cifra alta en la rejilla ni porque el cambio sea pequeño. La
+forma permitida de reportar un avance es: «SSIM subió de X a Y en la comparación nativa 960×640
+con tinta/bbox y geometría dentro del umbral», con X e Y medidas y la condición compuesta
+verificada; si solo hay medición de contexto, se dice «en la rejilla 360×640», sin llamarlo 1:1.
+Sin gate, publicación ni red sin autorización;
 Droidloom solo framebuffer del cell por ADB en display virtual, sin capturar escritorio, root
 window, ventanas ni compositor.
 
@@ -130,6 +167,8 @@ window, ventanas ni compositor.
 
 Plan propuesto; **ninguna fase marcada hecha**. Fase F sigue abierta, en curso por decisión del
 usuario (`docs/plan.md:84`). La falsación de la rejilla (sección 3) está cerrada como dato
-transferido; los umbrales de la sección 2 son hipótesis y las fases F1-F6 no tienen evidencia
-propia sobre este árbol. Este frente solo escribe este fichero: no mide, no publica y no toca
-`studio/`.
+transferido; los umbrales de la sección 2 son hipótesis, la paridad de 1:1 exige el tamaño nativo
+`960x640` y las fases F1-F6 y la fase del Gestor no tienen evidencia propia sobre este árbol. El
+frente `gestor-mismo-tamano` sigue midiendo la línea base nativa; mientras no pase junto con los
+detalles visibles, el Gestor no se marca hecho. Este frente solo escribe este fichero: no mide,
+no publica y no toca `studio/`.
