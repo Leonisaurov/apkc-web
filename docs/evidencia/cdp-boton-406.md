@@ -37,7 +37,9 @@ y de `conductor.out`, sin reescritura:
 ### Causa confirmada después
 
 - `Origin: http://127.0.0.1:8813` → `403`; `8801` y producción → `400`;
-  `mal.example` → `403`. Control de acceso del relay, sin cuerpo de respuesta.
+  `mal.example` → `403`. Control de acceso del relay; en esta primera medición
+  no se obtuvo cuerpo de respuesta, pero los códigos y sus cuerpos se midieron
+  después por curl de solo lectura (ver la salvedad de la repetición).
 - Causa adicional: `pestana.js:3869` usaba `documento` sin definir; se parcheó
   solo en la copia de caché para poder medir. Verificado después:
   `studio/pestana.js:3869` y la copia de caché ya leen `document`.
@@ -51,8 +53,9 @@ y de `conductor.out`, sin reescritura:
   pestaña; `handshake: []`. La repetición más abajo sí lo obtuvo.
 - El relay general ya medido por cliente Go (`§403`) no se alcanzó desde la pestaña.
 - El parche de GOROOT fue solo de caché, no de producto; no se afirma que la app funcione.
-- Los comandos de las tres respuestas `403`/`400` no se localizaron en la caché
-  examinada: se registran según el encargo recibido, sin comando de reproducción propio.
+- Los códigos `403`/`400` de esta primera medición no tenían aquí comandos de
+  reproducción; la medición posterior por curl (otro frente) está transcrita en
+  la salvedad de la repetición, más abajo.
 - Este bloque original no re-ejecutó CDP, chromium ni red: solo leyó los ficheros citados.
 - Sin gate ni publicación.
 
@@ -152,8 +155,25 @@ y el cuerpo de 577 bytes con `<title>Example Domain</title>`.
 - Una pasada intermitente dio `red-sin-respuesta: wisp-general-get terminó con código 1: wisp-general-get: red general: marco chunked cortado: EOF`
   (`resultado-respuesta.json:535`, `sonda-respuesta.out:532`); un reintento con
   perfil nuevo (`chromium-respuesta2`) volvió a 200 con cuerpo de 577 caracteres.
-- Retirada del drop-in: `8813` → `403`, `8801` → `400`, `mal.example` → `403`
-  tras borrar `30-origenes-prueba.conf`, `daemon-reload` y `restart`. Según el
-  encargo transferido; sin reproducción propia de esos tres códigos en este frente.
+- Retirada del drop-in confirmada por curl de solo lectura, ejecutado por otro
+  frente el `Fri, 27 Nov 2026 03:44:41 GMT`: los cuatro comandos salieron con
+  rc 0 y el VPS no se tocó.
+
+  ```sh
+  ssh -o BatchMode=yes ubuntu 'systemctl cat wispd.service | grep -E "ExecStart|Drop-In"'
+  curl -sS -i -X GET -H 'Origin: http://127.0.0.1:8813/' https://wisp.dolci-vita.link/wisp-general/ | head -8
+  curl -sS -i -X GET -H 'Origin: http://127.0.0.1:8801/' https://wisp.dolci-vita.link/wisp-general/ | head -8
+  curl -sS -i -X GET -H 'Origin: https://mal.example' https://wisp.dolci-vita.link/wisp-general/ | head -8
+  ```
+
+  La unidad efectiva ya no lleva `30-origenes-prueba.conf` ni `8813`: muestra
+  `ExecStart=… -origenes http://127.0.0.1:8801 …` y
+  `ExecStart=… -destinos general -origenes http://127.0.0.1:8801 -origenes-generales http://127.0.0.1:8801,https://apkc-studio.surge.sh …`.
+  Respuestas: `8813` → `HTTP/2 403`, cuerpo `origen no autorizado`;
+  `8801` → `HTTP/2 400`, `sec-websocket-version: 13`, cuerpo `Bad Request`;
+  `mal.example` → `HTTP/2 403`, cuerpo `origen no autorizado`. El borrado de
+  `30-origenes-prueba.conf`, el `daemon-reload` y el `restart` quedan como
+  contexto transferido; lo medido aquí es el estado efectivo y esas tres
+  respuestas.
 - Frontera: **no** se afirma que las apps funcionen, ni gate, ni publicación.
   La fase sigue sin marcarse «hecha» por la regla 11 de `AGENTS.md`.
