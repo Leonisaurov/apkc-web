@@ -562,7 +562,7 @@ func (p *traduce) negacion(in jvmInstr) {
 				return true
 			}
 		}
-		return false
+		return p.vivoLocal(r, in.pc)
 	}
 	destino := a // en su sitio: pop ya lo sacó de la pila y nadie más lo nombra
 	if vivo(a) {
@@ -2143,7 +2143,7 @@ func (p *traduce) cuentaEntera(in jvmInstr) {
 				return true
 			}
 		}
-		return false
+		return p.vivoLocal(r, in.pc)
 	}
 	switch {
 	case !vivo(a) && p.cabeNibble(a) && p.cabeNibble(b):
