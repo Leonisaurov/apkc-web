@@ -1084,3 +1084,12 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   `example.com` de 577 bytes con sha `25ddf2c8…` idéntico a `curl` directo, rechazo de IP local,
   puerto 80 y host inexistente. Frontera: medido con cliente Go de caché, no desde la pestaña; el
   botón de red general sigue sin cablear.
+- §405: botón de red general en la pestaña (`#vista-pedir-red`, `#vista-red-url`,
+  `#vista-red-estado`), consentimiento por diálogo con testigo privado y sin escalada; sonda local
+  `0/1/0/0` con cuerpo de fixture y `Content-Length`; `wisp-general-get` no anuncia núcleo vivo;
+  `pestana.js:3869` corregido (`documento`→`document`) tras ReferenceError en CDP.
+- Frontera abierta: la primera medición CDP contra el relay real (`§406` en borrador)
+  **no obtuvo cuerpo**: caso A (rechazo) con 0 WebSockets y `red-sin-respuesta:`; caso B (aceptado)
+  con 1 WebSocket a `/wisp-general/` pero error de relay. La causa del origen (`8813` → 403) quedó
+  corregida con drop-in temporal; la causa restante está confirmada: el PEM de 178255 B excede el
+  tope de 8192 B de `wasm_exec.js`. Corrección en marcha (PEM por OPFS), sin darla por hecha.
