@@ -405,3 +405,44 @@ func TestWispGeneralCasDesdeArchivoSinEnv(t *testing.T) {
 		t.Error("se llamó al transporte con el bundle alterado")
 	}
 }
+
+// TestWispGeneralRutaHostil pasa tres valores hostiles de RutaCAS conservando
+// la huella del wire y el resto de la petición: la única variable es la ruta.
+// En los tres, error, salida vacía (sin marcas de cabecera ni cuerpo) y el
+// transporte permanece intacto.
+func TestWispGeneralRutaHostil(t *testing.T) {
+	casos := []struct {
+		nombre string
+		ruta   func(t *testing.T) string
+	}{
+		{"ruta relativa que sube de directorio", func(t *testing.T) string { return "../cas-wisp.pem" }},
+		{"ruta vacía", func(t *testing.T) string { return "" }},
+		{"fichero inexistente en el temporal", func(t *testing.T) string {
+			return filepath.Join(t.TempDir(), "no-existe.pem")
+		}},
+	}
+	for _, caso := range casos {
+		t.Run(caso.nombre, func(t *testing.T) {
+			peticion := peticionGeneralDePrueba(t, "https://ejemplo.invalid/datos")
+			peticion.RutaCAS = caso.ruta(t)
+			if peticion.Huella != huellaOficialCASWisp {
+				t.Fatal("la huella del wire dejó de ser la oficial; la prueba no aislaría la ruta")
+			}
+			llamado := false
+			obtener := func(cfg ConfigWISP, pool *x509.CertPool, host string, puerto uint16, ruta string) (respuestaHTTPGeneral, error) {
+				llamado = true
+				return respuestaHTTPGeneral{Cuerpo: []byte("cuerpo inventado")}, nil
+			}
+			salida, err := resolverRedGeneral(peticion, obtener)
+			if err == nil {
+				t.Fatal("se aceptó una ruta de CAs hostil")
+			}
+			if salida.URL != "" || salida.Estado != "" || salida.Codigo != 0 || salida.Cuerpo != "" || len(salida.Cabeceras) != 0 {
+				t.Errorf("salida=%+v; un rechazo debe dejar la salida vacía, sin marcas de cabecera ni cuerpo", salida)
+			}
+			if llamado {
+				t.Error("se llamó al transporte con una ruta de CAs hostil")
+			}
+		})
+	}
+}
