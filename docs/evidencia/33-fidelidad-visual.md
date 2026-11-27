@@ -61,7 +61,7 @@ en Termux, 3 nodos, `LinearLayout` con `id/action_bar_title` e `id/action_bar_su
   `:1388`, `:2874` y `:2967` (lienzo casi negro).
 - NewPipe: 6 nodos y `res/v9.xml`: `docs/evidencia/15-apps-reales.md:822`, `:2876` y `:2968`
   (rectángulo blanco y aviso `Stream.filter`).
-- Gestor: 1 nodo centinela, cifra recibida y **PENDIENTE** de cotejo: el centinela `sin-layout-xml:`
+- Gestor: 1 nodo centinela, cifra recibida y **pendiente** de cotejo: el centinela `sin-layout-xml:`
   de 1 nodo citado en `docs/evidencia/15-apps-reales.md:650`, `:676` y `:821` corresponde a F-Droid,
   y `:824` y `:2878` dan 30 y 32 nodos al gestor; se conserva la cifra recibida sin atribuirla a otra
   app. Su captura Droidloom es byte-idéntica a Lienzo, negativo medido y no éxito:
@@ -140,19 +140,35 @@ Lienzo**: su fotograma es idéntico al del lienzo de toques, así que no es
 evidencia de la pantalla del gestor
 (`docs/evidencia/15-apps-reales.md:2941-2945`).
 
-Campos que siguen **PENDIENTE** y que este `§` no inventa:
+Campos que siguen **abiertos** y que este `§` no inventa:
 
 | Campo | Mejora que se está midiendo en otro frente | Estado |
 | --- | --- | --- |
-| Layout: rect del canvas a 360x640 | Aprovechamiento del ancho frente al 113x201 medido | PENDIENTE |
-| Layout: jerarquía de los tres nodos | Nodos reales frente al `LinearLayout` falso | PENDIENTE |
-| Layout: visibilidad `gone` de siete paneles | modelo emitido frente a la pantalla del cell | PENDIENTE |
-| Icono: lista de F-Droid | Iconos citados frente a píxeles del framebuffer | PENDIENTE |
-| Icono: caché del catálogo | Refresco de `mimeinfo.cache` e `icon-theme.cache` | PENDIENTE |
-| Texto: tipografía y cabecera del cell | Comparación con la pestaña | PENDIENTE |
-| Texto: `id/label` de ApkShare | Texto visible en el canvas | PENDIENTE |
-| Texto: `id/action_bar_subtitle` | Subtítulo del layout falso | PENDIENTE |
+| Layout: rect del canvas a 360x640 | Aprovechamiento del ancho frente al 113x201 medido | **PENDIENTE**: sin cifra sobre la versión con tipografía integrada; comando abajo |
+| Layout: jerarquía de los tres nodos | Nodos reales frente al `LinearLayout` falso | **Cerrado con medición**: modelos canónicos en `629bb82…`: gestor 32 nodos, NewPipe 12 (`toolbar_layout`/`drawer_layout`) y Termux 13 (`activity_termux.xml`); el `LinearLayout` de 3 nodos solo queda en artefactos históricos (`358/`, `fase-d-evidencia/`). Es jerarquía del modelo, no píxeles |
+| Layout: visibilidad `gone` de siete paneles | modelo emitido frente a la pantalla del cell | **Cerrado con medición**: 7 paneles con `visible:false` en `gestor.json` canónico: `drive_list`, `menu_list`, `quick_selection`, `share_selected`, `single_select_operation`, `select_operation` y `paste_operation`; la captura del cell del gestor sigue inválida |
+| Icono: lista de F-Droid | Iconos citados frente a píxeles del framebuffer | **PENDIENTE**: sin `screencap` de F-Droid en display virtual; comando abajo |
+| Icono: caché del catálogo | Refresco de `mimeinfo.cache` e `icon-theme.cache` | **Cerrado con medición**: `mimeinfo.cache` e `icon-theme.cache` con mtime `2026-11-26 18:43:55` y `application/vnd.android.package-archive=org.droidloom.install-apk.desktop;`; es refrescado de cachés, no prueba visual |
+| Texto: tipografía y cabecera del cell | Comparación con la pestaña | **PENDIENTE**: sin cifra CDP cell/pestaña; cita abajo |
+| Texto: `id/label` de ApkShare | Texto visible en el canvas | **Cerrado con medición**: `apkshare.json` canónico, 6 nodos, `res/layout/main.xml`, id `0x7f020007`, texto `Cargando paquetes. . .`, visible, rect `0,64,360,24`; `json_igual=True` frente a `fidelidad-layout/apkshare.despues.json` |
+| Texto: `id/action_bar_subtitle` | Subtítulo del layout falso | **PENDIENTE**: no aparece en el Termux canónico de 13 nodos; solo en el histórico forzando `--layout abc_action_bar_title_item`. No se cierra ni se toma del histórico |
 | Conjunto: superponibilidad del lienzo | Coincidencia píxel a píxel real frente a emulador | **Medido, sin superponibilidad**: ver «Métricas» arriba. NewPipe, falla de fidelidad; ApkShare, divergencia CONFIRMADA; Termux, `incierto`; gestor, inválida |
+
+Comandos o citas que faltan para los cuatro campos abiertos, sin ejecutar en este frente:
+
+```bash
+# Rect del canvas con ancho mejorado, sobre la versión con tipografía integrada
+node ~/.cache/apkc-web/movil-reparacion/sonda.mjs <directorio-studio> verificacion
+
+# Iconos de F-Droid: ya dio res/BW.xml, falta la captura del cell en display virtual
+aapt dump badging ~/Downloads/F-Droid.apk | grep -i application-icon
+
+# Tipografía y cabecera del cell: docs/evidencia/15-apps-reales.md:2985 dice que no coinciden;
+# falta la cifra CDP cell/pestaña
+```
+
+El campo `id/action_bar_subtitle` no tiene comando propio transferido: solo aparece en el
+histórico forzando `--layout abc_action_bar_title_item`, y de ahí no se toma la cifra.
 
 Sin gate, sin CDP, sin red, sin publicación y sin commit de este contenido en el
 frente que lo midió. Ninguna app se da por funcionando y la Fase F de Compose sigue
