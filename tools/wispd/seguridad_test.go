@@ -208,3 +208,22 @@ func TestMotivosCierreSegunSpec(t *testing.T) {
 		}
 	}
 }
+
+// Guarda del origen del panel local: cerrado por defecto, solo se abre si el
+// operador lo añade con -origenes (o con -dev en desarrollo).
+func TestOrigenPanelLocalSoloSiSeAnade(t *testing.T) {
+	cerrado, err := nuevaAllowlist(false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cerrado.permite("http://127.0.0.1:8801") {
+		t.Fatal("el origen de desarrollo quedó abierto sin -origenes/-dev")
+	}
+	abierto, err := nuevaAllowlist(false, []string{"http://127.0.0.1:8801"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !abierto.permite("http://127.0.0.1:8801") {
+		t.Fatal("-origenes no añadió el origen del panel")
+	}
+}
