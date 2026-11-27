@@ -153,6 +153,14 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     resuelve `tools/materializar-emulador.sh` (argumento, `APKC_EMULADOR_DIR`,
     `studio/apkc-emulador`) sin cambiar el contrato de 34 ficheros ni su `cmp` byte a byte.
 
+15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
+    subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
+    verificaciones, documentación y diagnóstico cuentan. No se dejan huecos por prudencia de
+    tokens ni se reporta «cola baja» si queda algo por hacer. Antes de afirmar un número, se
+    cuentan los hijos activos; si una tarea es secuencial se ejecuta directamente y el hueco
+    se ocupa con otro frente. Ninguna instrucción de este fichero autoriza trabajo idéntico en
+    dos frentes: cada frente lleva objetivo, ruta y criterio distinto.
+
 ## Entorno (Termux/Android aarch64)
 
 - Rutas: `$PREFIX=/data/data/com.termux/files/usr`, `HOME=/data/data/com.termux/files/home`. Nunca
