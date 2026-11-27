@@ -21,7 +21,7 @@ func main() {
 	// verify reads one package and starts nothing either, for the same reason: it is the
 	// stage the tab needs to say something about the apk it just wrote.
 	switch os.Args[1] {
-	case "dex", "link", "compile", "check", "verify", "keystore", "rotate", "debug-keystore", "create-keystore", "preview", "wisp-get":
+	case "dex", "link", "compile", "check", "verify", "keystore", "rotate", "debug-keystore", "create-keystore", "preview", "wisp-get", "wisp-general-get":
 	case "build":
 		// `apkc build --linker go --compiler go` starts no process either: it is the whole build of
 		// the tab, and there is no SDK to find in there (§44)
@@ -76,13 +76,15 @@ func main() {
 		fmt.Println(buildStamp())
 	case "wisp-get":
 		comandoWispGet()
+	case "wisp-general-get":
+		comandoWispGeneralGet()
 	}
 
-	// preview y wisp-get son los comandos cuyo stdout es el contrato entero: una sola línea de
+	// preview y los dos comandos wisp son los que tienen stdout de contrato: una sola línea de
 	// JSON. La línea de cierre de los demás sería un segundo documento en la misma salida y
-	// rompería a quien lea stdout tal cual (`apkc preview app.apk | jq .`), así que en estos dos
-	// ese cierre va a stderr. wisp-get además silencia su salida en el hospedador de la pestaña.
-	if os.Args[1] == "preview" || os.Args[1] == "wisp-get" {
+	// rompería a quien lea stdout tal cual (`apkc preview app.apk | jq .`), así que en estos
+	// ese cierre va a stderr. Los wisp además silencian su salida en el hospedador de la pestaña.
+	if os.Args[1] == "preview" || os.Args[1] == "wisp-get" || os.Args[1] == "wisp-general-get" {
 		fmt.Fprintln(os.Stderr, "[apkc] finished in", time.Since(start))
 	} else {
 		LogV("apkc", "finished in", time.Since(start))
@@ -139,6 +141,11 @@ preview - read one apk and print, as one line of JSON on stdout, the model of it
          the text the app writes with TextView.setText travels in ejecucion.capturas and in each
          node's textoDinamico; the app's own output (println, Log.*) travels in ejecucion.consola.
          --sin-ejecutar keeps Phase 1's model. No process is started either.
+wisp-get - one-shot Maven download through the configured WISP relay; the request is in
+          APKC_WISP_REQ and the answer is one APKC_WISP_GET: line of JSON on stdout
+wisp-general-get - one-shot GET of an https URL through the fixed general WISP relay; the
+          request is in APKC_WISP_REQ with nivel "general" and the answer is one
+          APKC_WISP_GET: line with url, estado, codigo, cabeceras and cuerpo
 version - print the commit this binary was built from
 `)
 }
