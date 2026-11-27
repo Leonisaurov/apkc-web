@@ -457,3 +457,122 @@ movió la limpieza a `finally` y la sonda de `§414` imprimió `pass_firmar_fina
 **PREGUNTA ABIERTA — cobertura no ejecutada.** No se corrieron `prueba.js`, `prueba-pestana.js`,
 `e2e.sh` ni ningún gate; no se falsó `launcher.js`, el SHA de `cas-wisp.js` ni el panel completo de
 `wisp.js` (`diag-interaccion-2.md:125-127`, `diag-seguridad.md:85`). No se afirma nada por analogía.
+
+---
+
+## 416. Oráculo real de ART ante el texto estrecho: parte en líneas, no recorta ni achica (2026-11-27)
+
+Medición transferida del informe `/home/leonisauro/.cache/apkc-web/droidloom-texto-real.md`,
+registrada como investigación en `/home/leonisauro/Develop/Research/invest-apkc-web-oraculo-texto/01-art-texto-estrecho.md`
+(fila 22 de `~/Develop/Research/INDICE.md`). **No se reejecutó aquí**: ni el cell ni el oráculo se
+volvieron a lanzar en este frente. El cell quedó en `stopped` al cerrar el oráculo
+(`droidloomctl status --json` final: `{"message":"Droidloom is stopped","ok":true,"state":"stopped"}`).
+
+**HECHO — estado y comandos del oráculo** (`droidloom-texto-real.md:18-64`, salidas recortadas):
+
+```text
+$ droidloomctl status --json
+{"message":"Droidloom is stopped","ok":true,"state":"stopped"}
+$ lsmod | grep -i veth
+(no output)
+$ droidloomctl start
+Droidloom is running; Android is ready
+$ adb devices -l
+10.177.0.2:5555        device product:aosp_cf_x86_64_only_phone model:Droidloom device:droidloom transport_id:1
+$ adb -s 10.177.0.2:5555 shell cmd virtualdevice create-device TextoPrueba
+1
+$ adb -s 10.177.0.2:5555 shell cmd virtualdevice create-display 1
+2
+$ adb -s 10.177.0.2:5555 shell dumpsys SurfaceFlinger --display-id
+Display 11529215048543903860 (Virtual display): displayName="TextoPrueba-display" ...
+$ adb -s 10.177.0.2:5555 shell am force-stop com.prueba.texto
+$ adb -s 10.177.0.2:5555 shell am start --display 2 -n com.prueba.texto/.MainActivity
+Starting: Intent { cmp=com.prueba.texto/.MainActivity }
+```
+
+APK de prueba en `/home/leonisauro/.cache/apkc-web/droidloom-texto/proyecto`, ocho casos de 48 dp
+con «PULSAR» a 18 sp, construida con `/home/leonisauro/.cache/apkc-web/diag-emulador/apkc-preview`,
+enlazador `aapt2` y compilador `go` (`:48-58`):
+
+```text
+tcr -c 4 -m 3G env ANDROID_HOME=/home/leonisauro/opt/android-sdk PATH=... /home/leonisauro/.cache/apkc-web/diag-emulador/apkc-preview build --linker aapt2 --compiler go --android-jar /home/leonisauro/opt/android-sdk/platforms/android-34/android.jar --sdk-version 34 --codename 14 --keystore /home/leonisauro/.android/debug.keystore
+[build] compiling resources / bundling resources / 2 fuentes de Java en Go -> 4 clases
+[build] 4 clases -> 1548 bytes en build/classes.dex
+[apkc] finished in 274.74665ms
+```
+
+Instalación `adb -s 10.177.0.2:5555 install -r .../build/app.apk` → `Performing Streamed Install /
+Success`. Capturas leídas con `read`, citadas por ruta:
+`/home/leonisauro/.cache/apkc-web/droidloom-texto/capturas/texto-estrecho-casos-1a5.png` (casos 1-5) y
+`/home/leonisauro/.cache/apkc-web/droidloom-texto/capturas/texto-estrecho-casos-5a8.png` (casos 5-8),
+ambas por `adb -s 10.177.0.2:5555 exec-out screencap -p -d 11529215048543903860`. Sin captura de
+escritorio, root ni ventanas Wayland/X11 (`:66-75`).
+
+**HECHO — los ocho casos medidos** (`droidloom-texto-real.md:77-103`):
+
+| Caso | Atributos | Render real |
+| --- | --- | --- |
+| 1 Button | ninguno | `PU / LS / AR`, tres líneas. Parte. |
+| 2 Button | `ellipsize="end"` | `PU / LS / AR`, tres líneas. La elipsis sola no basta. |
+| 3 Button | `ellipsize="end"` + `singleLine="true"` | `P...`, una línea, elipsis al final. |
+| 4 Button | `maxLines="1"` | `PU`, una línea, **recorte seco**, sin elipsis. |
+| 5 TextView | ninguno | `PULS / AR`, dos líneas; la vista crece. |
+| 6 TextView | `singleLine="true"` | `PUL...`, elipsis implícita. |
+| 7 TextView | `ellipsize="end"` + `singleLine="true"` | `PUL...`, elipsis. |
+| 8 TextView | `autoSizeTextType="uniform"` + `singleLine` | `PUL...`, sin achicar (ver pregunta abierta). |
+
+Caja real de `uiautomator dump` (`~/.cache/apkc-web/droidloom-texto/uiautomator-5a8.xml`,
+`droidloom-texto-real.md:90-98`):
+
+```text
+t1 android.widget.TextView PULSAR [236,146][305,212]   -> 69x66 px (dos lineas, la vista crecio)
+t2 android.widget.TextView PULSAR [236,212][305,248]   -> 69x36 px (una linea, elipsis)
+t3 android.widget.TextView PULSAR [236,248][305,284]   -> 69x36 px
+t4 android.widget.TextView PULSAR [236,291][305,327]   -> 69x36 px
+```
+
+`uiautomator` publica `text="PULSAR"` en todos: el texto declarado, no el visible. ART **nunca**
+baja la fuente; decide por número de líneas. La elipsis la gana `singleLine` (aunque no se escriba
+`ellipsize`) y `maxLines="1"` sin elipsis recorta (`:100-103`).
+
+**HECHO — el modelo y el render web no reproducen esto** (`:105-134`). `apkc preview` sobre la APK
+da `~/.cache/apkc-web/droidloom-texto/preview-texto.json` con
+`{"tipo":"TextView","id":"id/t1","texto":"PULSAR","ancho":"48dp","alto":"wrap_content",
+"tamTexto":"18sp","fondo":"#ffcc00","rect":{"x":164,"y":22,"ancho":48,"alto":27}}`: el modelo dice
+`alto: 27` para los cuatro casos, mientras en el aparato `t1` mide 44 dp por el partido y los otros
+24 dp con elipsis. `grep -rlE 'singleLine|ellipsize|maxLines|autoSize' ... --include='*.json'` sobre
+`emular/` y `gestor-modelo/` da **sin salida**: el modelo no publica esos atributos. En la página,
+`studio/vista-previa.js:76` fija `PX_APARATO_LEGIBLES = 12`, `:209-233` (`ajustarTexto`) reduce hasta
+`minPx = 12 / dpr` y devuelve un solo `ancho`, `:1362` calcula el `hueco`, `:1381-1383` recorta con
+`ctx.clip()` y `:1465` llama a `fillText` sin `maxWidth`. En el caso `crudo 197x353` del `§408`
+«PULSAR» mide 44,6 px en un hueco de 30,7 px y el `clip` corta la cola: es un artefacto de escala
+(0,547); en el aparato un botón de 48 dp a 18 sp parte en líneas. **El piso de 12 px no existe en
+ART** y `studio/EDITOR.md` no lo documenta (su único `12` es el tamaño de fuente del editor, `:1129`).
+
+**HIPÓTESIS / decisión de producto** (`:155-161`): partir en líneas es la opción fiel para los nodos
+sin atributos, que son todos los que hoy produce `apkc preview`; conservar el piso de 12 px solo
+como red de seguridad para modelos degenerados sin `tamTexto`. Base: casos 1 y 5; ningún caso del
+aparato bajó del sp declarado.
+
+**Consecuencia para `vista-previa.js` (propuesta del oráculo, NO aplicada aquí; `:136-153`).** Cinco
+puntos: (1) en `:209-233` dejar de aplicar `minPx = PX_APARATO_LEGIBLES / dpr` a nodos con
+`tamTexto` declarado y devolver `lineas` con cada `linea.ancho <= hueco` cuando `ancho > hueco`;
+(2) en `:1360` convertir `visible` en la lista de líneas y aplicar `simbolosDeBoton` solo sin partido;
+(3) en `:1381-1383` usar `altoTexto = lineas.length * (medida.sube + medida.baja)` para
+`wrap_content`, porque ART agrandó `t1` de 27 a 44 dp; (4) en `:1438-1469` sustituir el `fillText`
+único por un bucle con `y = centro + (i - (n-1)/2) * interlineado + (medida.sube - medida.baja) / 2`;
+(5) no poner elipsis por defecto mientras el modelo no publique `singleLine`/`ellipsize`. Un parche
+mínimo con tres puntos finales igualaría los casos 3, 6 y 7, **pero no** los casos 1 y 5.
+
+**La reparación está EN CURSO**: el builder `ajustar-texto-como-art` está implementando el partido de
+líneas y **no está integrado**; aquí no se afirma «ya arreglado». La siguiente verificación concreta
+es ejecutar la sonda CDP del caso `texto` (`studio/sonda-layout.js:404-446`) sobre el cambio
+integrado, exigir que «PULSAR» se parte como en los casos 1 y 5 y que el piso de 12 px quede solo
+como red de seguridad, y repetir la crítica antes de darlo por cerrado. No se corrieron `e2e.sh` ni
+`tools/entorno.sh gate`.
+
+**PREGUNTAS ABIERTAS** (`:162-170`): `autoSize*` es **inconclusivo** — el caso 8 no sirve porque
+`aapt dump xmltree` del APK compilado muestra `t4` con `textSize`, `textColor`, `id`, `background`,
+`layout_width`, `layout_height`, `text` y `singleLine`, pero **sin** atributos `autoSize*`; haría falta
+reconstruir con `minSdkVersion 26` o enlazar con `aapt2` directo y repetir la captura. Tampoco se
+probó por separado `ellipsize="end"` + `maxLines="1"` sin `singleLine`: falta el noveno caso.

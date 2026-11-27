@@ -1163,7 +1163,18 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   rechaza; siete falsos positivos descartados. La hipótesis de la clave en `firmar()` se cerró en
   código con `pass_firmar_finally=true`, quedando solo la nota de §414. Sin `prueba.js`, gates ni
   falsación de `launcher.js`/`wisp.js`.
-- Recuento: el índice pasa a **385 entradas / 386 filas con cabecera** y `§415`. `AGENTS.md:11`
-  sigue diciendo 377: actualizar esa cifra queda **pendiente** para el orchestrador/`builder` (aquí
-  está denegado tocar `AGENTS.md`). Hay una auditoría móvil en curso y deudas abiertas, así que no
-  se afirma «0 pendientes» ni «terminado».
+- §416: oráculo real de ART en Droidloom, cell vuelto a `stopped`. Con 48 dp y «PULSAR» a 18 sp,
+  ART **parte en líneas** por defecto (`PU / LS / AR` en `Button`, `PULS / AR` en `TextView`);
+  `ellipsize="end"` solo no basta, `singleLine` da elipsis implícita, `maxLines="1"` recorta seco y
+  `autoSizeTextType` no achicó en el caso medido. `uiautomator` da `t1` 69×66 px a dos líneas frente
+  a 69×36 px con elipsis. `apkc preview` emite el texto íntegro en un rect 48×27 dp y no publica
+  `singleLine`/`ellipsize`/`maxLines`/`autoSize`, así que el pintor no puede decidir hoy; el piso de
+  12 px del `§408` es una decisión del pintor, no de ART. Investigación registrada en
+  `~/Develop/Research/invest-apkc-web-oraculo-texto/` (fila 22 del `INDICE.md`). **La reparación está
+  EN CURSO** (builder `ajustar-texto-como-art`, aún no integrada): la siguiente verificación es la
+  sonda CDP del caso `texto` sobre el cambio integrado, con los casos 1 y 5 como oráculo. Preguntas
+  abiertas: `autoSize*` (caso 8 inconclusivo, faltan atributos en el AXML) y
+  `ellipsize="end"` + `maxLines="1"` sin `singleLine` (noveno caso sin probar). Sin gates.
+- Recuento actualizado: el índice pasa a **386 entradas / 387 filas con cabecera** y `§416`;
+  `AGENTS.md:11` quedó actualizado a 386. Hay una auditoría móvil en curso, la reparación del
+  partido de líneas en marcha y deudas abiertas, así que no se afirma «0 pendientes» ni «terminado».
