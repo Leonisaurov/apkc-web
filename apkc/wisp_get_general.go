@@ -32,8 +32,10 @@ const contratoRedGeneral = "apkc-red/1"
 
 const (
 	plazoGeneral      = 15 * time.Second // deadline de la respuesta entera
-	topeLineaGeneral  = 32 << 10         // cabeceras: 32 KiB en total, nunca más
+	topeLineaGeneral  = 32 << 10         // cabeceras y marco: 32 KiB en total, nunca más
 	topeCuerpoGeneral = 8 << 20          // cuerpo: 8 MiB, rechazado antes de copiar
+	topeChunksGeneral = 4096             // número máximo de chunks, incluido el último
+	topeChunkGeneral  = 1 << 20          // 1 MiB por chunk, antes de leer sus datos
 )
 
 // peticionRedGeneral es el payload que el hospedador pone en APKC_WISP_REQ. El
@@ -199,10 +201,12 @@ func validarURLRedGeneral(bruto string) (string, uint16, string, error) {
 	return host, 443, ruta, nil
 }
 
-// getHTTPGeneral manda un GET con `Connection: close`, lee la respuesta con
-// tope de cabeceras y de cuerpo y exige un Content-Length canónico. Una
-// respuesta sin longitud o con chunked se rechaza entera: no se lee hasta el
-// cierre, para no inventar dónde acaba el cuerpo.
+// getHTTPGeneral manda un GET con `Connection: close` y lee la respuesta con
+// tope de cabeceras (32 KiB) y de cuerpo (8 MiB). Acepta un `Content-Length`
+// canónico o un `Transfer-Encoding: chunked` estricto, nunca los dos a la vez.
+// Sin ninguno de los dos se rechaza entera: no se lee hasta el cierre, para no
+// inventar dónde acaba el cuerpo. El cuerpo chunked se lee byte a byte de la
+// conexión; jamás se compone a partir de la cabecera.
 func getHTTPGeneral(conn net.Conn, host, ruta string) (respuestaHTTPGeneral, error) {
 	var vacia respuestaHTTPGeneral
 	peticion := "GET " + ruta + " HTTP/1.1\r\n" +
@@ -249,6 +253,7 @@ func getHTTPGeneral(conn net.Conn, host, ruta string) (respuestaHTTPGeneral, err
 
 	cabeceras := make(map[string]string)
 	largo := -1
+	chunked := false
 	for {
 		linea, err := leerLinea()
 		if err != nil {
@@ -264,11 +269,19 @@ func getHTTPGeneral(conn net.Conn, host, ruta string) (respuestaHTTPGeneral, err
 		clave = strings.TrimSpace(clave)
 		valor = strings.TrimSpace(valor)
 		if strings.EqualFold(clave, "Transfer-Encoding") {
-			return vacia, errors.New("red general: Transfer-Encoding no está admitido")
+			if chunked || largo >= 0 {
+				return vacia, errors.New("red general: Transfer-Encoding repetido o junto a Content-Length")
+			}
+			// Solo la forma exacta `chunked`: listas, parámetros y
+			// codificaciones ajenas se rechazan sin leer el cuerpo.
+			if !strings.EqualFold(valor, "chunked") {
+				return vacia, fmt.Errorf("red general: Transfer-Encoding %q no admitido; solo «chunked»", valor)
+			}
+			chunked = true
 		}
 		if strings.EqualFold(clave, "Content-Length") {
-			if largo != -1 {
-				return vacia, errors.New("red general: Content-Length repetido")
+			if largo != -1 || chunked {
+				return vacia, errors.New("red general: Content-Length repetido o junto a Transfer-Encoding")
 			}
 			largo, err = strconv.Atoi(valor)
 			if err != nil || largo < 0 || largo > topeCuerpoGeneral {
@@ -277,16 +290,24 @@ func getHTTPGeneral(conn net.Conn, host, ruta string) (respuestaHTTPGeneral, err
 		}
 		cabeceras[clave] = valor
 	}
-	if largo < 0 {
-		return vacia, errors.New("red general: la respuesta no trae Content-Length; no se lee hasta el cierre")
+	if !chunked && largo < 0 {
+		return vacia, errors.New("red general: la respuesta no trae Content-Length ni Transfer-Encoding: chunked; no se lee hasta el cierre")
 	}
 
-	cuerpo, err := io.ReadAll(io.LimitReader(lector, int64(largo)+1))
-	if err != nil {
-		return vacia, fmt.Errorf("red general: no se pudo leer el cuerpo: %w", err)
-	}
-	if len(cuerpo) != largo {
-		return vacia, fmt.Errorf("red general: cuerpo de %d bytes no coincide con Content-Length %d", len(cuerpo), largo)
+	var cuerpo []byte
+	if chunked {
+		cuerpo, err = leerCuerpoChunkedGeneral(lector, &consumido)
+		if err != nil {
+			return vacia, err
+		}
+	} else {
+		cuerpo, err = io.ReadAll(io.LimitReader(lector, int64(largo)+1))
+		if err != nil {
+			return vacia, fmt.Errorf("red general: no se pudo leer el cuerpo: %w", err)
+		}
+		if len(cuerpo) != largo {
+			return vacia, fmt.Errorf("red general: cuerpo de %d bytes no coincide con Content-Length %d", len(cuerpo), largo)
+		}
 	}
 	return respuestaHTTPGeneral{
 		Codigo:    codigo,
@@ -294,6 +315,104 @@ func getHTTPGeneral(conn net.Conn, host, ruta string) (respuestaHTTPGeneral, err
 		Cabeceras: cabeceras,
 		Cuerpo:    cuerpo,
 	}, nil
+}
+
+// esHexGeneral reconoce solo los dígitos hexadecimales: ni signos, ni
+// espacios, ni extensiones, ni otros caracteres de una línea de tamaño.
+func esHexGeneral(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+// leerCuerpoChunkedGeneral lee el cuerpo de la conexión con gramática estricta:
+// tamaño hexadecimal + CRLF, datos + CRLF, último chunk cero, trailer vacío y
+// fin del flujo. `consumido` comparte el presupuesto de 32 KiB de las cabeceras
+// con las líneas del marco; los datos del cuerpo no cuentan para ese tope, pero
+// sí para el de 8 MiB. Nada del cuerpo se compone: cada byte llega del lector.
+func leerCuerpoChunkedGeneral(lector *bufio.Reader, consumido *int) ([]byte, error) {
+	leerLineaCRLF := func() (string, error) {
+		var linea []byte
+		for {
+			if *consumido >= topeLineaGeneral {
+				return "", errors.New("red general: marco HTTP demasiado largo")
+			}
+			b, err := lector.ReadByte()
+			if err != nil {
+				return "", fmt.Errorf("red general: marco chunked cortado: %w", err)
+			}
+			*consumido++
+			if b == '\n' {
+				if len(linea) == 0 || linea[len(linea)-1] != '\r' {
+					return "", errors.New("red general: el marco chunked exige CRLF")
+				}
+				return string(linea[:len(linea)-1]), nil
+			}
+			linea = append(linea, b)
+		}
+	}
+
+	var cuerpo []byte
+	for numero := 0; numero < topeChunksGeneral; numero++ {
+		talla, err := leerLineaCRLF()
+		if err != nil {
+			return nil, err
+		}
+		if strings.Contains(talla, ";") {
+			return nil, fmt.Errorf("red general: extensiones de chunk no admitidas: %q", talla)
+		}
+		if !esHexGeneral(talla) {
+			return nil, fmt.Errorf("red general: tamaño de chunk no hexadecimal: %q", talla)
+		}
+		n, err := strconv.ParseUint(talla, 16, 64)
+		if err != nil {
+			return nil, fmt.Errorf("red general: tamaño de chunk no válido: %q", talla)
+		}
+		if n > topeChunkGeneral {
+			return nil, fmt.Errorf("red general: chunk de %d bytes supera el tope de %d", n, topeChunkGeneral)
+		}
+		if n > uint64(topeCuerpoGeneral-len(cuerpo)) {
+			return nil, fmt.Errorf("red general: cuerpo chunked supera el tope de %d bytes", topeCuerpoGeneral)
+		}
+		if n == 0 {
+			trailer, err := leerLineaCRLF()
+			if err != nil {
+				return nil, err
+			}
+			if trailer != "" {
+				return nil, fmt.Errorf("red general: trailer no vacío: %q", trailer)
+			}
+			var extra [1]byte
+			leido, err := lector.Read(extra[:])
+			if leido > 0 {
+				return nil, fmt.Errorf("red general: hay bytes después del trailer final: leídos %d", leido)
+			}
+			if err != io.EOF {
+				return nil, fmt.Errorf("red general: el cuerpo chunked no terminó con EOF: %v", err)
+			}
+			return cuerpo, nil
+		}
+		trozo := make([]byte, int(n))
+		if _, err := io.ReadFull(lector, trozo); err != nil {
+			return nil, fmt.Errorf("red general: no se pudo leer el chunk de %d bytes: %w", n, err)
+		}
+		cuerpo = append(cuerpo, trozo...)
+		var fin [2]byte
+		if _, err := io.ReadFull(lector, fin[:]); err != nil {
+			return nil, fmt.Errorf("red general: falta el CRLF tras el chunk: %w", err)
+		}
+		if fin[0] != '\r' || fin[1] != '\n' {
+			return nil, errors.New("red general: falta el CRLF tras el chunk")
+		}
+	}
+	return nil, fmt.Errorf("red general: más de %d chunks", topeChunksGeneral)
 }
 
 // redGeneralDesdeEnv lee APKC_WISP_REQ y devuelve la línea completa, con marca

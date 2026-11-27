@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"strings"
@@ -186,5 +187,86 @@ func TestWispGeneralLineaDesdeEnv(t *testing.T) {
 	}
 	if salida.Cuerpo != cuerpo || salida.Codigo != 201 || salida.URL != direccion {
 		t.Errorf("salida=%+v; se esperaban url %q, código 201 y cuerpo %q", salida, direccion, cuerpo)
+	}
+}
+
+// transporteMarcoFalso sirve por net.Pipe la respuesta HTTP con las cabeceras y
+// el cuerpo crudo que se le den. El marco se escribe tal cual, sin componerlo
+// en el cliente: es exactamente lo que pondría un servidor en el hilo.
+func transporteMarcoFalso(cabeceras, cuerpoCrudo string) obtenerRedGeneral {
+	return func(cfg ConfigWISP, pool *x509.CertPool, host string, puerto uint16, ruta string) (respuestaHTTPGeneral, error) {
+		cliente, servidor := net.Pipe()
+		defer cliente.Close()
+		go func() {
+			defer servidor.Close()
+			lector := bufio.NewReader(servidor)
+			for {
+				linea, err := lector.ReadString('\n')
+				if err != nil || linea == "\r\n" || linea == "\n" {
+					break
+				}
+			}
+			_, _ = io.WriteString(servidor, "HTTP/1.1 200 OK\r\n"+cabeceras+"\r\n"+cuerpoCrudo)
+		}()
+		return getHTTPGeneral(cliente, host, ruta)
+	}
+}
+
+const cabecerasChunkedDePrueba = "Content-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n"
+
+// TestWispGeneralChunkedEntregaCuerpoReal comprueba que el cuerpo de una
+// respuesta chunked se lee de la conexión y se entrega sin inventarlo.
+func TestWispGeneralChunkedEntregaCuerpoReal(t *testing.T) {
+	const marco = "5\r\nhello\r\n6\r\n mundo\r\n0\r\n\r\n"
+	peticion := peticionGeneralDePrueba(t, "https://ejemplo.invalid/datos")
+	salida, err := resolverRedGeneral(peticion, transporteMarcoFalso(cabecerasChunkedDePrueba, marco))
+	if err != nil {
+		t.Fatalf("la respuesta chunked válida fue rechazada: %v", err)
+	}
+	if salida.Cuerpo != "hello mundo" {
+		t.Errorf("cuerpo=%q; se esperaba %q leído de la conexión", salida.Cuerpo, "hello mundo")
+	}
+	if salida.Codigo != 200 {
+		t.Errorf("codigo=%d; se esperaba 200", salida.Codigo)
+	}
+	if salida.Cabeceras["Transfer-Encoding"] != "chunked" {
+		t.Errorf("cabeceras=%v; se esperaba Transfer-Encoding chunked", salida.Cabeceras)
+	}
+}
+
+// TestWispGeneralChunkedRechazaMarcoNoValido mantiene la frontera cerrada:
+// extensiones, chunks por encima del tope, trailer no vacío, bytes después del
+// trailer, saltos sin CRLF y la ausencia de longitud o chunked se rechazan con
+// salida vacía y sin entregar cuerpo.
+func TestWispGeneralChunkedRechazaMarcoNoValido(t *testing.T) {
+	casos := []struct {
+		nombre    string
+		cabeceras string
+		marco     string
+		motivo    string
+	}{
+		{"extensión de chunk", cabecerasChunkedDePrueba, "5;nombre=valor\r\nhello\r\n0\r\n\r\n", "extensiones de chunk no admitidas"},
+		{"chunk por encima del tope", cabecerasChunkedDePrueba, "100001\r\n", "supera el tope de 1048576"},
+		{"trailer no vacío", cabecerasChunkedDePrueba, "5\r\nhello\r\n0\r\nX-Marca: sí\r\n\r\n", "trailer no vacío"},
+		{"bytes tras el trailer", cabecerasChunkedDePrueba, "5\r\nhello\r\n0\r\n\r\nEXTRA", "bytes después del trailer final"},
+		{"salto sin CRLF", cabecerasChunkedDePrueba, "5\nhello\n0\n\n", "exige CRLF"},
+		{"chunked con Content-Length", cabecerasChunkedDePrueba+"Content-Length: 5\r\n", "5\r\nhello\r\n0\r\n\r\n", "junto a Transfer-Encoding"},
+		{"codificación ajena", "Transfer-Encoding: gzip\r\nConnection: close\r\n", "cuerpo comprimido", "no admitido; solo"},
+		{"sin longitud ni chunked", "Content-Type: text/plain\r\nConnection: close\r\n", "cuerpo sin longitud", "no trae Content-Length ni Transfer-Encoding: chunked"},
+	}
+	for _, caso := range casos {
+		t.Run(caso.nombre, func(t *testing.T) {
+			peticion := peticionGeneralDePrueba(t, "https://ejemplo.invalid/datos")
+			salida, err := resolverRedGeneral(peticion, transporteMarcoFalso(caso.cabeceras, caso.marco))
+			if err == nil {
+				t.Fatalf("se aceptó el marco %q, que debía rechazarse", caso.marco)
+			}
+			if !strings.Contains(err.Error(), caso.motivo) {
+				t.Errorf("error=%q; se esperaba que mencionara %q", err, caso.motivo)
+			}
+			if salida.URL != "" || salida.Estado != "" || salida.Codigo != 0 || salida.Cuerpo != "" || len(salida.Cabeceras) != 0 {
+				t.Errorf("salida=%+v; un rechazo debe dejar la salida vacía", salida)
+			}
+		})
 	}
 }
