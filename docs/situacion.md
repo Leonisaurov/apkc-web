@@ -1117,3 +1117,53 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   `TOGGLE HIDDEN` 152→541 px, con doce estados móviles byte a byte iguales (`43c3be17…`); la
   compresión media `0,825` es contrafactual y no se aplicó. Ninguna app se da por funcionando, sin
   gate ni publicación y Fase F abierta, en curso por decisión del usuario.
+
+### Reparación del layout móvil y del modo teléfono (2026-11-27, §408-§415)
+
+- §408: el texto salía cortado **arriba** por medir con `textBaseline="top"` y pintar en
+  `"alphabetic"` (`vista-previa.js:1270,172-186,1448-1449,1365-1366`), no por la escala: sonda en
+  Chromium `fixture 88x24 y=3.84375, exceso.arriba=20.16` → `y=20,5`, con `medirTop
+  sube 6,73/baja 23,27` frente a `medirAlf sube 24/baja 6` y tinta 430→445. `node prueba.js` decía
+  «todo en orden» porque su ctx no devuelve métricas dependientes de la línea base. Fix `b41a5bc`,
+  crítico APROBAR CON CONDICIONES y sonda CDP 5/5 PASS. Queda **PREGUNTA ABIERTA**: el piso de
+  12 px (`vista-previa.js:211`) recorta «PULSAR» en horizontal; el claim es solo «recorte vertical
+  por línea base corregido».
+- §409: la selección fallaba porque `puntoModelo` (`previa-panel.js:5364-5369`) invertía y con
+  `caja.escala` mientras la pintura usa `escalaY`: 9/9 aciertos a 340 px, 2/9 a 852 px y 1/9 a
+  240 px. Arreglo `5f219d3` + `6748e98`, siete hallazgos DESCARTADOS con sonda y condición de
+  `pintarDestino` cerrada por `12fe866`; casos `seleccion`, `ocultos` y `superficies` PASS. Sin
+  evidencia de que `escalaPara` pueda emitir `escalaY=0` (matiz menor abierto).
+- §410: el emulador **no** es la causa. Pin `32a3d511…` y 34 `cmp` byte-idénticos; `apkc-preview
+  preview` del contador da `rc=0`/987 B con rects medidos y, en el gestor, «filter text» SÍ está en
+  el modelo con filas de 128 dp que coinciden con el cell. El uso de `escalaTexto` de X en
+  `vista-previa.js:1336,1353` explica el recorte; ningún cambio en `preview.go` ni en el gitlink.
+- §411: la auditoría móvil midió `scrollWidth=innerWidth` en 390×844 y 360×640 pero
+  `right=449` para «Dependencias», `htmlClass=""`/`dataTel=null`, asa 16×10 y `#botones-iconos`
+  13×13. Reparación `fd319bd` (cinco `SUPERFICIES_MOVIL`, guard de `mostrar()` contra
+  `#vistas > .vista`) verificada por la sonda `vistas` en los dos tamaños, sin controles fuera del
+  viewport. **PREGUNTAS ABIERTAS**: tema claro, escala de texto y `reduced motion`, sin lector de
+  pantalla ni escala del sistema.
+- §412: C1 (un `--escribir` rechazado se reenvía, `previa-panel.js:3740-3755`) CONFIRMADO y
+  arreglado en `5f219d3`; C2 RETIRADO porque el intérprete real conserva las barras del texto;
+  I2/I4/I5 descartados y seis áreas sin hallazgos. **I3**: el mecanismo del Toast está medido (tres
+  modelos, misma tinta, firmas `[1,1,…]`, `[2,2,…]`, `[3,3,…]` y reinicio del `setTimeout`), pero el
+  síntoma visible a 0/2/4/6 s sigue sin falsar. Siguen abiertos I5b y la falsación de `launcher.js`.
+- §413: cuatro defectos del gestor y el creador con comando ejecutado: nombre sin escapar
+  (`ParseError: line 9, column 36`, arreglado en `ad441c6`), crear que ignora
+  `borradoDelDisco:false` y `mostrar()` que acepta ids ajenos (ambos con arreglo en `fd319bd`
+  verificado por diff pero **pendientes de re-falsación**), y filtro del árbol (arreglado en
+  `36d06db`, sonda `filtro=true`). La Fullscreen API no se ejecutó.
+- §414: siete bugs del editor; B1 (`$` en reemplazar), B5 (`contextoXml` sin comillas) y B6
+  (`renombrarBajo` por prefijo) ejecutados y re-falsados en `36d06db`; B2/B3/B4/B7 confirmados en
+  código con consecuencias como hipótesis. Nueve puntos CONFIRMADO, pin `32a3d511…`, veredicto
+  APROBAR. **Nota no bloqueante**: la limpieza de `#storepass-firmar` al final del `finally` deja el
+  campo lleno durante `verify`/`descargar`, sin impacto de seguridad probado.
+- §415: sin vulnerabilidad confirmada en la página: consola escapada, `rutaSegura` rechaza `../`,
+  absolutas y `\`, WISP `llamadasFetch=0` sin consentimiento y el zip con `../secreto.txt` se
+  rechaza; siete falsos positivos descartados. La hipótesis de la clave en `firmar()` se cerró en
+  código con `pass_firmar_finally=true`, quedando solo la nota de §414. Sin `prueba.js`, gates ni
+  falsación de `launcher.js`/`wisp.js`.
+- Recuento: el índice pasa a **385 entradas / 386 filas con cabecera** y `§415`. `AGENTS.md:11`
+  sigue diciendo 377: actualizar esa cifra queda **pendiente** para el orchestrador/`builder` (aquí
+  está denegado tocar `AGENTS.md`). Hay una auditoría móvil en curso y deudas abiertas, así que no
+  se afirma «0 pendientes» ni «terminado».
