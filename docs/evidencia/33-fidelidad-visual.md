@@ -168,6 +168,23 @@ SystemUI de AOSP, no contenido de la app. Esto no rehabilita `salida-gestor.png`
 no afirma que la app funcione ni parecido 1:1, y la paridad a tamaño real sigue en
 verificación.
 
+**Nota del 2026-11-27 — paridad integrada del Gestor (reconciliación de arneses).**
+Dato validado por reconciliación de arneses sobre el código integrado, no reejecutado
+en este frente: `studio@a946b82`, padre `608f47a`, cell `gestor-4.png` (SHA-256
+`f1dbd552…`). El arnés que sigue la ruta real de la página,
+`~/.cache/apkc-web/gestor-reconciliacion/arnes-A.mjs` con `oracle-A.json`, usa
+`modeloParaFramebuffer` y da `ssim_rejilla 0,847004`, `paridad=true`, los cuatro
+criterios del oráculo en `true`, `tamano_cell/tamano_emu 960x640` y SHA del canvas
+`6a64b2…`. El arnés B, que toma el atajo `modeloConMinimos` sobre
+`integra-emulador/canonico/gestor.json` con tres interacciones, da `0,857943`
+pero `paridad=false`: no es la ruta de la página, así que su cifra mayor no
+sustituye a la de A. El cambio `escalaY=(escala+encajeY)/2` solo vive en una copia
+aislada y, en la ruta real A, produce el mismo PNG: **no se aplicó**. Frontera:
+los cuatro criterios del oráculo pasan, pero el detalle semántico no coincide del
+todo —el modelo integrado muestra `fotos`/`leeme.txt` y la captura del cell muestra
+`Alarms/Android/Audiobooks/DCIM`—, y el oráculo no mide cadenas. No se afirma que
+la app funcione ni identidad 1:1 de textos.
+
 ### Fronteras
 
 No se afirma parecido 1:1, superponibilidad píxel a píxel, ni que las apps
