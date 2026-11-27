@@ -119,10 +119,10 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
      no la prudencia de tokens.
 14. **El único emulador es el submódulo `studio/apkc-emulador` (§357).** El padre ya no guarda pin
     espejo: el gitlink anidado de `studio` apunta a
-    `701546677a4980fda88e4a90dcc434049bce816d` y el `HEAD` de `studio` sigue siendo el
+    `32a3d511e9ec2b4ed64f2057ece7ec59c59d7a09` y el `HEAD` de `studio` sigue siendo el
     gitlink `HEAD:studio` del padre. Ejecuta la guardia al cerrar cada fase:
     `git -C studio rev-parse HEAD:apkc-emulador` debe dar
-    `701546677a4980fda88e4a90dcc434049bce816d`; si no, es un fallo, no un aviso.
+    `32a3d511e9ec2b4ed64f2057ece7ec59c59d7a09`; si no, es un fallo, no un aviso.
     Nota (§358): el emulador subió y actualizó su gitlink en el mismo commit, así que el pin pasó de
     `563e991` a `4117a8f`; la guardia sigue siendo `git -C studio rev-parse HEAD:apkc-emulador`.
     Nota (§368, registro histórico fechado): al integrar C → B → D → E, el pin pasó a
@@ -155,6 +155,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     Actualización (modelo del gestor de la cell: título desde `EXTERNAL_STORAGE` y posteo de `runOnUiThread`, fecha 2026-11-27): el pin pasó a `95c8929a912d7aa2befb9ef2aed4c2deb773ec7f`, vigilado con la guardia de arriba; `629bb82…` queda como registro histórico fechado.
     Actualización (reinicio de los permisos concedidos al arrancar la sesión y botón y diálogo de permisos en `studio`, fecha 2026-11-27): el pin pasó a `56ff007a2a7fd3b424f5c326ee44ee00e3e4ee69`, vigilado con la guardia de arriba; `95c8929a912d7aa2befb9ef2aed4c2deb773ec7f` queda como registro histórico fechado, junto a `629bb82…` y `be84e075…`.
     Actualización (drawables muestreados y `findViewById` recursivo, fecha 2026-11-27): el pin pasó a `701546677a4980fda88e4a90dcc434049bce816d`, vigilado con la guardia de arriba; `56ff007…`, `95c8929…`, `629bb82…` y `be84e075…` quedan como registros históricos.
+    Actualización (fusión de Compose con el gestor de permisos y tema oscuro, fecha 2026-11-27): el pin pasó a `32a3d511e9ec2b4ed64f2057ece7ec59c59d7a09`, vigilado con la guardia de arriba; conserva el Compose de `24c4b56…` y la visibilidad en contenedores, la medida `AT_MOST` y los colores del manifiesto de `95bb4eb…`. `7015466…`, `24c4b56…` y `95bb4eb…` quedan como registros históricos fechados.
     Subir el emulador exige actualizar ese gitlink en el **mismo commit**. La fuente canónica la
     resuelve `tools/materializar-emulador.sh` (argumento, `APKC_EMULADOR_DIR`,
     `studio/apkc-emulador`) sin cambiar el contrato de 34 ficheros ni su `cmp` byte a byte.
