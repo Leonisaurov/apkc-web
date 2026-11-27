@@ -141,6 +141,65 @@ func TestRelayPropioAceptadoPorComparacionExacta(t *testing.T) {
 	}
 }
 
+// TestRelayPropioGeneralAutorizado cubre la segunda ruta canónica del relay propio
+// (/wisp-general/): se valida tal cual, sin PermitirRelaysPersonalizados y sin
+// entrar en la lista de relays de terceros. Comprueba también que la ruta del URL
+// parseado se compara escapada, de modo que un «%2f» no mute la identidad, y que
+// las variantes de la ruta siguen cayendo en ErrRelayNoAutorizado.
+func TestRelayPropioGeneralAutorizado(t *testing.T) {
+	cfg := ConfigWISP{Habilitado: true, Relay: relayPropioGeneralWISP}
+	u, err := url.Parse(relayPropioGeneralWISP)
+	if err != nil {
+		t.Fatalf("no se pudo parsear %q: %v", relayPropioGeneralWISP, err)
+	}
+	if err := cfg.validarRelayAutorizado(u); err != nil {
+		t.Fatalf("validarRelayAutorizado(%q) = %v, se esperaba nil", relayPropioGeneralWISP, err)
+	}
+	if err := cfg.Validar(); err != nil {
+		t.Fatalf("el relay propio general %q fue rechazado: %v", relayPropioGeneralWISP, err)
+	}
+	if cfg.PermitirRelaysPersonalizados {
+		t.Fatal("el relay propio general no debe exigir PermitirRelaysPersonalizados")
+	}
+	for _, relay := range RelaysWISP() {
+		if relay == relayPropioGeneralWISP {
+			t.Fatal("el relay propio general no debe estar en la lista de relays de terceros")
+		}
+	}
+
+	// La igualdad es byte a byte sobre Relay; las variantes que pasan la forma de
+	// la URL no por eso autorizan. «?» y «#» se comprueban sobre validarRelayAutorizado
+	// porque Validar las rechaza antes, en validarFormaRelay.
+	variantes := []string{
+		"wss://wisp.dolci-vita.link/wisp-general/x/",
+		"wss://wisp.dolci-vita.link:443/wisp-general/",
+		"wss://WISP.dolci-vita.link/wisp-general/",
+		"wss://wisp.dolci-vita.link/wisp-general/?x=1",
+		"wss://wisp.dolci-vita.link/wisp-general/#x",
+		"wss://wisp.dolci-vita.link/wisp%2fgeneral/",
+	}
+	for _, variante := range variantes {
+		vu, err := url.Parse(variante)
+		if err != nil {
+			t.Fatalf("no se pudo parsear %q: %v", variante, err)
+		}
+		v := ConfigWISP{Habilitado: true, Relay: variante}
+		if err := v.validarRelayAutorizado(vu); !errors.Is(err, ErrRelayNoAutorizado) {
+			t.Fatalf("la variante %q = %v en validarRelayAutorizado, se esperaba ErrRelayNoAutorizado", variante, err)
+		}
+	}
+
+	// Falsificación: aunque Relay sea la constante, un URL con la ruta escapada
+	// distinta no debe colarse por la identidad de la ruta.
+	mutado, err := url.Parse("wss://wisp.dolci-vita.link/wisp%2fgeneral/")
+	if err != nil {
+		t.Fatalf("no se pudo parsear la ruta falsificada: %v", err)
+	}
+	if err := cfg.validarRelayAutorizado(mutado); !errors.Is(err, ErrRelayNoAutorizado) {
+		t.Fatalf("la ruta escapada distinta = %v, se esperaba ErrRelayNoAutorizado", err)
+	}
+}
+
 // TestRelayAjenoRechazado es el negativo: un relay que no está entre los seis se
 // rechaza nombrando su host, y cambiar la ruta de uno conocido también lo saca.
 func TestRelayAjenoRechazado(t *testing.T) {

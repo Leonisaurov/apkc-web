@@ -69,12 +69,15 @@ var relaysWISP = []string{
 	"wss://gointospace.app/wisp/",
 }
 
-// relayPropioWISP es el relay WISP propio del proyecto, ofrecido en la página como
-// opción configurada por defecto. No entra en relaysWISP, que sigue siendo la lista
-// de los seis relays de terceros, y el módulo continúa apagado hasta el opt-in:
-// mientras Habilitado sea false, esta URL no se usa en ninguna petición. Se acepta
-// por comparación exacta en validarRelayAutorizado, sin activar PermitirRelaysPersonalizados.
+// relayPropioWISP y relayPropioGeneralWISP son las dos rutas canónicas del relay
+// WISP propio del proyecto, ofrecidas en la página como opciones configuradas.
+// No entran en relaysWISP, que sigue siendo la lista de los seis relays de
+// terceros, y el módulo continúa apagado hasta el opt-in: mientras Habilitado sea
+// false, estas URL no se usan en ninguna petición. Se aceptan por comparación
+// exacta en validarRelayAutorizado, sin activar PermitirRelaysPersonalizados.
 const relayPropioWISP = "wss://wisp.dolci-vita.link/wisp/"
+
+const relayPropioGeneralWISP = "wss://wisp.dolci-vita.link/wisp-general/"
 
 // RelaysWISP devuelve una copia de la lista de relays conocidos.
 func RelaysWISP() []string {
@@ -381,22 +384,30 @@ func validarFormaRelay(u *url.URL, relay string) error {
 	return nil
 }
 
-// validarRelayAutorizado exige que la URL sea una de las verificadas o el relay
-// propio, salvo que el usuario haya activado `PermitirRelaysPersonalizados`. La
-// comparación con la lista es por URL canónica (esquema, autoridad y ruta), no por
-// host suelto: cambiar la ruta de un relay conocido también lo convierte en otro
-// relay. El relay propio se compara por igualdad exacta de la URL configurada.
+// validarRelayAutorizado exige que la URL sea una de las verificadas o una de las
+// dos rutas del relay propio, salvo que el usuario haya activado
+// `PermitirRelaysPersonalizados`. La comparación con la lista es por URL canónica
+// (esquema, autoridad y ruta), no por host suelto: cambiar la ruta de un relay
+// conocido también lo convierte en otro relay. El relay propio se compara por
+// igualdad exacta de la URL configurada y de la ruta escapada del URL parseado.
 func (c ConfigWISP) validarRelayAutorizado(u *url.URL) error {
 	if c.PermitirRelaysPersonalizados {
 		return nil
 	}
-	// Decisión explícita del usuario: se acepta solo nuestra URL, por comparación exacta
-	// y sin PermitirRelaysPersonalizados. El relay propio no está en relaysWISP para no
-	// alterar la lista de terceros. Las variantes canónicas —puerto 443 explícito,
-	// mayúsculas en el esquema o el host, ruta distinta— se rechazan a propósito: aquí
-	// no se normaliza con relayCanonico, que sí se usa para la lista de terceros.
-	if c.Relay == relayPropioWISP {
-		return nil
+	// Decisión explícita del usuario: se aceptan solo nuestras dos URL, por comparación
+	// exacta y sin PermitirRelaysPersonalizados. El relay propio no está en relaysWISP
+	// para no alterar la lista de terceros. La ruta se compara con EscapedPath para que
+	// un «%2f» no mute la identidad de la ruta canónica. Las variantes canónicas —puerto
+	// 443 explícito, mayúsculas en el esquema o el host, ruta distinta— se rechazan a
+	// propósito: aquí no se normaliza con relayCanonico, que sí se usa para los terceros.
+	for _, propio := range []string{relayPropioWISP, relayPropioGeneralWISP} {
+		pu, err := url.Parse(propio)
+		if err != nil {
+			continue
+		}
+		if c.Relay == propio && u.EscapedPath() == pu.EscapedPath() {
+			return nil
+		}
 	}
 	canonica := relayCanonico(u)
 	for _, autorizado := range relaysWISP {
