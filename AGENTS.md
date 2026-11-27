@@ -163,6 +163,13 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     se ocupa con otro frente. Ninguna instrucción de este fichero autoriza trabajo idéntico en
     dos frentes: cada frente lleva objetivo, ruta y criterio distinto.
 
+16. **Sin push salvo petición expresa.** El orquestador no publica ni pregunta por el `git push`
+    en cada cierre: los commits quedan locales y solo se empujan cuando el usuario lo pida
+    explícitamente en esa sesión. El único fin operativo conocido del push es generar el
+    `android.jar` en GitHub Actions; publicar la página, sincronizar evidencia o «tener el remoto
+    al día» no justifican insistir. Si algo depende del remoto (CI), se dice una vez con su motivo
+    y se sigue trabajando en local; al cierre se reporta el estado de la rama sin volver a pedirlo.
+
 ## Entorno (Termux/Android aarch64)
 
 - Rutas: `$PREFIX=/data/data/com.termux/files/usr`, `HOME=/data/data/com.termux/files/home`. Nunca
