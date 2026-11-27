@@ -1073,3 +1073,14 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
 - Clic único y API visible: la deuda de §287 queda **cerrada en navegador con el matiz** (`§401`): CDP real con chromium headless y wasm sha `e42ee478…`; el clic abre el panel, selecciona Compilar y enfoca `#compilar-debug`, y la compilación la dispara el segundo clic —no se afirma «un clic compila»—; `apksigner`/`zipalign` sobre el APK resultante quedan `incierto` y los 5 fallos de `prueba-navegador.js` son preexistentes. Sin gate ni publicación.
 - Frontera explícita: **no se afirma internet general** hasta medir el handshake real con body contra `/wisp-general/`; el relay ya está desplegado, pero el cuerpo no se ha medido; los 10 fallos de `prueba-pestana.js` son preexistentes.
 - Índice 371 entradas / 372 filas con cabecera; `AGENTS.md:11` = 371.
+- §401: clic único verificado en navegador con CDP real, con el matiz de `pestana.js:3864-3878`
+  (primer clic abre y enfoca `#compilar-debug`, segundo clic compila); `apksigner verify` y
+  `zipalign -c` del APK resultante quedan `incierto`.
+- §402: launcher (`§398`) con persistencia real de origen (`localStorage` y OPFS
+  `/sdk/instaladas/compartido/`), panel `#lado-apps` junto al teléfono, borrados atómicos con
+  reposición de bytes si falla el manifiesto; verificado en chromium con 0 peticiones fuera del
+  origen; freight de persistencia y borrado corregido antes de integrar.
+- §403: túnel TCP real por `/wisp-general/` desplegado, handshake 101 con 118 CAs, cuerpo de
+  `example.com` de 577 bytes con sha `25ddf2c8…` idéntico a `curl` directo, rechazo de IP local,
+  puerto 80 y host inexistente. Frontera: medido con cliente Go de caché, no desde la pestaña; el
+  botón de red general sigue sin cablear.
