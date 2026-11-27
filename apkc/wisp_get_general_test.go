@@ -270,3 +270,29 @@ func TestWispGeneralChunkedRechazaMarcoNoValido(t *testing.T) {
 		})
 	}
 }
+
+// TestWispGeneralChunkedRechazaTopeAcumulado ejerce el límite total de 8 MiB
+// con nueve chunks válidos de 1 MiB: ninguno rebasa el tope por chunk, pero el
+// acumulado sí el del cuerpo. El rechazo debe llegar por motivo de tope, con
+// la salida vacía y sin que el transporte entregue un cuerpo inventado.
+func TestWispGeneralChunkedRechazaTopeAcumulado(t *testing.T) {
+	const tamChunk = 1 << 20 // 1 MiB, dentro del tope por chunk
+	datos := strings.Repeat("a", tamChunk)
+	var marco strings.Builder
+	for i := 0; i < 9; i++ { // 9 MiB en total: por encima de los 8 MiB
+		_, _ = fmt.Fprintf(&marco, "%x\r\n%s\r\n", tamChunk, datos)
+	}
+	_, _ = io.WriteString(&marco, "0\r\n\r\n")
+
+	peticion := peticionGeneralDePrueba(t, "https://ejemplo.invalid/datos")
+	salida, err := resolverRedGeneral(peticion, transporteMarcoFalso(cabecerasChunkedDePrueba, marco.String()))
+	if err == nil {
+		t.Fatal("se aceptó un cuerpo chunked por encima del tope acumulado de 8 MiB")
+	}
+	if !strings.Contains(err.Error(), "cuerpo chunked supera el tope de 8388608 bytes") {
+		t.Errorf("error=%q; se esperaba que mencionara el tope acumulado de 8 MiB", err)
+	}
+	if salida.URL != "" || salida.Estado != "" || salida.Codigo != 0 || salida.Cuerpo != "" || len(salida.Cabeceras) != 0 {
+		t.Errorf("salida=%+v; un rechazo debe dejar la salida vacía y sin cuerpo inventado", salida)
+	}
+}
