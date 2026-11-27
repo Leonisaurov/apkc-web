@@ -170,6 +170,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     al día» no justifican insistir. Si algo depende del remoto (CI), se dice una vez con su motivo
     y se sigue trabajando en local; al cierre se reporta el estado de la rama sin volver a pedirlo.
 
+17. **Delegar antes que narrar.** El orquestador no reporta el número de subagentes ni el
+    contador de la cola: eso no es trabajo. Antes de cada respuesta, revisa el plan, los worktrees
+    y los frentes abiertos, busca trabajo pendiente y lo delega con objetivo, rutas y criterio
+    distinto. Si no hay nada nuevo, cierra lo que haya terminado; nunca se queda solo informando
+    de que hay menos agentes activos.
+
 ## Entorno (Termux/Android aarch64)
 
 - Rutas: `$PREFIX=/data/data/com.termux/files/usr`, `HOME=/data/data/com.termux/files/home`. Nunca
