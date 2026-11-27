@@ -1068,10 +1068,10 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
 §389/§390: `Stream.filter` en `ServiceHelper.getSelectedService` (NewPipe, 3476 pasos) y `getDecorView` en `EdgeToEdge.enable` (Godot, 9159 pasos) quedan como aproximación documentada, con `error` vivo y criterio falsable en `docs/evidencia/15-apps-reales.md`; no se afirma que las apps funcionen y no se abre frente para forzarlas.
 
 - §397: Oráculo visual de Droidloom resuelto por display virtual (`cmd virtualdevice`, `screencap -p -d <ID SF>`; 403/400 del Origin arreglados con `-origenes`), F-Droid/NewPipe/Termux/ApkShare medidos; gestor abre (`Displayed +99ms`) pero su captura queda en Lienzo; Compose abandonado sin commit (vía siguiente: interceptar por `proto` `(Landroidx/lifecycle/Lifecycle$State;)Z`).
-- Launcher de apps instaladas integrado (`§398`, ids `#apps-*`, `VENTANA`/sessionStorage, modelo idéntico en CDP, 0 peticiones fuera del origen); persistencia real y panel junto al teléfono **en implementación**, aún no integrada.
+- Launcher de apps instaladas integrado (`§398`, ids `#apps-*`, `VENTANA`/sessionStorage, modelo idéntico en CDP, 0 peticiones fuera del origen); persistencia real y panel junto al teléfono integrados y verificados (`§402`).
 - WISP: dos avisos sin herencia (`§400`), relay con dos endpoints (`/wisp/` y `/wisp-general/`), default `maven`, ocho CIDR no enrutables, 118 CAs (`§399`, huella `69d60370…`, tope 256 KiB), intención de red del intérprete con `red-sin-respuesta:` y código 0; pin `be84e075…`.
 - Clic único y API visible: la deuda de §287 queda **cerrada en navegador con el matiz** (`§401`): CDP real con chromium headless y wasm sha `e42ee478…`; el clic abre el panel, selecciona Compilar y enfoca `#compilar-debug`, y la compilación la dispara el segundo clic —no se afirma «un clic compila»—; `apksigner`/`zipalign` sobre el APK resultante quedan `incierto` y los 5 fallos de `prueba-navegador.js` son preexistentes. Sin gate ni publicación.
-- Frontera explícita: **no se afirma internet general** hasta medir el handshake real con body contra `/wisp-general/`; el relay ya está desplegado, pero el cuerpo no se ha medido; los 10 fallos de `prueba-pestana.js` son preexistentes.
+- Frontera explícita: **no se afirma internet general**; el túnel está medido (`§403`, handshake 101 con cuerpo de 577 bytes contra `/wisp-general/`), pero con cliente Go de caché y no desde la pestaña, y el botón de red general sigue sin cablear; los 10 fallos de `prueba-pestana.js` son preexistentes.
 - Índice 371 entradas / 372 filas con cabecera; `AGENTS.md:11` = 371.
 - §401: clic único verificado en navegador con CDP real, con el matiz de `pestana.js:3864-3878`
   (primer clic abre y enfoca `#compilar-debug`, segundo clic compila); `apksigner verify` y
@@ -1079,7 +1079,7 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
 - §402: launcher (`§398`) con persistencia real de origen (`localStorage` y OPFS
   `/sdk/instaladas/compartido/`), panel `#lado-apps` junto al teléfono, borrados atómicos con
   reposición de bytes si falla el manifiesto; verificado en chromium con 0 peticiones fuera del
-  origen; freight de persistencia y borrado corregido antes de integrar.
+  origen; fricción de persistencia y borrado corregida antes de integrar.
 - §403: túnel TCP real por `/wisp-general/` desplegado, handshake 101 con 118 CAs, cuerpo de
   `example.com` de 577 bytes con sha `25ddf2c8…` idéntico a `curl` directo, rechazo de IP local,
   puerto 80 y host inexistente. Frontera: medido con cliente Go de caché, no desde la pestaña; el
