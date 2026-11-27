@@ -2,10 +2,11 @@ package main
 
 // wisp-general-get es el comando de un solo disparo para pedir una URL por el relay
 // general. No es un demonio: la petición llega en `go.env` (APKC_WISP_REQ), con
-// `nivel: "general"`, y se valida toda antes de tocar la red. La salida es una sola
-// línea con la marca de `wisp-get` y un JSON con la forma exacta de
-// `respuestaRedWisp` del intérprete, para que el hospedador pueda entregárselo en
-// una segunda ejecución mediante APKC_RED_RESPUESTAS.
+// `nivel: "general"` y la ruta OPFS del bundle de CAs; el PEM nunca viaja en el
+// entorno. Se valida todo antes de tocar la red. La salida es una sola línea con
+// la marca de `wisp-get` y un JSON con la forma exacta de `respuestaRedWisp` del
+// intérprete, para que el hospedador pueda entregárselo en una segunda ejecución
+// mediante APKC_RED_RESPUESTAS.
 //
 // El cuerpo nunca se inventa: cualquier rechazo de política, de huella o de
 // transporte devuelve error y una salida vacía, sin línea de marca.
@@ -30,6 +31,25 @@ import (
 // contratoRedGeneral viaja en el User-Agent del GET; no abre ninguna puerta.
 const contratoRedGeneral = "apkc-red/1"
 
+// huellaOficialCASWisp es el sha256 del bundle de 118 CAs que la página escribe
+// en OPFS antes de llamar a este comando. Está fijado también en
+// studio/cas-wisp.js. Solo se compara: la autoridad es el contenido leído del
+// fichero y su comprobación con CargarCAsPEMFijadas, nunca este texto.
+const huellaOficialCASWisp = "69d60370b6d680784c6be5dfbf5065e794d9333042a8af5099712536938b350b"
+
+// huellaOficialBytes convierte la huella fija del código a bytes. No decodifica
+// datos del wire: si la constante dejara de ser sha256 hexadecimal, esto falla
+// en vez de dejar una huella de ceros que pudiera aceptar otro bundle.
+func huellaOficialBytes() [sha256.Size]byte {
+	decodificada, err := hex.DecodeString(huellaOficialCASWisp)
+	if err != nil || len(decodificada) != sha256.Size {
+		panic("wisp general: la huella oficial de CAs no es un sha256 hexadecimal")
+	}
+	var huella [sha256.Size]byte
+	copy(huella[:], decodificada)
+	return huella
+}
+
 const (
 	plazoGeneral      = 15 * time.Second // deadline de la respuesta entera
 	topeLineaGeneral  = 32 << 10         // cabeceras y marco: 32 KiB en total, nunca más
@@ -40,12 +60,14 @@ const (
 
 // peticionRedGeneral es el payload que el hospedador pone en APKC_WISP_REQ. El
 // campo `nivel` separa esta puerta de la de Maven: solo "general" llega aquí.
+// `ruta_cas` señala el bundle que la página acaba de escribir en OPFS; el PEM
+// no forma parte del payload.
 type peticionRedGeneral struct {
-	Nivel  string `json:"nivel"`
-	Relay  string `json:"relay"`
-	URL    string `json:"url"`
-	PEM    string `json:"pem"`
-	Huella string `json:"huella"`
+	Nivel   string `json:"nivel"`
+	Relay   string `json:"relay"`
+	URL     string `json:"url"`
+	RutaCAS string `json:"ruta_cas"`
+	Huella  string `json:"huella"`
 }
 
 // salidaRedGeneral tiene exactamente los campos que el intérprete lee de
@@ -111,14 +133,21 @@ func resolverRedGeneral(peticion peticionRedGeneral, obtener obtenerRedGeneral) 
 		return vacia, err
 	}
 
-	decodificada, err := hex.DecodeString(peticion.Huella)
-	if err != nil || len(decodificada) != sha256.Size {
-		return vacia, fmt.Errorf("red general: la huella debe ser sha256 de 64 dígitos hexadecimales; recibida %q",
+	// La huella del wire solo se compara con la fijada en el código: nunca se
+	// usa para validar el bundle. Eso lo hace CargarCAsPEMFijadas con la huella
+	// oficial, después de leer el PEM desde OPFS.
+	if peticion.Huella != huellaOficialCASWisp {
+		return vacia, fmt.Errorf("red general: la huella de CAs no es la oficial fijada en el código; recibida %q",
 			peticion.Huella)
 	}
-	var huella [sha256.Size]byte
-	copy(huella[:], decodificada)
-	pool, err := CargarCAsPEMFijadas([]byte(peticion.PEM), huella)
+	if peticion.RutaCAS == "" {
+		return vacia, errors.New("red general: falta la ruta del bundle de CAs en OPFS")
+	}
+	bundle, err := os.ReadFile(peticion.RutaCAS)
+	if err != nil {
+		return vacia, fmt.Errorf("red general: no se pudo leer el bundle de CAs desde OPFS: %w", err)
+	}
+	pool, err := CargarCAsPEMFijadas(bundle, huellaOficialBytes())
 	if err != nil {
 		return vacia, err
 	}

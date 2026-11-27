@@ -5,53 +5,89 @@ package main
 
 import (
 	"bufio"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
+	"bytes"
 	"crypto/sha256"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"io"
-	"math/big"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
-// peticionGeneralDePrueba genera un bundle PEM válido y su huella exacta, para
-// que el caso positivo pase la frontera de CAs sin depender de ficheros ni de red.
+const (
+	inicioPEMCas = "export const CAS_WISP_PEM = `"
+	inicioHashJS = "export const CAS_WISP_SHA256 = \""
+)
+
+// bundleOficialDePrueba lee el bundle incrustado en studio/cas-wisp.js, comprueba
+// que las tres huellas coinciden (la calculada, la del módulo y la del código)
+// y lo escribe en un fichero temporal: es el mismo contrato que la página entrega
+// por OPFS, sin red y sin meter el PEM en el entorno.
+func bundleOficialDePrueba(t *testing.T) (string, []byte) {
+	t.Helper()
+	crudo, err := os.ReadFile("../studio/cas-wisp.js")
+	if err != nil {
+		t.Fatalf("no se pudo leer studio/cas-wisp.js: %v", err)
+	}
+	texto := string(crudo)
+	ini := strings.Index(texto, inicioPEMCas)
+	if ini < 0 {
+		t.Fatal("studio/cas-wisp.js no declara CAS_WISP_PEM")
+	}
+	ini += len(inicioPEMCas)
+	fin := strings.Index(texto[ini:], "`;")
+	if fin < 0 {
+		t.Fatal("el template literal de CAS_WISP_PEM no está cerrado")
+	}
+	bundle := []byte(texto[ini : ini+fin])
+	suma := sha256.Sum256(bundle)
+	calculada := hex.EncodeToString(suma[:])
+
+	marca := strings.Index(texto, inicioHashJS)
+	if marca < 0 {
+		t.Fatal("studio/cas-wisp.js no declara CAS_WISP_SHA256")
+	}
+	marca += len(inicioHashJS)
+	cierre := strings.Index(texto[marca:], "\"")
+	if cierre < 0 {
+		t.Fatal("CAS_WISP_SHA256 no está cerrado")
+	}
+	declarada := texto[marca : marca+cierre]
+
+	if calculada != declarada {
+		t.Errorf("sha256 del PEM extraído %q no coincide con CAS_WISP_SHA256 %q", calculada, declarada)
+	}
+	if declarada != huellaOficialCASWisp {
+		t.Errorf("CAS_WISP_SHA256 %q no coincide con la constante Go %q", declarada, huellaOficialCASWisp)
+	}
+	if calculada != huellaOficialCASWisp {
+		t.Errorf("sha256 del PEM extraído %q no coincide con la constante Go %q", calculada, huellaOficialCASWisp)
+	}
+
+	ruta := filepath.Join(t.TempDir(), "cas-wisp.pem")
+	if err := os.WriteFile(ruta, bundle, 0o600); err != nil {
+		t.Fatalf("no se pudo escribir el bundle en el temporal: %v", err)
+	}
+	return ruta, bundle
+}
+
+// peticionGeneralDePrueba apunta al bundle oficial escrito en un temporal, con
+// la huella fijada en el código: el PEM viaja en el fichero, no en el payload.
 func peticionGeneralDePrueba(t *testing.T, direccion string) peticionRedGeneral {
 	t.Helper()
-	clave, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("no se pudo generar la clave de prueba: %v", err)
-	}
-	plantilla := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "CA de prueba"},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(time.Hour),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-		KeyUsage:              x509.KeyUsageCertSign,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, plantilla, plantilla, &clave.PublicKey, clave)
-	if err != nil {
-		t.Fatalf("no se pudo crear el certificado de prueba: %v", err)
-	}
-	bundle := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	suma := sha256.Sum256(bundle)
+	ruta, _ := bundleOficialDePrueba(t)
 	return peticionRedGeneral{
-		Nivel:  "general",
-		Relay:  relayPropioGeneralWISP,
-		URL:    direccion,
-		PEM:    string(bundle),
-		Huella: hex.EncodeToString(suma[:]),
+		Nivel:   "general",
+		Relay:   relayPropioGeneralWISP,
+		URL:     direccion,
+		RutaCAS: ruta,
+		Huella:  huellaOficialCASWisp,
 	}
 }
 
@@ -294,5 +330,78 @@ func TestWispGeneralChunkedRechazaTopeAcumulado(t *testing.T) {
 	}
 	if salida.URL != "" || salida.Estado != "" || salida.Codigo != 0 || salida.Cuerpo != "" || len(salida.Cabeceras) != 0 {
 		t.Errorf("salida=%+v; un rechazo debe dejar la salida vacía y sin cuerpo inventado", salida)
+	}
+}
+
+// TestWispGeneralCasDesdeArchivoSinEnv comprueba el contrato nuevo de punta a
+// punta: el payload que llega en APKC_WISP_REQ es pequeño y no contiene ningún
+// certificado, el bundle se lee de OPFS, y un solo byte cambiado en el fichero
+// (con la huella del wire intacta) cierra la puerta sin llamar al transporte.
+func TestWispGeneralCasDesdeArchivoSinEnv(t *testing.T) {
+	const direccion = "https://ejemplo.invalid/datos"
+	const cuerpo = "cuerpo real entregado por el transporte"
+	ruta, bundle := bundleOficialDePrueba(t)
+	peticion := peticionRedGeneral{
+		Nivel:   "general",
+		Relay:   relayPropioGeneralWISP,
+		URL:     direccion,
+		RutaCAS: ruta,
+		Huella:  huellaOficialCASWisp,
+	}
+	crudo, err := json.Marshal(peticion)
+	if err != nil {
+		t.Fatalf("no se pudo serializar la petición: %v", err)
+	}
+	if len(crudo) >= 4096 {
+		t.Errorf("el JSON de la petición ocupa %d bytes; se esperaban menos de 4096", len(crudo))
+	}
+	if bytes.Contains(crudo, []byte("BEGIN CERTIFICATE")) {
+		t.Errorf("el JSON de la petición lleva el PEM: %q", crudo)
+	}
+
+	// Camino positivo, entrando por el entorno como lo hace el hospedador.
+	t.Setenv("APKC_WISP_REQ", string(crudo))
+	linea, err := redGeneralDesdeEnv(transporteGeneralFalso(cuerpo, 200, "OK", nil))
+	if err != nil {
+		t.Fatalf("la petición con el bundle en OPFS fue rechazada: %v", err)
+	}
+	if !strings.HasPrefix(linea, marcaWispGet) {
+		t.Errorf("la línea %q no empieza por %q", linea, marcaWispGet)
+	}
+	var entregada salidaRedGeneral
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(linea, marcaWispGet)), &entregada); err != nil {
+		t.Fatalf("la salida no es JSON válido: %v", err)
+	}
+	if entregada.Cuerpo != cuerpo || entregada.Codigo != 200 || entregada.URL != direccion {
+		t.Errorf("salida=%+v; se esperaban url %q, código 200 y cuerpo %q", entregada, direccion, cuerpo)
+	}
+
+	// Un byte alterado en el fichero, con la huella del wire intacta: la
+	// comprobación con la huella oficial debe cerrar la puerta antes del GET.
+	alterado := append([]byte(nil), bundle...)
+	alterado[len(alterado)/2] ^= 0x20
+	if err := os.WriteFile(ruta, alterado, 0o600); err != nil {
+		t.Fatalf("no se pudo alterar el bundle temporal: %v", err)
+	}
+	if bytes.Equal(alterado, bundle) {
+		t.Fatal("la alteración no cambió el bundle; la prueba no probaría nada")
+	}
+	llamado := false
+	obtener := func(cfg ConfigWISP, pool *x509.CertPool, host string, puerto uint16, ruta string) (respuestaHTTPGeneral, error) {
+		llamado = true
+		return respuestaHTTPGeneral{Cuerpo: []byte("cuerpo inventado")}, nil
+	}
+	salida, err := resolverRedGeneral(peticion, obtener)
+	if err == nil {
+		t.Fatal("se aceptó un bundle alterado con la huella del wire intacta")
+	}
+	if !strings.Contains(err.Error(), "huella") {
+		t.Errorf("error=%q; se esperaba un rechazo por huella", err)
+	}
+	if salida.URL != "" || salida.Estado != "" || salida.Codigo != 0 || salida.Cuerpo != "" || len(salida.Cabeceras) != 0 {
+		t.Errorf("salida=%+v; un rechazo debe dejar la salida vacía", salida)
+	}
+	if llamado {
+		t.Error("se llamó al transporte con el bundle alterado")
 	}
 }
