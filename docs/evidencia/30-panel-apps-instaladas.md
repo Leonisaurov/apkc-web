@@ -1,6 +1,6 @@
 ## 402. Panel de apps instaladas junto al teléfono con persistencia real (2026-11-27)
 
-Borrador preparado desde las fases A (`214bae5`/`ed5ef6e`) y B (`e1567f8`), aún no integrado en el checkout principal. El índice vigente sigue siendo `§1` al `§401` (371 entradas).
+Integrado en el checkout principal en `6b493e6` y enrutado en `docs/evidencia.md:417`. El índice vigente es `§1` al `§402`: 373 entradas numéricas, 374 filas con cabecera; `AGENTS.md:11` registra 373 mediciones.
 
 ### Oráculo
 
@@ -41,4 +41,4 @@ Comandos: `node --check`, `node prueba.js`, `node prueba-instaladas.js`, `node p
 | --- | --- | --- |
 | §402 | Panel de apps instaladas junto al teléfono con persistencia real | [30-panel-apps-instaladas.md](evidencia/30-panel-apps-instaladas.md) |
 
-Recuento esperado: 372/373.
+Recuento final: 373 entradas numéricas en `docs/evidencia.md` (374 filas con cabecera); `AGENTS.md:11` registra 373 mediciones.
