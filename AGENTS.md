@@ -178,6 +178,17 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     distinto. Si no hay nada nuevo, cierra lo que haya terminado; nunca se queda solo informando
     de que hay menos agentes activos.
 
+18. **La métrica guía, no manda.** Ningún cambio se hace solo para que suba un número: SSIM,
+    `contadores`, `PASS` o `paridad=true` son instrumentos de guía, nunca el objetivo. Antes de
+    tocar código se entiende el sistema, se planifica la causa y se conserva lo que ya funcionaba;
+    todo aquí está relacionado y una "mejora" que rompe una pantalla, recorta un texto o desplaza
+    un botón es una regresión, aunque la métrica suba. En fidelidad visual se mira la foto con
+    `read`, se describe lo que difiere y se corrige la causa real; el oráculo se usa como control,
+    no como árbitro. Si la métrica mejora pero el resultado visible empeora, se revierte y se
+    rediseña. Todo cambio pasa por `critico` adversativo antes de integrarse; QA ejecuta y mide,
+    el crítico falsifica la conclusión. No se anuncia "ya está" hasta que la evidencia visible y
+    la auditoría adversativa coincidan.
+
 ## Entorno (Termux/Android aarch64)
 
 - Rutas: `$PREFIX=/data/data/com.termux/files/usr`, `HOME=/data/data/com.termux/files/home`. Nunca
