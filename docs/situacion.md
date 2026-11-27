@@ -1073,8 +1073,8 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
 - Launcher de apps instaladas integrado (`§398`, ids `#apps-*`, `VENTANA`/sessionStorage, modelo idéntico en CDP, 0 peticiones fuera del origen); persistencia real y panel junto al teléfono integrados y verificados (`§402`).
 - WISP: dos avisos sin herencia (`§400`), relay con dos endpoints (`/wisp/` y `/wisp-general/`), default `maven`, ocho CIDR no enrutables, 118 CAs (`§399`, huella `69d60370…`, tope 256 KiB), intención de red del intérprete con `red-sin-respuesta:` y código 0; pin `be84e075…`.
 - Clic único y API visible: la deuda de §287 queda **cerrada en navegador con el matiz** (`§401`): CDP real con chromium headless y wasm sha `e42ee478…`; el clic abre el panel, selecciona Compilar y enfoca `#compilar-debug`, y la compilación la dispara el segundo clic —no se afirma «un clic compila»—; `apksigner`/`zipalign` sobre el APK resultante quedan `incierto` y los 5 fallos de `prueba-navegador.js` son preexistentes. Sin gate ni publicación.
-- Frontera explícita: **no se afirma internet general**; el túnel está medido (`§403`, handshake 101 con cuerpo de 577 bytes contra `/wisp-general/`), pero con cliente Go de caché y no desde la pestaña, y el botón de red general sigue sin cablear; los 10 fallos de `prueba-pestana.js` son preexistentes.
-- Índice 371 entradas / 372 filas con cabecera; `AGENTS.md:11` = 371.
+- Frontera explícita: **no se afirma internet general en las apps**; el túnel está medido (`§403`, handshake 101 con cuerpo de 577 bytes contra `/wisp-general/`) con cliente Go de caché, y el cuerpo real ya se obtuvo desde la pestaña en la repetición CDP (`§406`); los 10 fallos de `prueba-pestana.js` son preexistentes.
+- Índice 376 entradas / 377 filas con cabecera; `AGENTS.md:11` = 376.
 - §401: clic único verificado en navegador con CDP real, con el matiz de `pestana.js:3864-3878`
   (primer clic abre y enfoca `#compilar-debug`, segundo clic compila); `apksigner verify` y
   `zipalign -c` del APK resultante quedan `incierto`.
@@ -1084,14 +1084,20 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   origen; fricción de persistencia y borrado corregida antes de integrar.
 - §403: túnel TCP real por `/wisp-general/` desplegado, handshake 101 con 118 CAs, cuerpo de
   `example.com` de 577 bytes con sha `25ddf2c8…` idéntico a `curl` directo, rechazo de IP local,
-  puerto 80 y host inexistente. Frontera: medido con cliente Go de caché, no desde la pestaña; el
-  botón de red general sigue sin cablear.
+  puerto 80 y host inexistente. El mismo cuerpo se obtuvo después desde la pestaña en la repetición
+  CDP (`§406`). Frontera: la medición con cliente Go es de caché; no se afirma que las apps funcionen.
 - §405: botón de red general en la pestaña (`#vista-pedir-red`, `#vista-red-url`,
   `#vista-red-estado`), consentimiento por diálogo con testigo privado y sin escalada; sonda local
   `0/1/0/0` con cuerpo de fixture y `Content-Length`; `wisp-general-get` no anuncia núcleo vivo;
-  `pestana.js:3869` corregido (`documento`→`document`) tras ReferenceError en CDP.
-- Frontera abierta: la primera medición CDP contra el relay real (`§406` en borrador)
-  **no obtuvo cuerpo**: caso A (rechazo) con 0 WebSockets y `red-sin-respuesta:`; caso B (aceptado)
-  con 1 WebSocket a `/wisp-general/` pero error de relay. La causa del origen (`8813` → 403) quedó
-  corregida con drop-in temporal; la causa restante está confirmada: el PEM de 178255 B excede el
-  tope de 8192 B de `wasm_exec.js`. Corrección en marcha (PEM por OPFS), sin darla por hecha.
+  `pestana.js:3869` corregido (`documento`→`document`) tras ReferenceError en CDP. El cuerpo del
+  relay real ya se obtuvo desde la pestaña en la repetición CDP (`§406`).
+- Desenlace de la medición CDP (`§406`): la primera pasada falló sin cuerpo; la repetición con
+  `ruta_cas`/`prepararCASOficial` (sin `pem: CAS_WISP_PEM`) y wasm sha `5a88f390…15549` (fuente
+  `824a995…`) da 0 sockets al rechazar y 1 socket a `wss://wisp.dolci-vita.link/wisp-general/` al
+  aceptar, con `status: 101` en CDP y `respuesta 200 de https://example.com/: cuerpo de 577 caracteres`
+  con sha `25ddf2c8…e484`, idéntico byte a byte a `curl`. Quedan escritas las salvedades: booleanos
+  del conductor `handshake101: false` y `cuerpoConLongitud: false` (el evento CDP no trae
+  `response.url` y el relay responde `chunked` sin `Content-Length`), `modeloCrudo` vacío sin APK
+  previa en OPFS, pasada intermitente con `marco chunked cortado: EOF` y reintento con perfil nuevo
+  200/577, y retirada del drop-in (`8813` → 403, `8801` → 400, `mal.example` → 403). Sin afirmar
+  que las apps funcionen; sin gate ni publicación y fase sin marcar como hecha (regla 11).
