@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§404` (374 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§405` (375 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -417,6 +417,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §402 | Panel de apps instaladas junto al teléfono con persistencia real | [30-panel-apps-instaladas.md](evidencia/30-panel-apps-instaladas.md) |
 | §403 | Túnel TCP real por `/wisp-general/` medido con cliente Go de caché (formato de `cliente_prueba_test.go:78` y `tramas.go:69`), relay con binario sha `1e90114c…4cc00bfa1b`: handshake 101, CONNECT `example.com:443`, TLS 1.3 `TLS_AES_128_GCM_SHA256`, HTTP 200, cuerpo 577 bytes sha `25ddf2c8…e484` idéntico byte a byte al directo Go (`true`); tres negativos con CLOSE `0x41`/`0x42`, sin DATA y `negativos sin CLOSE limpio: 0 de 3`. No medido desde la pestaña (el botón de red general aún no está cableado); `apksigner`/`zipalign` no aplican; la causa del truncamiento con `Connection: close` queda `incierto`; sin gate ni publicación | [30-tunel-wisp-general.md](evidencia/30-tunel-wisp-general.md) |
 | §404 | Reparación del layout móvil y del modo teléfono: doce casos dentro y fuera igual a cero, sin peticiones ajenas; base con `t=744` y `t=700` fuera de pantalla; tres problemas preexistentes en `prueba-navegador.js`, sin gate ni publicación | [31-reparacion-movil.md](evidencia/31-reparacion-movil.md) |
+| §405 | Botón de red general con consentimiento sin escalada: ids `#vista-pedir-red`, `#vista-red-url` y `#vista-red-estado`, diálogo `#wisp-general-aviso` con testigo privado, módulo `studio/red-general.js` y `wisp-general-get` en `apkc/wisp_get_general.go`; commits `df0fd19` y `8c61a6f` integrados en `b7eef9d`; `node sonda-red-general.mjs` da `contadores 0/1/0/0` y `sonda: todo en orden`, rechazo con `codigo:0` y `red-sin-respuesta:` y aceptado con cuerpo real de fixture y `Content-Length`; condición corregida `anunciaNucleo = argv[0] !== "wisp-get" && argv[0] !== "wisp-general-get"`. Fixture local, sin `chunked`, cuerpo del relay real y apps sin afirmar, sin gate ni publicación | [32-boton-red-general.md](evidencia/32-boton-red-general.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
