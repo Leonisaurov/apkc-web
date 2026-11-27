@@ -77,11 +77,14 @@ Lienzo real frente al emulador: coinciden colores y figuras, no el viewport (960
 199×355 de la caja del canvas) ni tipografía y cabecera, sin imagen superponible:
 `docs/evidencia/15-apps-reales.md:2980-2988`. A 360×640 el canvas queda 113×201 px, sin legibilidad
 plena afirmada ni parecido con la app real: `docs/evidencia/31-reparacion-movil.md:33-35`.
+Esa es la cifra histórica; con la tipografía integrada el rect al entrar en pantalla pasa
+a 53x95, sin que ello suponga un aprovechamiento del ancho (campo #1 más abajo).
 
 **Nota del frente.** Este frente no reabre la aproximación de 3 nodos: mide la coincidencia de ids,
 textos y nodos contra los recursos reales del APK y conserva `aproximado=true`, `error` y `layout`
 sin cambiarlos. Mantiene las fronteras: no afirma que la app funcione, ni superposición 1:1
-(viewport 960×640 frente a canvas 199×355), ni iconos sin CDP; la legibilidad plena sigue pendiente.
+(viewport 960×640 frente a canvas 199×355), ni parecido de iconos más allá de lo que muestra
+el framebuffer del cell; la legibilidad plena sigue pendiente.
 
 ### Iconos
 
@@ -140,39 +143,30 @@ Lienzo**: su fotograma es idéntico al del lienzo de toques, así que no es
 evidencia de la pantalla del gestor
 (`docs/evidencia/15-apps-reales.md:2941-2945`).
 
-Campos que siguen **abiertos** y que este `§` no inventa:
+Campos seguidos aquí y su estado final; solo #8 sigue **abierto**:
 
 | Campo | Mejora que se está midiendo en otro frente | Estado |
 | --- | --- | --- |
-| Layout: rect del canvas a 360x640 | Aprovechamiento del ancho frente al 113x201 medido | **PENDIENTE**: sin cifra sobre la versión con tipografía integrada; comando abajo |
+| Layout: rect del canvas a 360x640 | Aprovechamiento del ancho frente al 113x201 medido | **Cerrado con medición, hipótesis falsada**: con la versión con tipografía integrada, al entrar en pantalla a 360x640 el canvas mide 53x95, **menor** que el 113x201 histórico; en modo teléfono mide 319x568 de 360x640. `dentro=true`, `fuera=0`, `PETICIONES FUERA DEL ORIGEN []`. La causa es `7a81d6b` (reparto flexible con `#lado-apps`), **no** `b5120b4` (tipografía): md5 idénticos (`2cbae6ba…`) entre la corrida principal y `7a81d6b` (`~/.cache/apkc-web/campo1-rect/verificacion.log:1-2,7`, `~/.cache/apkc-web/movil-reparacion/verificacion-final.txt:1-2`) |
 | Layout: jerarquía de los tres nodos | Nodos reales frente al `LinearLayout` falso | **Cerrado con medición**: modelos canónicos en `629bb82…`: gestor 32 nodos, NewPipe 12 (`toolbar_layout`/`drawer_layout`) y Termux 13 (`activity_termux.xml`); el `LinearLayout` de 3 nodos solo queda en artefactos históricos (`358/`, `fase-d-evidencia/`). Es jerarquía del modelo, no píxeles |
 | Layout: visibilidad `gone` de siete paneles | modelo emitido frente a la pantalla del cell | **Cerrado con medición**: 7 paneles con `visible:false` en `gestor.json` canónico: `drive_list`, `menu_list`, `quick_selection`, `share_selected`, `single_select_operation`, `select_operation` y `paste_operation`; la captura del cell del gestor sigue inválida |
-| Icono: lista de F-Droid | Iconos citados frente a píxeles del framebuffer | **PENDIENTE**: sin `screencap` de F-Droid en display virtual; comando abajo |
+| Icono: lista de F-Droid | Iconos citados frente a píxeles del framebuffer | **Cerrado con evidencia persistida, con un extremo incierto**: captura `~/.cache/apkc-web/campo4-fdroid/campo4-fdroid.png`, PNG 960x640 RGBA, sha `4d5288250b069c3c72f91aef48eedb545869a0d0eb85df926f68fe181a4e1bca`; cell `running` (`host_pid 6126`, serial `10.177.0.2:5555` en `estado-cell.txt`); componente `org.fdroid.fdroid/org.fdroid.IconActivity` (`componente.txt`); `aapt` → `res/BW.xml` (`aapt-icon.txt`); imagen no negra, leída con `read`: 4035 colores, dominante `#111318` (63,51 %), 36,49 % no dominantes y 1606 píxeles claros en la franja superior (`pixel-stats.txt`). Queda **incierto** comparar el vector `res/BW.xml` con el icono propio de la app: `IconActivity` no lo muestra |
 | Icono: caché del catálogo | Refresco de `mimeinfo.cache` e `icon-theme.cache` | **Cerrado con medición**: `mimeinfo.cache` e `icon-theme.cache` con mtime `2026-11-26 18:43:55` y `application/vnd.android.package-archive=org.droidloom.install-apk.desktop;`; es refrescado de cachés, no prueba visual |
-| Texto: tipografía y cabecera del cell | Comparación con la pestaña | **PENDIENTE**: sin cifra CDP cell/pestaña; cita abajo |
+| Texto: tipografía y cabecera del cell | Comparación con la pestaña | **Cerrado con medición y matiz obligatorio**: cell Termux/ApkShare, cabecera de 48 px (`#0c0c14`/`#fcfcfc`), NewPipe 191 px con núcleo `#9c2424`; texto «Live» de 36x16 px. Pestaña: barra del editor de 32 px `rgb(50, 50, 51)`, `font-size 12px`, canvas sin franja de cabecera; diferencias de +16 px (Termux/ApkShare) y +159 px (NewPipe), y ancho de «Live» -2,628 px a 18 px / +4,788 px a 22 px. **Matiz**: se compara una cabecera de app en el cell con la barra del editor y un canvas sin `statusbar`/`actionbar`; son elementos distintos y las cifras cuantifican divergencia, no equivalencia ni parecido (`~/.cache/apkc-web/campo6-tipografia/comparacion.json`, `cdp-cabecera.json`, `cabecera-cell.json`) |
 | Texto: `id/label` de ApkShare | Texto visible en el canvas | **Cerrado con medición**: `apkshare.json` canónico, 6 nodos, `res/layout/main.xml`, id `0x7f020007`, texto `Cargando paquetes. . .`, visible, rect `0,64,360,24`; `json_igual=True` frente a `fidelidad-layout/apkshare.despues.json` |
 | Texto: `id/action_bar_subtitle` | Subtítulo del layout falso | **PENDIENTE**: no aparece en el Termux canónico de 13 nodos; solo en el histórico forzando `--layout abc_action_bar_title_item`. No se cierra ni se toma del histórico |
 | Conjunto: superponibilidad del lienzo | Coincidencia píxel a píxel real frente a emulador | **Medido, sin superponibilidad**: ver «Métricas» arriba. NewPipe, falla de fidelidad; ApkShare, divergencia CONFIRMADA; Termux, `incierto`; gestor, inválida |
 
-Comandos o citas que faltan para los cuatro campos abiertos, sin ejecutar en este frente:
+Los campos #1, #4 y #6 se midieron en sus frentes propios, sin ejecutarlos aquí, y sus
+salidas quedaron persistidas en `~/.cache/apkc-web/campo1-rect/`,
+`~/.cache/apkc-web/campo4-fdroid/` y `~/.cache/apkc-web/campo6-tipografia/`.
+El campo `id/action_bar_subtitle` (#8) no tiene comando propio transferido: solo aparece
+en el histórico forzando `--layout abc_action_bar_title_item`, y de ahí no se toma la cifra.
 
-```bash
-# Rect del canvas con ancho mejorado, sobre la versión con tipografía integrada
-node ~/.cache/apkc-web/movil-reparacion/sonda.mjs <directorio-studio> verificacion
-
-# Iconos de F-Droid: ya dio res/BW.xml, falta la captura del cell en display virtual
-aapt dump badging ~/Downloads/F-Droid.apk | grep -i application-icon
-
-# Tipografía y cabecera del cell: docs/evidencia/15-apps-reales.md:2985 dice que no coinciden;
-# falta la cifra CDP cell/pestaña
-```
-
-El campo `id/action_bar_subtitle` no tiene comando propio transferido: solo aparece en el
-histórico forzando `--layout abc_action_bar_title_item`, y de ahí no se toma la cifra.
-
-Sin gate, sin CDP, sin red, sin publicación y sin commit de este contenido en el
-frente que lo midió. Ninguna app se da por funcionando y la Fase F de Compose sigue
-abierta, en curso por decisión del usuario (`docs/plan.md:84`).
+Sin gate, sin red y sin publicación en este frente; el CDP del campo #6 se corrió en su
+frente propio sobre un servidor local, no contra un host publicado. Ninguna app se da
+por funcionando y la Fase F de Compose sigue abierta, en curso por decisión del usuario
+(`docs/plan.md:84`).
 
 ### Done esperado
 
