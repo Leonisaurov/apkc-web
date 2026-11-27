@@ -2893,7 +2893,7 @@ son inertes. Sin gate, CDP, red, `git push` ni publicación.
 Medido el 2026-11-26 en la sesión que lo ejecutó y transmitido al registro por el orquestador; aquí
 no se repite. Sin root, sin captura del escritorio, sin CDP, sin red, sin gate y sin publicación. El
 alcance son solo píxeles dentro del cell: no valida el paso DMA-BUF→Wayland
-(`protocol/droidloom-host-v1.md:18,341`).
+(/home/leonisauro/Develop/Rust/droidloom/protocol/droidloom-host-v1.md:18,85,87,341).
 
 ### Cell, ADB y el display 0
 
@@ -2949,7 +2949,7 @@ por `NullPointerException`. **No se afirma que pinte** ni se entrega una captura
 
 Sin root, sin captura del escritorio y sin CDP. Lo medido son píxeles dentro del cell; no se afirma
 que las apps funcionen, ni que el resultado sea superponible al escritorio, ni que el puente
-DMA-BUF→Wayland esté validado (`protocol/droidloom-host-v1.md:18,341`).
+DMA-BUF→Wayland esté validado (/home/leonisauro/Develop/Rust/droidloom/protocol/droidloom-host-v1.md:18,85,87,341).
 
 ## 396. Verificación visual CDP y del fix de ApkShare en la pestaña
 
@@ -2980,8 +2980,12 @@ en el canvas. El cuerpo sigue siendo un área gris casi vacía. Las capturas que
 ### Lienzo real frente al emulador
 
 Coinciden los colores `#12161e/#46beff/#ffb43c/#78f096/#f0f0f0`, los siete círculos más el verde,
-los seis rayos y el toque `0→1`. No coinciden el viewport, 960×640 frente al canvas 199×355 (escala
-0,555), ni la tipografía y la cabecera del cell: no es una imagen superponible.
+los seis rayos y el toque `0→1`. No coinciden el viewport, 960×640 frente a la caja del canvas 199×355
+(`getBoundingClientRect`, borde incluido; `clientWidth`/`clientHeight` 197×353 y
+backing store `round(cliente×dpr)` en `studio/previa-panel.js:3555-3561`), ni la tipografía y la
+cabecera del cell: no es una imagen superponible. La PNG `emulador-lienzo.png` no da esas cifras
+como bbox: su área oscura mide 195×327 px en `(751,408)-(945,734)` y el azul `#46beff` ocupa un
+bbox de 179×179 px.
 
 ### Límite
 
