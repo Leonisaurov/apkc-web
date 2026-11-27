@@ -46,8 +46,8 @@ const anunciaNucleo = argv[0] !== "wisp-get" && argv[0] !== "wisp-general-get";
 
 ### Done esperado
 
-Borrador integrado como `§405` con su fichero en `docs/evidencia/` y su fila en `docs/evidencia.md`. Recuento vigente: 376 entradas, o 377 si el índice cuenta también la cabecera. Comprobaciones: `grep -c '^| §[0-9]' docs/evidencia.md`, `grep -c '^| §' docs/evidencia.md` y `grep -rn '§405' docs/ AGENTS.md`.
+Borrador integrado como `§405` con su fichero en `docs/evidencia/` y su fila en `docs/evidencia.md`. Recuento vigente: 377 entradas, o 378 si el índice cuenta también la cabecera. Comprobaciones: `grep -c '^| §[0-9]' docs/evidencia.md`, `grep -c '^| §' docs/evidencia.md` y `grep -rn '§405' docs/ AGENTS.md`.
 
-### Fila propuesta (recuento vigente 376/377)
+### Fila propuesta (recuento vigente 377/378)
 
 | §405 | Botón de red general con consentimiento sin escalada: ids `#vista-pedir-red`, `#vista-red-url` y `#vista-red-estado`, diálogo `#wisp-general-aviso` con testigo privado, módulo `studio/red-general.js` y `wisp-general-get` en `apkc/wisp_get_general.go`; commits `df0fd19` y `8c61a6f` integrados en `b7eef9d`; `node sonda-red-general.mjs` da `contadores 0/1/0/0` y `sonda: todo en orden`, rechazo con `codigo:0` y `red-sin-respuesta:` y aceptado con cuerpo real de fixture y `Content-Length`; condición corregida `anunciaNucleo = argv[0] !== "wisp-get" && argv[0] !== "wisp-general-get"`. Fixture local, sin `chunked`, cuerpo del relay real y apps sin afirmar, sin gate ni publicación | [32-boton-red-general.md](evidencia/32-boton-red-general.md) |

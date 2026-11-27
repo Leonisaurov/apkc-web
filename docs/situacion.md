@@ -1074,7 +1074,7 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
 - WISP: dos avisos sin herencia (`§400`), relay con dos endpoints (`/wisp/` y `/wisp-general/`), default `maven`, ocho CIDR no enrutables, 118 CAs (`§399`, huella `69d60370…`, tope 256 KiB), intención de red del intérprete con `red-sin-respuesta:` y código 0; pin `be84e075…`.
 - Clic único y API visible: la deuda de §287 queda **cerrada en navegador con el matiz** (`§401`): CDP real con chromium headless y wasm sha `e42ee478…`; el clic abre el panel, selecciona Compilar y enfoca `#compilar-debug`, y la compilación la dispara el segundo clic —no se afirma «un clic compila»—; `apksigner`/`zipalign` sobre el APK resultante quedan `incierto` y los 5 fallos de `prueba-navegador.js` son preexistentes. Sin gate ni publicación.
 - Frontera explícita: **no se afirma internet general en las apps**; el túnel está medido (`§403`, handshake 101 con cuerpo de 577 bytes contra `/wisp-general/`) con cliente Go de caché, y el cuerpo real ya se obtuvo desde la pestaña en la repetición CDP (`§406`); los 10 fallos de `prueba-pestana.js` son preexistentes.
-- Índice 376 entradas / 377 filas con cabecera; `AGENTS.md:11` = 376.
+- Índice 377 entradas / 378 filas con cabecera; `AGENTS.md:11` = 377.
 - §401: clic único verificado en navegador con CDP real, con el matiz de `pestana.js:3864-3878`
   (primer clic abre y enfoca `#compilar-debug`, segundo clic compila); `apksigner verify` y
   `zipalign -c` del APK resultante quedan `incierto`.
@@ -1101,3 +1101,19 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   previa en OPFS, pasada intermitente con `marco chunked cortado: EOF` y reintento con perfil nuevo
   200/577, y retirada del drop-in (`8813` → 403, `8801` → 400, `mal.example` → 403). Sin afirmar
   que las apps funcionen; sin gate ni publicación y fase sin marcar como hecha (regla 11).
+- §407: fidelidad visual de apps reales medida solo sobre el framebuffer del cell por ADB en un
+  display virtual (`droidloomctl status --json` → `running`, `veth 40960 0`, serial
+  `10.177.0.2:5555`, ID de 64 bits `11529215047590474917`). Tres capturas válidas (Termux
+  `636e4c46…`, NewPipe `ae4c44b6…`, ApkShare `3e1c104f…`) y gestor inválido (byte-idéntico a
+  ApkShare, `NullPointerException` en `MainActivity.onCreate`). SSIM de recorte central: Termux
+  `0,8305` engañoso porque el emulador no muestra texto, NewPipe `0,0034` falla de fidelidad y
+  ApkShare `0,4297` divergencia CONFIRMADA; el emulador comparado son artefactos fechados de `§396`,
+  no una corrida nueva, con `FLAG_OWN_CONTENT_ONLY` y sin parecido 1:1. Layouts: `<include>` de
+  NewPipe plegados 6→12 nodos con `layout/drawer_layout` y `layout/toolbar_layout` verificados en
+  `resources.arsc`, Termux 13 y ApkShare 6 sin cambio, y `preparaVistasDelLayout` aún sin plegar
+  includes para ejecución (visibility y parámetros descartados). Iconos por identidad de vista
+  (`0x7f020003/folder`, `0x7f020005/unknown`, `mipmap/ic_launcher` a 160), sin deducir por extensión.
+  Texto: `fillText` de tres argumentos sin `maxWidth`, piso 6→12 px en 113×201 y tinta de
+  `TOGGLE HIDDEN` 152→541 px, con doce estados móviles byte a byte iguales (`43c3be17…`); la
+  compresión media `0,825` es contrafactual y no se aplicó. Ninguna app se da por funcionando, sin
+  gate ni publicación y Fase F abierta, en curso por decisión del usuario.

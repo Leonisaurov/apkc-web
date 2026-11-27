@@ -1,6 +1,6 @@
 ## 402. Panel de apps instaladas junto al teléfono con persistencia real (2026-11-27)
 
-Integrado en el checkout principal en `6b493e6` y enrutado en `docs/evidencia.md:417`. El índice vigente es `§1` al `§406`: 376 entradas numéricas, 377 filas con cabecera; `AGENTS.md:11` registra 376 mediciones.
+Integrado en el checkout principal en `6b493e6` y enrutado en `docs/evidencia.md:417`. El índice vigente es `§1` al `§407`: 377 entradas numéricas, 378 filas con cabecera; `AGENTS.md:11` registra 377 mediciones.
 
 ### Oráculo
 
@@ -63,4 +63,4 @@ Comandos: `node --check`, `node prueba.js`, `node prueba-instaladas.js`, `node p
 | --- | --- | --- |
 | §402 | Panel de apps instaladas junto al teléfono con persistencia real | [30-panel-apps-instaladas.md](evidencia/30-panel-apps-instaladas.md) |
 
-Recuento final: 376 entradas numéricas en `docs/evidencia.md` (377 filas con cabecera); `AGENTS.md:11` registra 376 mediciones.
+Recuento final: 377 entradas numéricas en `docs/evidencia.md` (378 filas con cabecera); `AGENTS.md:11` registra 377 mediciones.
