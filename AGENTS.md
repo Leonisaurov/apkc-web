@@ -119,10 +119,10 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
      no la prudencia de tokens.
 14. **El único emulador es el submódulo `studio/apkc-emulador` (§357).** El padre ya no guarda pin
     espejo: el gitlink anidado de `studio` apunta a
-    `be84e07518e2e7abb49a2285a7520dc17e311559` y el `HEAD` de `studio` sigue siendo el
+    `629bb82e5ce204cf57199f5b149df50b6eb26ef5` y el `HEAD` de `studio` sigue siendo el
     gitlink `HEAD:studio` del padre. Ejecuta la guardia al cerrar cada fase:
     `git -C studio rev-parse HEAD:apkc-emulador` debe dar
-    `be84e07518e2e7abb49a2285a7520dc17e311559`; si no, es un fallo, no un aviso.
+    `629bb82e5ce204cf57199f5b149df50b6eb26ef5`; si no, es un fallo, no un aviso.
     Nota (§358): el emulador subió y actualizó su gitlink en el mismo commit, así que el pin pasó de
     `563e991` a `4117a8f`; la guardia sigue siendo `git -C studio rev-parse HEAD:apkc-emulador`.
     Nota (§368, registro histórico fechado): al integrar C → B → D → E, el pin pasó a
@@ -151,6 +151,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     Actualización (altura de la lista y texto de ApkShare, fecha 2026-11-26): el pin pasó a `6e85f44ec9115fe8ca31d69a6f59b6dc106665ac`, hoy registro histórico; `b7854d6ad010518676e42f0090914c53eba89fda` queda como registro histórico fechado.
     Actualización (Stream.filter desde el dex, fecha 2026-11-26): el pin pasó a `c57446f33bfdb90b32b507929f19e7d6635b9582`, hoy registro histórico; `6e85f44ec9115fe8ca31d69a6f59b6dc106665ac` queda como registro histórico fechado.
     Actualización (intención de red WISP, fecha 2026-11-27): el pin pasó a `be84e07518e2e7abb49a2285a7520dc17e311559`, vigilado con la guardia de arriba; `c57446f33bfdb90b32b507929f19e7d6635b9582` queda como registro histórico fechado.
+    Actualización (layouts e iconos reales, fecha 2026-11-26): el pin pasó a `629bb82e5ce204cf57199f5b149df50b6eb26ef5`, vigilado con la guardia de arriba; `be84e075…` queda como registro histórico fechado.
     Subir el emulador exige actualizar ese gitlink en el **mismo commit**. La fuente canónica la
     resuelve `tools/materializar-emulador.sh` (argumento, `APKC_EMULADOR_DIR`,
     `studio/apkc-emulador`) sin cambiar el contrato de 34 ficheros ni su `cmp` byte a byte.
