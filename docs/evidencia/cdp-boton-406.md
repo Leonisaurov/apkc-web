@@ -145,11 +145,10 @@ y el cuerpo de 577 bytes con `<title>Example Domain</title>`.
   el relay responde `Transfer-Encoding: chunked` sin `Content-Length`. El
   `status: 101` y el cuerpo real están medidos por separado, como se ve arriba;
   el criterio del conductor queda tal cual, sin reescribirlo.
-- `modeloCrudo` vacío porque no hay APK previa en OPFS (`eventosPrevia: 0`). El
-  encargo anotó además que el conductor escuchaba `apkc:previa-actualizado` frente
-  a `apkc:previa-actualizada` (`vista-previa.js:552`); en la copia conservada
-  `conductor.mjs:194` escucha `apkc:previa-actualizada`, así que ese detalle
-  concreto queda `incierto` y no se afirma. Lo medido es `modeloCrudo: null`.
+- `modeloCrudo` quedó vacío porque no había APK previo en OPFS para
+  `apkc preview` (`eventosPrevia: 0`). El conductor usa
+  `apkc:previa-actualizada` (`conductor.mjs:194`). Lo medido es
+  `modeloCrudo: null`.
 - Una pasada intermitente dio `red-sin-respuesta: wisp-general-get terminó con código 1: wisp-general-get: red general: marco chunked cortado: EOF`
   (`resultado-respuesta.json:535`, `sonda-respuesta.out:532`); un reintento con
   perfil nuevo (`chromium-respuesta2`) volvió a 200 con cuerpo de 577 caracteres.
