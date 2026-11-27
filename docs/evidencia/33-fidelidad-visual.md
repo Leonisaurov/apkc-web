@@ -89,8 +89,18 @@ el framebuffer del cell; la legibilidad plena sigue pendiente.
 ### Iconos
 
 Medición transferida ya auditada: los ids se resuelven por identidad de vista, con
-`map[*objetoDalvik]uint32`, sin deducir por extensión. En el gestor, el icono real es
-`0x7f020003/folder` y `0x7f020005/unknown`; en Termux y NewPipe, `mipmap/ic_launcher` con
+`map[*objetoDalvik]uint32`, sin deducir por extensión. Los nombres se resuelven desde la
+APK actual con
+`aapt dump resources ~/Downloads/com.martinmimigames.simplefileexplorer_20.apk | grep -E '0x7f020002|0x7f020003|0x7f020005'`,
+que da `drawable/file`, `drawable/folder` y `drawable/unknown`, respectivamente. En el
+gestor, `fotos` lleva `0x7f020003/folder` en los dos artefactos; `leeme.txt` no coincide:
+el de `§382` (guard `b89691c`, 37 nodos) registra `0x7f020002/file`
+(`docs/evidencia/15-apps-reales.md:1629,1655`), y el canónico vigente (pin `629bb82e`,
+32 nodos) registra `0x7f020005/unknown`
+(`studio/apkc-emulador/previewvisual_test.go:513-516,535,558`).
+**Nota del 2026-11-27:** la cita anterior `docs/evidencia/15-apps-reales.md:1659-1660`
+solo daba la frontera sin CDP y no contiene ese drawable; la causa del cambio de id entre
+artefactos sigue `incierto` hasta re-medir. En Termux y NewPipe, `mipmap/ic_launcher` con
 densidad 160. Sin CDP no se afirma que los iconos se vean ni parecido al APK:
 `docs/evidencia/15-apps-reales.md:1659-1660`.
 
@@ -127,9 +137,17 @@ Límites de la medición:
   no la ruta DMA-BUF a Wayland.
 - El SSIM se calculó sobre un recorte central y **no es superponible**; no se afirma
   parecido 1:1 ni coincidencia píxel a píxel.
-- La captura del gestor es byte-idéntica a la de ApkShare y su proceso terminó en
-  `FATAL EXCEPTION: main` (`diagnostico-gestor.txt:14-20`), así que no es evidencia
-  de la pantalla del gestor.
+- `salida-gestor.png` queda marcada **inválida**: SHA-256 `3e1c104f…`, byte-idéntica a
+  `salida-apkshare.png`, y su proceso terminó en `FATAL EXCEPTION: main` con
+  `NullPointerException` en `MainActivity.onCreate(SourceFile:6)`
+  (`diagnostico-gestor.txt:14-18`, el proceso muere en `:20`). No se usa como
+  evidencia de la pantalla del gestor ni como métrica de fidelidad: los números de su
+  fila solo documentan por qué se descarta.
+- Otra captura histórica, `lienzo-tras-toque.png` (SHA-256 `19b28aa6…`), pertenece al
+  oráculo de `§395`, medido el 2026-11-26 (`docs/evidencia/15-apps-reales.md:2941-2945`):
+  es un registro distinto, no una contradicción de este descarte. Allí el fotograma del
+  gestor ya era byte-idéntico al del lienzo de toques y tampoco se entregó como captura
+  del gestor.
 - La cadena `topResumedActivity=share.apps.util/.MainActivity` es dato transferido:
   no aparece en el `diagnostico-gestor.txt` conservado (22 líneas) y queda sin
   verificar aquí.
