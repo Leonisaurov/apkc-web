@@ -58,12 +58,15 @@ mismo `ssim(win=7)` de `oracle.py:46-67` con ambas imágenes llevadas a `360x640
 
 | App | Rejilla `360x640` | Recortado (línea base) | Estirado |
 | --- | --- | --- | --- |
-| Termux | `0,7404` | `0,8305` | `0,7655` |
-| NewPipe | `0,0031` | `0,0034` | `0,0032` |
-| ApkShare | `0,4071` | `0,4297` | `0,4121` |
+| Termux | `0,7401` | `0,8305` | `0,7655` |
+| NewPipe | `0,0030` | `0,0034` | `0,0032` |
+| ApkShare | `0,4054` | `0,4297` | `0,4121` |
+
+Los valores anteriores 0,7404/0,0031/0,4071 correspondían a BICUBIC (por defecto de PIL); se
+conservan solo como registro histórico, no como métrica del plan.
 
 **Resultado cerrado**: la rejilla **no** eleva el SSIM en ninguna de las tres apps; en Termux la
-cifra cae de `0,8305` a `0,7404`, por debajo del umbral hipotético `0,75`. Esto descarta la rejilla
+cifra cae de `0,8305` a `0,7401`, por debajo del umbral hipotético `0,75`. Esto descarta la rejilla
 como atajo para subir la métrica.
 
 Comando resumido del frente (sobre `oracle.py` y `metricas.json`; forma del cómputo, valores
@@ -94,7 +97,7 @@ falsación de la rejilla.
 | **F3** | Listas de NewPipe y ApkShare: jerarquía real (NewPipe de 6 a 12 nodos con `toolbar_layout`/`drawer_layout`; ApkShare 6 nodos en `res/layout/main.xml`) y su efecto en la rejilla | Jerarquía del modelo, no píxeles aún |
 | **F4** | Tipografía y cabecera: `fillText` sin `maxWidth`, piso de `6` a `12` px y tinta de `152` a `541` px (`docs/evidencia/33-fidelidad-visual.md:96-104`), con cifra cell/pestaña | Sin compresión contrafactual aplicada |
 | **F5** | Iconos y colores: ids por identidad de vista (`0x7f020003`, `0x7f020005`, `mipmap/ic_launcher` a 160) y bbox de colores clave | Sin CDP, sin afirmación sobre lo que se ve |
-| **F6** | Termux: exigir `frac_no_fondo_emu > 0` y `tinta_emu > 0` sobre el canvas `#040404`; sin eso la cifra `0,7404` no cuenta | En paralelo con F1; usa la condición compuesta de la sección 2 |
+| **F6** | Termux: exigir `frac_no_fondo_emu > 0` y `tinta_emu > 0` sobre el canvas `#040404`; sin eso la cifra `0,7401` no cuenta | En paralelo con F1; usa la condición compuesta de la sección 2 |
 
 **Corrección de ubicación**: `studio/lienzo.js` **no existe** (`ls studio/lienzo.js`: «No such
 file or directory»). El pintado está en `studio/vista-previa.js:666` (`pintarModelo`) y se
