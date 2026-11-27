@@ -2987,3 +2987,56 @@ los seis rayos y el toque `0→1`. No coinciden el viewport, 960×640 frente al 
 
 Sin gate, red externa, publicación ni captura del escritorio. No se afirma que las cuatro apps
 funcionen: el fix de ApkShare prueba el layout y el texto, no el cuerpo de la pantalla.
+
+## 397. Oráculo real de ApkShare y divergencia de la lista de paquetes
+
+Medido el 2026-11-26 en la sesión que lo ejecutó; registrado aquí tal como se transmitió, sin
+repetir la medición. Los comandos y las salidas que siguen son los que llegaron al registro, no se
+han vuelto a ejecutar ni se han inferido. Sin captura del escritorio, sin CDP en este frente, sin
+gate, red ni publicación.
+
+### La APK instalada y el cambio de firma
+
+La APK instalada en Droidloom era `~/Downloads/ApkShare.apk` (`d5f6f2db…c332`) y traía
+`0012: return-object v3` sin inicializar en `FileProvider.buildPath`, que daba `VerifyError`.
+Tras autorización expresa del usuario se desinstaló (`pm uninstall` → `Success`) y se instaló
+`/home/leonisauro/Develop/Android/ApkShare/build/app.apk` (`282cafd9…5a23`), con bytecode
+`move-object v4,v3` / `return-object v4`. La firma es distinta (debug `0c59d431…`), por eso fue
+necesario desinstalar antes de instalar.
+
+### Display virtual frente a `droidloomctl launch`
+
+`droidloomctl launch` fija `android_display=0`: la APK abre sin `VerifyError` (`Displayed +145ms`,
+`mDrawState=HAS_DRAWN`), pero la captura del display virtual salía Lienzo y el display 0 negro.
+Lanzando con los comandos literales `adb -s <serial> shell am force-stop share.apps.util` y
+`am start --display 2 -n share.apps.util/share.apps.util.MainActivity`, la task #197 queda en
+`d=2`, `Displayed +103ms`, `mDrawState=HAS_DRAWN`, sin `VerifyError`.
+
+### La captura válida
+
+`~/.cache/apkc-web/apkshare-cell/apkshare-virtual.png`: PNG 960×640 RGBA, SHA-256
+`3e1c104f1de6c70e273a5dfc581b1fac64b32ea8765e78bdcaf41a489c1d0f9e`. No coincide con
+`lienzo-tras-toque.png` (`19b28aa6…`) ni con las capturas descartadas. Leída y descrita: franja
+superior clara ~45 px, campo «Search...», botón gris redondeado `SEARCH`, fondo gris oscuro, seis
+filas con divisor e icono — `com.android.cts.priv.ctsshim`, `System UWB Resources`,
+`Corner cutout`, `Ad Privacy`, `Double cutout`, `Phone and Messaging Storage` — y franja negra
+inferior ~30 px.
+
+### Nuestro emulador con el wasm del pin `6e85f44`
+
+`~/.cache/apkc-web/cdp-visual/apkshare-fix/apkshare-fix.png` y su JSON: `nodos=6`, `error=None`,
+`pasos=153`, `layout=res/layout/main.xml`, `id/apps.rect={x:0,y:64,ancho:360,alto:24}`,
+`id/label` = «Cargando paquetes. . .», texto visible en el canvas y cuerpo gris vacío.
+
+### La divergencia medida
+
+El emulador no consulta los paquetes instalados: `getInstalledPackages` devuelve lista vacía en
+`previewinterprete.go:5854-5860`. La app real sí enumera seis paquetes, los que se leen en la
+fila de la captura anterior. Se registra la divergencia medida; no se afirma que la app funcione
+ni que el emulador sea fiel.
+
+### Límite
+
+Sin captura del escritorio, sin CDP en este frente, sin gate, red ni publicación. El cell quedó
+`running`. Seis paquetes reales frente a lista vacía en el emulador: solo se documenta esa
+divergencia, no el funcionamiento de la app ni la fidelidad del emulador.
