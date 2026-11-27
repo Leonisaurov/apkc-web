@@ -3,8 +3,9 @@
 Primera medición del botón de red general contra el relay real, conducida por CDP
 desde la pestaña. **Falló**: no se alcanzó el túnel del §403. El fallo se conserva
 tal como se midió; la repetición al final de este § sí obtuvo el cuerpo real de
-la pestaña. Esta medición está integrada en el índice de 376 entradas (`§1` al
-`§406`: 377 filas con cabecera) y en `AGENTS.md:11`.
+la pestaña. Esta medición se integró en el índice cuando tenía 376 entradas
+(`§1` al `§406`: 377 filas con cabecera); tras `§407` el índice tiene 377 entradas
+y 378 filas, según `AGENTS.md:11`.
 
 ### Oráculo
 
@@ -64,7 +65,8 @@ y de `conductor.out`, sin reescritura:
 Tras corregir `documento`, pasar el PEM por OPFS y arreglar el `Origin`: 0 sockets
 al rechazar; 1 socket con respuesta 101, `handshake` no vacío y cuerpo real al
 aceptar. La repetición cumplió el criterio: la fila `§406` está escrita en
-`docs/evidencia.md` y el recuento es 376 entradas / 377 filas.
+`docs/evidencia.md`; el recuento en ese momento era 376 entradas / 377 filas,
+hoy 377/378.
 
 ## Repetición CDP con cuerpo real (2026-11-26)
 
