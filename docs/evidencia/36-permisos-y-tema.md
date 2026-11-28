@@ -12,7 +12,7 @@ analogía.
 ## 423. Fila correcta en la fidelidad de iconos del Gestor
 
 **HECHO — la fila pulsada abre `test_files` y ya no publica las dos entradas de siempre.** Tras sembrar
-`test_files/`, `id/list:4` abre `test_files` y ya no publica `fotos`/`leeme.txt`; `id/list:0` sí.
+`test_files/`, `id/list:3` abre `test_files` y ya no publica `fotos`/`leeme.txt`; `id/list:0` sí.
 Comando, en `apkc/` y tras `sh tools/materializar-emulador.sh`:
 
 ```sh
@@ -28,8 +28,9 @@ PASS
 ok github.com/ajinasokan/apkc 0.015s
 ```
 
-**HECHO — falsación.** Con `id/list:4` falla con «no se puede pulsar la fila 4 de "id/list"». Pin del
-emulador `aedcefd…`, hoy histórico. No se corrió suite ni gate.
+**HECHO — falsación.** Con `id/list:3` falla con «no se puede pulsar la fila 3 de "id/list"»; con
+`id/list:4` la ROM canónica abre `Android`, así que la falsación anterior ya no prueba este caso.
+Pin del emulador `aedcefd…`, hoy histórico. No se corrió suite ni gate.
 
 ---
 
@@ -88,11 +89,14 @@ sonda-layout.js --directorio=.` → `7/7 casos en PASS` y `[origen] PASS`. Sin g
 
 ## 426. Campo estructurado `solicitudesPermisos`
 
-**HECHO — el estado publicado es estructurado, no un aviso parseado.** El aviso `permisos-peticion` es
-texto resuelto y la entrega del callback es síncrona, así que no se publica un estado «pendiente».
-`previewestado.go`/`previewinterprete.go` publican `ejecucion.solicitudesPermisos` con `paquete`,
-`permisos`, `resultados` y `entregada:true`; el aviso se conserva. Comando, en `apkc/` del árbol
-materializado:
+**HECHO — el estado publicado es estructurado y se publican TODAS las peticiones.** El aviso
+`permisos-peticion` es texto resuelto y la entrega del callback es síncrona cuando la actividad lo
+declara; si no lo declara, o si el estudio sintetiza un helper ante un permiso denegado, la petición
+queda `entregada:false` y, en el helper, `helper:true` (`previewestado.go:170-205`,
+`previewinterprete.go:1531-1555`). No se publica una etiqueta «pendiente», pero sí peticiones sin
+entregar. `previewestado.go`/`previewinterprete.go` publican `ejecucion.solicitudesPermisos` con
+`paquete`, `permisos`, `resultados`, `entregada` (solo verdadero si un callback se resolvió) y
+`helper` (solo en la sintética); el aviso se conserva. Comando, en `apkc/` del árbol materializado:
 
 ```sh
 tcr -c 2 -m 1G -r 128 -- env PATH=/home/leonisauro/sdk/go1.24.0/bin:$PATH go test -count=1 -run 'TestSolicitudesPermisos' -v .
@@ -110,11 +114,12 @@ ok github.com/ajinasokan/apkc 0.024s
 JSON publicado:
 
 ```json
-[{"paquete":"com.hola.reloj","permisos":["android.permission.BLUETOOTH_CONNECT","android.permission.BLUETOOTH_SCAN"],"resultados":[0,0],"entregada":true}]
+[{"paquete":"com.hola.reloj","permisos":["android.permission.BLUETOOTH_CONNECT","android.permission.BLUETOOTH_SCAN"],"resultados":[0,0],"entregada":true},{"paquete":"com.hola.reloj","permisos":["android.permission.READ_EXTERNAL_STORAGE"],"resultados":[-1],"entregada":false,"helper":true}]
 ```
 
 **PENDIENTE — el `codigo` no se publica.** No se publica `codigo` porque el parser de
-`previewinterprete.go:8923-8927` solo lo lee de un arreglo `[I`. Pin del emulador `806f2ea…`.
+`previewinterprete.go:8923-8927` solo lo lee de un arreglo `[I`. Pin del emulador `806f2ea…`, hoy
+histórico.
 
 ---
 
@@ -122,9 +127,12 @@ JSON publicado:
 
 **HECHO — el diálogo lee solo el campo estructurado.** `index.html` añade
 `#dialogo-peticion-permisos`; `permisos.js` lee SOLO el campo estructurado (no parsea el aviso),
-deduplica con `leerDecision(idPermisosApk)`, botones de 44 px, `Escape` = denegar, decisión en
-`localStorage` con clave `paquete|sha256` y nunca en `sessionStorage`; la decisión conmuta los ajustes
-y `aplicarPermisos` relanza `preview` con `--permiso`. No se promete repetir el callback (D1).
+deduplica SOLO las peticiones normales con `leerDecision(idPermisosApk)` —una decisión guardada no
+calla a un helper—, botones de 44 px, `Escape` = denegar; la decisión de peticiones normales va a
+`localStorage` con clave `paquete|sha256` y nunca a `sessionStorage`; la petición helper se relanza en
+cada corrida sin deduplicar ni persistir y no conmuta los ajustes
+(`permisos.js:423-427,461-463,514-516`); `aplicarPermisos` relanza `preview` con `--permiso`. No se
+promete repetir el callback (D1).
 
 **HECHO — verificación.** Comando, en `studio/`:
 

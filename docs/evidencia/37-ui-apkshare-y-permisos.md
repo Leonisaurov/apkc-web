@@ -104,7 +104,8 @@ Salida transferida: tres `PASS` y `ok … 0.042s`.
 divisor y el acento. El rollback de permisos no persiste si `ejecutarPreviewDe` devuelve `null`.
 Se avisa cuando no hay cajas. El hash real entra en las vías de build. La identidad
 `paquete|sha256` queda unificada en el arrastre, el launcher, la `meta` nula y la última APK.
-`solicitudesPermisos` publica solo las solicitudes entregadas.
+`solicitudesPermisos` publica todas las peticiones, incluidas las no entregadas y la del helper del
+estudio con `entregada:false`/`helper:true`.
 
 **HECHO — oráculos finales en `studio/`.** Comandos y salidas:
 
@@ -147,21 +148,37 @@ identidad: 33 comprobaciones, 0 fallos
 
 ## 432. Verificación Go del pin final
 
-**HECHO — el pin y su guardia.** Pin `71956cac29680799c0a8c3aa067598ca8be5e7e4`; la guardia
-correspondiente está actualizada en `AGENTS.md`.
+**HECHO — el pin y su guardia.** Pin `af40344cc4a35ce04aebaaf261d01378bc215ba4` (`git -C studio
+rev-parse HEAD:apkc-emulador`), guardia vigente en `AGENTS.md:123,126`; los pines
+`71956cac29680799c0a8c3aa067598ca8be5e7e4` y `aea4de6250936be69709b839ec6764aef97ef87c` quedan
+como registros históricos fechados.
 
-**HECHO — primera pasada.** Comando, en `apkc/`, tras materializar los 34 `preview*.go` y copiar
-aparte `geometriafilas_test.go` y `solicitudes_permisos_entregadas_test.go`:
+**HECHO — recuento real tras el helper.** Comando, en `apkc/`, con el mismo envoltorio `tcr` y el Go
+fijado de las pasadas anteriores, tras materializar los 35 `preview*.go` y copiar aparte
+`geometriafilas_test.go`, `solicitudes_permisos_entregadas_test.go`, `previewromapps_test.go` y
+`volcadoapps_test.go`, además de los cuatro focales nuevos
+(`TestSolicitudesPermisosEntregadaYNoEntregada`, `TestAppsDelJsonAlimentanAlPackageManager`,
+`TestRomSinAppsConservaLaListaSembrada`, `TestAvisosDelGestorRegistranUnSoloHelper`):
 
 ```sh
-tcr -c 2 -m 1G -r 128 -- env PATH=/home/leonisauro/sdk/go1.24.0/bin:$PATH GOTMPDIR=/home/leonisauro/.cache/apkc-web/gotmp go test -count=1 -run 'TestLasFilasDelAdaptadorSeApilanDentroDeLaPantalla|TestSolicitudesPermisosSoloEntregadas|TestSolicitudesPermisos|TestRomElFicheroCoincideConElValorSembrado|TestFidelidadIconosGestor|TestColorCortoTraeAlfaOpaco|TestConcesionTrasPeticionConGuard|TestPulsarFilaVisibleConHijosRetirados' -v .
+tcr -c 2 -m 1G -r 128 -- env PATH=/home/leonisauro/sdk/go1.24.0/bin:$PATH GOTMPDIR=/home/leonisauro/.cache/apkc-web/gotmp go test -count=1 -run 'TestLasFilasDelAdaptadorSeApilanDentroDeLaPantalla|TestRomElFicheroCoincideConElValorSembrado|TestPulsarFilaVisibleConHijosRetirados|TestAppsDelJsonAlimentanAlPackageManager|TestRomSinAppsConservaLaListaSembrada|TestAvisosDelGestorRegistranUnSoloHelper|TestSolicitudesPermisos|TestConcesionTrasPeticionConGuard|TestFidelidadIconosGestor|TestSolicitudesPermisosEntregadaYNoEntregada|TestColorCortoTraeAlfaOpaco' -v .
 ```
 
-Salida transferida: los ocho `PASS` y `ok github.com/ajinasokan/apkc 0.133s`.
+Salida transferida: once focales PASS — `TestLasFilasDelAdaptadorSeApilanDentroDeLaPantalla`,
+`TestRomElFicheroCoincideConElValorSembrado`, `TestPulsarFilaVisibleConHijosRetirados`,
+`TestAppsDelJsonAlimentanAlPackageManager`, `TestRomSinAppsConservaLaListaSembrada`,
+`TestAvisosDelGestorRegistranUnSoloHelper`, `TestSolicitudesPermisos`,
+`TestConcesionTrasPeticionConGuard`, `TestFidelidadIconosGestor`,
+`TestSolicitudesPermisosEntregadaYNoEntregada` y `TestColorCortoTraeAlfaOpaco` — y:
 
-**HECHO — segunda pasada.** El mismo comando con
-`-run 'TestElModeloTraeElTemaYLasFilasDelAdaptador'` da cuatro `PASS` y
-`ok github.com/ajinasokan/apkc 0.141s`.
+```text
+ok github.com/ajinasokan/apkc 0.177s
+```
+
+**HECHO — pasadas anteriores, de entonces.** Los focales de entonces (ocho `PASS`,
+`ok github.com/ajinasokan/apkc 0.133s`) y la segunda pasada de cuatro `PASS`
+(`ok github.com/ajinasokan/apkc 0.141s`) sobre los 34 `preview*.go` no re-midieron los cuatro focales
+nuevos; el recuento actual es el de arriba.
 
 **LÍMITE — lo que no se corrió.** Sin suite completa ni gate; no se afirma que fase alguna quede
 «hecha» ni «0 pendientes».

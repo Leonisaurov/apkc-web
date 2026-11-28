@@ -1183,11 +1183,11 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
 - §420: tres evasiones de consentimiento WISP confirmadas (`foo.localhost..`, getters y `toString` mutable, `audit-wisp-2.md:23-67`), corregidas con `8faf5d3`/`809f193`; servidor en lista blanca `a445527`/`e6aada2` con MIME correcto y `.mjs` de sonda `403`. Sin sondeo en vivo de una variante permitida.
 - §421: preferencia `z=100000` frente a `siguienteZ=19` y editor `z:80` por encima de la flotante `45` (`critico-historial-z.md:25-36`, `audit-zindex.md:138-152`), más tres defectos de `historial.js` (`audit-historial-2.md:13-36`); arreglo `2eb995c`/`d0f088f`. Re-falsación CDP de diálogos pendiente.
 - §422: el partido de líneas multiplicaba el trabajo por 8,7× en el caso plano (93,04 ms y 17200 `measureText`), y `f8ea8b6`/`b0a6095` lo baja a 21,19 ms y 70 medidas (`perf-texto-fix/despues.txt`). Medido con 200 nodos sintéticos; app real y frecuencia de repintado sin medir.
-- §423: tras sembrar `test_files/`, `id/list:4` abre la carpeta y ya no publica `fotos`/`leeme.txt` (`id/list:0` sí); focal `TestFidelidadIconosGestor` PASS y falsación con «no se puede pulsar la fila 4 de "id/list"», pin `aedcefd…` histórico; sin suite ni gate.
+- §423: tras sembrar `test_files/`, `id/list:3` abre la carpeta y ya no publica `fotos`/`leeme.txt` (`id/list:0` sí; con `id/list:4` la ROM canónica abre `Android`, así que la falsación anterior ya no prueba este caso); focal `TestFidelidadIconosGestor` PASS y falsación con «no se puede pulsar la fila 3 de "id/list"», pin `aedcefd…` histórico; sin suite ni gate.
 - §424: `valores.go:994` anteponía los seis dígitos sin `ff` y el `dump` daba `#00eeeeee`/`#00333333`; tras anteponer `ff`, focal PASS y oráculo acotado `#ffeeeeee`/`#ff333333` (`f312619`). No se promete el `dump` completo byte a byte ni `#RRGGBB`.
 - §425: el pintor de ApkShare usa el color del modelo y el respaldo solo si no se declara, con `#00RRGGBB` opacado y divisor ±12 por componente; oráculo CDP de cinco nodos con 0 píxeles de divisor por `ListView` con `alto: 0`, siete temas `OK`, `prueba: todo en orden` y `7/7` con `[origen] PASS`; sin gates.
-- §426: `ejecucion.solicitudesPermisos` publica `paquete`, `permisos`, `resultados` y `entregada:true` sin estado «pendiente», conservando el aviso; dos focales PASS y ese JSON. Sin `codigo` (el parser de `previewinterprete.go:8923-8927` solo lo lee de un arreglo `[I`), pin `806f2ea…`.
-- §427: el diálogo `#dialogo-peticion-permisos` lee solo el campo estructurado, deduplica con `leerDecision`, botones de 44 px, `Escape` deniega y guarda la decisión en `localStorage` con clave `paquete|sha256`, nunca en `sessionStorage`; `[origen] PASS` (45 observadas) y `dialogo: 21 comprobaciones, 0 fallos`, sin `e2e.sh`.
+- §426: `ejecucion.solicitudesPermisos` publica TODAS las peticiones: `paquete`, `permisos`, `resultados`, `entregada` (solo verdadero si el callback se resolvió) y `helper` en la sintética del estudio; las no entregadas salen con `entregada:false`, sin una etiqueta «pendiente», y el aviso se conserva. Dos focales PASS y ese JSON. Sin `codigo` (el parser de `previewinterprete.go:8923-8927` solo lo lee de un arreglo `[I`), pin `806f2ea…` (histórico).
+- §427: el diálogo `#dialogo-peticion-permisos` lee solo el campo estructurado, deduplica SOLO las peticiones normales con `leerDecision(idPermisosApk)` —una decisión guardada no calla a un helper—, botones de 44 px, `Escape` deniega; la decisión de peticiones normales va a `localStorage` con clave `paquete|sha256` y nunca a `sessionStorage`; la petición helper se relanza en cada corrida sin deduplicar ni persistir y no conmuta los ajustes (`permisos.js:423-427,461-463,514-516`); `[origen] PASS` (45 observadas) y `dialogo: 21 comprobaciones, 0 fallos`, sin `e2e.sh`.
 - §428: `prueba.js` coteja `rutasPermiso(nombre)` contra `rom.json` (5 reglas / 4 permisos con regla) y devuelve `reglas: 5 permisos con regla: 4 fallos: 0`; la falsación mutando `conceder` de `READ_EXTERNAL_STORAGE` da 1 problema y exit 1. `permisos.js` pasa de 19 a 38 etiquetas sin duplicar `SEND_SMS` ni `ACCESS_COARSE_LOCATION`, `RUTAS_ROM` intacto y `dialogo: 21 comprobaciones, 0 fallos` con `[origen] PASS (45 observadas)`; F3 integrada en `9c91350` (studio `2c015d2`), sin gate.
 - §429: el usuario reportó «Search...» repetido y todo distorsionado; el modelo real da 23 nodos y
   671 pasos con seis `textoDinamico`, pero el CDP inicial pinta una sola región
@@ -1209,13 +1209,27 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   CONFIRMADO cerrados el fondo blanco de Notas/Contador con `TEMA_APARATO` y CSS solo para divisor
   y acento, el rollback sin persistencia si `ejecutarPreviewDe` devuelve `null`, el aviso sin cajas,
   el hash real en las vías de build, la identidad `paquete|sha256` unificada y `solicitudesPermisos`
-  solo entregadas. Oráculos finales: `prueba: todo en orden`, `7/7 casos en PASS` con `[origen]
+  publicando TODAS las peticiones, también las no entregadas y la sintética del helper. Oráculos
+  finales: `prueba: todo en orden`, `7/7 casos en PASS` con `[origen]
   PASS`, `dialogo: 37 comprobaciones, 0 fallos` con `[origen] PASS (45 observadas)` e `identidad:
   33 comprobaciones, 0 fallos` con `[origen] PASS (121 observadas)`; sin gate.
-- §432: pin `71956cac29680799c0a8c3aa067598ca8be5e7e4` con la guardia actualizada en `AGENTS.md`;
-  sobre los 34 `preview*.go` materializados y con `geometriafilas_test.go` y
-  `solicitudes_permisos_entregadas_test.go` aparte, ocho focales PASS (`ok github.com/ajinasokan/apkc
-  0.133s`) y una segunda pasada de cuatro PASS (`ok … 0.141s`). Sin suite completa ni gate.
+- Hallazgo corregido por el orquestador (relacionado con §431 y §427): `solicitudesDeModelo`
+  (`permisos.js`) lee ahora la forma REAL del emulador, `solicitudesPermisos[].permisos` como arreglo;
+  antes devolvía `null` con la salida de `apkc preview` y el diálogo no saltaba. Además,
+  `.previa-menu-item` (`style.css`) ya no recorta el texto con elipsis. Sin afirmar fidelidad 1:1 ni
+  «0 pendientes».
+- §432: pin final `af40344cc4a35ce04aebaaf261d01378bc215ba4`, guardia vigente en `AGENTS.md:123,126`;
+  `71956cac29680799c0a8c3aa067598ca8be5e7e4` y `aea4de6250936be69709b839ec6764aef97ef87c` quedan
+  como registros históricos fechados. Sobre los 35 `preview*.go` materializados y con
+  `geometriafilas_test.go`, `solicitudes_permisos_entregadas_test.go`, `previewromapps_test.go` y
+  `volcadoapps_test.go` aparte, once focales PASS (`ok github.com/ajinasokan/apkc 0.177s`):
+  `TestLasFilasDelAdaptadorSeApilanDentroDeLaPantalla`, `TestRomElFicheroCoincideConElValorSembrado`,
+  `TestPulsarFilaVisibleConHijosRetirados`, `TestAppsDelJsonAlimentanAlPackageManager`,
+  `TestRomSinAppsConservaLaListaSembrada`, `TestAvisosDelGestorRegistranUnSoloHelper`,
+  `TestSolicitudesPermisos`, `TestConcesionTrasPeticionConGuard`, `TestFidelidadIconosGestor`,
+  `TestSolicitudesPermisosEntregadaYNoEntregada` y `TestColorCortoTraeAlfaOpaco`. Las pasadas
+  anteriores de ocho (`0.133s`) y cuatro (`0.141s`) focales quedan como registro de entonces, sin
+  re-medir los nuevos. Sin suite completa ni gate.
 - Recuento actualizado: el índice pasa a **402 entradas / 403 filas con cabecera** y `§432`;
   `docs/evidencia.md:9` quedó actualizado a 402 en su preámbulo (`AGENTS.md:11` se actualizó a 392
   en su día y no se tocó en este frente). La reparación del partido de líneas está integrada y
