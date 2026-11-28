@@ -120,10 +120,13 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
      no la prudencia de tokens.
 14. **El único emulador es el submódulo `studio/apkc-emulador` (§357).** El padre ya no guarda pin
     espejo: el gitlink anidado de `studio` apunta a
-    `e887126c4da1eea86ffad4d8bfbe9ae16b72a9b1` y el `HEAD` de `studio` sigue siendo el
+    `037948bb243577630003e1cefbaa90251f4d3e23` y el `HEAD` de `studio` sigue siendo el
     gitlink `HEAD:studio` del padre. Ejecuta la guardia al cerrar cada fase:
     `git -C studio rev-parse HEAD:apkc-emulador` debe dar
-    `e887126c4da1eea86ffad4d8bfbe9ae16b72a9b1`; si no, es un fallo, no un aviso.
+    `037948bb243577630003e1cefbaa90251f4d3e23`; si no, es un fallo, no un aviso.
+    Actualización (fidelidad visual de F-Droid, fecha 2026-11-28): el pin pasó a
+    `037948bb243577630003e1cefbaa90251f4d3e23`, vigilado con la guardia de arriba;
+    `e887126c4da1eea86ffad4d8bfbe9ae16b72a9b1` queda como registro histórico fechado.
     Actualización (centros medidos de la barra, fecha 2026-11-28): el pin pasó a
     `e887126c4da1eea86ffad4d8bfbe9ae16b72a9b1`, vigilado con la guardia de arriba;
     `b4a5abcf91ca7c59c2791a383dabdf34184e1954` queda como registro histórico fechado.

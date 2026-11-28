@@ -1337,5 +1337,11 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   sin solape. `fdroid.json` `714e22f6…` con 6 hojas `rect.x`/`rect.y` cambiadas, cuatro focales en
   verde y falsación `--- FAIL`. Queda un `Discover` sobrante arriba y no hay fidelidad de tema,
   cabecera ni iconos; sin gate ni publicación.
-- Recuento vigente: el índice pasa a 414 entradas / 415 filas con cabecera y `§444`
+- §445: capa de fidelidad visual de F-Droid medida en el cell (17 nodos: cabecera, secciones, siete
+  iconos, pastilla y un solo `Discover`) publicada en campos ya existentes, sin esquema nuevo ni
+  recorte de texto. Nueve focales `--- PASS`, suite `ok … 263.239s`, `fdroid.json` `c3d6bb9b…`.
+  Crítico APROBAR: mejora real frente a §444 y sin regresión; corregido el claim del séptimo icono
+  (sí se publica, faltan sus etiquetas). Queda declarada la división en dos renglones de tres cadenas
+  por remuestreo anisótropo, con medición CDP pendiente; sin gate ni publicación.
+- Recuento vigente: el índice pasa a 415 entradas / 416 filas con cabecera y `§445`
   (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes».
