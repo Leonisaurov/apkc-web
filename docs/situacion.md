@@ -1314,8 +1314,9 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   `pulsaFilaPedida` compartido y `modeloDeBytesConOpciones`, tres focales pasan, la falsación negativa
   falla, la sonda wasm da `fin-ordenes=[1:0,2:0,3:0]` con `test_file1..3.txt` y `prueba.js` está en
   orden. Crítico APROBAR sin `CONFIRMADO`; los dos fallos de la suite se reproducen en el pin sin los
-  cambios y quedan como deuda del pin `a8f184ad…`. Pin vigente `b6d89f5…`; sin CDP de verificación,
-  gate ni publicación, y sin afirmar que la página funcione.
+  cambios y quedan como deuda del pin `a8f184ad…`. La CDP sobre 8791 confirmó después que el clic real
+  publica `test_file1..3.txt` con `apkc:fin-orden codigo 0`; el `FAIL` anterior era un falso negativo
+  de la sonda. Pin vigente `b6d89f5…` en ese frente; sin gate ni publicación.
 - §442: `Column`/`Row` se apilan como contenedores lineales y los cuatro textos de F-Droid quedan en
   `y=0,24,48,72` (`fdroid.json` `e037fc2b…` regenerado desde el pin fusionado), con golden no Compose
   intacto y tres focales en verde. El measure pass del dex no es publicable: cero

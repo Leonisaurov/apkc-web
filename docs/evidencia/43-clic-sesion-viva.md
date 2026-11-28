@@ -59,8 +59,31 @@ materializada desde el pin sin los cambios del builder (`FAIL github.com/ajinaso
 para los dos focales), así que son **deuda del pin `a8f184ad…`**, no regresión de `b6d89f5`. No se
 corrigieron por estar fuera del alcance.
 
+### Verificación CDP sobre 8791 (cierre del falso negativo)
+
+El primer informe (`~/.cache/apkc-web/verificacion-clic-8791/informe.md`) dio `FAIL` porque la
+sonda esperaba con `/test_file/`, que coincide con la fila original `test_files` y la hacía salir
+antes de que la orden volviera. Con `/^test_file[123]\.txt$/` y contando los mensajes del worker:
+
+```
+node ~/.cache/apkc-web/verificacion-clic-8791/sonda-final.mjs     # rc=0
+TRAS CLIC REAL:
+  filas DESPUES: 0 test_file1.txt, 1 test_file2.txt, 2 test_file3.txt
+  pulsos ["id/list:3"], argv ["preview","--sesion","previa-2","--pulsar","id/list:3"]
+  dtObservacionMs 604, vigilante ""
+CONTADOR INBOUND (setterCalls 1):
+  porTipo {error:1, wisp-nucleo:1, salida:1, apkc:fin-orden:1, fin-orden-recibido:1,
+           terminado:1, contenido:2}  total 8
+  dt 589 salida; dt 590 apkc:fin-orden id 1 codigo 0; dt 591 terminado id 33 codigo 0
+```
+
+Solo hubo un `salida` y un `apkc:fin-orden`, así que se falsaron tanto el reinicio continuo del
+watchdog (`pestana.js:109`) como la hipótesis de que el bucle Go no publicara el fin de orden. El
+`ENOENT /proyecto` es anterior al clic y no bloquea. La sonda mantuvo wasm y hospedador reales;
+apagó su chromium sin dejar PID ni perfil.
+
 ### Alcance
 
-No se ejecutó CDP de verificación sobre 8791 tras la integración, ni gate, ni publicación, ni push.
-No se afirma que la página funcione, que el Gestor abra archivos en la pestaña ni que haya
+La página abre la carpeta del Gestor y publica las tres filas en el clic real. No se corrió gate,
+publicación ni push, y el asunto de la suite roja sigue abierto por separado; no se afirma
 «0 pendientes» (regla 11). La guardia del pin vigente está en `AGENTS.md:124-127`.
