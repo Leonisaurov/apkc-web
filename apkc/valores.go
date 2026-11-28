@@ -779,6 +779,7 @@ func itemsDePlural(d *xml.Decoder, nombre string) ([]registroEscribir, error) {
 		"other": 0x01000004, "zero": 0x01000005, "one": 0x01000006,
 		"two": 0x01000007, "few": 0x01000008, "many": 0x01000009,
 	}
+	vistos := map[string]bool{}
 	out := []registroEscribir{}
 	for {
 		tok, err := d.Token()
@@ -800,6 +801,12 @@ func itemsDePlural(d *xml.Decoder, nombre string) ([]registroEscribir, error) {
 				cantidad = a.Value
 			}
 		}
+		// aapt2 rechaza la cantidad repetida con error: duplicate quantity. Medido con dos
+		// `quantity="one"`: rc 1, mientras aquí se emitían dos registros 0x01000006.
+		if vistos[cantidad] {
+			return nil, fmt.Errorf("la cantidad %q de %s está duplicada", cantidad, nombre)
+		}
+		vistos[cantidad] = true
 		id, ok := cantidades[cantidad]
 		if !ok {
 			return nil, fmt.Errorf("la cantidad %q de %s no esta medida", cantidad, nombre)
@@ -931,6 +938,8 @@ func enteroDeTexto(texto string) (valorEscribir, error) {
 // fraccionDeTexto: `50%` y `50%p` salen tipo fracción 0x06. Medido en el parrafo 105: 0.25/0.5/0.75
 // usan radix 3 (`0x20000030`/`0x40000030`/`0x60000030`), 1.0 es `0x100`, 1.5 es `0xC00020` y el
 // bit bajo distingue `%p` (`0x31`). La cuenta se hace en float32, como aapt2: 10% da `0x0CCCCD30`.
+// Las negativas también se aceptan: la mantisa va como complemento a dos de 24 bits (aapt2 da
+// `0xf9999a30` a `-5%`, `0xffffff00` a `-100%` y `0xff400020` a `-150%`).
 func fraccionDeTexto(texto string) (valorEscribir, error) {
 	s := strings.TrimSpace(texto)
 	porcentaje := false
@@ -942,17 +951,23 @@ func fraccionDeTexto(texto string) (valorEscribir, error) {
 		return valorEscribir{}, fmt.Errorf("%q no es una fracción (falta %%)", texto)
 	}
 	f, err := strconv.ParseFloat(s, 32)
-	if err != nil || f < 0 {
-		return valorEscribir{}, fmt.Errorf("%q no es una fracción positiva", texto)
+	if err != nil {
+		return valorEscribir{}, fmt.Errorf("%q no es una fracción", texto)
 	}
 	v := float32(f) / 100
+	magnitud := v
+	if magnitud < 0 {
+		magnitud = -magnitud
+	}
 	var datos uint32
 	switch {
-	case v == 0:
+	case magnitud == 0:
 		datos = 0
-	case v == 1:
-		datos = 0x100
-	case v < 1:
+	case float64(magnitud) == math.Trunc(float64(magnitud)):
+		// aapt2 guarda los enteros con radix 0: 100% es 0x100, 200% es 0x200 y -100% su
+		// complemento a dos de 24 bits, 0xffffff00. Medido en el arsc de build-tools 35.0.1.
+		datos = uint32(int32(v)) << 8
+	case magnitud < 1:
 		// aapt2 redondea hacia arriba el valor de 24 bits: 10% da 0x0CCCCD30, no 0x0CCCCC30
 		datos = uint32(math.Ceil(float64(v*float32(8388608.0))))<<8 | 0x30
 	default:
