@@ -40,7 +40,7 @@ Salida transferida: los tres PASS, `ok github.com/ajinasokan/apkc 0.115s`;
 vuelve a PASS.
 
 **HECHO — el oráculo con el MISMO wasm que sirve la pestaña** (`~/.cache/apkc-web/preview/apkc.wasm`,
-mtime 2026-11-27 23:32:33) en el hospedador de Node. Comando:
+mtime 2026-11-27 23:32:54) en el hospedador de Node. Comando:
 
 ```sh
 node shim/navegador-sim.js --montar <rom-pagina.json>:/rom.json --montar <ApkShare.apk>:/in.apk <wasm> preview --rom /rom.json /in.apk
@@ -66,7 +66,7 @@ gate, sin suite completa, sin publicación.
 `rom-pagina.json` = `/home/leonisauro/.cache/apkc-web/rom-incompleta/rom-pagina.json` (259 bytes),
 `ApkShare.apk` = `/home/leonisauro/Develop/Android/ApkShare/build/app.apk`, `wasm` =
 `/home/leonisauro/.cache/apkc-web/preview/apkc.wasm` (el servido por 8791, mtime `2026-11-27
-23:32:33`). La focal se ejecutó de nuevo sobre el pin integrado: tres `PASS` y `ok
+23:32:54`). La focal se ejecutó de nuevo sobre el pin integrado: tres `PASS` y `ok
 github.com/ajinasokan/apkc 0.115s`; la salida línea por línea está en el informe del builder
 (`fijar-rom-incompleta`). El `critico` de este frente está en curso.
 
