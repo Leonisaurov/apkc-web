@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§445` (415 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§446` (416 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -458,12 +458,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §443 | Suite verde por causa real: `cuentaEntera` (`dexinstr.go:2174-2247`) pisaba el índice vivo con `/2addr` y daba `suma 7`; guardia con `vivoTrasSaltoAtras` y forma 23x `0x290`, falsación `--- FAIL` al revertirlo, regresión §66 intacta. La frontera inerte se estrechó a `os.LookupEnv` con nuevos asertos y test con `HOME` inexistente, con dos falsaciones `--- FAIL`. `go test ./...` → `ok … 249.335s` y el crítico lo repitió con `ok … 253.716s`, 0 `FAIL`. `banco/banco.sh` no ejecutado: sin `rish`/`sudo`/`dexdump` en este escritorio | [45-suite-verde.md](evidencia/45-suite-verde.md) |
 | §444 | Barra inferior de Compose en centros medidos del cell: `uiautomator dump` en display virtual 960×640 a 240 dpi y remuestreo anisótropo declarado a 360×640; el primer diff recortaba las etiquetas a `cov`/`arc`/`app` y fue RECHAZADO por regresión visible, el rediseño conserva el ancho natural y escribe solo el centro (`X=centro−ancho/2`, `Y=570`). Cuatro focales `--- PASS`, falsación `--- FAIL`, golden no Compose byte a byte, `fdroid.json` `714e22f6…` con 6 hojas `rect.x`/`rect.y` cambiadas. Crítico APROBAR en reentrada: `Discover`, `Search` y `My apps` completos y sin solape; queda un `Discover` sobrante como limitación declarada. Sin fidelidad de tema, cabecera ni iconos | [46-barra-compose-medida.md](evidencia/46-barra-compose-medida.md) |
 | §445 | Fidelidad visual de F-Droid con capa medida del cell: 17 nodos (cabecera, secciones, siete iconos recortados, pastilla, un solo `Discover`) publicados en campos ya existentes, sin esquema nuevo ni recorte de texto; nueve focales `--- PASS`, suite `ok … 263.239s`, `fdroid.json` `c3d6bb9b…`. Crítico APROBAR: mejora real frente a §444, sin regresión; corregido el claim erróneo del séptimo icono (sí se publica, faltan sus etiquetas). Queda declarada la división en dos renglones de tres cadenas por remuestreo anisótropo, con medición CDP pendiente. Sin gate ni publicación | [47-fidelidad-cel-medida.md](evidencia/47-fidelidad-cel-medida.md) |
+| §446 | Menú interno del Gestor: `oyenteEnPunto` daba prioridad a la fila sintética `id/list:N` por profundidad, así que «New folder» y «Theme: System» pulsaban otra cosa. Commit `c7b4624` (integrado en `studio/` como `3b2a864`) prioriza los nodos `id/menu_*` por prefijo y formato de idRef, sin literales de la Gestor ni cambio del intérprete. CDP con marcador: antes `id/list:0`/`id/list:1`, después `0x7f03000c`/`0x7f030007`; regresiones verdes (`prueba.js`, `sonda-layout.js` 7/7, tres focales §441, suite `ok … 225.501s`). Crítico APROBAR. Queda incierto que la etiqueta de tema no cambie; la flecha es otro frente | [48-menu-gestor.md](evidencia/48-menu-gestor.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444` y `§445`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445` y `§446`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad), `§315-316` (incremental), `§321-325` (infra),
@@ -601,6 +602,13 @@ Nueve focales y la suite en verde; el JSON pasa a `c3d6bb9b…` sin campos nuevo
 mejora visible real frente a §444 y corrigió el claim del séptimo icono (sí se publica; faltan sus
 etiquetas de texto). Recuento vigente: 415 entradas / 416 filas con cabecera. Sin gate ni publicación;
 la división en dos renglones de tres cadenas queda como medición pendiente, no como fidelidad.
+
+**`§446` medido**: el menú interno del Gestor pulsaba la fila sintética porque ganaba por profundidad;
+el cambio prioriza por prefijo `id/menu_` y formato de idRef, sin literales de la apk ni cambio del
+intérprete. La sonda con marcador demuestra los argv antes (`id/list:0/1`) y después
+(`0x7f03000c/0x7f030007`), y las regresiones están en verde. Recuento vigente: 416 entradas / 417
+filas con cabecera. Queda incierto el texto del tema tras el clic y la flecha pertenece a otro frente;
+no se afirma «Gestor funciona» ni «0 pendientes».
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita
 números de línea del fichero antiguo de 14.501 líneas: hoy el equivalente es buscar `§1` (88 tests) y

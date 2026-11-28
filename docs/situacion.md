@@ -1343,5 +1343,10 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   Crítico APROBAR: mejora real frente a §444 y sin regresión; corregido el claim del séptimo icono
   (sí se publica, faltan sus etiquetas). Queda declarada la división en dos renglones de tres cadenas
   por remuestreo anisótropo, con medición CDP pendiente; sin gate ni publicación.
-- Recuento vigente: el índice pasa a 415 entradas / 416 filas con cabecera y `§445`
+- §446: el menú interno del Gestor pulsaba la fila sintética `id/list:N` por profundidad. El cambio
+  en `previa-panel.js` prioriza los nodos `id/menu_*` por prefijo y formato de idRef, sin literales de
+  la Gestor; la CDP con marcador pasa de `id/list:0/1` a `0x7f03000c/0x7f030007`, con regresiones
+  verdes y crítico APROBAR. Queda incierto que la etiqueta de tema no cambie; la flecha superior es
+  otro frente (`getParentFile`). Sin gate ni publicación.
+- Recuento vigente: el índice pasa a 416 entradas / 417 filas con cabecera y `§446`
   (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes».
