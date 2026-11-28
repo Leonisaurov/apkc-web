@@ -131,7 +131,7 @@ deduplica SOLO las peticiones normales con `leerDecision(idPermisosApk)` —una 
 calla a un helper—, botones de 44 px, `Escape` = denegar; la decisión de peticiones normales va a
 `localStorage` con clave `paquete|sha256` y nunca a `sessionStorage`; la petición helper se relanza en
 cada corrida sin deduplicar ni persistir y no conmuta los ajustes
-(`permisos.js:423-427,461-463,514-516`); `aplicarPermisos` relanza `preview` con `--permiso`. No se
+(forma real de `solicitudesPermisos` en `permisos.js:275-304` y dedupe en `:537`); `aplicarPermisos` relanza `preview` con `--permiso`. No se
 promete repetir el callback (D1).
 
 **HECHO — verificación.** Comando, en `studio/`:

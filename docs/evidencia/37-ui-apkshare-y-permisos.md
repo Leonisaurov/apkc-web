@@ -131,7 +131,7 @@ node prueba-dialogo-permisos.js --directorio=.
 ```
 
 ```text
-dialogo: 37 comprobaciones, 0 fallos
+dialogo: 53 comprobaciones, 0 fallos
 [origen] PASS (45 observadas)
 ```
 

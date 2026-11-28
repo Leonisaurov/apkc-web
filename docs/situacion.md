@@ -1187,7 +1187,7 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
 - §424: `valores.go:994` anteponía los seis dígitos sin `ff` y el `dump` daba `#00eeeeee`/`#00333333`; tras anteponer `ff`, focal PASS y oráculo acotado `#ffeeeeee`/`#ff333333` (`f312619`). No se promete el `dump` completo byte a byte ni `#RRGGBB`.
 - §425: el pintor de ApkShare usa el color del modelo y el respaldo solo si no se declara, con `#00RRGGBB` opacado y divisor ±12 por componente; oráculo CDP de cinco nodos con 0 píxeles de divisor por `ListView` con `alto: 0`, siete temas `OK`, `prueba: todo en orden` y `7/7` con `[origen] PASS`; sin gates.
 - §426: `ejecucion.solicitudesPermisos` publica TODAS las peticiones: `paquete`, `permisos`, `resultados`, `entregada` (solo verdadero si el callback se resolvió) y `helper` en la sintética del estudio; las no entregadas salen con `entregada:false`, sin una etiqueta «pendiente», y el aviso se conserva. Dos focales PASS y ese JSON. Sin `codigo` (el parser de `previewinterprete.go:8923-8927` solo lo lee de un arreglo `[I`), pin `806f2ea…` (histórico).
-- §427: el diálogo `#dialogo-peticion-permisos` lee solo el campo estructurado, deduplica SOLO las peticiones normales con `leerDecision(idPermisosApk)` —una decisión guardada no calla a un helper—, botones de 44 px, `Escape` deniega; la decisión de peticiones normales va a `localStorage` con clave `paquete|sha256` y nunca a `sessionStorage`; la petición helper se relanza en cada corrida sin deduplicar ni persistir y no conmuta los ajustes (`permisos.js:423-427,461-463,514-516`); `[origen] PASS` (45 observadas) y `dialogo: 21 comprobaciones, 0 fallos`, sin `e2e.sh`.
+- §427: el diálogo `#dialogo-peticion-permisos` lee solo el campo estructurado, deduplica SOLO las peticiones normales con `leerDecision(idPermisosApk)` —una decisión guardada no calla a un helper—, botones de 44 px, `Escape` deniega; la decisión de peticiones normales va a `localStorage` con clave `paquete|sha256` y nunca a `sessionStorage`; la petición helper se relanza en cada corrida sin deduplicar ni persistir y no conmuta los ajustes (forma real de `solicitudesPermisos` en `permisos.js:275-304` y dedupe en `:537`); `[origen] PASS` (45 observadas) y `dialogo: 53 comprobaciones, 0 fallos` sobre el árbol final, sin `e2e.sh`.
 - §428: `prueba.js` coteja `rutasPermiso(nombre)` contra `rom.json` (5 reglas / 4 permisos con regla) y devuelve `reglas: 5 permisos con regla: 4 fallos: 0`; la falsación mutando `conceder` de `READ_EXTERNAL_STORAGE` da 1 problema y exit 1. `permisos.js` pasa de 19 a 38 etiquetas sin duplicar `SEND_SMS` ni `ACCESS_COARSE_LOCATION`, `RUTAS_ROM` intacto y `dialogo: 21 comprobaciones, 0 fallos` con `[origen] PASS (45 observadas)`; F3 integrada en `9c91350` (studio `2c015d2`), sin gate.
 - §429: el usuario reportó «Search...» repetido y todo distorsionado; el modelo real da 23 nodos y
   671 pasos con seis `textoDinamico`, pero el CDP inicial pinta una sola región
@@ -1211,7 +1211,7 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   el hash real en las vías de build, la identidad `paquete|sha256` unificada y `solicitudesPermisos`
   publicando TODAS las peticiones, también las no entregadas y la sintética del helper. Oráculos
   finales: `prueba: todo en orden`, `7/7 casos en PASS` con `[origen]
-  PASS`, `dialogo: 37 comprobaciones, 0 fallos` con `[origen] PASS (45 observadas)` e `identidad:
+  PASS`, `dialogo: 53 comprobaciones, 0 fallos` con `[origen] PASS (45 observadas)` e `identidad:
   33 comprobaciones, 0 fallos` con `[origen] PASS (121 observadas)`; sin gate.
 - Hallazgo corregido por el orquestador (relacionado con §431 y §427): `solicitudesDeModelo`
   (`permisos.js`) lee ahora la forma REAL del emulador, `solicitudesPermisos[].permisos` como arreglo;
@@ -1235,3 +1235,9 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   en su día y no se tocó en este frente). La reparación del partido de líneas está integrada y
   re-falsada por sonda CDP; F3 quedó integrada y verificada en `9c91350` (studio `2c015d2`), pero no
   se corrió el gate, así que no se afirma «0 pendientes» ni «terminado».
+- Preguntas abiertas del `critico` final (`critico-final-cierre.md`), no hallazgos `CONFIRMADO`: no
+  se midió una lista `solicitudesPermisos` MIXTA (helper y real a la vez) en un mismo JSON —la guarda
+  `crudo.every` existe pero el arnés usa dos JSON separados—; no se aisló visualmente si el scroll
+  mueve la franja de búsqueda o la cabecera; y el significado de `{"cerrados":0,"abiertos":5}` en la
+  métrica del menú de `prueba.js` queda por interpretar. No se corrió `sonda-layout.js` ni
+  `prueba-identidad-panel.js` en esa ronda.
