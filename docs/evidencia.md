@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§442` (412 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§443` (413 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -455,12 +455,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §440 | Frontera visual de Compose en la Fase G: el JSON de F-Droid se regeneró desde el pin canónico `a8f184ad…` (35 `preview*.go` `cmp`-idénticos, `apkc-preview` `4fc63dac…`, `fdroid.json` `400539ef…`); la sonda CDP pintó con el pintor servido en 8791 (`[origen] PASS`, `ajenas:[]`, contador `observadas` no determinista) y dejó `jobs vivos: 0` sin chromium ni perfil huérfanos, y `sonda-layout.js` dio `7/7`. Las dos PNG leídas muestran F-Droid real con tema oscuro, cabecera, iconos y barra inferior frente a un lienzo claro con cuatro textos amontonados en `0,0`: frontera visual medida, no fidelidad; no se afirma que F-Droid funcione. Sin gate ni push | [42-compose-g-frontera-visual.md](evidencia/42-compose-g-frontera-visual.md) |
 | §441 | Clic de fila en la sesión viva: `aplicaEvento` no atendía `id/X:N` (`cortaFila` solo estaba en la pasada) y el arranque JS descartaba `--rom`; `pulsaFilaPedida` comparte el cuerpo y `modeloDeBytesConOpciones` entrega la ROM. Tres focales `--- PASS`, falsación negativa `--- FAIL`, sonda wasm `fin-ordenes=[1:0,2:0,3:0]` con `id/list=["test_file1.txt","test_file2.txt","test_file3.txt"]`, `prueba: todo en orden`. Crítico APROBAR sin `CONFIRMADO`. Dos fallos de `go test ./...` reproducidos en el pin sin los cambios: deuda del pin, no regresión. CDP sobre 8791 en verde: el clic real publica `test_file1..3.txt`, `apkc:fin-orden codigo 0` a los 590 ms; el `FAIL` anterior era un falso negativo de la sonda. Sin gate ni publicación | [43-clic-sesion-viva.md](evidencia/43-clic-sesion-viva.md) |
 | §442 | Geometría de Compose: `tipoDeContenedor` no reconocía `Column`/`Row` y `colocar` dejaba los cuatro `Text` en el origen; el commit `23fd208` los trata como lineales con orientación vertical. Tres focales `--- PASS` y falsación con rects repetidos/solapados; JSON de F-Droid regenerado desde el pin fusionado SHA `e037fc2b…` con los hijos en `y=0,24,48,72`; golden no Compose byte a byte. Nivel 2 medido como no publicable: cero `placeAt`/`setMeasuredSize`/`remeasure` con `pasos=237477`, causa `composeSetContent` con `composerSintetico`; sin coordenadas inventadas ni umbrales en el JSON. Contigüidad sí, fidelidad no | [44-geometria-compose.md](evidencia/44-geometria-compose.md) |
+| §443 | Suite verde por causa real: `cuentaEntera` (`dexinstr.go:2174-2247`) pisaba el índice vivo con `/2addr` y daba `suma 7`; guardia con `vivoTrasSaltoAtras` y forma 23x `0x290`, falsación `--- FAIL` al revertirlo, regresión §66 intacta. La frontera inerte se estrechó a `os.LookupEnv` con nuevos asertos y test con `HOME` inexistente, con dos falsaciones `--- FAIL`. `go test ./...` → `ok … 249.335s` y el crítico lo repitió con `ok … 253.716s`, 0 `FAIL`. `banco/banco.sh` no ejecutado: sin `rish`/`sudo`/`dexdump` en este escritorio | [45-suite-verde.md](evidencia/45-suite-verde.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441` y `§442`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442` y `§443`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad), `§315-316` (incremental), `§321-325` (infra),
@@ -577,6 +578,13 @@ como no publicable: el measure pass del dex no se ejecuta (`composeSetContent` u
 sintético), con cero `placeAt`/`setMeasuredSize`/`remeasure`; no se publicaron coordenadas inventadas
 ni los umbrales de la foto del cell. Recuento vigente: 412 entradas / 413 filas con cabecera. Sin
 gate ni publicación; no se afirma fidelidad ni «Fase G hecha».
+
+**`§443` medido**: la deuda de §441/§442 se cerró por causa real. El emisor ya no escribe la cuenta
+conmutativa sobre el índice vivo (`suma 10`, `0x290` 23x, falsación con `0x01b0` → `--- FAIL`) y la
+frontera inerte se estrechó a `os.LookupEnv` añadiendo asertos, no relajándolos. `go test ./...` da
+`ok` en dos ejecuciones independientes (249.335 s y 253.716 s), con cero `FAIL`. Recuento vigente:
+413 entradas / 414 filas con cabecera. `banco/banco.sh` sigue sin ejecutarse en este escritorio por
+falta de `rish`/`sudo`/`dexdump`; no se afirma validez ART por analogía ni «0 pendientes».
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita
 números de línea del fichero antiguo de 14.501 líneas: hoy el equivalente es buscar `§1` (88 tests) y

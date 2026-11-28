@@ -1324,5 +1324,11 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   `composerSintetico`; no se inventaron coordenadas ni se publicaron umbrales. Contigüidad sí,
   fidelidad no. El usuario eligió medir en el cell sin cambiar esquema, con procedencia en la
   evidencia; esa medición sigue en curso. Crítico APROBAR sin `CONFIRMADO`; sin gate ni publicación.
-- Recuento vigente: el índice pasa a 412 entradas / 413 filas con cabecera y `§442`
+- §443: la suite volvió a `ok` por causa real. `cuentaEntera` ya no escribe la cuenta conmutativa
+  sobre el índice vivo del bucle (`suma 10`, `add-int` 23x `0x290`; falsación con `/2addr` →
+  `--- FAIL`; regresión §66 intacta) y la frontera inerte se estrechó a `os.LookupEnv` con asertos
+  nuevos y dos falsaciones. `go test ./...` → `ok … 249.335s` y el crítico lo repitió con
+  `ok … 253.716s`, 0 `FAIL`. `banco/banco.sh` sigue sin ejecutarse aquí por falta de `rish`/`sudo`/
+  `dexdump`; no se afirma validez ART por analogía.
+- Recuento vigente: el índice pasa a 413 entradas / 414 filas con cabecera y `§443`
   (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes».
