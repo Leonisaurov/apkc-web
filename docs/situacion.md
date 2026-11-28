@@ -1362,5 +1362,10 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   canje y restauración verificada, seis criterios en verde, falsación `--- FAIL` y suite
   `ok … 252.918s`. CDP final con capturas de vuelta a la raíz. Crítico APROBAR; queda fuera
   `File.isHidden()`. Sin gate ni publicación.
-- Recuento vigente: el índice pasa a 419 entradas / 420 filas con cabecera y `§449`
+- §450: el SW de desarrollo de 8791 precachea los 41 módulos del grafo. 13 entradas nuevas en el
+  `SHELL` de `servidor.js` y guard en `prueba.js` que conserva el de §439; falsificación rc 1/rc 0 y
+  offline con red cortada en el target SW (módulo 200 `fromServiceWorker`, contraejemplo HTML rc 1).
+  `sw.js` publicado no se tocó. Servidor relanzado desde `studio/` (PID 60337). Quedan fuera la
+  paridad del `sw.js` publicado y la vigilancia de `servidor.js`.
+- Recuento vigente: el índice pasa a 420 entradas / 421 filas con cabecera y `§450`
   (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes».

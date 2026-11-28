@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§449` (419 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§450` (420 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -462,12 +462,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §447 | Consola tipo LogCat: buffer de sesión con niveles, tiempo relativo, retención de `println` y errores y auto-expiración del aviso de fin (4500 ms, 12 s si hay error reciente, nunca en `error`). Commit `05737bf` integrado en `studio/` como `430db3c`, conservando el menú de §446. Sonda CDP 5/5, `prueba.js` en orden, `sonda-layout.js` 7/7; ANSI y `ruta:línea` intactos. `prueba-pestana.js` sigue rojo con los mismos 35 fallos que el prístino (cero regresiones, no verde). Crítico APROBAR | [49-consola-logcat.md](evidencia/49-consola-logcat.md) |
 | §448 | El 403 de `/registro-sesion.js` era operativo: el servidor PID 5889 arrancó antes de que §447 escribiera el fichero y tenía la lista blanca congelada; no era el SW ni §439. Reiniciado como PID 44241: módulo 200, `/` 200 con COOP/COEP y wasm `75250111…`; sonda CDP repetida con cero 403, cero `Failed to load resource` y cero `ERR_ABORTED`. Queda abierta la deuda de `SHELL`/vigilancia de `servidor.js`, declarada | [50-403-registro-sesion.md](evidencia/50-403-registro-sesion.md) |
 | §449 | La flecha del Gestor (`id/back_button`, verificado en `resources.arsc`) volvía al padre en el cell pero no en el web: `File.getParentFile()` no estaba modelado (`previewinterprete.go:6583-6587`) y `m()` retornaba falso. Stub genérico `objetoDeRuta(ruta[:i])` en `:11665`; Fase 0 con canje atómico y seis criterios en verde, falsación con stubs apagados `--- FAIL`, suite `ok … 252.918s` y CDP final con capturas de vuelta a la raíz. Crítico APROBAR tras corregir el literal del test. Sin gate ni publicación | [51-flecha-gestor.md](evidencia/51-flecha-gestor.md) |
+| §450 | El SW de desarrollo de 8791 precachea el grafo ESM completo: 13 módulos añadidos al `SHELL` de `servidor.js` (entre ellos `registro-sesion.js`) y guard nuevo en `prueba.js` que conserva el de §439. Falsación rc 1/rc 0 con SHELL falso/bueno; offline con red cortada en el target SW, módulo 200 `fromServiceWorker` y contraejemplo falso con MIME HTML rc 1. `sw.js` publicado no se tocó. Servidor relanzado desde `studio/` (PID 60337), módulo 200, SHELL presente y wasm `2d2e2274…`. Crítico APROBAR | [52-shell-precache.md](evidencia/52-shell-precache.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448` y `§449`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449` y `§450`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad), `§315-316` (incremental), `§321-325` (infra),
@@ -630,6 +631,13 @@ el mismo APK sí volvía al padre. El stub genérico y la Fase 0 con canje/resta
 el clic con capturas de vuelta a la raíz, con falsación y suite en verde. Recuento vigente: 419
 entradas / 420 filas con cabecera. Queda fuera `File.isHidden()`; no se afirma «Gestor funciona» ni
 «0 pendientes».
+
+**`§450` medido**: el SW de desarrollo de 8791 precachea los 41 módulos del grafo; el guard nuevo
+no relaja el de §439 y la falsificación falla/pasa con SHELL falso/bueno. La sonda offline corta la
+red en el target del SW y aserta que ese target existe, con contraejemplo de MIME HTML. Recuento
+vigente: 420 entradas / 421 filas con cabecera. El servidor sirve desde `studio/` (PID 60337);
+quedan fuera la paridad del `sw.js` publicado y la vigilancia de `servidor.js`. Sin gate ni
+publicación, sin «0 pendientes».
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita
 números de línea del fichero antiguo de 14.501 líneas: hoy el equivalente es buscar `§1` (88 tests) y
