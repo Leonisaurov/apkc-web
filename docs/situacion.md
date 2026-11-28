@@ -1235,6 +1235,7 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   en su día y no se tocó en este frente). La reparación del partido de líneas está integrada y
   re-falsada por sonda CDP; F3 quedó integrada y verificada en `9c91350` (studio `2c015d2`), pero no
   se corrió el gate, así que no se afirma «0 pendientes» ni «terminado».
+- §433: la ROM parcial que genera `studio/instaladas.js` (solo `apps:[{paquete,etiqueta,actividad}]`) ya no sustituye la ROM sembrada: con `--rom` se deserializa `romPorDefectoJSON` y después el fichero encima, de modo que `apps` gana y `almacenamiento.ruta` se conserva; sin `--rom` no hay cambio. Tres focales PASS (`ok github.com/ajinasokan/apkc 0.115s`), falsación sin el merge con `--- FAIL`/exit 1 y oráculo del MISMO wasm de la pestaña sin el error (ApkShare `nodos:11`/`pasos:323`, Gestor `nodos:30` y 35 con `READ_EXTERNAL_STORAGE`), pin `0db6d9631604f3bcd4ac621885e4eb90c06e2b4a`. Sin gate, suite completa ni publicación; el `critico` del frente sigue en curso. Recuento vigente: el índice pasa a **403 entradas / 404 filas con cabecera** y `§433` (`docs/evidencia.md:9` actualizado a 403); no se afirma «0 pendientes».
 - Preguntas abiertas del `critico` final (`critico-final-cierre.md`), no hallazgos `CONFIRMADO`: no
   se midió una lista `solicitudesPermisos` MIXTA (helper y real a la vez) en un mismo JSON —la guarda
   `crudo.every` existe pero el arnés usa dos JSON separados—; no se aisló visualmente si el scroll
