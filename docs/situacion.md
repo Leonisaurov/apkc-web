@@ -1271,3 +1271,27 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   `docs/plan.md:84`, que no se reescriben. Falta la cláusula de la pestaña, en curso en otro
   worktree, y la comparación visual de Fase G: sin gate, publicación ni «Fase F hecha». Recuento:
   índice en 404 entradas / 405 filas con cabecera; no se afirma «0 pendientes».
+- §435 (frente B): el modelo ya publicaba `marcado` para los cinco tipos marcables y el pintor solo
+  tenía cuatro líneas de prosa/rótulo (`vista-previa.js:171,406,1352,1410`); `1b1ffd4` dibuja formas
+  geométricas sin drawables. Sonda CDP `xml-b/sonda-marcado.mjs`: `[sonda] 0/6` antes y `[sonda] 6/6`
+  después (CheckBox 57 px, Switch 236 px, RadioButton 60 px, CheckedTextView 50 px, ToggleButton 57 px,
+  TextView 0 px) dentro de `40,100,200×48`, `[origen] PASS`; capturas `canvas-despues-*.png` leídas;
+  sin gate.
+- §436 (frente A): `minWidth`/`minHeight` son un piso medido en ART —13→288 y 13→216, 28→173 y 28→115
+  en hoja y contenedor, pero 24→24 y 48→48 bajo `EXACTLY` con peso— implementado en
+  `preview.go:95,255,2720,3879,3955,4063,4108` sin campos JSON nuevos; cuatro focales PASS y cinco APK
+  de control byte-idénticos. Pregunta abierta: `build --linker go` emite `android:minWidth` como
+  TYPE_STRING y ART falla; el enlazador queda por arreglar. Sin gate.
+- §437 (frentes E y F): 15 propiedades y 18 tipos en `layout-editor.js:35-51,90-139`, matriz sin campos
+  inertes y `hint`/`textColorHint` con ida y vuelta por `EDITOR.cambiar()`; `[arnés-e] 6/6 PASS`.
+  Autocompletado: `contextoDeCompletado` devolvía null con prefijo suelto, `javap` confirma
+  `(I)Landroid/view/View;`, `[sonda] 12/12` y `[origen] PASS`; deuda de `v.find` (findFocus primero) y
+  `this.find` como frontera distinta.
+- §438 (frentes G y Compose): `png.Decode` (`preview.go:3373`) no mostraba las fotos JPG;
+  `pngDeImagen()` recodifica con canvas + `toBlob("image/png")` y `avisoApkVieja()` avisa sin forzar
+  compilación; sonda 5/5, `png=624 bytes`, tres píxeles dentro del ImageView, aviso persistente y argv
+  sin `build`, `[origen] PASS`. Compose: `textoDelModelo` devuelve `Emulador aproximado de Compose …`,
+  `res/A1.xml` sigue diciendo lo de siempre (`prueba: todo en orden`), sonda 7/7. Sin gate ni frase de
+  «Fase G hecha».
+- Recuento vigente: el índice pasa a 408 entradas / 409 filas con cabecera y `§438`
+  (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes».
