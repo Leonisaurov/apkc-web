@@ -13,6 +13,8 @@ func TestColorCortoTraeAlfaOpaco(t *testing.T) {
 	}{
 		{"#333", 0xff333333},
 		{"#eee", 0xffeeeeee},
+		// El alfa explícito que no es opaco se conserva: la corrección solo toca `case 3`.
+		{"#80ff0000", 0x80ff0000},
 	}
 	for _, caso := range casos {
 		valor, err := colorDeTexto(caso.texto)
