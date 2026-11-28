@@ -46,7 +46,11 @@ APK_FDROID=… JDK17 … go test -count=1 ./...
 ```
 
 Golden no Compose byte a byte. CDP final sobre el árbol definitivo: `okFase0=true` en los seis
-criterios, `RC sonda=0`, restauración por la regla única y wasm servido final `75250111…`.
+criterios, `RC sonda=0`, restauración por la regla única. Tras la integración, el vigilante
+reconstruyó el wasm para `HEAD 20b3c8cd` (`2d2e2274…` por fichero y por HTTP) y la sonda de
+verificación (`~/.cache/apkc-web/verificacion-449/informe.md`) repitió los seis criterios en verde:
+`pasos 2040→2925→3853`, `capturas.trasBack` de vuelta a las filas raíz, sin aviso de
+`getParentFile` en 260443 bytes de consola íntegra, sin 403 ni errores de carga.
 Crítico `~/.cache/apkc-web/critico-getparent-diff.md`: `APROBAR` sin defectos funcionales; el único
 hallazgo (literal `test_files` en el test) se corrigió en el mismo commit.
 
