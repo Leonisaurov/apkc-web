@@ -110,6 +110,11 @@ func valorDeAtributo(attr attrFuente, m *marcoRecursos, ids map[string]uint32) (
 		}
 		return valorEscribir{tipo: tipoReferencia, datos: id}, nil
 	}
+	// minWidth y minHeight se escriben como dimensión compleja, no como cadena: es el
+	// Res_value que aapt2 pone en el mismo atributo, medido byte a byte en el §436.
+	if v, ok := dimensionDeAtributo(attr.nombre, attr.texto, m); ok {
+		return v, nil
+	}
 	// Un valor compuesto (`protectionLevel="signature|privileged"`) es la OR de los valores que
 	// el framework guarda para cada nombre, medido en §158 contra aapt2: 0x2 | 0x10 = 0x12, con el
 	// tipo hexadecimal que le corresponde al atributo de formato flags.

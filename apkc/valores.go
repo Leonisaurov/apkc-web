@@ -890,6 +890,88 @@ func textoDeElemento(d *xml.Decoder, nombre string) (string, error) {
 	}
 }
 
+const (
+	// tipoDimenCompleja es TYPE_DIMENSION (0x05): un valor complejo de Res_value. Medido con
+	// `aapt2 dump resources` sobre los items `android:minWidth` de un estilo: el Res_value es
+	// `08 00 00 05 01 c8 00 00` para 200dp (mantisa 200, radix 0, unidad dp).
+	tipoDimenCompleja byte = 0x05
+	// Los dos unicos ids del framework que este enlazador decide como dimension: minWidth y
+	// minHeight. Acotar por id —y no por el sufijo del texto— evita cambiar otros atributos
+	// que tambien aceptan `200dp` como cadena.
+	idMinWidth  uint32 = 0x0101013f
+	idMinHeight uint32 = 0x01010140
+)
+
+// escalasDeDimension convierte la mantisa compleja en valor: radix 0 multiplicado por 1, y los
+// radix 1, 2 y 3 por 1/128, 1/32768 y 1/8388608. Medido con aapt2 sobre 256.5dp (radix 1),
+// 200.5dp (radix 2), 0.25dp (radix 3) y los enteros 200dp/120dp (radix 0).
+var escalasDeDimension = [...]float32{1, 1.0 / 128, 1.0 / 32768, 1.0 / 8388608}
+
+// dimensionDeAtributo solo responde para minWidth y minHeight del framework, y solo cuando el
+// texto se valida como dimension. Devuelve false en cualquier otro caso para que la decision
+// habitual (enum, booleano, color, entero, cadena) siga siendo la misma que antes.
+func dimensionDeAtributo(atributo, texto string, m *marcoRecursos) (valorEscribir, bool) {
+	if m == nil {
+		return valorEscribir{}, false
+	}
+	id, err := m.idDeAtributo(atributo)
+	if err != nil || (id != idMinWidth && id != idMinHeight) {
+		return valorEscribir{}, false
+	}
+	v, err := dimensionDeTexto(texto)
+	if err != nil {
+		return valorEscribir{}, false
+	}
+	return v, true
+}
+
+// dimensionDeTexto escribe el Res_value complejo que aapt2 da a `200dp`, `14sp`, `8px`, `3pt`,
+// `4in` y `5mm`: la mantisa en los 24 bits altos, el radix en los dos bits siguientes y la unidad
+// en el nibble bajo. Los enteros usan radix 0; los decimales eligen el radix por su magnitud,
+// como en los valores medidos (0.25dp -> 0x20000031, 200.5dp -> 0x64400021).
+func dimensionDeTexto(texto string) (valorEscribir, error) {
+	s := strings.TrimSpace(texto)
+	i := len(s)
+	for i > 0 && s[i-1] >= 'a' && s[i-1] <= 'z' {
+		i--
+	}
+	if i == 0 || i == len(s) {
+		return valorEscribir{}, fmt.Errorf("%q no es una dimensión", texto)
+	}
+	unidades := map[string]uint32{"px": 0, "dp": 1, "dip": 1, "sp": 2, "pt": 3, "in": 4, "mm": 5}
+	unidad, ok := unidades[s[i:]]
+	if !ok {
+		return valorEscribir{}, fmt.Errorf("%q no es una dimensión: la unidad %q no está medida", texto, s[i:])
+	}
+	f, err := strconv.ParseFloat(s[:i], 32)
+	if err != nil {
+		return valorEscribir{}, fmt.Errorf("%q no es una dimensión: %w", texto, err)
+	}
+	magnitud := float32(f)
+	if magnitud < 0 {
+		magnitud = -magnitud
+	}
+	radix := 0
+	mantisa := magnitud
+	if magnitud != float32(math.Trunc(float64(magnitud))) {
+		switch {
+		case magnitud < 1:
+			radix = 3
+		case magnitud < 256:
+			radix = 2
+		case magnitud < 65536:
+			radix = 1
+		}
+		mantisa = magnitud / escalasDeDimension[radix]
+	}
+	n := int64(math.Round(float64(mantisa)))
+	if f < 0 {
+		n = -n
+	}
+	datos := (uint32(n)&0xffffff)<<8 | uint32(radix)<<4 | unidad
+	return valorEscribir{tipo: tipoDimenCompleja, datos: datos}, nil
+}
+
 // valorDeTexto decide el Res_value de un texto con las reglas medidas: primero los enum o flags del
 // atributo del framework (con SU tipo de dato, parrafo 34), luego booleano, color, entero y por ultimo
 // cadena. Las referencias `@…` las resuelve referenciaDe, que es otra funcion porque una referencia al
@@ -904,6 +986,9 @@ func valorDeTexto(atributo, clave, texto string, m *marcoRecursos) (valorEscribi
 	}
 	if strings.HasPrefix(texto, "@") {
 		return valorEscribir{}, fmt.Errorf("la referencia %q de %s/%s apunta al paquete propio: se resuelve con la tabla numerada", texto, atributo, clave)
+	}
+	if v, ok := dimensionDeAtributo(atributo, texto, m); ok {
+		return v, nil
 	}
 	for nombre, v := range m.valoresDeAtributo(atributo) {
 		if nombre == texto {
