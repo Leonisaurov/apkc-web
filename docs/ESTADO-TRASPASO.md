@@ -7,8 +7,8 @@ publicación ni `git push`. La rama `web` está `ahead 195` del remoto y commits
 
 | Servicio | PID / comprobación |
 | --- | --- |
-| apkc-studio, puerto fijo **8791** | PID `1157065`, `curl -sI http://127.0.0.1:8791/` → 200 |
-| regenerador de wasm | `sh tools/preview-automatica.sh`, PID `1119851` |
+| apkc-studio, puerto fijo **8791** | PID `1195669` (reiniciado por el supervisor tras SIGTERM del job anterior), `curl -sI http://127.0.0.1:8791/` → 200 |
+| regenerador de wasm | `sh tools/preview-automatica.sh`, PID `1195660`; el job anterior recibió SIGTERM y se relanzó, `HEAD 62bbae33: wasm actualizado` |
 | WebRender 4173 / 4176 | PIDs `1120019`, `1120167`, `1121229`, ambos dan 200 |
 
 Maté todas las sondas CDP y su chromium huérfano (más de 100 PIDs, algunos de 18 h, incluida la
