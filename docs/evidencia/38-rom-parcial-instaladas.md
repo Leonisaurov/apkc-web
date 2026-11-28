@@ -31,7 +31,8 @@ aparte. Comando:
 tcr -c 2 -m 1G -r 128 -- env PATH=/home/leonisauro/sdk/go1.24.0/bin:$PATH GOTMPDIR=/home/leonisauro/.cache/apkc-web/rom-incompleta/gotmp HOME=/home/leonisauro go test -count=1 -run 'TestRomParcialConservaAlmacenamiento|TestAppsDelJsonAlimentanAlPackageManager|TestVolcadoConservaLasAppsDeLaRom' -v .
 ```
 
-Salida transferida: los tres PASS, `ok github.com/ajinasokan/apkc 0.115s`;
+Salida transferida: los tres PASS, `ok github.com/ajinasokan/apkc 0.115s` (tiempo de ESTOS TRES
+focales; los `0.177s` de §432 corresponden a los once de aquel §, `37:175`);
 `TestVolcadoConservaLasAppsDeLaRom` con tres subcasos (dos apps reales, clave ausente,
 `apps: []`).
 
@@ -59,8 +60,8 @@ error. El mismo comando con el Gestor (`com.martinmimigames.simplefileexplorer_2
 ```
 
 **HECHO — el pin y los commits.** Pin final `0db6d9631604f3bcd4ac621885e4eb90c06e2b4a`, guardia
-en `AGENTS.md:123,126`; commits `816dab2` (padre), `7832bb0` (studio), `77a4642` (guardia). Sin
-gate, sin suite completa, sin publicación.
+vigente en `AGENTS.md:125-127`; commits `816dab2` (padre), `7832bb0` (studio), `77a4642` (guardia).
+Sin gate, sin suite completa, sin publicación.
 
 **Rutas efectivas del oráculo (añadidas por el orquestador con comandos ejecutados aquí).**
 `rom-pagina.json` = `/home/leonisauro/.cache/apkc-web/rom-incompleta/rom-pagina.json` (259 bytes),
@@ -68,7 +69,8 @@ gate, sin suite completa, sin publicación.
 `/home/leonisauro/.cache/apkc-web/preview/apkc.wasm` (el servido por 8791, mtime `2026-11-27
 23:32:54`). La focal se ejecutó de nuevo sobre el pin integrado: tres `PASS` y `ok
 github.com/ajinasokan/apkc 0.115s`; la salida línea por línea está en el informe del builder
-(`fijar-rom-incompleta`). El `critico` de este frente está en curso.
+(`fijar-rom-incompleta`). El `critico` de este frente cerró: **APROBAR sin hallazgos
+`CONFIRMADO`** (`critico-rom-parcial.md:39`), seis ataques `DESCARTADO` (`critico-rom-parcial.md:37-39`).
 
 ---
 

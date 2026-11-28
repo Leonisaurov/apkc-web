@@ -147,6 +147,11 @@ Salida final literal:
 dialogo: 21 comprobaciones, 0 fallos
 ```
 
+**HECHO — recuento histórico.** Las 21 comprobaciones son las del commit original de este §
+(`6008ece` / `9e2e9d3`); sobre el árbol final el oráculo da `dialogo: 53 comprobaciones, 0 fallos`
+(§431, `critico-final-cierre.md:33`). No se atribuye el `21` al árbol final ni se borra la medición
+original.
+
 Sin `e2e.sh`. Commits `6008ece` (studio) / `9e2e9d3` (padre).
 
 ---

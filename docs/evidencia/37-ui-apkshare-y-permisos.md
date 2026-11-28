@@ -58,9 +58,29 @@ nodos:23
 PNG: final.png
 ```
 
-Los cuatro exports exigidos están presentes. El PNG `final.png`, leído con `read`, muestra una
-franja blanca con «Search. . .»/«SEARCH», la lista `#333333` continua hasta el borde, seis filas con
-robots, tinta `#eeeeee` y cinco divisores `#3f3f3f`.
+Los cuatro exports exigidos están presentes. **HECHO — `final.png` es captura HISTÓRICA del modelo
+sin `--rom`**: la generó `verificar-final.mjs:4` desde `apkshare-geometria/preview.json` de las
+21:40, anterior al merge de §433; muestra la franja blanca con «Search. . .»/«SEARCH», la lista
+`#333333`, la tinta `#eeeeee`, cinco divisores `#3f3f3f` y las SEIS apps sembradas
+(`com.android.cts.priv.ctsshim`, `System UWB Resources`, `Corner cutout`, `Ad Privacy`,
+`Double cutout` y `Phone and Messaging Storage`). **No es demostración de apps reales**: la auditoría
+`aud-10-apps-reales.md:14,25` marcó `DESCARTADO` su uso como prueba.
+
+**HECHO — captura nueva con las apps reales.** Modelo
+`/home/leonisauro/.cache/apkc-web/apkshare-actual/preview-apps-reales.json`, producido con
+`apkc preview --rom /home/leonisauro/.cache/apkc-web/rom-incompleta/rom-pagina.json
+/home/leonisauro/Develop/Android/ApkShare/build/app.apk` y el binario del pin `0db6d96`, y pintor
+servido desde ese JSON. CDP:
+`{"regiones":[],"sintesis":{"filas":0,"cabeceras":0},"nodos":11,"png":"/home/leonisauro/.cache/apkc-web/apkshare-actual/final-apps-reales.png"}`.
+Leída con `read`, `final-apps-reales.png` muestra solo dos nombres, «Apk Share» y «Little File
+Explorer», sin ningún paquete de `appsSembradas`; son los dos `textoDinamico` del JSON.
+
+**HECHO — veredicto de `aud-10-apps-reales.md`.** `DESCARTADO` el uso de `final.png` como prueba
+(`:14,25`); `CONFIRMADO` el flujo real (`:20-24`): `romDeManifiesto` sin cadenas fijas, `--rom` en
+los cuatro arranques y en la relanzada helper, `getInstalledPackages` desde `rom.apps`, `apps: []`
+da lista vacía sin las seis sembradas y el JSON público no incluye `apps`. Focales
+`ok github.com/ajinasokan/apkc 0.036s` (`:27-31`). La conservación de `--rom` en la relanzada helper
+queda verificada por código, no por una corrida CDP propia (`:43`).
 
 **FUERA DE ALCANCE — diferencias que quedan.** La altura de fila del device, los iconos reales (el
 JSON no publica drawables) y la banda negra del sistema. No se corrió gate.
@@ -148,10 +168,12 @@ identidad: 33 comprobaciones, 0 fallos
 
 ## 432. Verificación Go del pin final
 
-**HECHO — el pin y su guardia.** Pin `af40344cc4a35ce04aebaaf261d01378bc215ba4` (`git -C studio
-rev-parse HEAD:apkc-emulador`), guardia vigente en `AGENTS.md:123,126`; los pines
-`71956cac29680799c0a8c3aa067598ca8be5e7e4` y `aea4de6250936be69709b839ec6764aef97ef87c` quedan
-como registros históricos fechados.
+**HECHO — el pin y su guardia.** Pin vigente
+`0db6d9631604f3bcd4ac621885e4eb90c06e2b4a` (`git -C studio rev-parse HEAD:apkc-emulador`,
+guardia vigente en `AGENTS.md:125-127`). El pin `af40344cc4a35ce04aebaaf261d01378bc215ba4`, con
+el que se congeló la medición de este § (`critico-final-cierre.md:3`), pasa a registro histórico,
+junto a `71956cac29680799c0a8c3aa067598ca8be5e7e4` y
+`aea4de6250936be69709b839ec6764aef97ef87c`.
 
 **HECHO — recuento real tras el helper.** Comando, en `apkc/`, con el mismo envoltorio `tcr` y el Go
 fijado de las pasadas anteriores, tras materializar los 35 `preview*.go` y copiar aparte
@@ -174,6 +196,16 @@ Salida transferida: once focales PASS — `TestLasFilasDelAdaptadorSeApilanDentr
 ```text
 ok github.com/ajinasokan/apkc 0.177s
 ```
+
+**Nota — no conflar los tiempos.** Los `0.177s` de arriba son de los once focales de este §; los
+`0.115s` son los TRES focales de §433 (`38:34`), no una pasada alternativa de este §.
+
+**HECHO — la cuarta pregunta del `critico` final, cerrada.** `critico-final-cierre.md:35` dejó
+`incierto` que el recuento de «cuatro focales nuevos» omitiera
+`TestVolcadoConservaLasAppsDeLaRom`; el test (`volcadoapps_test.go:14`) está copiado aparte en este
+mismo montaje y se midió en §433 (`38:34-36`): tres subcasos (dos apps reales, clave ausente y
+`apps: []`) PASS con `ok github.com/ajinasokan/apkc 0.115s`. No entra en el recuento de once de este
+§ ni se le atribuye su tiempo.
 
 **HECHO — pasadas anteriores, de entonces.** Los focales de entonces (ocho `PASS`,
 `ok github.com/ajinasokan/apkc 0.133s`) y la segunda pasada de cuatro `PASS`

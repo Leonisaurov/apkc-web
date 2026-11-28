@@ -1187,7 +1187,9 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
 - §424: `valores.go:994` anteponía los seis dígitos sin `ff` y el `dump` daba `#00eeeeee`/`#00333333`; tras anteponer `ff`, focal PASS y oráculo acotado `#ffeeeeee`/`#ff333333` (`f312619`). No se promete el `dump` completo byte a byte ni `#RRGGBB`.
 - §425: el pintor de ApkShare usa el color del modelo y el respaldo solo si no se declara, con `#00RRGGBB` opacado y divisor ±12 por componente; oráculo CDP de cinco nodos con 0 píxeles de divisor por `ListView` con `alto: 0`, siete temas `OK`, `prueba: todo en orden` y `7/7` con `[origen] PASS`; sin gates.
 - §426: `ejecucion.solicitudesPermisos` publica TODAS las peticiones: `paquete`, `permisos`, `resultados`, `entregada` (solo verdadero si el callback se resolvió) y `helper` en la sintética del estudio; las no entregadas salen con `entregada:false`, sin una etiqueta «pendiente», y el aviso se conserva. Dos focales PASS y ese JSON. Sin `codigo` (el parser de `previewinterprete.go:8923-8927` solo lo lee de un arreglo `[I`), pin `806f2ea…` (histórico).
-- §427: el diálogo `#dialogo-peticion-permisos` lee solo el campo estructurado, deduplica SOLO las peticiones normales con `leerDecision(idPermisosApk)` —una decisión guardada no calla a un helper—, botones de 44 px, `Escape` deniega; la decisión de peticiones normales va a `localStorage` con clave `paquete|sha256` y nunca a `sessionStorage`; la petición helper se relanza en cada corrida sin deduplicar ni persistir y no conmuta los ajustes (forma real de `solicitudesPermisos` en `permisos.js:275-304` y dedupe en `:537`); `[origen] PASS` (45 observadas) y `dialogo: 53 comprobaciones, 0 fallos` sobre el árbol final, sin `e2e.sh`.
+- §427: el diálogo `#dialogo-peticion-permisos` lee solo el campo estructurado, deduplica SOLO las peticiones normales con `leerDecision(idPermisosApk)` —una decisión guardada no calla a un helper—, botones de 44 px, `Escape` deniega; la decisión de peticiones normales va a `localStorage` con clave `paquete|sha256` y nunca a `sessionStorage`; la petición helper se relanza en cada corrida sin deduplicar ni persistir y no conmuta los ajustes (forma real de `solicitudesPermisos` en `permisos.js:275-304` y dedupe en `:537`); `[origen] PASS` (45 observadas) y `dialogo: 53 comprobaciones, 0 fallos` sobre el árbol final; el
+`dialogo: 21 comprobaciones, 0 fallos` del commit original del § queda como registro histórico
+(`36-permisos-y-tema.md:147-153`), sin `e2e.sh`.
 - §428: `prueba.js` coteja `rutasPermiso(nombre)` contra `rom.json` (5 reglas / 4 permisos con regla) y devuelve `reglas: 5 permisos con regla: 4 fallos: 0`; la falsación mutando `conceder` de `READ_EXTERNAL_STORAGE` da 1 problema y exit 1. `permisos.js` pasa de 19 a 38 etiquetas sin duplicar `SEND_SMS` ni `ACCESS_COARSE_LOCATION`, `RUTAS_ROM` intacto y `dialogo: 21 comprobaciones, 0 fallos` con `[origen] PASS (45 observadas)`; F3 integrada en `9c91350` (studio `2c015d2`), sin gate.
 - §429: el usuario reportó «Search...» repetido y todo distorsionado; el modelo real da 23 nodos y
   671 pasos con seis `textoDinamico`, pero el CDP inicial pinta una sola región
@@ -1195,10 +1197,18 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   `regionesDeLista` leía solo hijos directos y caía a la pista del `EditText`. `medirLineal` con
   `UNSPECIFIED` baja las filas de `alto:336` (y `64,400,736,1072,1408,1744`) a `alto:56`
   (`64,120,176,232,288,344`); el CDP final con `Page.reload` sin `ignoreCache` da `exports.keys:32`,
-  cuatro exports presentes, `regiones:[]`, `sintesis:{filas:0,cabeceras:0}` y `nodos:23`, y el PNG
-  leído muestra la lista `#333333` con seis robots, tinta `#eeeeee` y cinco divisores `#3f3f3f`.
-  Fuera de alcance: altura de fila del device, iconos reales (el JSON no publica drawables) y banda
-  negra del sistema; sin gate.
+  cuatro exports presentes, `regiones:[]`, `sintesis:{filas:0,cabeceras:0}` y `nodos:23`. Ese PNG
+  `final.png` es **captura histórica del modelo sin `--rom`** (modelo de 21:40, anterior a §433):
+  muestra las SEIS apps sembradas, no apps reales; `aud-10-apps-reales.md:14,25` marcó
+  `DESCARTADO` su uso como prueba. La captura nueva
+  `/home/leonisauro/.cache/apkc-web/apkshare-actual/final-apps-reales.png`, pintada desde
+  `preview-apps-reales.json` (`apkc preview --rom rom-pagina.json …/ApkShare/build/app.apk`, pin
+  `0db6d96`), da CDP `{"regiones":[],"sintesis":{"filas":0,"cabeceras":0},"nodos":11}` y, leída,
+  solo «Apk Share» y «Little File Explorer». La misma auditoría dio `CONFIRMADO` el flujo real
+  (`:20-24`, focales `ok github.com/ajinasokan/apkc 0.036s`): sin cadenas fijas en
+  `romDeManifiesto`, `--rom` en arranques y relanzada helper, `rom.apps` en `getInstalledPackages`,
+  `apps: []` vacío y JSON sin `apps`. Fuera de alcance: altura de fila del device, iconos reales
+  (el JSON no publica drawables) y banda negra del sistema; sin gate.
 - §430: `rom.json:45-48` y `romPorDefectoJSON` ya traen `/storage/emulated/0/test_files` con
   `test_file1..3.txt` entre `Music/cancion.mp3` y `Android` (antes solo estaba en una ROM temporal);
   el Gestor publica `["Download","Documents","Music","test_files","Android"]` y luego los tres
@@ -1218,9 +1228,10 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   antes devolvía `null` con la salida de `apkc preview` y el diálogo no saltaba. Además,
   `.previa-menu-item` (`style.css`) ya no recorta el texto con elipsis. Sin afirmar fidelidad 1:1 ni
   «0 pendientes».
-- §432: pin final `af40344cc4a35ce04aebaaf261d01378bc215ba4`, guardia vigente en `AGENTS.md:123,126`;
-  `71956cac29680799c0a8c3aa067598ca8be5e7e4` y `aea4de6250936be69709b839ec6764aef97ef87c` quedan
-  como registros históricos fechados. Sobre los 35 `preview*.go` materializados y con
+- §432: pin vigente `0db6d9631604f3bcd4ac621885e4eb90c06e2b4a`, guardia vigente en
+  `AGENTS.md:125-127`; `af40344cc4a35ce04aebaaf261d01378bc215ba4` (pin con el que se congeló la
+  medición, `critico-final-cierre.md:3`), `71956cac29680799c0a8c3aa067598ca8be5e7e4` y
+  `aea4de6250936be69709b839ec6764aef97ef87c` quedan como registros históricos fechados. Sobre los 35 `preview*.go` materializados y con
   `geometriafilas_test.go`, `solicitudes_permisos_entregadas_test.go`, `previewromapps_test.go` y
   `volcadoapps_test.go` aparte, once focales PASS (`ok github.com/ajinasokan/apkc 0.177s`):
   `TestLasFilasDelAdaptadorSeApilanDentroDeLaPantalla`, `TestRomElFicheroCoincideConElValorSembrado`,
@@ -1229,16 +1240,28 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   `TestSolicitudesPermisos`, `TestConcesionTrasPeticionConGuard`, `TestFidelidadIconosGestor`,
   `TestSolicitudesPermisosEntregadaYNoEntregada` y `TestColorCortoTraeAlfaOpaco`. Las pasadas
   anteriores de ocho (`0.133s`) y cuatro (`0.141s`) focales quedan como registro de entonces, sin
-  re-medir los nuevos. Sin suite completa ni gate.
+  re-medir los nuevos. La cuarta pregunta abierta del `critico` final
+  (`critico-final-cierre.md:35`) quedó cerrada: `TestVolcadoConservaLasAppsDeLaRom`
+  (`volcadoapps_test.go:14`) da tres subcasos PASS en §433 (`38:34-36`), con `0.115s` que no se
+  confunde con los `0.177s` de los once de este §. Sin suite completa ni gate.
 - Recuento actualizado: el índice pasa a **402 entradas / 403 filas con cabecera** y `§432`;
   `docs/evidencia.md:9` quedó actualizado a 402 en su preámbulo (`AGENTS.md:11` se actualizó a 392
   en su día y no se tocó en este frente). La reparación del partido de líneas está integrada y
   re-falsada por sonda CDP; F3 quedó integrada y verificada en `9c91350` (studio `2c015d2`), pero no
   se corrió el gate, así que no se afirma «0 pendientes» ni «terminado».
-- §433: la ROM parcial que genera `studio/instaladas.js` (solo `apps:[{paquete,etiqueta,actividad}]`) ya no sustituye la ROM sembrada: con `--rom` se deserializa `romPorDefectoJSON` y después el fichero encima, de modo que `apps` gana y `almacenamiento.ruta` se conserva; sin `--rom` no hay cambio. Tres focales PASS (`ok github.com/ajinasokan/apkc 0.115s`), falsación sin el merge con `--- FAIL`/exit 1 y oráculo del MISMO wasm de la pestaña sin el error (ApkShare `nodos:11`/`pasos:323`, Gestor `nodos:30` y 35 con `READ_EXTERNAL_STORAGE`), pin `0db6d9631604f3bcd4ac621885e4eb90c06e2b4a`. Sin gate, suite completa ni publicación; el `critico` del frente sigue en curso. Recuento vigente: el índice pasa a **403 entradas / 404 filas con cabecera** y `§433` (`docs/evidencia.md:9` actualizado a 403); no se afirma «0 pendientes».
-- Preguntas abiertas del `critico` final (`critico-final-cierre.md`), no hallazgos `CONFIRMADO`: no
-  se midió una lista `solicitudesPermisos` MIXTA (helper y real a la vez) en un mismo JSON —la guarda
-  `crudo.every` existe pero el arnés usa dos JSON separados—; no se aisló visualmente si el scroll
-  mueve la franja de búsqueda o la cabecera; y el significado de `{"cerrados":0,"abiertos":5}` en la
-  métrica del menú de `prueba.js` queda por interpretar. No se corrió `sonda-layout.js` ni
-  `prueba-identidad-panel.js` en esa ronda.
+- §433: la ROM parcial que genera `studio/instaladas.js` (solo `apps:[{paquete,etiqueta,actividad}]`) ya no sustituye la ROM sembrada: con `--rom` se deserializa `romPorDefectoJSON` y después el fichero encima, de modo que `apps` gana y `almacenamiento.ruta` se conserva; sin `--rom` no hay cambio. Tres focales PASS (`ok github.com/ajinasokan/apkc 0.115s`), falsación sin el merge con `--- FAIL`/exit 1 y oráculo del MISMO wasm de la pestaña sin el error (ApkShare `nodos:11`/`pasos:323`, Gestor `nodos:30` y 35 con `READ_EXTERNAL_STORAGE`), pin `0db6d9631604f3bcd4ac621885e4eb90c06e2b4a`. Sin gate, suite completa ni publicación; el
+`critico` del frente cerró con **APROBAR sin hallazgos `CONFIRMADO`**
+(`critico-rom-parcial.md:39`), seis ataques `DESCARTADO` (`critico-rom-parcial.md:37-39`). Recuento vigente: el índice pasa a **403 entradas / 404 filas con cabecera** y `§433` (`docs/evidencia.md:9` actualizado a 403); no se afirma «0 pendientes».
+- Preguntas abiertas del `critico` final (`critico-final-cierre.md`), no hallazgos `CONFIRMADO`: la
+  lista mixta `solicitudesPermisos` ya no está del todo abierta. Se midió un JSON con helper y
+  petición real a la vez en `audit-nuevo-helper-extremo.md:14,30-35`, que dio `CONFIRMADO` (MEDIA)
+  por el antiguo `some()`; hoy `permisos.js:296-299` usa `crudo.every` con el comentario «en una
+  lista mixta gana la petición real», así que la conducta está cubierta y verificada por código
+  (`critico-final-cierre.md:13,28`). Queda ABIERTO solo el focal de regresión que ejecute una lista
+  mixta en un mismo JSON. Siguen `inciertas`, sin tratar como hallazgos, dos preguntas: si la franja
+  de búsqueda se desplaza con la lista —en el Gestor real la cabecera medida `id/header` SÍ se mueve
+  `y=0 → -74` (`aud-10-scroll-bandas.md:17,32`), comportamiento actual de la actividad, y la franja
+  sintética no se pinta en ese modelo (`regionesLen=0`)— y qué cuenta cada número de
+  `{"cerrados":0,"abiertos":5}` en la métrica del menú de `prueba.js`
+  (`critico-final-cierre.md:15,30`; hipótesis en `audit-nuevo-menu-gestor.md:15,25-26,39`). No se
+  corrió `sonda-layout.js` ni `prueba-identidad-panel.js` en esa ronda.
