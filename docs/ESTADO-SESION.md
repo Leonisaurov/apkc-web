@@ -224,16 +224,18 @@ ejecutar (`docs/evidencia.md:401`). Ninguna de las cinco APK se da por funcionan
 
 ## 5. Vista previa local vigente
 
-- Vista previa viva: `curl -s -D - -o /dev/null http://127.0.0.1:8801/` → `HTTP/1.1 200` con
+- Vista previa viva: `curl -s -D - -o /dev/null http://127.0.0.1:8791/` → `HTTP/1.1 200` con
   `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp` y
-  `Cache-Control: no-store`.
-- Procesos vivos: `node servidor.js 8801` y `sh tools/preview-automatica.sh`.
+  `Cache-Control: no-store`. El puerto fijo del preview es 8791 (`AGENTS.md:25`); el `8787` de
+  `studio/servidor.js:30` es solo el valor por defecto del código, no el puerto del preview vivo.
+  Los `8801`/`8813` que aparecen en mediciones anteriores (§396, §399, §406) fueron pruebas puntuales.
+- Procesos vivos: `node servidor.js 8791` y `sh tools/preview-automatica.sh`.
 - `head-construido` = `git rev-parse HEAD` del padre; se comprueba en
   `~/.cache/apkc-web/preview-automatica/head-construido`. No se fija aquí un SHA ni un recuento de
   `ahead`: ambos cambian con cada commit; para el estado del árbol, `git status -sb`, y para el
   historial de construcciones, `~/.cache/apkc-web/preview-automatica/vigilante.log`.
 - El wasm servido es byte a byte idéntico al de `~/.cache/apkc-web/preview/apkc.wasm`, verificado con
-  `sha256sum` de la respuesta de `http://127.0.0.1:8801/apkc.wasm` frente al fichero de disco. El
+  `sha256sum` de la respuesta de `http://127.0.0.1:8791/apkc.wasm` frente al fichero de disco. El
   valor concreto cambia con cada reconstrucción y se lee en `vigilante.log` («wasm actualizado»).
 - Lo que sigue **sin medir**: el reinicio automático al cambiar los guiones del vigilante
   (`preview-local.sh` / `preview-automatica.sh`). El guion no tiene detector de cambios de esos

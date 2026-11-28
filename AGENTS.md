@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 386 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 392 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -22,7 +22,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 | `tools/progreso.py` | genera el JSON del panel de progreso (ítems, estados y el trabajo en curso) desde el inventario y las fronteras de `docs/plan.md` y, si existe, desde la tabla de estado del plan de producto; lo consume el panel de `virtual_screen` | `python3 tools/progreso.py "$PREFIX/tmp/tareas.json"` |
 | `tools/sitio.sh` | empaqueta en `sitio/` el sitio publicado (`studio/` versionado + `apkc.wasm` + `wasm_exec.js`), versiona el SW, conserva `CNAME` y comprueba COOP/COEP; no mete jar, keystores ni OPFS | `tools/entorno.sh sitio` |
 | `tools/preview-automatica.sh` | vigilante que mantiene `apkc.wasm` sirviendo siempre el `HEAD` de la vista previa | `sh tools/preview-automatica.sh &` (estado en `$HOME/.cache/apkc-web/preview-automatica/`) |
-| preview local | **único puerto fijo: 8791**. Sirve `studio/` con `servidor.js` y `APKC_WASM=~/.cache/apkc-web/preview/apkc.wasm` | `curl -sI http://127.0.0.1:8791/` → 200; no uses otro puerto salvo prueba puntual propia |
+| preview local | **único puerto fijo: 8791**. Sirve `studio/` con `servidor.js` y `APKC_WASM=~/.cache/apkc-web/preview/apkc.wasm`; el `8787` de `studio/servidor.js:30` es solo el valor por defecto del código, no el puerto del preview vivo | `curl -sI http://127.0.0.1:8791/` → 200; no uses otro puerto salvo prueba puntual propia |
 | `tools/progreso.html` | la página del panel: pendientes primero, hechos plegados y una caja «Ahora mismo» con el trabajo en curso, remarcada | `virtual_screen page show --html tools/progreso.html` (el `tareas.json` va en `~/.cache/pantalla-secundaria/www/`) |
 | `shim/navegador-sim.js` | hospedador con forma de navegador (un `fs` en memoria con la API de Node; monta ficheros reales con `--montar` y devuelve resultados con `--exportar`) | `node shim/navegador-sim.js "$PREFIX/tmp/apkc-wasm.wasm" create /miapp` |
 | `shim/prueba-salida.js`, `shim/prueba-relink.js` y `shim/prueba-modo.js` | falsaciones del hospedador: código de salida, árbol tras `unlink` y modo de creación | `node shim/prueba-<nombre>.js` (necesitan `go` y `shim/wasm_exec.js` del GOROOT) |

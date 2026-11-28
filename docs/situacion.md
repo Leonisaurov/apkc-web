@@ -1005,7 +1005,7 @@ por falta de red: `zipcheck.py` solo si el clon de `apkc-harness` está en `$APK
   Libre Memory Game siguen byte-idénticos a `integracion-color/` y Termux sin regresión (6599 pasos).
   Sin CDP, gate ni publicación; el gestor no se da por funcionando. `docs/evidencia/15-apps-reales.md`.
 - §376: filas reales del gestor desde la ROM sembrada (cherry-pick `0c01986…` del commit `fd1e5ac`
-  sobre `2a42a84`, integrado en `69e798c`, pin de entonces `0c01986d356c6eeb20a20809e5b96c74468d34ae`; pin vigente entonces `b7854d6ad010518676e42f0090914c53eba89fda`; pin vigente `6e85f44ec9115fe8ca31d69a6f59b6dc106665ac` (`bc4946ad599be3a986b4364b6d45a7c23ed7acd2`, `3627870852d551d954c59039de25c6c4b89048c0`, `26cf94ae33a85da82b05d7fc60e30a0307643ea6`, `c0e60ca39ee746abb5350fe4d6533de683d7467f` y `9a6ec572fc72dcb374e692d094b627b1960c8efc` quedan como registros históricos fechados)):
+  sobre `2a42a84`, integrado en `69e798c`, pin de entonces `0c01986d356c6eeb20a20809e5b96c74468d34ae`; pin vigente entonces `b7854d6ad010518676e42f0090914c53eba89fda`; pin vigente entonces `6e85f44ec9115fe8ca31d69a6f59b6dc106665ac` (hoy registro histórico; guardia vigente `7c73d6d4a1b7ffe7d1ca9897a821783be8253793`, `AGENTS.md:126`) (`bc4946ad599be3a986b4364b6d45a7c23ed7acd2`, `3627870852d551d954c59039de25c6c4b89048c0`, `26cf94ae33a85da82b05d7fc60e30a0307643ea6`, `c0e60ca39ee746abb5350fe4d6533de683d7467f` y `9a6ec572fc72dcb374e692d094b627b1960c8efc` quedan como registros históricos fechados)):
   con `--rom studio/apkc-emulador/rom.json`, `--permiso android.permission.READ_EXTERNAL_STORAGE` y
   tres pulsos (`id/menu_quick_switch`, `id/drive_list:0`, `id/list:4`), 3596 pasos, `error=None`,
   `layout=res/R5.xml` e `id/list` con `fotos` y `leeme.txt`, frente a 1330/33 sin pulsos; suite
@@ -1015,7 +1015,7 @@ por falta de red: `zipcheck.py` solo si el clon de `apkc-harness` está en `$APK
   `docs/evidencia/15-apps-reales.md`.
 - §377: LayoutParams reales y frontera `bindService` en Termux (cherry-pick
   `c54e55114568b05947170a879f989e550b6766ee` del commit `0c17130` sobre `0c01986`, integrado en
-  `acc7d44`, pin de entonces `c54e551…`; pin de entonces `9a6ec57…`; pin vigente entonces `b7854d6ad010518676e42f0090914c53eba89fda`; pin vigente `6e85f44ec9115fe8ca31d69a6f59b6dc106665ac`): sobre el árbol final, 6944 pasos, 25 avisos
+  `acc7d44`, pin de entonces `c54e551…`; pin de entonces `9a6ec57…`; pin vigente entonces `b7854d6ad010518676e42f0090914c53eba89fda`; pin vigente entonces `6e85f44ec9115fe8ca31d69a6f59b6dc106665ac` (hoy registro histórico; guardia vigente `7c73d6d4a1b7ffe7d1ca9897a821783be8253793`, `AGENTS.md:126`)): sobre el árbol final, 6944 pasos, 25 avisos
   (`avisos-recortados: 40`), `layout=res/layout/activity_termux.xml` y 13 nodos, con
   `com.termux.app.TermuxActivity.onCreate: java.lang.RuntimeException: bindService() failed` en lugar
   del `LayoutParams.height` nulo de `setTerminalToolbarView` (6599 pasos en `§372`); suite `196.481s`,
@@ -1118,7 +1118,7 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   compresión media `0,825` es contrafactual y no se aplicó. Ninguna app se da por funcionando, sin
   gate ni publicación y Fase F abierta, en curso por decisión del usuario.
 
-### Reparación del layout móvil y del modo teléfono (2026-11-27, §408-§415)
+### Reparación del layout móvil y del modo teléfono (2026-11-27, §408-§416)
 
 - §408: el texto salía cortado **arriba** por medir con `textBaseline="top"` y pintar en
   `"alphabetic"` (`vista-previa.js:1270,172-186,1448-1449,1365-1366`), no por la escala: sonda en
@@ -1171,10 +1171,18 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   `singleLine`/`ellipsize`/`maxLines`/`autoSize`, así que el pintor no puede decidir hoy; el piso de
   12 px del `§408` es una decisión del pintor, no de ART. Investigación registrada en
   `~/Develop/Research/invest-apkc-web-oraculo-texto/` (fila 22 del `INDICE.md`). **La reparación está
-  EN CURSO** (builder `ajustar-texto-como-art`, aún no integrada): la siguiente verificación es la
-  sonda CDP del caso `texto` sobre el cambio integrado, con los casos 1 y 5 como oráculo. Preguntas
+  integrada** en el padre `08a8ae7` (gitlink de `studio` `468e7d0`): falta la sonda CDP de
+  re-falsación del caso `texto` sobre el cambio integrado, con los casos 1 y 5 como oráculo, antes de
+  darla por cerrada. Preguntas
   abiertas: `autoSize*` (caso 8 inconclusivo, faltan atributos en el AXML) y
   `ellipsize="end"` + `maxLines="1"` sin `singleLine` (noveno caso sin probar). Sin gates.
-- Recuento actualizado: el índice pasa a **386 entradas / 387 filas con cabecera** y `§416`;
-  `AGENTS.md:11` quedó actualizado a 386. Hay una auditoría móvil en curso, la reparación del
-  partido de líneas en marcha y deudas abiertas, así que no se afirma «0 pendientes» ni «terminado».
+- §417: el emisor escribía `0x00` para los seis opcodes de bits y desplazamiento de `long` y el round-trip de dex abortaba con `opcode outside the table this fork measured` (`audit-emisor-java.md:33-48`, `audit-dex-round.md:13-34`). Arreglo en `75f7988`, `0441452`, `dabaa77` y `9a754cc`, que además mide el efecto de pila en los marcos. **Pendiente**: re-falsación de los tests nuevos y build real con los seis opcodes.
+- §418: `aapt2` rechaza `quantity="one"` duplicado (`rc=1`) y acepta `-5%` (`rc=0`) mientras el enlazador hacía lo contrario (`audit-recursos-apkc.md:27-47`); `6b339a5` corrige `valores.go` con dos tests. Re-ejecución pendiente.
+- §419: la miniatura flotante capturaba el toque en móvil — `pulsaciones 0` con la flotante sobre el botón y `1` al apagarla (`audit-clicks-movil.md:48-53`)—; arreglo `081f4e1`/`43fffe1` con sonda final `[sonda] 6/6` y `[origen] PASS` (322 peticiones). Queda el CDP de diálogos nativos.
+- §420: tres evasiones de consentimiento WISP confirmadas (`foo.localhost..`, getters y `toString` mutable, `audit-wisp-2.md:23-67`), corregidas con `8faf5d3`/`809f193`; servidor en lista blanca `a445527`/`e6aada2` con MIME correcto y `.mjs` de sonda `403`. Sin sondeo en vivo de una variante permitida.
+- §421: preferencia `z=100000` frente a `siguienteZ=19` y editor `z:80` por encima de la flotante `45` (`critico-historial-z.md:25-36`, `audit-zindex.md:138-152`), más tres defectos de `historial.js` (`audit-historial-2.md:13-36`); arreglo `2eb995c`/`d0f088f`. Re-falsación CDP de diálogos pendiente.
+- §422: el partido de líneas multiplicaba el trabajo por 8,7× en el caso plano (93,04 ms y 17200 `measureText`), y `f8ea8b6`/`b0a6095` lo baja a 21,19 ms y 70 medidas (`perf-texto-fix/despues.txt`). Medido con 200 nodos sintéticos; app real y frecuencia de repintado sin medir.
+- Recuento actualizado: el índice pasa a **392 entradas / 393 filas con cabecera** y `§422`;
+  `AGENTS.md:11` quedó actualizado a 392. La reparación del partido de líneas está integrada pero le
+  falta la sonda CDP de re-falsación, y hay deudas abiertas en los seis `§` nuevos, así que no se
+  afirma «0 pendientes» ni «terminado».

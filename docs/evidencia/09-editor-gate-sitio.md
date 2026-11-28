@@ -690,9 +690,12 @@ sh tools/entorno.sh gate
 `Code` iguales método por método; `java -Xverify:all` sobre las clases que emite este fork da la misma
 salida que javac (`9, 6, 3, 2, 0`) con rc 0; el gate sigue en verde. `jvmframes.go` y `jvmopcode.go`
 necesitaron los seis opcodes nuevos: sin ellos el verificador propio decía `opcode outside the table
-this fork measured`. Frontera: solo `int`; el ancho (`long`/`double`) y un desplazamiento con una
-expresión a la derecha que no sea literal ni variable siguen rechazados por nombre. ART pendiente de
-dispositivo, igual que en §156.
+this fork measured`. Frontera en el momento de la medición: solo `int`; el ancho (`long`/`double`) y
+un desplazamiento con una expresión a la derecha que no sea literal ni variable seguían rechazados
+por nombre. **Actualización (2026-11-27, §417)**: los seis opcodes de bits y desplazamiento de `long`
+se emiten y se dexan con `9a754cc` y `75f7988`, y su efecto de pila se mide en los marcos; la
+frontera que queda es la expresión a la derecha que no sea literal ni variable. ART con los seis
+opcodes sigue pendiente de dispositivo, igual que en §156.
 
 ## 158. `protectionLevel` compuesto en `<permission>`
 

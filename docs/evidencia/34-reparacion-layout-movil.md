@@ -1,14 +1,17 @@
 # Reparación del layout móvil y del modo teléfono: evidencia (2026-11-27)
 
-Ocho `§` (408-415) que registran, con su comando o su `archivo:línea`, las mediciones de los frentes de
+Nueve `§` (408-416) que registran, con su comando o su `archivo:línea`, las mediciones de los frentes de
 diagnóstico y reparación del texto, la selección, el emulador, la vista móvil, la interacción, el
-gestor y creador, el editor y la seguridad de `apkc-studio`. El artefacto atacado es el submódulo
+gestor y creador, el editor, la seguridad de `apkc-studio` y el oráculo real de ART. El artefacto atacado es el submódulo
 `studio` en `2a6a872` y la sucesión de commits hasta `fd319bd`, integrada en el padre en `9d05334`
 (`git log -5 --oneline` sobre la rama `web`). Los datos se transfieren de los informes de caché que
 se citan en cada párrafo; **no se reejecutaron aquí**: no están autorizados ni `e2e.sh` ni
 `tools/entorno.sh gate` ni la suite completa. Se separa **HECHO** (comando ejecutado con salida, o
 cita `archivo:línea`) de **HIPÓTESIS** y de **PREGUNTA ABIERTA**. La sonda CDP `sonda-layout.js` sí
-la ejecutó el orquestador y su resultado se registra en `§408`, `§409` y `§411`.
+la ejecutó el orquestador y su resultado se registra en `§408`, `§409` y `§411`. Todas las citas
+`archivo:línea` de estos `§` se refieren al árbol de `studio` descrito en el párrafo anterior
+(`2a6a872` … `fd319bd`), no al `HEAD` actual del submódulo; los números de línea han cambiado con
+los commits posteriores.
 
 ---
 
@@ -564,12 +567,12 @@ puntos: (1) en `:209-233` dejar de aplicar `minPx = PX_APARATO_LEGIBLES / dpr` a
 (5) no poner elipsis por defecto mientras el modelo no publique `singleLine`/`ellipsize`. Un parche
 mínimo con tres puntos finales igualaría los casos 3, 6 y 7, **pero no** los casos 1 y 5.
 
-**La reparación está EN CURSO**: el builder `ajustar-texto-como-art` está implementando el partido de
-líneas y **no está integrado**; aquí no se afirma «ya arreglado». La siguiente verificación concreta
-es ejecutar la sonda CDP del caso `texto` (`studio/sonda-layout.js:404-446`) sobre el cambio
-integrado, exigir que «PULSAR» se parte como en los casos 1 y 5 y que el piso de 12 px quede solo
-como red de seguridad, y repetir la crítica antes de darlo por cerrado. No se corrieron `e2e.sh` ni
-`tools/entorno.sh gate`.
+**La reparación quedó integrada** en el padre `08a8ae7` (gitlink de `studio` `468e7d0`,
+`fix(previa): mide el partido en las mismas unidades del rect`), que es ancestro del `HEAD` actual
+del submódulo. Falta ejecutar sobre el cambio integrado la sonda CDP del caso `texto`
+(`studio/sonda-layout.js:404-446`), exigir que «PULSAR» se parte como en los casos 1 y 5 y que el
+piso de 12 px quede solo como red de seguridad, y repetir la crítica antes de darlo por cerrado.
+**No se afirma «ya arreglado» sin esa medición**. No se corrieron `e2e.sh` ni `tools/entorno.sh gate`.
 
 **PREGUNTAS ABIERTAS** (`:162-170`): `autoSize*` es **inconclusivo** — el caso 8 no sirve porque
 `aapt dump xmltree` del APK compilado muestra `t4` con `textSize`, `textColor`, `id`, `background`,
