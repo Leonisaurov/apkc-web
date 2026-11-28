@@ -1293,5 +1293,11 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   sin `build`, `[origen] PASS`. Compose: `textoDelModelo` devuelve `Emulador aproximado de Compose …`,
   `res/A1.xml` sigue diciendo lo de siempre (`prueba: todo en orden`), sonda 7/7. Sin gate ni frase de
   «Fase G hecha».
-- Recuento vigente: el índice pasa a 408 entradas / 409 filas con cabecera y `§438`
+- §439: la navegación de 8791 no fallaba con excepción: `visor-recurso.js`, importado por
+  `pestana.js:20`, no estaba en la lista blanca de `servidor.js`, el 403 abortó el grafo ESM y
+  `vistas.js` no registró sus clics. Con el módulo servido (y en el `SHELL` del SW) la sonda CDP
+  pulsea las seis vistas con `body`/sección/hash correctos y cero eventos; `prueba.js` recorre los
+  40 módulos del grafo y fallaría si uno vuelve a quedar fuera. `libsimdutf.so.36` quedó en `/usr/lib`
+  con `pkexec`, así que chromium headless corre sin `LD_LIBRARY_PATH`. Sin gate ni publicación.
+- Recuento vigente: el índice pasa a 409 entradas / 410 filas con cabecera y `§439`
   (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes».

@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§438` (408 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§439` (409 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -451,6 +451,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §436 | `minWidth`/`minHeight` medidos en ART (frente A): dos fixtures (200/120 y 150/80 dp) compilados con `apkc build --compiler go` + `aapt2`, lanzados en el cell y volcados con `adb shell uiautomator dump`; el piso se aplica en hoja y contenedor (13→288 y 13→216; 28→173 y 28→115) pero ART lo ignora bajo `EXACTLY` con peso (24→24, 48→48). Implementado en `preview.go:95,255,2720,3879,3955,4063,4108` sin campos JSON nuevos; cuatro focales PASS (`tcr -c 2 -m 1G -r 128 … go test -count=1 -run 'TestPreviewMinWidthEsPisoDeUnaHoja|…' -v .`) y cinco APK de control byte-idénticos. Pregunta abierta: `build --linker go` emite `android:minWidth` como TYPE_STRING y ART falla (`Can't convert value … to dimension: type=0x3`); el modelo lee ambas formas, el enlazador queda por arreglar | [40-emulador-xml-y-widgets.md](evidencia/40-emulador-xml-y-widgets.md) |
 | §437 | Fichas y autocompletado (frentes E y F): `PROPIEDADES` (`layout-editor.js:35-51`) 15 entradas y `TIPOS` (`:90-139`) 18 tipos; matriz tipo×propiedad sin campos inertes (`contentDescription`/`enabled` se leen y escriben pero no se ofrecen) y `hint`/`textColorHint` añadidos con ida y vuelta por `EDITOR.cambiar()`; arnés `xml-e/arnes-fichas.mjs` `[arnés-e] 6/6 PASS`. Autocompletado: causa confirmada `contextoDeCompletado` (`autocompletado-datos.js:568-589`) devolvía null con prefijo suelto, `javap -s … android.view.View | grep -A2 findViewById` da `descriptor: (I)Landroid/view/View;`, sonda `[sonda] 12/12` y `[origen] PASS`. Deuda: `v.find` pone primero `findFocus` (findViewById está en la lista) y `this.find` queda como frontera distinta; sin gate | [40-emulador-xml-y-widgets.md](evidencia/40-emulador-xml-y-widgets.md) |
 | §438 | Foto importada y Compose en la pestaña (frentes G y Compose): el emulador solo hacía `png.Decode` (`preview.go:3373`) y «Usar última APK» ejecutaba la copia vieja sin avisar; `pngDeImagen()` (`previa-panel.js:5606`) recodifica con canvas + `toBlob("image/png")` antes de escribir (`:5677`) y `avisoApkVieja()` (`:3305,3313,3341,3616`) avisa sin forzar compilación. Sonda `sonda-imagen.js --directorio=. --cache=…/xml-g`: 5/5 PASS, JPG importado `png=624 bytes`, píxeles `[218,30,39]`, `[23,187,60]`, `[33,61,199]` dentro del ImageView, aviso persistente y argv sin `build`, `[origen] PASS`. Compose: el criterio Go ya estaba verde (§434); `textoDelModelo` (`vista-previa.js:2464,2472-2477`) devuelve `Emulador aproximado de Compose …` y `prueba.js:2037-2046` falsifica que `res/A1.xml` sigue diciendo lo de siempre; `node prueba.js` → `prueba: todo en orden`, sonda 7/7; sin gate | [40-emulador-xml-y-widgets.md](evidencia/40-emulador-xml-y-widgets.md) |
+| §439 | Navegación de 8791: `pestana.js:20` importa `visor-recurso.js` y la lista blanca de `servidor.js:108-120` no lo contenía; el 403 abortó el grafo ESM y el IIFE de `vistas.js:107-338` no registró sus `click`, sin excepción visible. Sonda CDP antes: los cinco `[data-vista]` encontrados, `body=crear`, hash vacío, `LOG error: 403`; después (con `Runtime` activo antes de navegar): seis clics con `body`/sección/hash correctos y `EVENTOS: []`. `e165f43`/`43da156` añaden el módulo a la lista blanca y al `SHELL` del SW y un guard en `prueba.js` que recorre el grafo ESM (`40 módulos`, `prueba: todo en orden`). `libsimdutf.so.36` instalado en `/usr/lib` con `pkexec`; la sonda corre sin `LD_LIBRARY_PATH`. Sin gate ni push | [41-navegacion-8791.md](evidencia/41-navegacion-8791.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
@@ -533,9 +534,16 @@ control byte-idénticos, y deja como pregunta abierta el `android:minWidth` TYPE
 sonda `[sonda] 12/12`), con la deuda de `v.find`/`this.find` todavía abierta. El `§438` registra la
 foto JPG recodificada a PNG (624 bytes, tres píxeles dentro del ImageView, aviso persistente, argv
 sin `build`, 5/5) y la cláusula de Compose en la pestaña (`textoDelModelo`, `prueba: todo en orden`,
-sonda 7/7). Las filas están en el índice y el recuento verificado es 408 entradas / 409 filas con
-cabecera (`^| §` da 409). No se corrió gate, suite completa ni publicación, y no se afirma que
+sonda 7/7). Las filas están en el índice y el recuento verificado es 409 entradas / 410 filas con
+cabecera (`^| §` da 410). No se corrió gate, suite completa ni publicación, y no se afirma que
 ninguna fase esté hecha ni que haya «0 pendientes» (regla 11).
+
+**`§439` medido**: la navegación de 8791 estaba muerta sin excepción porque `visor-recurso.js` no
+estaba en la lista blanca de `servidor.js`: el 403 abortó el grafo ESM y `vistas.js` no registró sus
+`click`. Con `visor-recurso.js` en la lista blanca y en el `SHELL` del SW, la sonda CDP da las seis
+vistas con hash y `body[data-vista]` correctos y cero excepciones, `prueba.js` verifica los 40 módulos
+del grafo y `libsimdutf.so.36` queda instalado en `/usr/lib` con `pkexec`. Recuento vigente: 409
+entradas / 410 filas con cabecera. Sin gate, suite completa ni publicación; no se afirma «0 pendientes».
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita
 números de línea del fichero antiguo de 14.501 líneas: hoy el equivalente es buscar `§1` (88 tests) y
