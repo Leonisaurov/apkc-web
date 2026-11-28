@@ -1299,5 +1299,15 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   pulsea las seis vistas con `body`/sección/hash correctos y cero eventos; `prueba.js` recorre los
   40 módulos del grafo y fallaría si uno vuelve a quedar fuera. `libsimdutf.so.36` quedó en `/usr/lib`
   con `pkexec`, así que chromium headless corre sin `LD_LIBRARY_PATH`. Sin gate ni publicación.
-- Recuento vigente: el índice pasa a 409 entradas / 410 filas con cabecera y `§439`
+- §440: frontera visual medida en la Fase G. El JSON de F-Droid se regeneró desde el pin canónico
+  `a8f184ad…` (35 `preview*.go` `cmp`-idénticos, `apkc-preview` `4fc63dac…`, `fdroid.json`
+  `400539ef…`); la sonda CDP pintó con el pintor servido en 8791 (`[origen] PASS`, `ajenas:[]`,
+  contador `observadas` no determinista) y terminó con `jobs vivos: 0`, sin chromium ni perfil
+  huérfanos, y la sonda de layout
+  dio `7/7`. Las dos PNG comparadas muestran F-Droid con tema oscuro, cabecera, iconos y barra
+  inferior frente a un lienzo claro con cuatro textos amontonados en `0,0`: frontera visual, no
+  fidelidad; no se afirma que F-Droid funcione ni que la Fase G esté hecha. El crítico cerró los dos
+  hallazgos anteriores (pin viejo y chromium vivo) y solo faltaba registrar esta entrada; sin gate,
+  publicación ni push.
+- Recuento vigente: el índice pasa a 410 entradas / 411 filas con cabecera y `§440`
   (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes».
