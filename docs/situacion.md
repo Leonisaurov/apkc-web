@@ -1309,5 +1309,12 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   fidelidad; no se afirma que F-Droid funcione ni que la Fase G esté hecha. El crítico cerró los dos
   hallazgos anteriores (pin viejo y chromium vivo) y solo faltaba registrar esta entrada; sin gate,
   publicación ni push.
-- Recuento vigente: el índice pasa a 410 entradas / 411 filas con cabecera y `§440`
+- §441: el clic de fila en la sesión viva no se despachaba porque `aplicaEvento` no atendía
+  `cortaFila` (que solo estaba en la pasada) y el arranque JS descartaba `--rom`. Con
+  `pulsaFilaPedida` compartido y `modeloDeBytesConOpciones`, tres focales pasan, la falsación negativa
+  falla, la sonda wasm da `fin-ordenes=[1:0,2:0,3:0]` con `test_file1..3.txt` y `prueba.js` está en
+  orden. Crítico APROBAR sin `CONFIRMADO`; los dos fallos de la suite se reproducen en el pin sin los
+  cambios y quedan como deuda del pin `a8f184ad…`. Pin vigente `b6d89f5…`; sin CDP de verificación,
+  gate ni publicación, y sin afirmar que la página funcione.
+- Recuento vigente: el índice pasa a 411 entradas / 412 filas con cabecera y `§441`
   (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes».
