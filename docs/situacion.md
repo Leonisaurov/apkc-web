@@ -1348,5 +1348,10 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   la Gestor; la CDP con marcador pasa de `id/list:0/1` a `0x7f03000c/0x7f030007`, con regresiones
   verdes y crítico APROBAR. Queda incierto que la etiqueta de tema no cambie; la flecha superior es
   otro frente (`getParentFile`). Sin gate ni publicación.
-- Recuento vigente: el índice pasa a 416 entradas / 417 filas con cabecera y `§446`
+- §447: la consola del emulador conserva el registro de la sesión (`println`, avisos y errores) con
+  niveles y tiempo relativo, y el aviso de fin de carga expira solo salvo error reciente. Sonda CDP
+  5/5, `prueba.js` en orden y `sonda-layout.js` 7/7 sobre el árbol integrado, conservando el menú de
+  §446. ANSI y enlaces intactos. `prueba-pestana.js` sigue rojo con los mismos 35 fallos del prístino:
+  cero regresiones, no verde. Crítico APROBAR; sin gate ni publicación.
+- Recuento vigente: el índice pasa a 417 entradas / 418 filas con cabecera y `§447`
   (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes».
