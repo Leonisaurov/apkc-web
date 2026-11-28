@@ -62,11 +62,13 @@ error. El mismo comando con el Gestor (`com.martinmimigames.simplefileexplorer_2
 en `AGENTS.md:123,126`; commits `816dab2` (padre), `7832bb0` (studio), `77a4642` (guardia). Sin
 gate, sin suite completa, sin publicación.
 
-**PENDIENTE — rutas del oráculo y volcado literal.** Los marcadores `<rom-pagina.json>`,
-`<ApkShare.apk>` y `<wasm>` del comando de Node no se detallaron en el informe recibido: para
-reproducirlo hacen falta los ficheros efectivos (el wasm se identifica por su ruta y mtime). La
-salida de la focal se transfiere resumida —tres `PASS` y el `ok`—, no línea por línea. El
-`critico` de este frente está en curso.
+**Rutas efectivas del oráculo (añadidas por el orquestador con comandos ejecutados aquí).**
+`rom-pagina.json` = `/home/leonisauro/.cache/apkc-web/rom-incompleta/rom-pagina.json` (259 bytes),
+`ApkShare.apk` = `/home/leonisauro/Develop/Android/ApkShare/build/app.apk`, `wasm` =
+`/home/leonisauro/.cache/apkc-web/preview/apkc.wasm` (el servido por 8791, mtime `2026-11-27
+23:32:33`). La focal se ejecutó de nuevo sobre el pin integrado: tres `PASS` y `ok
+github.com/ajinasokan/apkc 0.115s`; la salida línea por línea está en el informe del builder
+(`fijar-rom-incompleta`). El `critico` de este frente está en curso.
 
 ---
 
