@@ -9,7 +9,7 @@ analogía.
 
 ---
 
-### §423 — Fila correcta en la fidelidad de iconos del Gestor
+## 423. Fila correcta en la fidelidad de iconos del Gestor
 
 **HECHO — la fila pulsada abre `test_files` y ya no publica las dos entradas de siempre.** Tras sembrar
 `test_files/`, `id/list:4` abre `test_files` y ya no publica `fotos`/`leeme.txt`; `id/list:0` sí.
@@ -33,7 +33,7 @@ emulador `aedcefd…`, hoy histórico. No se corrió suite ni gate.
 
 ---
 
-### §424 — Alfa opaco en el color corto `#RGB`
+## 424. Alfa opaco en el color corto `#RGB`
 
 **HECHO — la causa y su oráculo.** `apkc/valores.go:994` anteponía los seis dígitos sin `ff`; el
 `aapt2 dump resources` del APK de apkc daba `#00eeeeee`/`#00333333` frente a `#ffeeeeee`/`#ff333333`
@@ -63,7 +63,7 @@ dando `0xff333333`.
 
 ---
 
-### §425 — Tema efectivo del pintor de ApkShare
+## 425. Tema efectivo del pintor de ApkShare
 
 **HECHO — el pintor ya usa el color del modelo y el respaldo solo si falta.** En
 `studio/vista-previa.js`, `colorParaPintar` convierte `#00RRGGBB` en RGB opaco, `temaEfectivo(modelo,
@@ -86,7 +86,7 @@ sonda-layout.js --directorio=.` → `7/7 casos en PASS` y `[origen] PASS`. Sin g
 
 ---
 
-### §426 — Campo estructurado `solicitudesPermisos`
+## 426. Campo estructurado `solicitudesPermisos`
 
 **HECHO — el estado publicado es estructurado, no un aviso parseado.** El aviso `permisos-peticion` es
 texto resuelto y la entrega del callback es síncrona, así que no se publica un estado «pendiente».
@@ -118,7 +118,7 @@ JSON publicado:
 
 ---
 
-### §427 — Diálogo de permisos en la página
+## 427. Diálogo de permisos en la página
 
 **HECHO — el diálogo lee solo el campo estructurado.** `index.html` añade
 `#dialogo-peticion-permisos`; `permisos.js` lee SOLO el campo estructurado (no parsea el aviso),
@@ -143,7 +143,7 @@ Sin `e2e.sh`. Commits `6008ece` (studio) / `9e2e9d3` (padre).
 
 ---
 
-### §428 — Paridad ROM↔UI y ampliación de etiquetas
+## 428. Paridad ROM↔UI y ampliación de etiquetas
 
 **HECHO — la prueba comprueba la ROM, no el CSS.** `studio/prueba.js` lee
 `apkc-emulador/rom.json` (5 reglas / 4 permisos con regla) y exige que `rutasPermiso(nombre)` devuelva
