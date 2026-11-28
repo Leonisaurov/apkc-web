@@ -1189,8 +1189,35 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
 - §426: `ejecucion.solicitudesPermisos` publica `paquete`, `permisos`, `resultados` y `entregada:true` sin estado «pendiente», conservando el aviso; dos focales PASS y ese JSON. Sin `codigo` (el parser de `previewinterprete.go:8923-8927` solo lo lee de un arreglo `[I`), pin `806f2ea…`.
 - §427: el diálogo `#dialogo-peticion-permisos` lee solo el campo estructurado, deduplica con `leerDecision`, botones de 44 px, `Escape` deniega y guarda la decisión en `localStorage` con clave `paquete|sha256`, nunca en `sessionStorage`; `[origen] PASS` (45 observadas) y `dialogo: 21 comprobaciones, 0 fallos`, sin `e2e.sh`.
 - §428: `prueba.js` coteja `rutasPermiso(nombre)` contra `rom.json` (5 reglas / 4 permisos con regla) y devuelve `reglas: 5 permisos con regla: 4 fallos: 0`; la falsación mutando `conceder` de `READ_EXTERNAL_STORAGE` da 1 problema y exit 1. `permisos.js` pasa de 19 a 38 etiquetas sin duplicar `SEND_SMS` ni `ACCESS_COARSE_LOCATION`, `RUTAS_ROM` intacto y `dialogo: 21 comprobaciones, 0 fallos` con `[origen] PASS (45 observadas)`; F3 integrada en `9c91350` (studio `2c015d2`), sin gate.
-- Recuento actualizado: el índice pasa a **398 entradas / 399 filas con cabecera** y `§428`;
-  `docs/evidencia.md:9` quedó actualizado a 398 en su preámbulo (`AGENTS.md:11` se actualizó a 392
+- §429: el usuario reportó «Search...» repetido y todo distorsionado; el modelo real da 23 nodos y
+  671 pasos con seis `textoDinamico`, pero el CDP inicial pinta una sola región
+  `{x:0,y:64,ancho:360,alto:576,texto:"Search. . ."}` y `sintesis:{filas:6,cabeceras:0}` porque
+  `regionesDeLista` leía solo hijos directos y caía a la pista del `EditText`. `medirLineal` con
+  `UNSPECIFIED` baja las filas de `alto:336` (y `64,400,736,1072,1408,1744`) a `alto:56`
+  (`64,120,176,232,288,344`); el CDP final con `Page.reload` sin `ignoreCache` da `exports.keys:32`,
+  cuatro exports presentes, `regiones:[]`, `sintesis:{filas:0,cabeceras:0}` y `nodos:23`, y el PNG
+  leído muestra la lista `#333333` con seis robots, tinta `#eeeeee` y cinco divisores `#3f3f3f`.
+  Fuera de alcance: altura de fila del device, iconos reales (el JSON no publica drawables) y banda
+  negra del sistema; sin gate.
+- §430: `rom.json:45-48` y `romPorDefectoJSON` ya traen `/storage/emulated/0/test_files` con
+  `test_file1..3.txt` entre `Music/cancion.mp3` y `Android` (antes solo estaba en una ROM temporal);
+  el Gestor publica `["Download","Documents","Music","test_files","Android"]` y luego los tres
+  ficheros; tres focales PASS (`ok … 0.042s`) y la auditoría `audit-5-testfiles-ruta.md` confirma
+  que es la única ruta documentada (§423).
+- §431: cinco `critico` en paralelo (`audit-5-regresion-visual.md`, `audit-5-identidad-total.md`,
+  `audit-5-testfiles-ruta.md`, `audit-5-evidencia-claims.md` y `audit-5-permisos-robustez.md`);
+  CONFIRMADO cerrados el fondo blanco de Notas/Contador con `TEMA_APARATO` y CSS solo para divisor
+  y acento, el rollback sin persistencia si `ejecutarPreviewDe` devuelve `null`, el aviso sin cajas,
+  el hash real en las vías de build, la identidad `paquete|sha256` unificada y `solicitudesPermisos`
+  solo entregadas. Oráculos finales: `prueba: todo en orden`, `7/7 casos en PASS` con `[origen]
+  PASS`, `dialogo: 37 comprobaciones, 0 fallos` con `[origen] PASS (45 observadas)` e `identidad:
+  33 comprobaciones, 0 fallos` con `[origen] PASS (121 observadas)`; sin gate.
+- §432: pin `71956cac29680799c0a8c3aa067598ca8be5e7e4` con la guardia actualizada en `AGENTS.md`;
+  sobre los 34 `preview*.go` materializados y con `geometriafilas_test.go` y
+  `solicitudes_permisos_entregadas_test.go` aparte, ocho focales PASS (`ok github.com/ajinasokan/apkc
+  0.133s`) y una segunda pasada de cuatro PASS (`ok … 0.141s`). Sin suite completa ni gate.
+- Recuento actualizado: el índice pasa a **402 entradas / 403 filas con cabecera** y `§432`;
+  `docs/evidencia.md:9` quedó actualizado a 402 en su preámbulo (`AGENTS.md:11` se actualizó a 392
   en su día y no se tocó en este frente). La reparación del partido de líneas está integrada y
   re-falsada por sonda CDP; F3 quedó integrada y verificada en `9c91350` (studio `2c015d2`), pero no
   se corrió el gate, así que no se afirma «0 pendientes» ni «terminado».
