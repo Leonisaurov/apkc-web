@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§422` (392 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§427` (397 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -435,12 +435,17 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §420 | WISP: tres evasiones de consentimiento (`foo.localhost..`, getters, `toString` mutable) corregidas con `8faf5d3`/`809f193`; servidor en lista blanca `a445527`/`e6aada2` con MIME correcto y `.mjs` de sonda `403`; variante permitida en vivo sin sondear | [35-fixes-recientes.md](evidencia/35-fixes-recientes.md) |
 | §421 | Apilamiento: preferencia `z=100000` frente a `siguienteZ=19` y editor `z:80` sobre la flotante `45`, corregidos con `2eb995c`/`d0f088f` junto con tres defectos de `historial.js`; re-falsación CDP de diálogos pendiente | [35-fixes-recientes.md](evidencia/35-fixes-recientes.md) |
 | §422 | Rendimiento del pintor: 17200 `measureText` y 93,04 ms antes del arreglo frente a 70 y 21,19 ms después (`f8ea8b6`/`b0a6095`); medición con modelo sintético de 200 nodos, app real y frecuencia de repintado sin medir | [35-fixes-recientes.md](evidencia/35-fixes-recientes.md) |
+| §423 | Fila correcta en la fidelidad de iconos del Gestor: `id/list:4` abre `test_files` y ya no publica `fotos`/`leeme.txt` (`id/list:0` sí); focal PASS y falsación con «no se puede pulsar la fila 4 de "id/list"», pin `aedcefd…` histórico; sin suite ni gate | [36-permisos-y-tema.md](evidencia/36-permisos-y-tema.md) |
+| §424 | Alfa opaco en el color corto `#RGB`: `valores.go:994` anteponía sin `ff` y el `dump` daba `#00eeeeee`/`#00333333`; focal PASS y oráculo acotado `#ffeeeeee`/`#ff333333`, commit `f312619`; `#RRGGBB` y el `dump` completo fuera | [36-permisos-y-tema.md](evidencia/36-permisos-y-tema.md) |
+| §425 | Tema efectivo del pintor de ApkShare: `colorParaPintar` opaca `#00RRGGBB`, `temaEfectivo` usa el color del modelo y el respaldo solo si falta, `divisorDe` aplica ±12; oráculo CDP de cinco nodos con 0 píxeles de divisor por `ListView` con `alto: 0`, siete temas `OK`, `prueba: todo en orden` y `7/7` con `[origen] PASS`; sin gates | [36-permisos-y-tema.md](evidencia/36-permisos-y-tema.md) |
+| §426 | Campo estructurado `solicitudesPermisos`: aviso resuelto y callback síncrono, sin estado «pendiente»; dos focales PASS y JSON con `paquete`/`permisos`/`resultados`/`entregada:true`, sin `codigo` (el parser de `previewinterprete.go:8923-8927` solo lee `[I`), pin `806f2ea…` | [36-permisos-y-tema.md](evidencia/36-permisos-y-tema.md) |
+| §427 | Diálogo de permisos en la página: `#dialogo-peticion-permisos` lee solo el campo estructurado, deduplica con `leerDecision`, botones de 44 px, `Escape` deniega, `localStorage` con clave `paquete|sha256` y nunca `sessionStorage`; `[origen] PASS` (45 observadas) y `dialogo: 21 comprobaciones, 0 fallos`, sin `e2e.sh` | [36-permisos-y-tema.md](evidencia/36-permisos-y-tema.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416` y `§417-§422`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422` y `§423-§427`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad), `§315-316` (incremental), `§321-325` (infra),
