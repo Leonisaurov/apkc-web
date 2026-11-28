@@ -1316,5 +1316,12 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   orden. Crítico APROBAR sin `CONFIRMADO`; los dos fallos de la suite se reproducen en el pin sin los
   cambios y quedan como deuda del pin `a8f184ad…`. Pin vigente `b6d89f5…`; sin CDP de verificación,
   gate ni publicación, y sin afirmar que la página funcione.
-- Recuento vigente: el índice pasa a 411 entradas / 412 filas con cabecera y `§441`
+- §442: `Column`/`Row` se apilan como contenedores lineales y los cuatro textos de F-Droid quedan en
+  `y=0,24,48,72` (`fdroid.json` `e037fc2b…` regenerado desde el pin fusionado), con golden no Compose
+  intacto y tres focales en verde. El measure pass del dex no es publicable: cero
+  `placeAt`/`setMeasuredSize`/`remeasure` con `pasos=237477`, causa `composeSetContent` con
+  `composerSintetico`; no se inventaron coordenadas ni se publicaron umbrales. Contigüidad sí,
+  fidelidad no. El usuario eligió medir en el cell sin cambiar esquema, con procedencia en la
+  evidencia; esa medición sigue en curso. Crítico APROBAR sin `CONFIRMADO`; sin gate ni publicación.
+- Recuento vigente: el índice pasa a 412 entradas / 413 filas con cabecera y `§442`
   (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes».

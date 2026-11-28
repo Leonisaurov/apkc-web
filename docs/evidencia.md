@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§441` (411 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§442` (412 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -454,12 +454,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §439 | Navegación de 8791: `pestana.js:20` importa `visor-recurso.js` y la lista blanca de `servidor.js:108-120` no lo contenía; el 403 abortó el grafo ESM y el IIFE de `vistas.js:107-338` no registró sus `click`, sin excepción visible. Sonda CDP antes: los cinco `[data-vista]` encontrados, `body=crear`, hash vacío, `LOG error: 403`; después (con `Runtime` activo antes de navegar): seis clics con `body`/sección/hash correctos y `EVENTOS: []`. `e165f43`/`43da156` añaden el módulo a la lista blanca y al `SHELL` del SW y un guard en `prueba.js` que recorre el grafo ESM (`40 módulos`, `prueba: todo en orden`). `libsimdutf.so.36` instalado en `/usr/lib` con `pkexec`; la sonda corre sin `LD_LIBRARY_PATH`. Sin gate ni push | [41-navegacion-8791.md](evidencia/41-navegacion-8791.md) |
 | §440 | Frontera visual de Compose en la Fase G: el JSON de F-Droid se regeneró desde el pin canónico `a8f184ad…` (35 `preview*.go` `cmp`-idénticos, `apkc-preview` `4fc63dac…`, `fdroid.json` `400539ef…`); la sonda CDP pintó con el pintor servido en 8791 (`[origen] PASS`, `ajenas:[]`, contador `observadas` no determinista) y dejó `jobs vivos: 0` sin chromium ni perfil huérfanos, y `sonda-layout.js` dio `7/7`. Las dos PNG leídas muestran F-Droid real con tema oscuro, cabecera, iconos y barra inferior frente a un lienzo claro con cuatro textos amontonados en `0,0`: frontera visual medida, no fidelidad; no se afirma que F-Droid funcione. Sin gate ni push | [42-compose-g-frontera-visual.md](evidencia/42-compose-g-frontera-visual.md) |
 | §441 | Clic de fila en la sesión viva: `aplicaEvento` no atendía `id/X:N` (`cortaFila` solo estaba en la pasada) y el arranque JS descartaba `--rom`; `pulsaFilaPedida` comparte el cuerpo y `modeloDeBytesConOpciones` entrega la ROM. Tres focales `--- PASS`, falsación negativa `--- FAIL`, sonda wasm `fin-ordenes=[1:0,2:0,3:0]` con `id/list=["test_file1.txt","test_file2.txt","test_file3.txt"]`, `prueba: todo en orden`. Crítico APROBAR sin `CONFIRMADO`. Dos fallos de `go test ./...` reproducidos en el pin sin los cambios: deuda del pin, no regresión. Sin CDP de verificación, gate ni publicación | [43-clic-sesion-viva.md](evidencia/43-clic-sesion-viva.md) |
+| §442 | Geometría de Compose: `tipoDeContenedor` no reconocía `Column`/`Row` y `colocar` dejaba los cuatro `Text` en el origen; el commit `23fd208` los trata como lineales con orientación vertical. Tres focales `--- PASS` y falsación con rects repetidos/solapados; JSON de F-Droid regenerado desde el pin fusionado SHA `e037fc2b…` con los hijos en `y=0,24,48,72`; golden no Compose byte a byte. Nivel 2 medido como no publicable: cero `placeAt`/`setMeasuredSize`/`remeasure` con `pasos=237477`, causa `composeSetContent` con `composerSintetico`; sin coordenadas inventadas ni umbrales en el JSON. Contigüidad sí, fidelidad no | [44-geometria-compose.md](evidencia/44-geometria-compose.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440` y `§441`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441` y `§442`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad), `§315-316` (incremental), `§321-325` (infra),
@@ -567,6 +568,14 @@ falsación negativa falla, la sonda wasm entrega `fin-ordenes=[1:0,2:0,3:0]` con
 de la suite son deuda del pin `a8f184ad…`, reproducidos sin los cambios. Recuento vigente: 411
 entradas / 412 filas con cabecera. No se corrió CDP de verificación, gate ni publicación; no se
 afirma que la página funcione ni «0 pendientes».
+
+**`§442` medido**: `Column`/`Row` ahora se apilan como contenedores lineales y los cuatro textos de
+F-Droid quedan en `y=0,24,48,72` con el JSON regenerado desde el pin fusionado (`e037fc2b…`), con
+el golden no Compose intacto. El crítico aprobó el diff sin `CONFIRMADO`. El Nivel 2 quedó medido
+como no publicable: el measure pass del dex no se ejecuta (`composeSetContent` usa un `Composer`
+sintético), con cero `placeAt`/`setMeasuredSize`/`remeasure`; no se publicaron coordenadas inventadas
+ni los umbrales de la foto del cell. Recuento vigente: 412 entradas / 413 filas con cabecera. Sin
+gate ni publicación; no se afirma fidelidad ni «Fase G hecha».
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita
 números de línea del fichero antiguo de 14.501 líneas: hoy el equivalente es buscar `§1` (88 tests) y
