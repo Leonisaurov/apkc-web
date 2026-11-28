@@ -71,7 +71,7 @@ respaldo)` usa el color del modelo y, si no lo declara, el respaldo de `colorDe(
 `colorDe("--texto")`; `divisorDe` aplica ±12 por componente. `temaDelModelo(modelo)` no cambió y su
 prueba con `#ffffff` sigue pasando.
 
-**HECHO — oráculo CDP.** `pintar-modelo.mjs` sobre
+**HECHO — oráculo CDP.** `~/.cache/apkc-web/audit-apkshare-tema/pintar-modelo.mjs` sobre
 `~/.cache/apkc-web/mapa-apkshare/apkshare-preview.json`:
 
 ```text
@@ -143,11 +143,11 @@ Sin `e2e.sh`. Commits `6008ece` (studio) / `9e2e9d3` (padre).
 
 ---
 
-## 428. Paridad ROM↔UI y ampliación de etiquetas
+## 428. Paridad ROM→UI y ampliación de etiquetas
 
 **HECHO — la prueba comprueba la ROM, no el CSS.** `studio/prueba.js` lee
 `apkc-emulador/rom.json` (5 reglas / 4 permisos con regla) y exige que `rutasPermiso(nombre)` devuelva
-exactamente `{prefijo, conceder}` por cada permiso; así se detecta divergencia UI↔ROM sin comparar CSS
+exactamente `{prefijo, conceder}` por cada permiso; así se detecta divergencia de la UI respecto de la ROM sin comparar CSS
 contra CSS ni export duplicado. Comando y salida, en `studio/`:
 
 ```sh
@@ -167,6 +167,13 @@ PRUEBA FALLA: 1 problemas
 ```
 
 con exit 1; restaurado vuelve a verde.
+
+**PENDIENTE — la medición de este § es solo ROM→UI.** La guarda bidireccional (`clavesRutasRom()` y
+el bucle UI→ROM, con `rom.json` vacío falsificado) se integró después, en `90ed4b3` (studio) /
+`5eeb43b` (padre), con RC=1 al añadir una clave a `RUTAS_ROM` o al vaciar `reglas`. No se reescribió
+este § para atribuirle una medición posterior. El crítico que encontró la Dirección única pide
+además no afirmar fidelidad visual de ApkShare: el usuario reportó Outlook visual con «Search...»
+repetido, causa que se investiga en un frente aparte.
 
 **HECHO — etiquetas y diálogo.** `permisos.js` pasa de 19 a 38 etiquetas de presentación (las 19
 nuevas del plan, sin duplicar `SEND_SMS` ni `ACCESS_COARSE_LOCATION`); `RUTAS_ROM` no cambia.
