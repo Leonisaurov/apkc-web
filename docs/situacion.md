@@ -1330,5 +1330,12 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   nuevos y dos falsaciones. `go test ./...` → `ok … 249.335s` y el crítico lo repitió con
   `ok … 253.716s`, 0 `FAIL`. `banco/banco.sh` sigue sin ejecutarse aquí por falta de `rish`/`sudo`/
   `dexdump`; no se afirma validez ART por analogía.
-- Recuento vigente: el índice pasa a 413 entradas / 414 filas con cabecera y `§443`
+- §444: la barra inferior de Compose se coloca en centros medidos del cell (display virtual 2,
+  `uiautomator dump`, remuestreo anisótropo declarado a 360×640; sin cambio de esquema ni `layout`).
+  El primer diff se rechazó por recortar las etiquetas a fragmentos; el rediseño conserva el ancho
+  natural y escribe solo el centro, y el crítico leyó `Discover`, `Search` y `My apps` completos y
+  sin solape. `fdroid.json` `714e22f6…` con 6 hojas `rect.x`/`rect.y` cambiadas, cuatro focales en
+  verde y falsación `--- FAIL`. Queda un `Discover` sobrante arriba y no hay fidelidad de tema,
+  cabecera ni iconos; sin gate ni publicación.
+- Recuento vigente: el índice pasa a 414 entradas / 415 filas con cabecera y `§444`
   (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes».
