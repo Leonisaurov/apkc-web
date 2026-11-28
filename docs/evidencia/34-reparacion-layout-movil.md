@@ -569,10 +569,19 @@ mínimo con tres puntos finales igualaría los casos 3, 6 y 7, **pero no** los c
 
 **La reparación quedó integrada** en el padre `08a8ae7` (gitlink de `studio` `468e7d0`,
 `fix(previa): mide el partido en las mismas unidades del rect`), que es ancestro del `HEAD` actual
-del submódulo. Falta ejecutar sobre el cambio integrado la sonda CDP del caso `texto`
-(`studio/sonda-layout.js:404-446`), exigir que «PULSAR» se parte como en los casos 1 y 5 y que el
-piso de 12 px quede solo como red de seguridad, y repetir la crítica antes de darlo por cerrado.
-**No se afirma «ya arreglado» sin esa medición**. No se corrieron `e2e.sh` ni `tools/entorno.sh gate`.
+del submódulo, y **re-falsada por sonda CDP** sobre el cambio integrado. La ejecutó el orquestador con
+`cd studio && node sonda-layout.js --directorio=.`; el caso `texto` (`studio/sonda-layout.js:404-446`)
+quedó registrado en `~/.cache/apkc-web/sonda-layout.md:1,14` con esta salida recortada:
+
+```text
+[texto] PASS — la métrica se mide en alphabetic, se restaura top, la tinta no se recorta y ART parte PULSAR en PULS/AR
+[sonda] 6/6 casos en PASS; capturas en /home/leonisauro/.cache/apkc-web/sonda
+```
+
+La misma medición (`sonda-layout.md:2`) da `"partidos":1` y
+`"reparto":{"natural":["PULS","AR"],"partido":true}`, que son los casos 1 y 5 del oráculo de ART.
+Siguen abiertas las preguntas `autoSize*` y el noveno caso. No se corrieron `e2e.sh` ni
+`tools/entorno.sh gate`.
 
 **PREGUNTAS ABIERTAS** (`:162-170`): `autoSize*` es **inconclusivo** — el caso 8 no sirve porque
 `aapt dump xmltree` del APK compilado muestra `t4` con `textSize`, `textColor`, `id`, `background`,

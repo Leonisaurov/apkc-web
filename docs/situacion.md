@@ -1171,9 +1171,10 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   `singleLine`/`ellipsize`/`maxLines`/`autoSize`, así que el pintor no puede decidir hoy; el piso de
   12 px del `§408` es una decisión del pintor, no de ART. Investigación registrada en
   `~/Develop/Research/invest-apkc-web-oraculo-texto/` (fila 22 del `INDICE.md`). **La reparación está
-  integrada** en el padre `08a8ae7` (gitlink de `studio` `468e7d0`): falta la sonda CDP de
-  re-falsación del caso `texto` sobre el cambio integrado, con los casos 1 y 5 como oráculo, antes de
-  darla por cerrada. Preguntas
+  integrada** en el padre `08a8ae7` (gitlink de `studio` `468e7d0`) y **re-falsada por sonda CDP**
+  sobre el cambio integrado: `~/.cache/apkc-web/sonda-layout.md:1,14` registra
+  `[texto] PASS — la métrica se mide en alphabetic, se restaura top, la tinta no se recorta y ART parte PULSAR en PULS/AR`
+  y `[sonda] 6/6 casos en PASS; capturas en /home/leonisauro/.cache/apkc-web/sonda`. Preguntas
   abiertas: `autoSize*` (caso 8 inconclusivo, faltan atributos en el AXML) y
   `ellipsize="end"` + `maxLines="1"` sin `singleLine` (noveno caso sin probar). Sin gates.
 - §417: el emisor escribía `0x00` para los seis opcodes de bits y desplazamiento de `long` y el round-trip de dex abortaba con `opcode outside the table this fork measured` (`audit-emisor-java.md:33-48`, `audit-dex-round.md:13-34`). Arreglo en `75f7988`, `0441452`, `dabaa77` y `9a754cc`, que además mide el efecto de pila en los marcos. **Pendiente**: re-falsación de los tests nuevos y build real con los seis opcodes.
@@ -1183,6 +1184,6 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
 - §421: preferencia `z=100000` frente a `siguienteZ=19` y editor `z:80` por encima de la flotante `45` (`critico-historial-z.md:25-36`, `audit-zindex.md:138-152`), más tres defectos de `historial.js` (`audit-historial-2.md:13-36`); arreglo `2eb995c`/`d0f088f`. Re-falsación CDP de diálogos pendiente.
 - §422: el partido de líneas multiplicaba el trabajo por 8,7× en el caso plano (93,04 ms y 17200 `measureText`), y `f8ea8b6`/`b0a6095` lo baja a 21,19 ms y 70 medidas (`perf-texto-fix/despues.txt`). Medido con 200 nodos sintéticos; app real y frecuencia de repintado sin medir.
 - Recuento actualizado: el índice pasa a **392 entradas / 393 filas con cabecera** y `§422`;
-  `AGENTS.md:11` quedó actualizado a 392. La reparación del partido de líneas está integrada pero le
-  falta la sonda CDP de re-falsación, y hay deudas abiertas en los seis `§` nuevos, así que no se
-  afirma «0 pendientes» ni «terminado».
+  `AGENTS.md:11` quedó actualizado a 392. La reparación del partido de líneas está integrada y
+  re-falsada por sonda CDP, y hay deudas abiertas en los seis `§` nuevos, así que no se afirma
+  «0 pendientes» ni «terminado».
