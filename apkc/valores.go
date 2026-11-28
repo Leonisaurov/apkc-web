@@ -988,7 +988,10 @@ func colorDeTexto(texto string) (valorEscribir, error) {
 	dig := texto[1:]
 	switch len(dig) {
 	case 3:
-		dig = string([]byte{dig[0], dig[0], dig[1], dig[1], dig[2], dig[2]})
+		// El #RGB corto se expande a seis dígitos y, como el #RRGGBB, lleva el alfa opaco
+		// delante: aapt2 da #ff333333 para #333, no #00333333 (medido con `aapt2 dump
+		// resources` sobre las entradas 0x01010098 y 0x010100d4 del tema de ApkShare).
+		dig = "ff" + string([]byte{dig[0], dig[0], dig[1], dig[1], dig[2], dig[2]})
 	case 6:
 		dig = "ff" + dig
 	case 8:
