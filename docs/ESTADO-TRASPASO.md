@@ -29,7 +29,12 @@ demostrarlo en su salida, no dejar el navegador vivo.
   Guardia del pin vigente: `git -C studio rev-parse HEAD:apkc-emulador` debe dar
   `a8f184ad7b776c702a1a4339f59fe1c20bebeae4`.
 
-## Abierto: Compose G (frente único pendiente)
+## Compose G (cerrado en esta sesión; era el frente único pendiente)
+
+Cerrado: la corrección de `sonda-compose-g.mjs` se commiteó en el worktree (`7b12baf`) y se integró
+en `studio/` (`402b9ec` y `a150717`); el `§440` quedó registrado en `c5bb3b1` junto al gitlink. El
+crítico dio `ACEPTAR` sin `CONFIRMADO` (`~/.cache/apkc-web/critico-compose-g-final.md`). Sin gate,
+publicación ni push. El resto de este apartado conserva el estado del traspaso como registro fechado.
 
 `critico` **rechazó** la entrega original (`/home/leonisauro/.cache/apkc-web/critico-compose-g.md`)
 con dos hallazgos `CONFIRMADO`:
