@@ -1265,3 +1265,9 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   `{"cerrados":0,"abiertos":5}` en la métrica del menú de `prueba.js`
   (`critico-final-cierre.md:15,30`; hipótesis en `audit-nuevo-menu-gestor.md:15,25-26,39`). No se
   corrió `sonda-layout.js` ni `prueba-identidad-panel.js` en esa ronda.
+- **Nota vigente (2026-11-28, §434)**: el criterio Go de Fase F está en verde —dos focales `PASS`,
+  `pasos=237477 error=""`, aviso `compose:Text:My apps`, `layout="compose:org.fdroid.MainActivity"`
+  con `nodos=5`— frente al bloque histórico de arriba (`:1062-1070`) y a la fila histórica de
+  `docs/plan.md:84`, que no se reescriben. Falta la cláusula de la pestaña, en curso en otro
+  worktree, y la comparación visual de Fase G: sin gate, publicación ni «Fase F hecha». Recuento:
+  índice en 404 entradas / 405 filas con cabecera; no se afirma «0 pendientes».

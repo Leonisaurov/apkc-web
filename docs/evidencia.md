@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§433` (403 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§434` (404 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -446,12 +446,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §431 | Cinco `critico` en paralelo (`audit-5-regresion-visual.md`, `audit-5-identidad-total.md`, `audit-5-testfiles-ruta.md`, `audit-5-evidencia-claims.md` y `audit-5-permisos-robustez.md`): CONFIRMADO cerrados el fondo blanco con `TEMA_APARATO`, el rollback sin persistencia si `ejecutarPreviewDe` devuelve `null`, el aviso sin cajas, el hash real, la identidad `paquete|sha256` y `solicitudesPermisos` publicando todas, con `entregada:false`/`helper:true` del helper; oráculos finales `prueba: todo en orden`, `7/7` con `[origen] PASS`, `dialogo: 53 comprobaciones, 0 fallos` e `identidad: 33 comprobaciones, 0 fallos` | [37-ui-apkshare-y-permisos.md](evidencia/37-ui-apkshare-y-permisos.md) |
 | §432 | Verificación Go del pin vigente `0db6d9631604f3bcd4ac621885e4eb90c06e2b4a` (guardia vigente en `AGENTS.md:125-127`; `af40344…`, pin de la medición, `71956ca…` y `aea4de6…`, históricos): once focales PASS (`ok github.com/ajinasokan/apkc 0.177s`) sobre los 35 `preview*.go` y los cuatro ficheros de test copiados aparte; pasadas anteriores de ocho y cuatro PASS como registro histórico; la cuarta pregunta del `critico` final queda cerrada con `TestVolcadoConservaLasAppsDeLaRom` (tres subcasos PASS en §433, `0.115s`, no contado entre los once); sin suite completa ni gate | [37-ui-apkshare-y-permisos.md](evidencia/37-ui-apkshare-y-permisos.md) |
 | §433 | ROM parcial de Apps instaladas: `studio/instaladas.js` emite solo `apps:[{paquete,etiqueta,actividad}]` y `cargaRom` (`preview.go:563-577`) sustituía la ROM sembrada y exigía `almacenamiento.ruta`; con `--rom` se deserializa `romPorDefectoJSON` y después el fichero encima, sin cambiar el caso sin `--rom`; tres focales PASS (`ok github.com/ajinasokan/apkc 0.115s`), falsación sin el merge con `--- FAIL`/exit 1 y oráculo del MISMO wasm de la pestaña sin el error (ApkShare `nodos:11`/`pasos:323`, Gestor `nodos:30` y 35 con `READ_EXTERNAL_STORAGE`), pin `0db6d9631604f3bcd4ac621885e4eb90c06e2b4a`; sin suite completa, gate ni publicación | [38-rom-parcial-instaladas.md](evidencia/38-rom-parcial-instaladas.md) |
+| §434 | Compose F0: el criterio Go está verde hoy (`pasos=237477 error=""`, aviso `compose:Text:My apps`, `layout="compose:org.fdroid.MainActivity"`, `nodos=5`, dos `--- PASS` y `ok github.com/ajinasokan/apkc 3.534s`), frente al registro histórico sin efecto de `docs/situacion.md:1062-1070` y `docs/plan.md:84`, que no se reescribe; nota vigente fechada 2026-11-28. Cadena medida del §2 del plan: `newUpdater`/`get`/`set` sobre `StateFlowImpl` con actualizador atómico en el intérprete (`previewinterprete.go:5596,5644,5838,947,8175`), enganche por identidad del `Function2` (`:7876,7420`), sin `previewcompose.go` y sin cortar el `onCreate`. Sigue pendiente la cláusula de la pestaña (`textoDelModelo`/`layoutDelModelo`/`prueba.js`), en curso en otro worktree, y la comparación visual de Fase G; sin gate, suite completa, publicación ni frase de «Fase F hecha» o «0 pendientes» | [39-compose-f0.md](evidencia/39-compose-f0.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432` y `§433`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433` y `§434`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad), `§315-316` (incremental), `§321-325` (infra),
@@ -505,6 +506,17 @@ comparado son artefactos fechados de `§396`, no una corrida nueva, el display e
 y el texto con `fillText` de tres argumentos y doce estados móviles byte a byte iguales
 (`43c3be17…`). La fila está en el índice y el recuento en 377; no se afirma que las apps funcionen,
 sin gate ni publicación y sin marcar la fase como hecha (regla 11).
+
+**`§434` ya está medido**: el criterio Go de Fase F pasa sobre el árbol final (dos focales `PASS`,
+`pasos=237477 error=""`, aviso `compose:Text:My apps` y `layout="compose:org.fdroid.MainActivity"`
+con `nodos=5`, `ok github.com/ajinasokan/apkc 3.534s`), con la cadena del §2 del plan aprobado
+(`newUpdater`/`get`/`set` sobre `StateFlowImpl`, enganche por identidad del `Function2`, sin
+`previewcompose.go`). La fila está en el índice y el recuento en 404; el bloque histórico de
+`docs/situacion.md:1062-1070` y la fila de `docs/plan.md:84` conservan su redacción y ahora llevan
+nota vigente fechada 2026-11-28. No se reejecutó aquí el oráculo: la salida se transfiere de la
+ejecución confirmada por el orquestador. Sigue pendiente la cláusula de la pestaña, en curso en
+otro worktree, y la comparación visual de Fase G; sin gate ni publicación y sin afirmar «Fase F
+hecha» ni «0 pendientes» (regla 11).
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita
 números de línea del fichero antiguo de 14.501 líneas: hoy el equivalente es buscar `§1` (88 tests) y
