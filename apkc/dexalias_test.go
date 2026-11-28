@@ -56,3 +56,66 @@ public class Vivo {
 		}
 	}
 }
+
+// TestLaCuentaDelBucleNoPisaElIndiceVivo falsifica la causa de `suma 7` en el intérprete. En
+// `for (int i = 0; i < n; i++) t += i`, la última lectura de `i` está en la condición, DESPUÉS del
+// `iadd`; el bucle vuelve a leer `i` en el cuerpo por un salto hacia atrás. Si el emisor solo mira
+// esa última lectura, cree que `i` está muerto y escribe `add-int/2addr` sobre su registro: el
+// `i++` siguiente pierde el incremento y la suma sale 7 en vez de 10. Aquí se mira el dex, no el
+// valor: tiene que haber un `add-int` de tres registros (0x90) y ninguna cuenta aritmética `/2addr`
+// puede escribir sobre el registro que incrementa el `add-int/lit8` (0xd8) del bucle.
+func TestLaCuentaDelBucleNoPisaElIndiceVivo(t *testing.T) {
+	fuente := `package p;
+public class Bucle {
+    static int suma(int n) { int t = 0; for (int i = 0; i < n; i++) t += i; return t; }
+}
+`
+	salida, err := compilarProyectoJava([]fuenteJava{{nombre: "src/p/Bucle.java", contenido: fuente}}, jarDelSDK(t))
+	if err != nil {
+		t.Fatalf("el emisor rechazó el fuente: %v", err)
+	}
+	nuestra, err := readClassFull(salida[0].datos)
+	if err != nil {
+		t.Fatalf("la clase no se lee: %v", err)
+	}
+	dex, err := dexDeClases([]classFull{nuestra})
+	if err != nil {
+		t.Fatalf("dexando: %v", err)
+	}
+	d, err := readDex(dex)
+	if err != nil {
+		t.Fatalf("el dex no se relee: %v", err)
+	}
+	ci, err := codeItemDeMetodo(d, "suma")
+	if err != nil {
+		t.Fatalf("suma: %v", err)
+	}
+	t.Logf("palabras de suma: %#x", ci.insns)
+	hay23x := false
+	registroIndice := -1
+	for _, w := range ci.insns {
+		switch byte(w) {
+		case 0x90: // add-int vAA, vBB, vCC
+			hay23x = true
+		case 0xd8: // add-int/lit8 vAA, vBB, #+CC: el `i++` del bucle
+			registroIndice = int(w>>8) & 0xff
+		}
+	}
+	if !hay23x {
+		t.Errorf("no aparece el add-int de tres registros (0x90): %#x", ci.insns)
+	}
+	if registroIndice < 0 {
+		t.Fatalf("no aparece el add-int/lit8 del i++ (0xd8): %#x", ci.insns)
+	}
+	t.Logf("el add-int/lit8 del i++ escribe en v%d", registroIndice)
+	for k, w := range ci.insns {
+		op := byte(w)
+		if op < 0xb0 || op > 0xba { // las cuentas aritméticas con forma /2addr
+			continue
+		}
+		if destino := int(w>>8) & 0xf; destino == registroIndice {
+			t.Errorf("la palabra %d es %#04x, una cuenta /2addr que escribe sobre el índice vivo v%d; las palabras son %#x",
+				k, w, registroIndice, ci.insns)
+		}
+	}
+}

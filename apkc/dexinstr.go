@@ -216,6 +216,13 @@ var inversaBranquia = map[byte]byte{
 	opIfGtz: opIfLez, opIfLez: opIfGtz,
 }
 
+// saltoAtras guarda el destino y el origen de una branquia JVM que vuelve hacia atrás. Con el pc de
+// una carga anterior basta para saber que esa lectura se repetirá después de la cuenta.
+type saltoAtras struct {
+	destino int
+	origen  int
+}
+
 // traduce es el estado de un método mientras se traduce. Se corre dos veces: la primera con una
 // base tan ancha como la pila máxima que midió javap, para saber cuántos temporales hacen falta de
 // verdad; la segunda con esa cuenta como base, que es lo que fija dónde caen los argumentos y por
@@ -233,6 +240,8 @@ type traduce struct {
 	pilaMove      []byte       // move con el que se copia la entrada si hay que desalojarla (0 si no se sabe)
 	tipoLocal     map[int]byte // por ranura de local JVM: tipo de arreglo primitivo (0 si no)
 	ultimaLectura map[int]int  // por ranura de local JVM: último pc en que se lee, para no pisarlo con /2addr
+	lecturas      map[int][]int // por ranura de local JVM: TODOS los pc de carga, no solo el último
+	retrocesos    []saltoAtras  // pares destino/origen de las branquias que vuelven hacia atrás
 	libres        []int        // temporales ya muertos
 	renom         map[int]int  // local JVM -> registro que lo guarda, cuando d8 lo fundió con otro
 	fijos         map[int]bool // temporal que quedó atado a un local: ya no es reusable
@@ -1696,6 +1705,44 @@ func (p *traduce) vivoLocal(r int, pc int) bool {
 	return false
 }
 
+// destinosDeSalto: los pc a los que puede ir una branquia JVM. Es la misma partición que usa
+// `comienzosDe`, pero conservando el origen para decidir si el salto vuelve hacia atrás.
+func destinosDeSalto(in jvmInstr) ([]int, error) {
+	switch {
+	case esCondicional(in.op), in.op == 0xa7:
+		return []int{salto16(in)}, nil
+	case in.op == 0xc8:
+		return []int{salto32(in)}, nil
+	case in.op == 0xaa || in.op == 0xab:
+		return destinosDeSwitch(in)
+	}
+	return nil, nil
+}
+
+// vivoTrasSaltoAtras: el registro guarda un local JVM que se leyó ANTES de esta cuenta y se leerá
+// otra vez porque una branquia vuelve a un pc anterior a esa lectura. `ultimaLectura` guarda un solo
+// pc por ranura, así que en `for (int i = 0; i < n; i++) t += i` la lectura de `i`
+// en la condición tapa la del cuerpo y `vivoLocal` creía que `i` estaba muerto: el `iadd` pisaba el
+// índice y la ejecución daba `suma 7` en vez de `suma 10`.
+func (p *traduce) vivoTrasSaltoAtras(r int, pc int) bool {
+	for n, lecturas := range p.lecturas {
+		if p.local(n) != r {
+			continue
+		}
+		for _, q := range lecturas {
+			if q > pc {
+				continue // `vivoLocal` ya lo ve; aquí solo importan las lecturas ya pasadas
+			}
+			for _, salto := range p.retrocesos {
+				if salto.origen >= pc && salto.destino <= q {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func (p *traduce) local(n int) int {
 	if r, ok := p.renom[n]; ok {
 		return r
@@ -2205,7 +2252,7 @@ func (p *traduce) cuentaEntera(in jvmInstr) {
 		p.palabra(unidad12x(op, a, b))
 		p.push(a)
 		p.suelta(b)
-	case conmuta && !vivo(b) && p.cabeNibble(b) && p.cabeNibble(a):
+	case conmuta && !vivo(b) && !p.vivoTrasSaltoAtras(b, in.pc) && p.cabeNibble(b) && p.cabeNibble(a):
 		p.palabra(unidad12x(op, b, a))
 		p.push(b)
 		p.suelta(a)
@@ -2669,10 +2716,24 @@ func (p *traduce) recorre() error {
 	}
 	// La última lectura de cada local se mide sobre el Code entero, antes de escribir nada:
 	// decide si un registro puede usarse como destino de `/2addr` sin borrar un valor vivo.
+	// Junto a ella se guardan TODAS las cargas y los saltos hacia atrás: un bucle lee el local
+	// antes y después de la cuenta, y quedarse solo con el último pc lo declaraba muerto.
 	p.ultimaLectura = map[int]int{}
+	p.lecturas = map[int][]int{}
+	p.retrocesos = nil
 	for _, in := range lista {
 		if n, ok := indiceDeLoad(in.name, in); ok {
 			p.ultimaLectura[n] = in.pc
+			p.lecturas[n] = append(p.lecturas[n], in.pc)
+		}
+		ds, err := destinosDeSalto(in)
+		if err != nil {
+			return err
+		}
+		for _, destino := range ds {
+			if destino <= in.pc {
+				p.retrocesos = append(p.retrocesos, saltoAtras{destino: destino, origen: in.pc})
+			}
 		}
 	}
 	// los puntos de unión y los pc a los que se llega cayendo: son los mismos que usa el
