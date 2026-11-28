@@ -3655,18 +3655,26 @@ func (e *emisor) exp(x jexpr) (string, error) {
 		if v.op == "+" && e.esConcatenacion(v) {
 			return e.concatenar(v)
 		}
-		if v.op == "==" || v.op == "!=" {
-			// `return a == b` entre referencias: medido en `Clase.esCadena` del parrafo 89, javac
-			// escribe `if_acmpne` 0xa6 (o `if_acmpeq` 0xa5), `iconst_1`, `goto`, `iconst_0`.
-			return e.comparacionDeReferencias(v)
+		if v.op == "==" || v.op == "!=" || v.op == "<" || v.op == ">" || v.op == "<=" || v.op == ">=" {
+			// Una comparación usada como **valor** (no como condición de `if`) no es aritmética:
+			// javac escribe los operandos, el salto invertido al `iconst_0`, `iconst_1`, `goto` y
+			// `iconst_0`. Antes solo se medía `==`/`!=` entre referencias y el resto se rechazaba
+			// aquí mismo, antes de llegar a la tabla `codes`.
+			return e.comparacionComoValor(v)
 		}
 		codes := map[string]byte{
 			"+": opIadd, "-": opIsub, "*": opImul, "/": opIdiv, "%": opIrem,
 			"<<": opIshl, ">>": opIshr, ">>>": opIushr, "&": opIand, "|": opIor, "^": opIxor,
 		}
 		codesAnchas := map[string]map[string]byte{
-			// la familia larga, medida en `javap -c` de `L` (parrafo 74)
-			"J": {"+": 0x61, "-": 0x65, "*": 0x69, "/": 0x6d, "%": 0x71},
+			// la familia larga: `+`, `-`, `*`, `/` y `%` leídos en `javap -c` de `L` (párrafo 74),
+			// y los tres bits y los tres desplazamientos leídos en el oráculo javac 17
+			// `--release 8` de la sonda `Bits` (verificado con `javap -c`): `land` 0x7f,
+			// `lor` 0x81, `lxor` 0x83, `lshl` 0x79, `lshr` 0x7b y `lushr` 0x7d.
+			// Los tres desplazamientos de `int` (0x78, 0x7a, 0x7c) se intercalan entre estos.
+			"J": {"+": 0x61, "-": 0x65, "*": 0x69, "/": 0x6d, "%": 0x71,
+				"<<": 0x79, ">>": 0x7b, ">>>": 0x7d,
+				"&": 0x7f, "|": 0x81, "^": 0x83},
 			// la de `float` y la de `double`, leidas de `FyD` en el parrafo 77: cada familia ocupa
 			// cuatro opcodes seguidos despues del entero (fadd 0x62, dadd 0x63, fsub 0x66, ...)
 			"F": {"+": 0x62, "-": 0x66, "*": 0x6a, "/": 0x6e, "%": 0x72},
@@ -3709,21 +3717,44 @@ func (e *emisor) exp(x jexpr) (string, error) {
 				return "", fmt.Errorf("linea %d: `%s` con un %s y un operando cuyo tipo no se puede saber antes de escribirlo: la conversion va en el sitio de javac y adivinarlo aqui no esta medido",
 					v.donde.linea, v.op, ancho)
 			}
+			// Los desplazamientos de `long` son la excepción a la promoción binaria: el contador
+			// sigue siendo `int` y no lleva `i2l` (oráculo javac 17 `--release 8`: `lload; iload;
+			// lshl`). Con `+`, `-`, `*`, `/` y `%` los dos operandos sí van en el ancho.
+			desplaza := ancho == "J" && (v.op == "<<" || v.op == ">>" || v.op == ">>>")
+			anchoDer := ancho
+			if desplaza {
+				anchoDer = "I"
+			}
+			if !opcodeLargoMedido && ancho == "J" {
+				// la falsificación quita las seis entradas de esta tabla, que es local a la
+				// llamada: el emisor tiene que decir la laguna por nombre, no escribir un `nop`.
+				for _, op := range []string{"&", "|", "^", "<<", ">>", ">>>"} {
+					delete(codesAnchas["J"], op)
+				}
+			}
+			codigoAncho, hayCodigo := codesAnchas[ancho][v.op]
+			if !hayCodigo {
+				// antes un mapa sin la clave devolvía el cero y escribía un `nop` que luego
+				// rechazaba el verificador: ahora la laguna se dice por nombre.
+				return "", fmt.Errorf("linea %d: `%s` sobre %s no esta medido en este emisor (no se escribe un nop)",
+					v.donde.linea, v.op, ancho)
+			}
 			di, err := e.expA(v.izq, ancho)
 			if err != nil {
 				return "", err
 			}
-			dd, err := e.expA(v.der, ancho)
+			dd, err := e.expA(v.der, anchoDer)
 			if err != nil {
 				return "", err
 			}
-			if di != ancho || dd != ancho {
+			if di != ancho || dd != anchoDer {
 				return "", fmt.Errorf("linea %d: `%s` aplicado a %s y %s: la cuenta ancha solo se midio entre enteros, largos, flotantes y dobles",
 					v.donde.linea, v.op, di, dd)
 			}
-			e.emite(codesAnchas[ancho][v.op])
-			// dos elementos dentro y uno fuera: cuatro palabras a dos con `J`/`D`, dos a uno con `F`
-			if ancho == "F" {
+			e.emite(codigoAncho)
+			// dos elementos dentro y uno fuera: cuatro palabras a dos con `J`/`D`, dos a uno con
+			// `F`, y tres a dos con los desplazamientos de `long` (el contador es una palabra).
+			if ancho == "F" || desplaza {
 				e.baja(1)
 			} else {
 				e.baja(2)
@@ -6588,6 +6619,22 @@ func (e *emisor) expA(x jexpr, deseado string) (string, error) {
 			return "C", nil
 		}
 	}
+	// Lo mismo en `byte` y `short`: el literal que cabe no lleva conversión (`byte r = 0` es
+	// `iconst_0; istore` en javac 17) y el que no cabe se rechaza por nombre en vez de dejar un
+	// descriptor `I` que la declaración rechazaría después.
+	if len(deseado) == 1 && (deseado[0] == 'B' || deseado[0] == 'S') {
+		if c, ok := e.plegarConstante(x); ok && strings.IndexByte("IJBS", c.tipo) >= 0 {
+			min, max := int64(-128), int64(127)
+			if deseado[0] == 'S' {
+				min, max = -32768, 32767
+			}
+			if c.entero < min || c.entero > max {
+				return "", fmt.Errorf("linea %d: la constante %d no cabe en un `%s`", lineaDeExpr(x), c.entero, deseado)
+			}
+			e.cargaEntero(int32(c.entero))
+			return deseado, nil
+		}
+	}
 	d, err := e.exp(x)
 	if err != nil {
 		return "", err
@@ -6657,6 +6704,16 @@ func (e *emisor) expA(x jexpr, deseado string) (string, error) {
 		strings.IndexByte("JFD", deseado[0]) >= 0 && e.convierte("I", deseado) {
 		return deseado, nil
 	}
+	// Los compuestos `r += b`, `r -= b`, … sobre `byte`, `short` y `char` entran en la cuenta como
+	// `I` y javac estrecha el resultado de vuelta: `iload; iload; iadd; i2b; istore` (oráculo javac
+	// 17 `--release 8` sobre `Ebyte`, `Eshort` y `Echar`). Sin el estrechamiento el guardado
+	// rechazaba el descriptor por letra distinta (`B`/`S`/`C` contra `I`).
+	if d == "I" && len(deseado) == 1 && strings.IndexByte("BCS", deseado[0]) >= 0 {
+		if _, esCuenta := x.(joperador); esCuenta {
+			e.emite(map[byte]byte{'B': 0x91, 'C': 0x92, 'S': 0x93}[deseado[0]])
+			return deseado, nil
+		}
+	}
 	if len(d) == 1 && len(deseado) == 1 && e.convierte(d, deseado) {
 		return deseado, nil
 	}
@@ -6682,6 +6739,12 @@ func (e *emisor) expA(x jexpr, deseado string) (string, error) {
 // el verificador rechaza; lo usan las falsificaciones de `javaemisor_appadapter_cast_test.go`.
 // Encendido en el binario que se publica.
 var insertaCheckcast = true
+
+// opcodeLargoMedido es el interruptor de la falsificación de los seis opcodes nuevos de `J`. Apagado,
+// `&`, `|`, `^`, `<<`, `>>` y `>>>` sobre `long` dejan de estar medidos y el emisor tiene que
+// rechazarlos por nombre, sin escribir el `0x00` que antes abortaba en el verificador. Lo usa
+// `TestFalsificacionDelOpcodeAusenteNoEscribeNop`; encendido en el binario que se publica.
+var opcodeLargoMedido = true
 
 // checkcastDe: el `check-cast` de un descriptor de referencia, con la forma que ya se midió en el
 // `for` mejorado (párrafo 129) y en `X.class`: la clase va al pool por su nombre interno —o por el
@@ -7014,29 +7077,18 @@ func (e *emisor) condicionBranca(cond jexpr) (byte, int, error) {
 	return pares.dos, 2, nil
 }
 
-// comparacionDeReferencias: `a == b` / `a != b` como valor booleano. Los dos operandos se emiten, la
-// branquia invertida salta al `iconst_0`, y el camino verdadero escribe `iconst_1` y un `goto` al final.
-// Es la forma de `Clase.esCadena` (parrafo 89), con `if_acmpne` 0xa6 para `==` y `if_acmpeq` 0xa5
-// para `!=`. No se midio ninguna otra relacion entre referencias.
-func (e *emisor) comparacionDeReferencias(v joperador) (string, error) {
-	di, err := e.exp(v.izq)
+// comparacionComoValor: `==`, `!=` y los cuatro relacionales como valor booleano. Los operandos y el
+// salto invertido los decide `condicionBranca`, que ya sabe escribir `if_acmp*`, `if_icmp*`,
+// `ifnull`/`ifnonnull` y el `cmp` con su salto contra cero de cada ancho. Después viene el esqueleto
+// de `Clase.esCadena` (párrafo 89): `iconst_1`, `goto` al final y `iconst_0` en el camino falso.
+func (e *emisor) comparacionComoValor(v joperador) (string, error) {
+	op, consume, err := e.condicionBranca(v)
 	if err != nil {
 		return "", err
-	}
-	dd, err := e.exp(v.der)
-	if err != nil {
-		return "", err
-	}
-	if !esObjeto(di) || !esObjeto(dd) {
-		return "", fmt.Errorf("linea %d: `%s` como valor solo se midio entre referencias (%s y %s)", v.donde.linea, v.op, di, dd)
-	}
-	op := byte(opIFACMPNE)
-	if v.op == "!=" {
-		op = opIFACMPEQ
 	}
 	falso := e.nuevaEtiqueta()
 	fin := e.nuevaEtiqueta()
-	e.saltoEmite(op, falso, 2)
+	e.saltoEmite(op, falso, consume)
 	base := e.prof
 	e.cargaEntero(1)
 	e.saltoEmite(opGOTO, fin, 0)
