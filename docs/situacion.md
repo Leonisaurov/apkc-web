@@ -1353,5 +1353,9 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   5/5, `prueba.js` en orden y `sonda-layout.js` 7/7 sobre el árbol integrado, conservando el menú de
   §446. ANSI y enlaces intactos. `prueba-pestana.js` sigue rojo con los mismos 35 fallos del prístino:
   cero regresiones, no verde. Crítico APROBAR; sin gate ni publicación.
-- Recuento vigente: el índice pasa a 417 entradas / 418 filas con cabecera y `§447`
+- §448: el `403` de `registro-sesion.js` era operativo —servidor PID 5889 con la lista blanca
+  anterior al fichero nuevo—, no del código ni del SW. Reiniciado como PID 44241: módulo 200, CDP con
+  cero 403 y cero errores de carga, wasm y vigilante intactos. Queda abierta la deuda de `SHELL`
+  precaché y de vigilancia de `servidor.js`. Sin gate ni publicación.
+- Recuento vigente: el índice pasa a 418 entradas / 419 filas con cabecera y `§448`
   (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes».
