@@ -424,19 +424,28 @@ func (p *traduce) cargaLargo(in jvmInstr, v int64) {
 	p.pushAncho(r)
 }
 
-// cuentaAncha: las cinco cuentas de `long`, `float` y `double`, con el mismo reparto que
+// cuentaAncha: las cuentas de `long`, `float` y `double`, con el mismo reparto que
 // `cuentaEntera` (parrafo 66): `/2addr` sobre el operando muerto, conmutando si hace falta, y la forma
 // de tres registros si los dos siguen vivos. Medido en `d8`: `add-long/2addr v0, v4` (`bb40`),
 // `mul-long v4, v4, v0` (`9d04 0400`) y `div-long/2addr v0, v2` (`be20`) (parrafo 74); para el punto
 // flotante, `sub-float/2addr v0, v1` = `c701` en `resta` y `add`/`mul`/`div` de `double` =
 // 0xcb/0xcd/0xce en `suma`, `por` y `divide`, leidos sobre su fichero en el parrafo 80. Las formas de
-// tres registros del `float` y del `double` no las escribio ninguna sonda, asi que ese camino se
+// tres registros del `float` y del `double` no las escribio ninguna sonda, así que ese camino se
 // rechaza por nombre.
+//
+// Los seis de bits y desplazamiento de `long` se midieron con `d8` 35.0.1 y `dexdump -d` sobre dos
+// sondas de `javac 17 --release 8`: `and` 0xc020, `or` 0xc120, `xor` 0xc220, `shl` 0xc320, `shr`
+// 0xc420 y `ushr` 0xc520 en la forma `/2addr`, y `a000 0204`, `a100 0204`, `a200 0204`, `a300 0204`,
+// `a400 0204` y `a500 0204` en la de tres registros cuando los dos operandos siguen vivos. Los tres
+// desplazamientos tienen el contador `int` de UNA palabra, así que no se suelta con `sueltaPar` y no
+// conmutan: van por una rama propia.
 func (p *traduce) cuentaAncha(in jvmInstr) {
 	dos := map[string]byte{
 		"ladd": 0xbb, "lsub": 0xbc, "lmul": 0xbd, "ldiv": 0xbe, "lrem": 0xbf,
 		"fadd": 0xc6, "fsub": 0xc7, "fmul": 0xc8, "fdiv": 0xc9, "frem": 0xca,
 		"dadd": 0xcb, "dsub": 0xcc, "dmul": 0xcd, "ddiv": 0xce, "drem": 0xcf,
+		"land": 0xc0, "lor": 0xc1, "lxor": 0xc2,
+		"lshl": 0xc3, "lshr": 0xc4, "lushr": 0xc5,
 	}
 	tres := map[string]byte{
 		"ladd": 0x9b, "lsub": 0x9c, "lmul": 0x9d, "ldiv": 0x9e, "lrem": 0x9f,
@@ -445,13 +454,17 @@ func (p *traduce) cuentaAncha(in jvmInstr) {
 		// nibble y no hay `/2addr` que lo cubra
 		"fadd": 0xa6, "fsub": 0xa7, "fmul": 0xa8, "fdiv": 0xa9, "frem": 0xaa,
 		"dadd": 0xab, "dsub": 0xac, "dmul": 0xad, "ddiv": 0xae, "drem": 0xaf,
+		"land": 0xa0, "lor": 0xa1, "lxor": 0xa2,
+		"lshl": 0xa3, "lshr": 0xa4, "lushr": 0xa5,
 	}
 	op, ok := dos[in.name]
 	if !ok {
 		p.falla(in, "a wide arithmetic opcode this translator does not know")
 		return
 	}
-	conmuta := strings.HasSuffix(in.name, "add") || strings.HasSuffix(in.name, "mul")
+	conmuta := strings.HasSuffix(in.name, "add") || strings.HasSuffix(in.name, "mul") ||
+		in.name == "land" || in.name == "lor" || in.name == "lxor"
+	desplaza := in.name == "lshl" || in.name == "lshr" || in.name == "lushr"
 	// el `long` y el `double` ocupan dos palabras; el `float` comparte la tabla pero es una
 	ancho := in.name[0] == 'l' || in.name[0] == 'd'
 	b := p.pop(in)
@@ -472,6 +485,48 @@ func (p *traduce) cuentaAncha(in jvmInstr) {
 	// operando muerto, `d8` usa ese mismo registro como destino (`ab00 0010` = `add-double v0, v0,
 	// v16`), así que no hace falta temporal.
 	cabe := func(r int) bool { return !p.techo || (r >= 0 && r <= 15) }
+	if desplaza {
+		// El derecho es el contador `int`: una sola palabra, no un par. No conmuta, así que el
+		// resultado nunca se escribe sobre él; solo se usa `/2addr` cuando el largo izquierdo
+		// muere aquí, y si sigue vivo se pide un par nuevo para la forma de tres registros.
+		tresDesplaza := func(destino int) {
+			tresOp, medida := tres[in.name]
+			if !medida {
+				p.falla(in, "a shift opcode with no measured three-register form")
+				return
+			}
+			if !p.octeto(destino, in) || !p.octeto(a, in) || !p.octeto(b, in) {
+				return
+			}
+			u1, u2 := unidad23x(tresOp, destino, a, b)
+			p.palabra(u1)
+			p.palabra(u2)
+			p.pushAncho(destino)
+			p.sueltaPar(a)
+			p.suelta(b)
+		}
+		if !vivo(a) && cabe(a) && cabe(b) {
+			if !p.nibble(a, in) || !p.nibble(b, in) {
+				return
+			}
+			p.palabra(unidad12x(op, a, b))
+			p.pushAncho(a)
+			p.suelta(b)
+			return
+		}
+		if !vivo(a) {
+			tresDesplaza(a)
+			return
+		}
+		r := p.tomaPar(in)
+		if p.err != nil {
+			return
+		}
+		// No conmuta: aunque el contador muera aquí, el resultado ancho no se escribe sobre
+		// una sola palabra suya. La forma de tres registros es la que midió `dexdump`.
+		tresDesplaza(r)
+		return
+	}
 	tresRegistros := func(destino int) {
 		tresOp, medida := tres[in.name]
 		if !medida {
@@ -2757,6 +2812,7 @@ func (p *traduce) recorre() error {
 			"ishl", "ishr", "iushr", "iand", "ior", "ixor":
 			p.cuentaEntera(in)
 		case "ladd", "lsub", "lmul", "ldiv", "lrem",
+			"land", "lor", "lxor", "lshl", "lshr", "lushr",
 			"fadd", "fsub", "fmul", "fdiv", "frem",
 			"dadd", "dsub", "dmul", "ddiv", "drem":
 			p.cuentaAncha(in)

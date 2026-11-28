@@ -80,6 +80,17 @@ var jvmMeasured = map[byte]jvmOpcode{
 	0x7e: {"iand", 0},
 	0x80: {"ior", 0},
 	0x82: {"ixor", 0},
+	// los seis de `long` que cerraban la deuda del emisor: `javac 17 --release 8` sobre la sonda
+	// `OpLargos` escribe `land` 0x7f, `lor` 0x81 y `lxor` 0x83 tras dos `lload`, y `lshl` 0x79,
+	// `lshr` 0x7b y `lushr` 0x7d tras `lload; iload` (el desplazamiento sigue siendo `int`). `javap -c`
+	// pone el `lreturn` en el pc siguiente al opcode en los seis casos, o sea un byte y ningún
+	// operando; los bytes del `.class` lo confirman (`1e 20 7f ad`, `1e 1c 79 ad`, ...).
+	0x79: {"lshl", 0},
+	0x7b: {"lshr", 0},
+	0x7d: {"lushr", 0},
+	0x7f: {"land", 0},
+	0x81: {"lor", 0},
+	0x83: {"lxor", 0},
 	// las negaciones unarias, medidas con `javac` y `javap` sobre una sonda con las cuatro: `javap -c` las pone
 	// en el pc 1 de `ni`, `nl`, `nf` y `nd`, y el byte del `.class` es 0x74 `ineg`, 0x75 `lneg`,
 	// 0x76 `fneg` y 0x77 `dneg`, un byte y ningun operando. El 0x76 que destapo el

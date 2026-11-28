@@ -732,6 +732,25 @@ func (a *analisis) aplica(in jvmInstr) ([]int, bool, error) {
 			return nil, false, err
 		}
 		a.empuja(verifLargo)
+	// los seis opcodes de bits y desplazamiento de `long` (sonda `OpLargos`): `lshl`, `lshr` y
+	// `lushr` consumen el largo y un `int` de desplazamiento —el entero arriba de la pila, conforme
+	// al JVMS— y dejan un largo; `land`, `lor` y `lxor` consumen dos largos y dejan otro.
+	case op == 0x79 || op == 0x7b || op == 0x7d:
+		if err := a.sacaEntero(); err != nil {
+			return nil, false, err
+		}
+		if err := a.sacaLargo(); err != nil {
+			return nil, false, err
+		}
+		a.empuja(verifLargo)
+	case op == 0x7f || op == 0x81 || op == 0x83:
+		if err := a.sacaLargo(); err != nil {
+			return nil, false, err
+		}
+		if err := a.sacaLargo(); err != nil {
+			return nil, false, err
+		}
+		a.empuja(verifLargo)
 	case op == 0x94: // lcmp: dos largos y el entero de la comparación (párrafo 81)
 		if err := a.sacaLargo(); err != nil {
 			return nil, false, err
