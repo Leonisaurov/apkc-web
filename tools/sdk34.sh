@@ -13,7 +13,9 @@ set -eu
 
 AQUI=$(cd "$(dirname "$0")/.." && pwd)
 REAL=${ANDROID_HOME:-$HOME/Android}
-DESTINO=${1:-${TMP:-/tmp}/apkc-sdk34}
+# Regla 12: /tmp es tmpfs con cuota y está prohibido para temporales. Sin TMP explícito se usa
+# la misma cache que entorno.sh fija para el resto del gate.
+DESTINO=${1:-${TMP:-${XDG_CACHE_HOME:-$HOME/.cache}/apkc-web}/apkc-sdk34}
 
 BT="$REAL/build-tools/34.0.0"
 PL="$REAL/platforms/android-34"

@@ -9,19 +9,25 @@ DESTINO=${APKC_PREVIEW_WASM:-$HOME/.cache/apkc-web/preview/apkc.wasm}
 DIRECTORIO=$(dirname -- "$DESTINO")
 mkdir -p "$DIRECTORIO"
 
-# La toolchain fijada por §312: el vigilante no pasa por entorno.sh, así que hay que
-# anteponerla aquí; si no, se compilaría con el go del sistema (1.27.4-X:nodwarf5).
-GOROOT=${APKC_GOROOT:-$HOME/sdk/go1.24.0}
-if [ -x "$GOROOT/bin/go" ]; then
-  PATH=$GOROOT/bin:$PATH
-  export GOROOT PATH
-else
-  printf 'aviso: no hay toolchain go1.24.0 en %s; se usa la del PATH\n' "$GOROOT" >&2
-fi
-
-# materializar el emulador antes del build. El script se busca junto a este fichero (no bajo
-# $RAIZ) porque el vigilante llama a este guion con un árbol temporal que solo contiene apkc/.
+# El guion se busca junto a este fichero (no bajo $RAIZ) porque el vigilante llama con un árbol
+# temporal que solo contiene apkc/.
 HERRAMIENTAS=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)
+
+# La toolchain fijada por §312 no es opcional: el vigilante no pasa por entorno.sh y, sin esto,
+# compilaría con el go del sistema (1.27.4-X:nodwarf5) mientras el servidor sirve un
+# wasm_exec.js de otra versión. Falla cerrado en lugar de servir un par mezclado.
+GOROOT=${APKC_GOROOT:-$HOME/sdk/go1.24.0}
+if [ ! -x "$GOROOT/bin/go" ]; then
+  printf 'falta la toolchain go1.24.0 en %s; el preview no sirve un par wasm/JS de versiones distintas\n' "$GOROOT" >&2
+  exit 2
+fi
+PATH=$GOROOT/bin:$PATH
+export GOROOT PATH
+# Valida versión y SHA-256 del wasm_exec.js antes de compilar (el verificador es el único sitio
+# de verdad); si la suma cambió, aquí se aborta y no se reemplaza el wasm servido.
+. "$HERRAMIENTAS/wasm-exec-hash.sh"
+
+# materializar el emulador antes del build.
 materializar=${APKC_MATERIALIZAR:-$HERRAMIENTAS/materializar-emulador.sh}
 SUBMODULO=${APKC_EMULADOR_DIR:-$RAIZ/studio/apkc-emulador}
 sh "$materializar" "$RAIZ" "$SUBMODULO"

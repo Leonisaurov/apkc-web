@@ -4,8 +4,12 @@
 # Se invoca antes de cada `cp` que saca wasm_exec.js del GOROOT (entorno.sh y sitio.sh; W1 cubre
 # gate.yml). Si la toolchain o el fichero no son los fijados aquí, aborta con el motivo, con el
 # mismo patrón que tools/sitio.sh:132-140. Así el JS nunca se copia a ciegas del GOROOT ambiental.
-# DEUDA ABIERTA, no verde: studio/servidor.js sirve /wasm_exec.js leyendo del GOROOT en cada
-# petición y sigue sin pasar por este verificador. Está fuera del alcance de W2 (no se toca studio/).
+# DEUDA ABIERTA y acotada: studio/servidor.js sirve /wasm_exec.js leyendo del GOROOT en cada
+# petición y sigue sin pasar por este verificador (no se toca studio/). El camino que compila el
+# preview ya pasa por aquí: tools/preview-local.sh aborta antes del build si la toolchain fijada
+# falta o si la suma no es la de abajo, así que el par servido no mezcla versiones de Go por esa
+# vía. Para comprobar el fichero que sirve el servidor, comparar su suma con SUMA_FIJADA:
+#   sha256sum "$(GOTOOLCHAIN=go1.24.0 go env GOROOT)/lib/wasm/wasm_exec.js"
 #
 # Uso:
 #   sh tools/wasm-exec-hash.sh                  # valida y escribe la suma en stdout

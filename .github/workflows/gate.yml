@@ -7,6 +7,9 @@ name: gate
 on:
   push:
     branches: ["web", "main"]
+    # `publicar` exige un ref de tag; sin esta lista el push de una tag no disparaba el workflow
+    # y el artefacto de release nunca se creaba. Cualquier tag sirve: el job usa GITHUB_REF_NAME.
+    tags: ["*"]
   pull_request:
   workflow_dispatch:
 

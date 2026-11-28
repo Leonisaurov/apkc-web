@@ -20,7 +20,9 @@
 #   tools/entorno.sh env               # exports listos para `eval "$(tools/entorno.sh env)"`
 #   tools/entorno.sh -- <comando...>   # ejecuta cualquier comando con el entorno ya puesto
 #
-# Variables que se respetan si ya vienen puestas: HOME, PREFIX, ANDROID_HOME, APKC, APKC_WASM.
+# Variables que se respetan si ya vienen puestas: HOME, PREFIX y ANDROID_HOME. APKC y APKC_WASM
+# solo se respetan en las tareas que NO compilan (banco y wisp-externo): las que construyen usan
+# siempre los binarios acabados de generar, para que un override heredado no publique un wasm viejo.
 set -eu
 
 RAIZ=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
@@ -235,19 +237,28 @@ case "$tarea" in
       cd "$RAIZ/studio"
       export ANDROID_HOME="$SDK34"
       if [ -n "$JAVA17" ]; then export JAVA_HOME="$JAVA17"; fi
-      export APKC=${APKC:-$TMP/apkc-gate} APKC_WASM=${APKC_WASM:-$TMP/apkc-wasm.wasm}
+      # Los binarios que acaba de construir construye_binarios mandan: un APKC o APKC_WASM
+      # heredado apuntaría a otra revisión y el gate validaría un par distinto del HEAD.
+      export APKC=$TMP/apkc-gate APKC_WASM=$TMP/apkc-wasm.wasm
       sh e2e.sh
     )
     ;;
   sitio)
     construye_wasm
-    APKC_WASM=${APKC_WASM:-$TMP/apkc-wasm.wasm} sh "$RAIZ/tools/sitio.sh" "${1:-$RAIZ/sitio}"
+    # No se honra el APKC_WASM del entorno: construye_wasm acaba de dejar aquí el HEAD y es
+    # el único binario que debe entrar en el paquete (C1).
+    APKC_WASM=$TMP/apkc-wasm.wasm sh "$RAIZ/tools/sitio.sh" "${1:-$RAIZ/sitio}"
     ;;
   publicar)
     command -v surge >/dev/null 2>&1 || { printf 'falta el CLI de surge\n' >&2; exit 2; }
     construye_wasm
-    APKC_WASM=${APKC_WASM:-$TMP/apkc-wasm.wasm} sh "$RAIZ/tools/sitio.sh" "$RAIZ/sitio"
-    DOMINIO=$(cat "$RAIZ/.surge-domain" 2>/dev/null || cat "$RAIZ/sitio/CNAME")
+    APKC_WASM=$TMP/apkc-wasm.wasm sh "$RAIZ/tools/sitio.sh" "$RAIZ/sitio"
+    # Un .surge-domain vacío o un CNAME viejo no pueden convertirse en una URL sin host: con
+    # set -e, `cat` de un fichero vacio sale 0 y antes se publicaba en https:///.
+    DOMINIO=$(cat "$RAIZ/.surge-domain" 2>/dev/null | tr -d '\r\n' || true)
+    [ -n "$DOMINIO" ] || DOMINIO=$(cat "$RAIZ/sitio/CNAME" 2>/dev/null | tr -d '\r\n' || true)
+    DOMINIO=$(printf '%s\n' "$DOMINIO" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    [ -n "$DOMINIO" ] || { printf 'sin dominio: escribe el host en %s/.surge-domain o en sitio/CNAME\n' "$RAIZ" >&2; exit 2; }
     printf 'publicando en https://%s/\n' "$DOMINIO"
     ( cd "$RAIZ/sitio" && surge . publish )
     # Antes de dar nada por bueno: el gz servido debe ser byte a byte el empaquetado. Si el host

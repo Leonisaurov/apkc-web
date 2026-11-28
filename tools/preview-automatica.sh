@@ -36,7 +36,21 @@ while :; do
       estudio_sha=$(git -C "$REPO" ls-tree "$head_estable" studio | awk '{print $3}' 2>>"$LOG")
       subsha=""
       if [ -n "$estudio_sha" ]; then
-        subsha=$(git -C "$REPO/studio" ls-tree "$estudio_sha" apkc-emulador | awk '{print $3}' 2>>"$LOG")
+        # Un gitlink nuevo puede no estar en el clon local: ls-tree calla y el bucle se queda
+        # reintentando para siempre con el wasm viejo. Se intenta traer el objeto y, si aún
+        # falta, el LOG dice el mando exacto en lugar de un aviso genérico.
+        if ! git -C "$REPO/studio" cat-file -e "$estudio_sha^{commit}" 2>/dev/null; then
+          echo "[$(date -u +%FT%TZ)] HEAD $corto: trayendo studio $estudio_sha" >> "$LOG"
+          git -C "$REPO/studio" fetch --quiet origin "$estudio_sha" 2>>"$LOG" || true
+        fi
+        if git -C "$REPO/studio" cat-file -e "$estudio_sha^{commit}" 2>/dev/null; then
+          subsha=$(git -C "$REPO/studio" ls-tree "$estudio_sha" apkc-emulador | awk '{print $3}' 2>>"$LOG")
+        else
+          echo "[$(date -u +%FT%TZ)] HEAD $corto: falta $estudio_sha en el clon de studio; " \
+               "mando: git -C $REPO/studio fetch origin $estudio_sha" >> "$LOG"
+        fi
+      else
+        echo "[$(date -u +%FT%TZ)] HEAD $corto: HEAD no fija studio/; se reintentará" >> "$LOG"
       fi
       if [ -z "$subsha" ]; then
         echo "[$(date -u +%FT%TZ)] HEAD $corto: sin gitlink de apkc-emulador en studio; se reintentara" >> "$LOG"
@@ -44,6 +58,17 @@ while :; do
         continue
       fi
       origen_emulador=$REPO/studio/apkc-emulador
+      # Lo mismo para el gitlink anidado: archive de un objeto ausente falla sin decir cual falta.
+      if ! git -C "$origen_emulador" cat-file -e "$subsha^{commit}" 2>/dev/null; then
+        echo "[$(date -u +%FT%TZ)] HEAD $corto: trayendo apkc-emulador $subsha" >> "$LOG"
+        git -C "$origen_emulador" fetch --quiet origin "$subsha" 2>>"$LOG" || true
+      fi
+      if ! git -C "$origen_emulador" cat-file -e "$subsha^{commit}" 2>/dev/null; then
+        echo "[$(date -u +%FT%TZ)] HEAD $corto: falta $subsha en el clon del emulador; " \
+             "mando: git -C $origen_emulador fetch origin $subsha" >> "$LOG"
+        rm -rf "$TEMPORAL"
+        continue
+      fi
       dir_emulador=$TEMPORAL/studio/apkc-emulador
       mkdir -p "$dir_emulador"
       if git -C "$REPO" archive "$head_estable" apkc -o "$TEMPORAL/apkc.tar" 2>>"$LOG" \

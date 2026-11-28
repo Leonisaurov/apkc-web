@@ -10,6 +10,7 @@ uso: python3 tools/progreso.py [salida.json]
 """
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -17,7 +18,31 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 PLAN = RAIZ / "docs" / "plan.md"
 PRODUCTO = RAIZ / ".hermes" / "plans" / "2026-11-09_212209-apkc-studio-producto.md"
-ACTUAL = Path("/data/data/com.termux/files/usr/tmp/apkc-progreso/actual.txt")
+
+
+def prefijo_cache() -> Path:
+    """Raíz de temporales: la de entorno.sh en Termux, la de caché en escritorio."""
+    if os.environ.get("PREFIX"):
+        return Path(os.environ["PREFIX"])
+    return Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "apkc-web"
+
+
+def ruta_actual(salida: Path) -> Path:
+    """Donde el panel escribe el trabajo en curso.
+
+    Antes la ruta era fija de Termux y en escritorio el campo salía siempre vacío. Manda el
+    override explícito; después el PREFIX del entorno; si la salida está bajo un tmp/, se deduce
+    de ahí; y en último lugar se usa la caché del escritorio.
+    """
+    override = os.environ.get("APKC_PROGRESO_ACTUAL")
+    if override:
+        return Path(override)
+    if os.environ.get("PREFIX"):
+        return Path(os.environ["PREFIX"]) / "tmp" / "apkc-progreso" / "actual.txt"
+    if salida.parent.name == "tmp":
+        return salida.parent / "apkc-progreso" / "actual.txt"
+    return prefijo_cache() / "tmp" / "apkc-progreso" / "actual.txt"
+
 
 # Fronteras que el inventario marca como hechas pero el usuario pidió cerrar. Se marcan
 # aparte para que el panel enseñe lo que de verdad queda.
@@ -89,14 +114,15 @@ def filas_del_producto(texto: str) -> list[dict]:
 
 
 def main() -> int:
-    salida = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/data/data/com.termux/files/usr/tmp/apkc-progreso/tareas.json")
+    salida = Path(sys.argv[1]) if len(sys.argv) > 1 else prefijo_cache() / "tmp" / "apkc-progreso" / "tareas.json"
     texto = PLAN.read_text(encoding="utf-8")
     items = filas_del_inventario(texto)
     for numero, texto_item, detalle, hecho in EXTRAS:
         items.append({"text": f"{numero} · {texto_item}", "done": hecho, "detail": detalle})
     if PRODUCTO.exists():
         items.extend(filas_del_producto(PRODUCTO.read_text(encoding="utf-8")))
-    actual = ACTUAL.read_text(encoding="utf-8").strip() if ACTUAL.exists() else ""
+    ruta = ruta_actual(salida)
+    actual = ruta.read_text(encoding="utf-8").strip() if ruta.exists() else ""
     salida.parent.mkdir(parents=True, exist_ok=True)
     temporal = salida.with_suffix(salida.suffix + ".tmp")
     temporal.write_text(json.dumps({"actual": actual, "items": items}, ensure_ascii=False, indent=1), encoding="utf-8")

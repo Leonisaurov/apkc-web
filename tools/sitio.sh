@@ -4,10 +4,15 @@
 # sintético de AOSP se mete solo si se pasa ANDROID_STUB_JAR (F3); el de la SDK nunca se versiona.
 #
 # uso: APKC_WASM=$PREFIX/tmp/apkc-wasm.wasm sh tools/sitio.sh [destino]
+#      DEPS_DIR=<dist> APKC_WASM=… sh tools/sitio.sh       # deps dentro de la huella del SW
 #      ANDROID_STUB_JAR=$PREFIX/androidjar/android-stub-34-full.jar APKC_WASM=… sh tools/sitio.sh
 #      tools/entorno.sh sitio [destino]
 # por defecto el destino es ./sitio, listo para `cd sitio && surge .`
 # sale 0 y deja <destino>/ y <destino>.zip
+#
+# Los deps no se versionan: la forma correcta de servirlos es DEPS_DIR=<dist> antes de empaquetar.
+# Si se copiaron a mano en un sitio ya empaquetado, esta reconstrucción los recoge y los incluye
+# en VERSION; copiarlos después de este guion no cambia la versión y el SW con caché no los pide.
 set -eu
 
 AQUI=$(cd "$(dirname "$0")/.." && pwd)
@@ -16,6 +21,18 @@ WASM=${APKC_WASM:?falta APKC_WASM con el binario wasm}
 [ -f "$WASM" ] || { printf 'no existe el wasm: %s\n' "$WASM" >&2; exit 1; }
 [ -d "$AQUI/studio" ] || { printf 'falta studio/ (submódulo sin inicializar)\n' >&2; exit 1; }
 
+# `git -C studio archive HEAD` lee el HEAD local del submódulo, que puede estar desincronizado
+# del gitlink que fija el padre (y que es lo que checkout --recursive usa en CI). Se empaqueta
+# el gitlink del padre y se falla cerrado si el clon local no tiene ese objeto: nunca se sirve
+# un studio/ distinto del que verifica CI.
+GITLINK=$(git -C "$AQUI" rev-parse 'HEAD:studio' 2>/dev/null || true)
+ORIGEN_STUDIO=${GITLINK:-HEAD}
+if ! git -C "$AQUI/studio" cat-file -e "$ORIGEN_STUDIO^{commit}" 2>/dev/null; then
+  printf 'falta el commit %s en el clon de studio/; tráelo con: git -C %s/studio fetch origin %s\n' \
+    "$ORIGEN_STUDIO" "$AQUI" "$ORIGEN_STUDIO" >&2
+  exit 1
+fi
+
 # Surge escribe el dominio en CNAME al publicar. Conservarlo entre reconstrucciones evita que
 # cada `tools/entorno.sh sitio` obligue a volver a elegirlo. También se puede fijar de antemano
 # con .surge-domain en la raíz del repo (ignorado por git).
@@ -23,11 +40,25 @@ CNAME=
 if [ -f "$DESTINO/CNAME" ]; then CNAME=$(cat "$DESTINO/CNAME"); fi
 if [ -z "$CNAME" ] && [ -f "$AQUI/.surge-domain" ]; then CNAME=$(cat "$AQUI/.surge-domain"); fi
 
+# Los deps copiados a mano en un sitio ya empaquetado se apartan antes de borrar el destino y se
+# reinyectan más abajo, antes de calcular VERSION. Sin esto entraban en el sitio pero no en la
+# huella del SW: un visitante con caché nunca los pedía (C3).
+RESPALDO=
+if [ -z "${DEPS_DIR:-}" ] && [ -f "$DESTINO/deps-index.json" ] && [ -d "$DESTINO/deps" ]; then
+  RESPALDO=$DESTINO.deps-previos
+  rm -rf "$RESPALDO"
+  mkdir -p "$RESPALDO"
+  cp "$DESTINO/deps-index.json" "$RESPALDO/deps-index.json"
+  cp -R "$DESTINO/deps" "$RESPALDO/deps"
+  DEPS_DIR=$RESPALDO
+fi
+trap 'if [ -n "$RESPALDO" ]; then rm -rf "$RESPALDO"; fi' EXIT
+
 rm -rf "$DESTINO" "${DESTINO}.zip"
 mkdir -p "$DESTINO"
 
 # solo lo versionado del submódulo: nada de wasm_exec.js local, apkc.wasm ni perfiles de prueba
-if ! git -C "$AQUI/studio" archive --format=tar HEAD | tar -x -C "$DESTINO"; then
+if ! git -C "$AQUI/studio" archive --format=tar "$ORIGEN_STUDIO" | tar -x -C "$DESTINO"; then
   printf 'no se pudo extraer studio/ desde su git\n' >&2
   exit 1
 fi
