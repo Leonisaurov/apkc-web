@@ -1188,8 +1188,9 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
 - §425: el pintor de ApkShare usa el color del modelo y el respaldo solo si no se declara, con `#00RRGGBB` opacado y divisor ±12 por componente; oráculo CDP de cinco nodos con 0 píxeles de divisor por `ListView` con `alto: 0`, siete temas `OK`, `prueba: todo en orden` y `7/7` con `[origen] PASS`; sin gates.
 - §426: `ejecucion.solicitudesPermisos` publica `paquete`, `permisos`, `resultados` y `entregada:true` sin estado «pendiente», conservando el aviso; dos focales PASS y ese JSON. Sin `codigo` (el parser de `previewinterprete.go:8923-8927` solo lo lee de un arreglo `[I`), pin `806f2ea…`.
 - §427: el diálogo `#dialogo-peticion-permisos` lee solo el campo estructurado, deduplica con `leerDecision`, botones de 44 px, `Escape` deniega y guarda la decisión en `localStorage` con clave `paquete|sha256`, nunca en `sessionStorage`; `[origen] PASS` (45 observadas) y `dialogo: 21 comprobaciones, 0 fallos`, sin `e2e.sh`.
-- Recuento actualizado: el índice pasa a **397 entradas / 398 filas con cabecera** y `§427`;
-  `docs/evidencia.md:9` quedó actualizado a 397 en su preámbulo (`AGENTS.md:11` se actualizó a 392
+- §428: `prueba.js` coteja `rutasPermiso(nombre)` contra `rom.json` (5 reglas / 4 permisos con regla) y devuelve `reglas: 5 permisos con regla: 4 fallos: 0`; la falsación mutando `conceder` de `READ_EXTERNAL_STORAGE` da 1 problema y exit 1. `permisos.js` pasa de 19 a 38 etiquetas sin duplicar `SEND_SMS` ni `ACCESS_COARSE_LOCATION`, `RUTAS_ROM` intacto y `dialogo: 21 comprobaciones, 0 fallos` con `[origen] PASS (45 observadas)`; F3 integrada en `9c91350` (studio `2c015d2`), sin gate.
+- Recuento actualizado: el índice pasa a **398 entradas / 399 filas con cabecera** y `§428`;
+  `docs/evidencia.md:9` quedó actualizado a 398 en su preámbulo (`AGENTS.md:11` se actualizó a 392
   en su día y no se tocó en este frente). La reparación del partido de líneas está integrada y
-  re-falsada por sonda CDP; hay deudas abiertas en los `§` nuevos y un frente F3 en curso, así que no
-  se afirma «0 pendientes» ni «terminado».
+  re-falsada por sonda CDP; F3 quedó integrada y verificada en `9c91350` (studio `2c015d2`), pero no
+  se corrió el gate, así que no se afirma «0 pendientes» ni «terminado».

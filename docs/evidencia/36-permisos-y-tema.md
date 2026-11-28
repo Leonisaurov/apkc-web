@@ -1,7 +1,7 @@
 # Permisos, tema y filas del gestor: evidencia (2026-11-27)
 
-Cinco `§` (423-427) que registran, con su comando y su salida, las mediciones de los frentes de
-permisos, tema y filas del gestor que siguen al bloque `§417-§422`. Los datos se transfieren de los
+Seis `§` (423-428) que registran, con su comando y su salida, las mediciones de los frentes de
+permisos, tema, filas del gestor y paridad de la ROM que siguen al bloque `§417-§422`. Los datos se transfieren de los
 informes recibidos; **no se reejecutaron aquí**: no están autorizados ni gates ni suites completas ni
 `e2e.sh`. Se separa **HECHO** (comando ejecutado con salida, o cita `archivo:línea`) de **HIPÓTESIS**
 y de **PENDIENTE**. Lo que no tiene medición propia se dice expresamente, sin completar cifras por
@@ -9,7 +9,7 @@ analogía.
 
 ---
 
-## 423. Fila correcta en la fidelidad de iconos del Gestor
+### §423 — Fila correcta en la fidelidad de iconos del Gestor
 
 **HECHO — la fila pulsada abre `test_files` y ya no publica las dos entradas de siempre.** Tras sembrar
 `test_files/`, `id/list:4` abre `test_files` y ya no publica `fotos`/`leeme.txt`; `id/list:0` sí.
@@ -33,7 +33,7 @@ emulador `aedcefd…`, hoy histórico. No se corrió suite ni gate.
 
 ---
 
-## 424. Alfa opaco en el color corto `#RGB`
+### §424 — Alfa opaco en el color corto `#RGB`
 
 **HECHO — la causa y su oráculo.** `apkc/valores.go:994` anteponía los seis dígitos sin `ff`; el
 `aapt2 dump resources` del APK de apkc daba `#00eeeeee`/`#00333333` frente a `#ffeeeeee`/`#ff333333`
@@ -63,7 +63,7 @@ dando `0xff333333`.
 
 ---
 
-## 425. Tema efectivo del pintor de ApkShare
+### §425 — Tema efectivo del pintor de ApkShare
 
 **HECHO — el pintor ya usa el color del modelo y el respaldo solo si falta.** En
 `studio/vista-previa.js`, `colorParaPintar` convierte `#00RRGGBB` en RGB opaco, `temaEfectivo(modelo,
@@ -86,7 +86,7 @@ sonda-layout.js --directorio=.` → `7/7 casos en PASS` y `[origen] PASS`. Sin g
 
 ---
 
-## 426. Campo estructurado `solicitudesPermisos`
+### §426 — Campo estructurado `solicitudesPermisos`
 
 **HECHO — el estado publicado es estructurado, no un aviso parseado.** El aviso `permisos-peticion` es
 texto resuelto y la entrega del callback es síncrona, así que no se publica un estado «pendiente».
@@ -118,7 +118,7 @@ JSON publicado:
 
 ---
 
-## 427. Diálogo de permisos en la página
+### §427 — Diálogo de permisos en la página
 
 **HECHO — el diálogo lee solo el campo estructurado.** `index.html` añade
 `#dialogo-peticion-permisos`; `permisos.js` lee SOLO el campo estructurado (no parsea el aviso),
@@ -143,6 +143,49 @@ Sin `e2e.sh`. Commits `6008ece` (studio) / `9e2e9d3` (padre).
 
 ---
 
+### §428 — Paridad ROM↔UI y ampliación de etiquetas
+
+**HECHO — la prueba comprueba la ROM, no el CSS.** `studio/prueba.js` lee
+`apkc-emulador/rom.json` (5 reglas / 4 permisos con regla) y exige que `rutasPermiso(nombre)` devuelva
+exactamente `{prefijo, conceder}` por cada permiso; así se detecta divergencia UI↔ROM sin comparar CSS
+contra CSS ni export duplicado. Comando y salida, en `studio/`:
+
+```sh
+cd studio && node prueba.js
+```
+
+```text
+prueba: todo en orden
+reglas: 5 permisos con regla: 4 fallos: 0
+```
+
+**HECHO — falsación.** Mutar `conceder` de `READ_EXTERNAL_STORAGE` en `rom.json` del arnés da:
+
+```text
+FALLO: rutasPermiso(android.permission.READ_EXTERNAL_STORAGE) diverge de rom.json
+PRUEBA FALLA: 1 problemas
+```
+
+con exit 1; restaurado vuelve a verde.
+
+**HECHO — etiquetas y diálogo.** `permisos.js` pasa de 19 a 38 etiquetas de presentación (las 19
+nuevas del plan, sin duplicar `SEND_SMS` ni `ACCESS_COARSE_LOCATION`); `RUTAS_ROM` no cambia.
+Comando, en `studio/`:
+
+```sh
+cd studio && LD_LIBRARY_PATH=/home/leonisauro/.cache/apkc-web/chromium-libs node prueba-dialogo-permisos.js --directorio=.
+```
+
+```text
+dialogo: 21 comprobaciones, 0 fallos
+[origen] PASS (45 observadas)
+```
+
+F3 está integrada y verificada en el árbol principal (studio `2c015d2`, padre `9c91350`). Sin gate.
+
+---
+
 **Nota común.** Ninguno de estos `§` se reejecutó en este frente: las salidas se transfieren de los
 informes recibidos. No se corrió ninguna suite, `e2e.sh`, `tools/entorno.sh gate` ni CDP nuevo, y no
-se afirma que ninguna app funcione ni que fase alguna quede «hecha»: queda un frente F3 en curso.
+se afirma que ninguna app funcione ni que fase alguna quede «hecha» ni «0 pendientes»; F3 quedó
+integrada y verificada en el árbol principal, pero sin gate.

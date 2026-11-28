@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§427` (397 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§428` (398 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -440,12 +440,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §425 | Tema efectivo del pintor de ApkShare: `colorParaPintar` opaca `#00RRGGBB`, `temaEfectivo` usa el color del modelo y el respaldo solo si falta, `divisorDe` aplica ±12; oráculo CDP de cinco nodos con 0 píxeles de divisor por `ListView` con `alto: 0`, siete temas `OK`, `prueba: todo en orden` y `7/7` con `[origen] PASS`; sin gates | [36-permisos-y-tema.md](evidencia/36-permisos-y-tema.md) |
 | §426 | Campo estructurado `solicitudesPermisos`: aviso resuelto y callback síncrono, sin estado «pendiente»; dos focales PASS y JSON con `paquete`/`permisos`/`resultados`/`entregada:true`, sin `codigo` (el parser de `previewinterprete.go:8923-8927` solo lee `[I`), pin `806f2ea…` | [36-permisos-y-tema.md](evidencia/36-permisos-y-tema.md) |
 | §427 | Diálogo de permisos en la página: `#dialogo-peticion-permisos` lee solo el campo estructurado, deduplica con `leerDecision`, botones de 44 px, `Escape` deniega, `localStorage` con clave `paquete|sha256` y nunca `sessionStorage`; `[origen] PASS` (45 observadas) y `dialogo: 21 comprobaciones, 0 fallos`, sin `e2e.sh` | [36-permisos-y-tema.md](evidencia/36-permisos-y-tema.md) |
+| §428 | Paridad ROM↔UI y ampliación de etiquetas: `prueba.js` lee `rom.json` (5 reglas / 4 permisos con regla) y exige `rutasPermiso(nombre)` = `{prefijo, conceder}`; `prueba: todo en orden` y `reglas: 5 permisos con regla: 4 fallos: 0`, falsación con divergencia de `READ_EXTERNAL_STORAGE` (exit 1); `permisos.js` de 19 a 38 etiquetas sin duplicados, `RUTAS_ROM` intacto, `dialogo: 21 comprobaciones, 0 fallos` y `[origen] PASS (45 observadas)`, sin gate | [36-permisos-y-tema.md](evidencia/36-permisos-y-tema.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422` y `§423-§427`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422` y `§423-§428`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad), `§315-316` (incremental), `§321-325` (infra),
