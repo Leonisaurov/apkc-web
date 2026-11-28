@@ -7,9 +7,11 @@ name: deps-maven
 #
 # No hay paso de publicación automática: el paquete no se versiona (son binarios) y el sitio se
 # publica a mano. `tools/sitio.sh` empaqueta `studio/` con `git archive`, así que los ficheros sin
-# versionar no entran solos: descarga el artefacto `deps-maven` y copia `deps-index.json` y `deps/`
-# **dentro de `sitio/` ya empaquetado**, antes de subir. No los dejes en `studio/`: el árbol de
-# trabajo no se versiona y `git archive` los ignoraría. Ver `studio/DEPS.md`.
+# versionar no entran solos. Para servirlos, descarga este artefacto, descomprímelo en un directorio
+# `<dist>` y, desde la raíz del repo, reconstruye el sitio con
+# `DEPS_DIR=<dist> tools/entorno.sh sitio` ANTES de publicar: `tools/sitio.sh` copia los deps antes
+# de calcular `VERSION`, de modo que entran en la huella del SW y un visitante con caché los pide.
+# Copiarlos a mano en `sitio/` ya empaquetado deja la versión vieja del SW. Ver `studio/DEPS.md`.
 
 on:
   workflow_dispatch:
@@ -257,9 +259,12 @@ jobs:
               print(f"{a['coordenada']}  {a['bytes']} bytes  {a['sha256']}  licencia={a.get('licencia')}")
           PY
             echo '```'
-            echo 'Para servirlo: descarga este artefacto, copia `deps-index.json` y `deps/` en'
-            echo '`sitio/` YA empaquetado (git archive no ve lo no versionado) y publica. No se'
-            echo 'versiona ningún binario. Detalle en `studio/DEPS.md`.'
+            echo 'Para servirlo: descarga este artefacto y descomprímelo en un directorio <dist>.'
+            echo 'Desde la raíz del repo, reconstruye el sitio con'
+            echo '`DEPS_DIR=<dist> tools/entorno.sh sitio` ANTES de publicar: el empaquetado copia'
+            echo 'los deps antes de calcular VERSION, así que entran en la huella del SW y el SW'
+            echo 'con caché los pide. Copiarlos a mano en `sitio/` ya empaquetado deja la versión'
+            echo 'vieja del SW. No se versiona ningún binario. Detalle en `studio/DEPS.md`.'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
