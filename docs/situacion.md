@@ -1367,5 +1367,9 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   offline con red cortada en el target SW (módulo 200 `fromServiceWorker`, contraejemplo HTML rc 1).
   `sw.js` publicado no se tocó. Servidor relanzado desde `studio/` (PID 60337). Quedan fuera la
   paridad del `sw.js` publicado y la vigilancia de `servidor.js`.
-- Recuento vigente: el índice pasa a 420 entradas / 421 filas con cabecera y `§450`
+- §451: el `404` de `android-stub.json` era operativo —servidor servido desde un worktree sin el
+  JSON ni el jar—, no un bug de página: `pestana.js:3468-3497` ya cae al SDK local. Relanzado desde
+  `studio/` (PID 60337): endpoint 200 y CDP con dos respuestas 200, cero 404 y cero mensajes de
+  recurso fallido. Sin gate ni publicación.
+- Recuento vigente: el índice pasa a 421 entradas / 422 filas con cabecera y `§451`
   (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes».
