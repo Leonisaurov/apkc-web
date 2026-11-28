@@ -1357,5 +1357,10 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   anterior al fichero nuevo—, no del código ni del SW. Reiniciado como PID 44241: módulo 200, CDP con
   cero 403 y cero errores de carga, wasm y vigilante intactos. Queda abierta la deuda de `SHELL`
   precaché y de vigilancia de `servidor.js`. Sin gate ni publicación.
-- Recuento vigente: el índice pasa a 418 entradas / 419 filas con cabecera y `§448`
+- §449: la flecha del Gestor es `id/back_button` y en el cell vuelve al padre; en el web fallaba
+  porque `File.getParentFile()` no estaba modelado. Stub genérico `objetoDeRuta(ruta[:i])`, Fase 0 con
+  canje y restauración verificada, seis criterios en verde, falsación `--- FAIL` y suite
+  `ok … 252.918s`. CDP final con capturas de vuelta a la raíz. Crítico APROBAR; queda fuera
+  `File.isHidden()`. Sin gate ni publicación.
+- Recuento vigente: el índice pasa a 419 entradas / 420 filas con cabecera y `§449`
   (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes».
