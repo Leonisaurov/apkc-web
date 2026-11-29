@@ -196,6 +196,10 @@ medidos difieren (`#1a1b20` en cuatro, `#0a0b0d` en chatbt), así que el código
 sintetizarla sería inventar un nodo que el JSON no publica. Frontera declarada con la vía concreta
 de medir el tema primero en el cell.
 
+**Revocada por §458** (`docs/evidencia/59-tema-barras-ejemplo.md`): medido el tema en las cinco
+capturas reales del cell, la altura y el color ya no se inventan; la franja se sintetiza con 78/55 dp,
+`#1a1b20`/`#0a0b0d` y tinta `#e1e1e2`.
+
 **Suite**: `APK_FDROID=… go test -count=1 ./...` → `ok github.com/ajinasokan/apkc 305.672s`
 (segunda pasada, con los tests de `performRestore` y `AZ` incluidos; la primera pasada de este mismo
 `§` dio `303.821s`).
