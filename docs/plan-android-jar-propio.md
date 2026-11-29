@@ -2,10 +2,12 @@
 
 Estado: generador implementado y validado en local (2026-11-22). El workflow de
 GitHub Actions está **en verde** en el run 45062792689 y el artifact coincide
-con el jar local (`e2ddfb5…`/`817171a…`): **J4 cerrada**. J5 está probada en
-local (171 comprobaciones, `e2e: todo en orden`) y pendiente en el sitio
-publicado. Este documento conserva la investigación, el resultado de J2/J3/J4 y
-las fronteras de J5.
+con el jar local (`e2ddfb5…`/`817171a…`): **J4 cerrada**. **J5 cerrada el
+2026-11-29**: el stub full se publicó en el sitio y el oráculo dio `18
+comprobaciones bien, 0 mal` (§453). «J5 está probada en local ... y pendiente en
+el sitio publicado» queda como registro histórico fechado al 2026-11-28. Este
+documento conserva la investigación, el resultado de J2/J3/J4 y las fronteras
+de J5.
 
 ## Resumen ejecutivo
 
@@ -94,8 +96,10 @@ prueba:
 iguales a los locales (§0.4). J5 con el jar generado en local: 171
 comprobaciones y 0 fallos en `prueba-pestana.js`, y `e2e: todo en orden` usando
 el `apkc` de `emulador-clics` porque el de este worktree no tiene `--pulsar`
-(§0.3). **Lo que falta**: probar el jar en el sitio publicado con
-`prueba-sitio.js`; por eso J5 no se cierra entera.
+(§0.3). **Lo que faltaba al 2026-11-28** (registro histórico fechado): probar el
+jar en el sitio publicado con `prueba-sitio.js`; entonces J5 no se cerraba entera.
+Actualización (2026-11-29): probado con `18 comprobaciones bien, 0 mal` sobre
+`https://apkc-studio.surge.sh/` (§453), así que J5 quedó cerrada.
 
 ### 0.1. Intento de ejecución de J4 (2026-11-22)
 
@@ -237,9 +241,11 @@ pestaña: 171 comprobaciones, apk firmada dentro de chromium de 10320 bytes y ve
 e2e: todo en orden
 ```
 
-**Frontera**: la pestaña y el `e2e` local están cerrados con el jar generado,
-pero el **sitio publicado** no se ha probado con este jar. J5 queda hecha en su
-parte local y pendiente en la de publicación.
+**Frontera al 2026-11-28** (registro histórico fechado): la pestaña y el `e2e`
+local estaban cerrados con el jar generado, pero el **sitio publicado** no se
+había probado con este jar; J5 quedaba hecha en su parte local y pendiente en la
+de publicación. Actualización (2026-11-29): el sitio publicado se probó con el
+mismo jar y dio `18 comprobaciones bien, 0 mal` (§453); J5 quedó cerrada.
 
 ### 0.4. J4 cerrada: run 45062792689 en verde
 
@@ -276,8 +282,9 @@ El run anterior `45062398416` también terminó verde, pero su artifact
 del zip llevaban `time.Now`; el generador ya fija la fecha y `730e0d5` fija Go
 1.27.4, que es lo que hace reproducible el artifact de este run.
 
-**J4 cerrada** con este run. J5 sigue con la parte local hecha y la publicación
-pendiente.
+**J4 cerrada** con este run. «J5 sigue con la parte local hecha y la publicación
+pendiente» es registro histórico fechado al 2026-11-28; actualización
+(2026-11-29): J5 cerrada con la publicación del stub y el oráculo 18/0 (§453).
 
 ## 1. Qué contiene el jar que consume la pestaña
 
@@ -502,7 +509,9 @@ El studio usa el jar para dos cosas distintas y conviene separarlas:
    las clases y métodos del framework. Medido en el artifact CI: **2.916.833
    bytes** y 4.873 clases. El autocompletado de la pestaña sí se probó en local
    con el artefacto del run (J5 local): 171 comprobaciones y `e2e: todo en
-   orden`. Falta probarlo en el sitio publicado.
+   orden`. «Falta probarlo en el sitio publicado» es registro histórico fechado
+   al 2026-11-28; actualización (2026-11-29): probado en el sitio publicado con
+   `18 comprobaciones bien, 0 mal` y el jar servido idéntico al de J4 (§453).
 
 El jar actual de la SDK se sigue aceptando como fichero del usuario para quien
 quiera paridad total. El jar propio pasa a ser el camino por defecto del sitio.
@@ -808,12 +817,22 @@ Cada fase se cierra con su comando en verde y su párrafo en
 - Comando: `SITIO_URL=https://apkc-studio.surge.sh node studio/prueba-sitio.js`.
 - Criterio de rechazo: si el SW o el host no sirven el jar con COOP/COEP, la
   página vuelve al selector de fichero y la fase no se cierra.
-- **Estado: hecha en local, pendiente en el sitio.** `prueba-pestana.js` pasa
-  171/0 y `e2e.sh` termina en `e2e: todo en orden`, con el jar generado como
-  `ANDROID_JAR` (§0.3). Se usó el `apkc`/wasm de `emulador-clics` porque el de
-  este worktree no tiene `--pulsar`; no se tocó `apkc/`. Falta probar el jar en
-  el sitio publicado (`prueba-sitio.js`), que es lo que impide cerrar la fase
-  entera.
+- **Estado: cerrada el 2026-11-29.** `prueba-pestana.js` pasó 171/0 y `e2e.sh`
+  terminó en `e2e: todo en orden` con el jar generado como `ANDROID_JAR` (§0.3),
+  usando el `apkc`/wasm de `emulador-clics` porque el de este worktree no tiene
+  `--pulsar`; no se tocó `apkc/`. «Estado: hecha en local, pendiente en el sitio»
+  y lo que impedía cerrar la fase quedan como registro histórico fechado al
+  2026-11-28. El cierre se midió empaquetando con
+  `PREFIX=$HOME/.cache/apkc-web/publicar-j5 ANDROID_STUB_JAR=$HOME/.cache/apkc-web/androidjar/android-stub-34-full.jar sh tools/correr.sh sitio`
+  (`sitio: /home/leonisauro/Develop/Go/apkc-web/sitio (76 ficheros, version
+  d294de1febc4)`, zip 11672544 bytes), publicando con `cd sitio && surge . publish`
+  (`Success`, 76 files, 26.1 MB) y corriendo
+  `SITIO_URL=https://apkc-studio.surge.sh/ … tcr node studio/prueba-sitio.js` →
+  `18 comprobaciones bien, 0 mal`: los dos endpoints del stub en 200, el jar
+  servido de 2916833 B con sha `e2ddfb55…`, `apksigner v1/v2/v3`, compilación y
+  firma enteras y 0 peticiones fuera del origen. Los comandos literales, la CDP
+  con perfil limpio y `verificar-publicacion.sh` (`e80031c3…`) están en §453.
+  Sin gate ni push; no se afirma «0 pendientes» para el proyecto.
 
 ## 7. Fronteras
 
@@ -866,9 +885,12 @@ lleva el comando que la comprobará.
    `HOME=… go test -C apkc -run TestMarco`.
 3. **HECHO**: el jar completo del artifact pesa 2.916.833 bytes. El
    autocompletado de la pestaña sí se probó en local con él (J5 local, 171
-   comprobaciones y `e2e: todo en orden`); lo que sigue pendiente es el sitio
-   publicado. Comando pendiente: `SITIO_URL=https://apkc-studio.surge.sh node
-   studio/prueba-sitio.js` con el jar servido por `tools/sitio.sh`.
+   comprobaciones y `e2e: todo en orden`) y en el sitio publicado el 2026-11-29
+   (`18 comprobaciones bien, 0 mal`, §453). «Lo que sigue pendiente es el sitio
+   publicado. Comando pendiente: …» queda como registro histórico fechado.
+   Comando de cierre: `SITIO_URL=https://apkc-studio.surge.sh/ … tcr node
+   studio/prueba-sitio.js` con el jar servido por `tools/sitio.sh`; el literal
+   completo está en §453.
 4. **HECHO**: los 23 nombres de tipo se emiten aunque `public-final.xml` solo
    tenga 17; `TestMarcoDelAndroidJar` pasa con el jar generado.
 5. **HIPÓTESIS**: Metalava en modo `TextCodebase` genera stubs utilizables.

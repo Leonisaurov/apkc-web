@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§452` (422 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§453` (423 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -465,12 +465,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §450 | El SW de desarrollo de 8791 precachea el grafo ESM completo: 13 módulos añadidos al `SHELL` de `servidor.js` (entre ellos `registro-sesion.js`) y guard nuevo en `prueba.js` que conserva el de §439. Falsación rc 1/rc 0 con SHELL falso/bueno; offline con red cortada en el target SW, módulo 200 `fromServiceWorker` y contraejemplo falso con MIME HTML rc 1. `sw.js` publicado no se tocó. Servidor relanzado desde `studio/` (PID 60337), módulo 200, SHELL presente y wasm `2d2e2274…`. Crítico APROBAR | [52-shell-precache.md](evidencia/52-shell-precache.md) |
 | §451 | El 404 de `/android-stub.json` era operativo: el servidor 8791 servía desde un worktree sin el JSON ni el jar y sin `ANDROID_STUB_JAR`; la página ya maneja el 404 y cae al SDK local. Relanzado desde `studio/` (PID 60337): endpoint 200, `/android-jar-info` 200, wasm `2d2e2274…`; CDP con dos respuestas 200, cero 404 y cero `Failed to load resource`. Sin gate ni publicación | [53-404-android-stub.md](evidencia/53-404-android-stub.md) |
 | §452 | Auditorías y gate de cierre del 2026-11-28: dos corridas del gate (`FALLO: pestaña omitida: falta APK_FIXTURE` y `e2e: 1 problemas` con `228 comprobaciones bien, 41 mal`), suite Go con `APK_FDROID` en `222.337s`, falsificación WISP, navegador suelto en verde y los 12 frentes `aud12-*` con su recuento de hallazgos; solo se aplican los confirmados y el gate con fixture traducida sigue en verificación | [52-auditorias-y-gate-20261128.md](evidencia/52-auditorias-y-gate-20261128.md) |
+| §453 | J5 cerrada el 2026-11-29: el stub full de AOSP se empaqueta (`76 ficheros, version d294de1febc4`, zip 11672544 bytes) y se publica (`Success`, 76 files, 26.1 MB); `prueba-sitio.js` da `18 comprobaciones bien, 0 mal`, con `/android-stub.json` y `/android-stub-34.jar` en 200, el jar servido de 2916833 B con sha `e2ddfb55…`, `apksigner v1/v2/v3`, 0 peticiones fuera del origen y `verificar-publicacion.sh` en `e80031c3…`; CDP con perfil limpio sin errores ni 4xx. Sin gate ni push | [54-j5-publicacion-stub.md](evidencia/54-j5-publicacion-stub.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451` y `§452`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452` y `§453`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad: **reserva vacía, no medición**), `§315-316` (incremental), `§321-325` (infra),
@@ -655,6 +656,16 @@ sin `APK_FIXTURE` (`FALLO: pestaña omitida: falta APK_FIXTURE`, `e2e: 2 problem
 gate y el de la prueba suelta no constan en los logs: quedan `incierto`. Recuento vigente: 422
 entradas / 423 filas con cabecera. Sin gate verde con fixture traducida, sin publicación y sin
 «0 pendientes».
+
+**`§453` medido**: J5 se cerró el 2026-11-29 sobre el sitio publicado: el stub full de AOSP se
+empaquetó con `PREFIX=$HOME/.cache/apkc-web/publicar-j5 ANDROID_STUB_JAR=… sh tools/correr.sh sitio`
+(`76 ficheros, version d294de1febc4`, zip 11672544 bytes) y se publicó con `surge . publish`
+(`Success`, 76 files, 26.1 MB). El oráculo `SITIO_URL=https://apkc-studio.surge.sh/ … tcr node
+studio/prueba-sitio.js` dio `18 comprobaciones bien, 0 mal`, con los dos endpoints del stub en
+200, el jar servido idéntico al de J4 (2916833 B, sha `e2ddfb55…`), firma `apksigner v1/v2/v3` y
+0 peticiones fuera del origen; `verificar-publicacion.sh` dio `e80031c3…`. Recuento vigente: 423
+entradas / 424 filas con cabecera. Sin gate ni push; el cierre es de J5, no se afirma «0
+pendientes» para el proyecto.
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita
 números de línea del fichero antiguo de 14.501 líneas: hoy el equivalente es buscar `§1` (88 tests) y

@@ -65,9 +65,12 @@ host real con truncamiento (§196, §198) y un advisory del detector (contraste 
 I1 e I2 hechas, I3 cerrada en `d3803bb`, I4 hecha en el camino nativo con el gate pendiente e I5 medida
 por debajo del criterio. El `android.jar` propio ya existe y
 tiene un run de GitHub Actions en verde (`docs/plan-android-jar-propio.md`, J4 cerrada); **no se
-usa para compilar en la página**: la pestaña sigue cargando el `android.jar` de la SDK del usuario
-o del servidor (`/android-jar` → `/sdk/android.jar`, 26.361.808 bytes), y el jar generado solo se
-ha probado como oráculo y en el autocompletado (J5 local; J5 en sitio pendiente). Fuera del gate
+usa para compilar en la página** en el recorrido descrito aquí (registro histórico fechado al
+2026-11-28): la pestaña sigue cargando el `android.jar` de la SDK del usuario o del servidor
+(`/android-jar` → `/sdk/android.jar`, 26.361.808 bytes), y el jar generado solo se había probado
+como oráculo y en el autocompletado (J5 local; «J5 en sitio pendiente», registro histórico
+fechado). Actualización (2026-11-29): J5 quedó cerrada con el stub full publicado en el sitio y
+el oráculo `18 comprobaciones bien, 0 mal` (§453). Fuera del gate
 por falta de red: `zipcheck.py` solo si el clon de `apkc-harness` está en `$APKC_HARNESS` —sin él
 `e2e.sh` avisa y omite ese oráculo, no lo finge.
 
@@ -1371,5 +1374,11 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   JSON ni el jar—, no un bug de página: `pestana.js:3468-3497` ya cae al SDK local. Relanzado desde
   `studio/` (PID 60337): endpoint 200 y CDP con dos respuestas 200, cero 404 y cero mensajes de
   recurso fallido. Sin gate ni publicación.
-- Recuento vigente: el índice pasa a 421 entradas / 422 filas con cabecera y `§451`
+- §453: J5 quedó cerrada el 2026-11-29 con el stub full de AOSP publicado en el sitio:
+  empaquetado `76 ficheros, version d294de1febc4` (zip 11672544 bytes), `surge . publish` con
+  `Success`, 76 files, 26.1 MB y `prueba-sitio.js` con `18 comprobaciones bien, 0 mal` (stub.json
+  y jar en 200, jar de 2916833 B con sha `e2ddfb55…`, `apksigner v1/v2/v3`, 0 peticiones fuera
+  del origen); CDP con perfil limpio sin errores ni 4xx y `verificar-publicacion.sh` en
+  `e80031c3…`. Sin gate ni push; cierre de J5, no «0 pendientes».
+- Recuento vigente: el índice pasa a 423 entradas / 424 filas con cabecera y `§453`
   (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes».
