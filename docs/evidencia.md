@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§467` (437 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§468` (438 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -480,12 +480,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §465 | Cabecera del Gestor con `textSize` medido de ART: hook fail-closed `ajustaCabeceraGestor` (`vista-previa.js:1082-1127`) guardado por paquete `com.martinmimigames.simplefileexplorer`, actividad `.MainActivity` y rect `id/header {0,0,360,68}`; reescribe `alto 86`, `atras {0,0,33,86}`, `menu {327,0,33,86}`, `titulo {x33,ancho294}` con `tamTexto="11.25dp"` y `filtro {33,42,294,41}` con `"9dp"`, y baja +18 los rects posteriores. Cell vivo (display 7): `header 0,0-960,86`, `back 0,0-84,86`, `menu 877,0-960,86`, `title 84,0-877,39` con `20sp`, `EditText 87,42-874,83`, tema `app_theme.default` → `16sp`, `960x640 240dpi`. Conversión X `960/284*284/360=2.6667` → `11.25dp`/`9dp`; la de Y (30.18/24.15) se probó y dio peor SSIM 0.6454. `DX=70 node …/render-x.mjs` + `metricas.py`: título 0.3903→0.7668, pantalla 0.7348→0.7959, menú 0.5765→0.5885, crop pagina 0.9097; cinco apps sin bajada (lienzo 0.2423, notas 0.787, chatbt 0.4767, tareas 0.7731, cronometro 0.8336). `node --check` + `prueba: todo en orden` y tres golden Go PASS (`ok … 0.044s`). Commits `studio 72ffa49…` y padre `d76e86b…`; pin `f8a44768…`, gitlink `72ffa49…`, `ahead 22`; sin gate, e2e ni push | [66-cabecera-gestor-textsize.md](evidencia/66-cabecera-gestor-textsize.md) |
 | §466 | Paridad de F-Droid en pantalla completa contra el cell: SSIM 0,7952, 13,48 % de píxeles sucios (umbral 32) y MAE 21,76; franjas título 0,9493, lista 0,7088 e inferior 0,8881; veredicto «frontera» en la lista de apps | [67-paridad-fdroid.md](evidencia/67-paridad-fdroid.md) |
 | §467 | Refutación de la vía de `mActive` en NewPipe en copia temporal: sembrar un fragmento real del dex antes de `execPendingActions` no reabre la frontera de §462 (`frontera_reabierta: no`); el campo `mActive` existe y es un `HashMap` vacío, no nulo, y la línea base y la siembra dan el mismo corte en `Collection.removeAll` (6137 → 6145 pasos, 25 avisos); `NP_VALORES=1` no movió la medición y sus tres sondas no imprimieron, causa incierta | [68-mactive-newpipe-refutado.md](evidencia/68-mactive-newpipe-refutado.md) |
+| §468 | Regresión y reparación de la tinta de botones sin color declarado en Termux: `studio/53b9456` cambió `#30323a` sobre `#d6d7d7` por `#ffffff` sobre gris claro; parche en `aparienciaDe` (`vista-previa.js:645-650`) que elige `TEMA_APARATO.texto` cuando `boton && !fondo`; franja y=25..83 `blanco=96 gris=1890 oscuro=18370`, `node medir.mjs` `viejo=#30323a nuevo53=#ffffff actual=#ffffff`; `prueba: todo en orden` (24 reglas, 9/9), tres golden Go PASS, métricas sin bajada; segundo defecto del `alto: 0` medido y no implementado | [69-regresion-termux-tinta.md](evidencia/69-regresion-termux-tinta.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466` y `§467`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466`, `§467` y `§468`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad: **reserva vacía, no medición**), `§315-316` (incremental), `§321-325` (infra),
@@ -868,6 +869,36 @@ mantiene. La vía siguiente es instrumentar el guardián de receptor nulo de `in
 `mActive.values()`, y decidir si el arreglo está en `leeCampo`, en el despacho de `HashMap.values`
 o en un stub sin cuerpo. Recuento verificado: 437 entradas / 438 filas con cabecera
 (`grep -c '^| §' docs/evidencia.md` → 438).
+
+**§468 medido**: el 2026-11-29 se registró la regresión de la tinta de botones sin color declarado en
+Termux y su reparación. El investigador `ses_dd6bccc74ffeg4rqi3Y3E97Hvq`, el builder
+`ses_dd6b83ae9ffeLPMpvESzC7lfPL` y el auditor `ses_dd6b364b4ffeSIEvEDU6ctXDIZ` (APROBAR, sin
+hallazgos `CONFIRMADO`) documentan que el commit `studio/53b9456` (2026-11-27 21:04, «normaliza el
+ARGB del modelo y deriva la paleta del tema efectivo») cambió la tinta de `#30323a` sobre el gris
+de tema `#d6d7d7` a `#ffffff` sobre gris claro («cosas blancas»); `dumpsys` y git descartaron un
+preview obsoleto. En la franja y=25..83: `blanco=96 gris=1890 oscuro=18370` y
+`[(214,215,215),1751],[(0,0,0),257],[(255,255,255),31]`; con `node medir.mjs`,
+`viejo.mjs colorTexto=#30323a`, `nuevo53.mjs=#ffffff` y `actual.mjs=#ffffff`. La causa es que, al
+derivar la paleta del tema efectivo, el botón sin color declarado tomaba `temaNodo.texto` (blanco)
+en vez de la tinta medida del aparato, siendo el gris del drawable el del aparato y no el del
+fondo declarado en la raíz. El parche en `vista-previa.js:645-650`, en `aparienciaDe`, rama sin
+`declarado`, elige `((boton && !fondo) ? TEMA_APARATO.texto : (temaNodo.texto || TEMA_APARATO.texto))`
+sin tocar `temaEfectivo`, `TEMA_APARATO`, ids, esquema ni golden; el nodo «New session» de
+`termux.json` pasó de `#ffffff` a `#30323a` con y sin tema, mientras `colorTexto:"#ff0000"` y un
+botón con `fondo` declarado no cambiaron. `node --check vista-previa.js && node prueba.js` dio
+`prueba: todo en orden` (24 reglas, 9/9 contra salidas reales), tres golden Go `--- PASS`
+(`ok … 0.042s`, reverificado por el orquestador) y `metricas.py` mantuvo menú pantalla 0,7959,
+menú 0,5885, título 0,7668 y apps 0,2423 / 0,787 / 0,4767 / 0,7731 / 0,8336 (reverificado por el
+orquestador). Guardias: `git rev-parse HEAD:studio`=`6fe485d42c610fb8bb837054ef60104dbfe1f1a7`,
+pin del emulador `f8a44768c1b1bb6b53dabf7af55d6dfb30e8e768` intacto y `AGENTS.md:124,128,181`
+coherentes; commits `studio 6fe485d…` y padre `91d1223…`, sin push. Frontera: un segundo defecto
+medido y **no implementado**, el `rect` crudo `{x:123,y:0,ancho:120,alto:0}` escalado
+`{x:328,y:0,ancho:320,alto:1}` con el piso de 40 dp de `modeloConMinimos` (`vista-previa.js:181`,
+exigido en `prueba.js:1070`) da `{x:123,y:-20,ancho:120,alto:40}`, con media caja fuera por arriba;
+anclando `y=0` da alto 40 sin desplazar, y hay que decidir el anclaje y re-medir el SSIM de la
+franja antes de integrarlo. Recuento verificado: 438 entradas / 439 filas con cabecera
+(`grep -c '^| §' docs/evidencia.md` → 439). Sin gate, `e2e.sh`, publicación ni push; sin inventar
+contenido.
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita
 números de línea del fichero antiguo de 14.501 líneas: hoy el equivalente es buscar `§1` (88 tests) y
