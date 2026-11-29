@@ -163,6 +163,39 @@ no se afirma que NewPipe funcione ni se alcanza «error="" con pasos > 5457». L
 `Lifecycle$State` se probó y se retiró: `getCurrentState` no es despachable en esta APK (cero
 llamadas instrumentadas), así que era código muerto.
 
+### 9. Auditoría exhaustiva de hit-tests: modo editar corregido, miniatura como frontera
+
+La auditoría de las trece rutas de clic confirmó correctas las del panel del emulador (incluido el
+desfase de 38 px y el filtro), rueda, menú, diálogos, teclado y Supr/Esc, e incorrectas dos del
+**modo editar**: `golpeEn` leía `nodo.rect` crudo mientras el pintor trasladaba el dibujo la bajada
+del decor y crecía las líneas de un `wrap_content`. Falsación con node:
+
+```text
+decor.arriba=48  golpeEn(50, 80+48+24) → {"ruta":[],"tipo":"FrameLayout"}   (antes)
+TextView wrap_content: rect crudo alto=30, rect pintado alto=120; golpe a 2px del borde → raiz
+```
+
+Correcciones en `previa-panel.js`: `conectarCanvasEditable` usa `canvas.__modeloPintado` y resta
+`bajadaDe(canvas)`; el arrastre mide con el modelo pintado; `pintarVivo` dibuja el contorno con el
+modelo preparado y el rect bajado. La miniatura flotante sigue hit-testeado `modeloActual()` (la
+prueba siembra `pintarVistaPrevia` para que coincida): se intuyó que podía usar `__modeloPintado`,
+pero ese cambio rompía 3 comprobaciones de `prueba-flotante.js` porque el punto se calcula sobre el
+modelo crudo; se revirtió y queda como **frontera declarada**, con la vía concreta de calcificar el
+punto desde el modelo pintado antes de cambiar la ruta. `prueba.js` añade el contrato del modo editar.
+
+### 10. NewPipe: siguiente eslabón del iterador
+
+El receptor nulo era `Iterator.hasNext` tras `CopyOnWriteArraySet.iterator()` del propio dex, que
+caía al cero del tipo. Añadir esa clase a la rama `iterator` (misma familia que `HashSet`) sube
+NewPipe de 5453 a **5713 pasos**; el error cambia a `FragmentManagerViewModel.mIsStateSaved` sobre
+nulo, que se declara como nueva frontera. `TestNewPipeSinErrorDeIteradorSet` fija el avance.
+
+La barra de título de las cinco apps de ejemplo se intentó sintetizar desde `android:label` y
+`coloresDelTema`, pero las cinco no declaran `android:theme` (solo `android:label`) y los colores
+medidos difieren (`#1a1b20` en cuatro, `#0a0b0d` en chatbt), así que el código se revirtió:
+sintetizarla sería inventar un nodo que el JSON no publica. Frontera declarada con la vía concreta
+de medir el tema primero en el cell.
+
 **Suite**: `APK_FDROID=… go test -count=1 ./...` → `ok github.com/ajinasokan/apkc 305.672s`
 (segunda pasada, con los tests de `performRestore` y `AZ` incluidos; la primera pasada de este mismo
 `§` dio `303.821s`).

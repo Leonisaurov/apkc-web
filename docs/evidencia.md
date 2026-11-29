@@ -731,7 +731,7 @@ alineado a la derecha y una línea por ítem. La anisotropía de §444 queda com
 real en el cell (lienzo, notas, chatbt, tareas y cronometro) frente a su lienzo, con la barra de título
 del tema como diferencia común; NewPipe cerró el error `performRestore cannot be called when owner is
 Lifecycle$State` con `Enum.compareTo` por ordinales y el reset de `isRestored` desde el controlador,
-y quedó un corte en `Iterator.hasNext`. La semilla del singleton se probó y se retiró por código muerto.
+y quedó un corte en `Iterator.hasNext`. La semilla del singleton se probó y se retiró por código muerto. Tercera ampliación del mismo `§`: auditoría de las trece rutas de clic — corregido el modo editar para usar el modelo pintado y restar la bajada del decor (falsado en node: antes el centro pintado seleccionaba la raíz), miniatura declarada frontera por el punto calculado sobre el modelo crudo; NewPipe añadió `CopyOnWriteArraySet` a `iterator` y avanzó a 5713 pasos, con nuevo corte en `FragmentManagerViewModel.mIsStateSaved`; la barra de título de las cinco apps se revirtió porque no declaran `android:theme` y el color difiere en `chatbt`. Suite Go `ok 302.107s`.
 `APK_FDROID=… go test -count=1 ./...` → `ok 305.672s`; `node prueba.js`, `node prueba-flotante.js`
 (71/71), `node prueba-navegador.js` y `node prueba-clic-listas-reales.js` en orden. Sin gate,
 `e2e.sh`, `prueba-pestana.js` ni publicación.
