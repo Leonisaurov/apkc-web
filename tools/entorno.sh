@@ -33,6 +33,8 @@ HOME_REAL=$HOME
 # La caché del usuario (no la del repo) es donde viven las evidencias que leen las pruebas de wasm:
 # en un worktree HOME se reescribe más abajo, así que hay que recordar la ruta real antes.
 CACHE_REAL=${XDG_CACHE_HOME:-$HOME_REAL/.cache}/apkc-web
+# El SDK de escritorio también se busca bajo el HOME real, que se descarta al reescribir HOME.
+HOME_FISICO=$HOME_REAL
 HOME=${HOME_APKC_WEB:-$(CDPATH= cd -P -- "$RAIZ/../../.." && pwd)}
 if [ -z "${PREFIX:-}" ]; then
   if [ -d /data/data/com.termux/files/usr ]; then
@@ -131,7 +133,8 @@ fi
 jar_del_sdk() {
   api=${1:-34}
   for j in "$ANDROID_HOME/platforms/android-$api/android.jar" \
-           "$HOME/Android/platforms/android-$api/android.jar"; do
+           "$HOME/Android/platforms/android-$api/android.jar" \
+           "$HOME_FISICO/opt/android-sdk/platforms/android-$api/android.jar"; do
     [ -f "$j" ] && { printf '%s\n' "$j"; return 0; }
   done
   return 1
@@ -195,26 +198,28 @@ case "$tarea" in
     ( cd "$RAIZ/apkc" && tcr_o_directo go test -count=1 ./... )
     ;;
   wasm)
-    compila_wasm
-    # El fs simulado nace vacío: sin montar el android.jar y el fixture del layout, las pruebas que
-    # los abren fallan con ENOENT (`sin android.jar que abrir`, `open testdata/...`) aunque el
-    # código esté bien. El jar se monta con la forma del SDK (platforms/android-34/android.jar bajo
-    # el ANDROID_HOME que el hospedador ya publica) porque `check` y el enlazador deducen la API del
-    # nombre del directorio padre: en /sdk/android.jar suelto piden --sdk-version y fallan. El
-    # destino va absoluto porque --montar también expande el destino. El origen sale de jar_del_sdk,
-    # la única definición de «dónde está» que comparten doctor y la tarea jar.
+    # El fs simulado nace vacío: sin los siete montajes, las pruebas que los abren fallan con ENOENT
+    # (`sin android.jar que abrir`, `open testdata/...`) aunque el código esté bien. Fail-closed:
+    # una ruta ausente aborta antes de compilar, porque avisar y seguir deja una suite verde que no
+    # ha medido lo que dice. montar() vive dentro de esta tarea: las demás no cambian.
+    # El jar se monta con la forma del SDK (platforms/android-34/android.jar bajo el ANDROID_HOME
+    # que el hospedador ya publica) porque `check` y el enlazador deducen la API del nombre del
+    # directorio padre: en /sdk/android.jar suelto piden --sdk-version y fallan. El destino va
+    # absoluto porque --montar también expande el destino. El origen sale de jar_del_sdk, la única
+    # definición de «dónde está» que comparten doctor y la tarea jar.
     MONTAJES=
     montar() {
-      if [ -f "$1" ]; then
-        MONTAJES="$MONTAJES --montar $1:$2"
-      else
-        printf 'aviso: falta %s; las pruebas que lo lean fallarán en wasm\n' "$1" >&2
+      if [ ! -f "$1" ]; then
+        printf 'wasm: falta %s (destino %s); la suite exige los siete montajes\n' "$1" "$2" >&2
+        exit 2
       fi
+      MONTAJES="$MONTAJES --montar $1:$2"
     }
     if JAR_WASM=$(jar_del_sdk 34); then
       montar "$JAR_WASM" /android/platforms/android-34/android.jar
     else
-      printf 'aviso: sin android.jar; las pruebas contra el SDK fallarán en wasm\n' >&2
+      printf 'wasm: no hay android.jar de android-34; fija ANDROID_HOME o corre tools/entorno.sh jar\n' >&2
+      exit 2
     fi
     montar "$RAIZ/apkc/testdata/vista-propia/main.xml" /testdata/vista-propia/main.xml
     # Además del jar y el layout, las pruebas leen el intérprete, la ROM versionable, el bundle
@@ -226,9 +231,12 @@ case "$tarea" in
     montar "$RAIZ/studio/cas-wisp.js" /studio/cas-wisp.js
     montar "$CACHE_REAL/fase-d-evidencia/preview-post.json" /home/usuario/.cache/apkc-web/fase-d-evidencia/preview-post.json
     # APK_FDROID se reenvía tal cual al wasm (ver shim/navegador-sim.js); se monta en su propia ruta.
-    if [ -n "${APK_FDROID:-}" ]; then
-      montar "$APK_FDROID" "$APK_FDROID"
+    if [ -z "${APK_FDROID:-}" ]; then
+      printf 'wasm: falta APK_FDROID; fija la ruta de la APK de F-Droid para la portada de Compose\n' >&2
+      exit 2
     fi
+    montar "$APK_FDROID" "$APK_FDROID"
+    compila_wasm
     ( cd "$RAIZ/shim" && node navegador-sim.js $MONTAJES "$TMP/apkc-test.wasm" )
     ;;
   harness)
@@ -375,10 +383,14 @@ AYUDA
     printf 'export PATH=%s\n' "$PATH"
     ;;
   --)
+    # Un `go test` suelto también compila apkc/: sin los 35 preview*.go materializados puede
+    # quedarse con copias viejas o fallar en el setup. Materializar antes de ejecutar el mando.
+    materializar_emulador
     exec "$@"
     ;;
   *)
     # comando suelto: `tools/entorno.sh -- go test ./...` o `tools/entorno.sh go env GOROOT`
+    materializar_emulador
     exec "$tarea" "$@"
     ;;
 esac
