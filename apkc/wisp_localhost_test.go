@@ -19,10 +19,14 @@ func TestHostMavenValidoRechazaLocalhostConPuntosFinales(t *testing.T) {
 			}
 		})
 	}
-	for _, host := range []string{"repo1.maven.org", "repo.maven.apache.org."} {
-		if !hostMavenValido(host) {
-			t.Errorf("hostMavenValido(%q) rechazó un espejo legítimo de Maven", host)
-		}
+	// `example.localhost.evil.com` termina en .com, no en .localhost: la regla
+	// de host lo acepta; la resolución DNS y la allowlist lo filtran después.
+	for _, host := range []string{"repo1.maven.org", "repo.maven.apache.org.", "example.localhost.evil.com"} {
+		t.Run(host, func(t *testing.T) {
+			if !hostMavenValido(host) {
+				t.Fatalf("hostMavenValido(%q) rechazó un nombre que la regla acepta", host)
+			}
+		})
 	}
 }
 

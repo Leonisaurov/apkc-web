@@ -69,6 +69,7 @@ func TestDireccionesReservadasDelRegistroIANA(t *testing.T) {
 		{"0.1.2.3", true},
 		{"0.255.255.255", true},
 		{"1.1.1.1", false},
+		{"8.8.8.8", false},
 		{"93.184.216.34", false},
 		{"100.64.0.1", true},
 		{"127.0.0.1", true},
