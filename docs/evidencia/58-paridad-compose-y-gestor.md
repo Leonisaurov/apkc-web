@@ -56,7 +56,49 @@ declara en avisos: NewPipe pasa de 4861 a 5453 pasos y el error de `String.hashC
 El test `TestNewPipeSinErrorDeHashCodeNulo` fija el avance. Queda como frontera declarada el
 siguiente corte en `java.lang.Object.AZ`, de un método ofuscado de OkHttp.
 
-**Suite**: `APK_FDROID=… go test -count=1 ./...` → `ok github.com/ajinasokan/apkc 277.831s`.
+### 4. Cierre de los criterios 2 y 3 de la Fase H
+
+El oráculo del cell no publica las siete etiquetas de los iconos (`§445:49-51`), así que el criterio 2
+se cierra como **frontera declarada**: no se inventan textos; los siete iconos medidos sí se publican.
+
+El criterio 3 se cerró con la causa real: `BottomBarKt` llama a `NavigationBarKt.NavigationBarItem`,
+que usa `SelectableKt.selectable-O2vRcR0(…, Function0)Modifier` y **no** `clickable`. `atiendeCompose`
+guarda ahora esos `Function0` con idRef `0xfd000001..3`; `publicaCompose` marca los tres destinos de la
+barra medidos con esos idRefs y `oyente:true`; `pulsa` invoca el cuerpo del lambda. Medición:
+
+```text
+apkc preview --pulsar 0xfd000001 … F-Droid.apk
+pasos 237539  error None  oyentes [0xfd000001,0xfd000002,0xfd000003]  pulsaciones [0xfd000001]
+
+apkc preview --pulsar 0xfd000001 --pulsar 0xfd000002 --pulsar 0xfd000003 …
+pasos 237697  error None  nodos 22  pulsaciones [0xfd000001,0xfd000002,0xfd000003]
+```
+
+En el navegador, `oyenteEnPunto` sobre el punto pintado de la barra devuelve
+`{idRef:"0xfd000001", oyente:true, texto:"Discover"}`, y `sonda-compose-g.mjs` sigue dando las tres
+etiquetas en una línea con `[origen] PASS`. Test `TestComposeBarraDelCellEsPulsable` → PASS.
+
+### 5. NewPipe y banco de ejemplo
+
+`Object.AZ` es `toString` en el dex crudo (method_id `0xb85c`, proto `()Ljava/lang/String;`;
+941 overrides). Al canonicalizarlo antes de `intentaStub`, `StringBuilder.AZ` devuelve su cadena y
+NewPipe pasa de 5453 a **5457** pasos; el corte siguiente es `IllegalStateException: performRestore
+cannot be called when owner is Lifecycle$State`, que queda como frontera declarada. Tests
+`TestNewPipeSinErrorDeHashCodeNulo` y `TestNewPipeSinErrorDeAZ` → PASS.
+
+Las cinco apps de ejemplo del banco corrieron con el binario del árbol: `lienzo` 1 nodo/24 pasos,
+`notas` 11/92, `chatbt` 8/145, `tareas` 13/146 y `cronometro` 9/169, todas con `error=None`. Se
+obtuvo además una captura real del cell (display virtual 3, 960×640 a 240 dpi) de `notas.apk` en
+`~/.cache/apkc-web/fase-h/notas-real.png`, frente al modelo del emulador.
+
+**Bloqueo externo para el menú del Gestor**: la APK del cell y la de `~/Downloads` tienen el mismo
+sha (`fc6c9134…`) y la actividad crashea en el aparato con `java.lang.NullPointerException:
+Attempt to invoke virtual method 'java.lang.Class java.lang.Object.getClass()' on a null object
+reference` en `MainActivity.onCreate(SourceFile:6)`, también tras conceder permisos de almacenamiento.
+Sin una APK que arranque no hay captura válida del desplegable abierto; se necesita una decisión o un
+artefacto del usuario.
+
+**Suite**: `APK_FDROID=… go test -count=1 ./...` → `ok github.com/ajinasokan/apkc 303.821s`.
 `node prueba.js`, `node prueba-flotante.js` (71/71) y `node prueba-navegador.js` en orden.
 No se afirma que F-Droid, NewPipe ni el Gestor «funcionen» en el aparato, ni fidelidad 1:1: la
 captura real del menú abierto del Gestor no existe y el remuestreo anisótropo de §444 sigue siendo

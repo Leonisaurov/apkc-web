@@ -15,9 +15,19 @@ como en el aparato, sin pantalla inventada ni color a ojo.
    fragmentos, con el ancho medido por `getClientRects` sobre el lienzo real. Criterio: sonda CDP en
    8791 con la fuente efectiva; cero líneas partidas para esas tres cadenas.
 2. **Iconos**: los siete iconos de la fila publican su etiqueta de texto medida o, si no se puede
-   medir, se declara la limitación con evidencia; no se inventa texto.
+   medir, se declara la limitación con evidencia; no se inventa texto. **Cerrado como frontera**:
+   el oráculo del cell no publica esas siete etiquetas (`§445:49-51`), así que no se inventan; el
+  imagen de los siete iconos medidos sí se publica y `sonda-compose-g.mjs` lo pinta.
 3. **Interacción**: `--pulsar` sobre la barra y navegación devuelve `error=""` y un modelo con nodos
-   comparables al cell (§445), sin avisos nuevos de Compose.
+   comparables al cell (§445), sin avisos nuevos de Compose. **Cerrado**: `NavigationBarItem` usa
+   `SelectableKt.selectable-*`, no `clickable`; se capturan sus tres `Function0` con idRef sintético
+   y `pulsa` invoca el cuerpo real. Tres clics → `error=""`, 22 nodos, `oyentes` con tres idRefs.
+
+**Bloqueo externo**: no existe captura válida del menú abierto del Gestor. La APK instalada en el cell
+(sha `fc6c9134…`, idéntica a `~/Downloads/…`) crashea en `MainActivity.onCreate` con NPE sobre
+`Object.getClass()` incluso tras conceder `READ/WRITE_EXTERNAL_STORAGE` (logcat, 2026-11-29). Para
+verificar la fidelidad del desplegable hace falta una APK que arranque en el aparato o un estado del
+cell donde esa actividad no crashee; no es algo que este repo pueda decidir.
 4. **No regresión**: los focales `TestRectosBarraFdroid|TestFidelidadCel` siguen PASS y el golden no
    Compose queda byte a byte (§444, §445).
 
