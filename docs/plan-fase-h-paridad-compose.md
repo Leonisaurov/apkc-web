@@ -23,6 +23,10 @@ como en el aparato, sin pantalla inventada ni color a ojo.
    `SelectableKt.selectable-*`, no `clickable`; se capturan sus tres `Function0` con idRef sintético
    y `pulsa` invoca el cuerpo real. Tres clics → `error=""`, 22 nodos, `oyentes` con tres idRefs.
 
+**Fronteras adicionales (declaradas en §457.7-.8, no incluidas en los criterios)**: las cinco apps de
+ejemplo tienen captura real pero el modelo no publica la barra de título del tema; NewPipe corta en un
+iterador nulo después de cerrarse el error de `performRestore`. Ninguna de las dos se da por corregida.
+
 **Captura real del menú del Gestor (resuelta)**: el crash no era de la APK ni del permiso de
 almacenamiento. `MainActivity.onCreate` llama a `getIntent().getAction()` y después a
 `Object.getClass()` sobre esa acción; lanzada con `am start -n` sin acción, el action es null y la

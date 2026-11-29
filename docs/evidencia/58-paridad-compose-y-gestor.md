@@ -128,7 +128,44 @@ La anisotropía de §444 sigue siendo una aproximación declarada: `wm size -d 4
 cambio de tamaño, solo de densidad; sustituirla exige una decisión de producto sobre la caja de
 referencia, no una medición que este repo pueda forzar.
 
-**Suite**: `APK_FDROID=… go test -count=1 ./...` → `ok github.com/ajinasokan/apkc 303.821s`.
+### 7. Capturas reales de las cinco apps de ejemplo del banco
+
+Con el mismo oráculo (display virtual 5, 960×640 a 240 dpi, `am start -a android.intent.action.MAIN`)
+se capturaron las cuatro que faltaban: `lienzo-real.png`, `chatbt-real.png`, `tareas-real.png` y
+`cronometro-real.png` en `~/.cache/apkc-web/fase-h/`, junto a `notas-real.png` ya registrada. Cada
+modelo del emulador se pintó aparte en `~/.cache/apkc-web/fase-h/texto/<app>-emulador.canvas.png`.
+
+La comparación muestra una diferencia de fidelidad común a las cinco: el apparato pinta una barra
+superior oscura con el título de la actividad (por ejemplo «Cronómetro») y el tema de la app, mientras
+que el modelo de `apkc preview` solo trae el layout del contenido (`res/layout/principal.xml`) y el
+lienzo queda claro y con la tinta pequeña. Es una frontera de fidelidad medida con diez ficheros, no
+un arreglo: sintetizar la barra exigiría tomar el `android:label` del manifiesto y los colores del
+tema y publicar un nodo que hoy no existe en el JSON, con riesgo de romper los golden byte a byte.
+Siguiente vía concreta: extender `coloresDelTema` con una cabecera fail-closed por tema con barra,
+medir su alto y color en estas cinco capturas y falsificarlo con los mismos diez pares.
+
+### 8. NewPipe: cerrado el error de `performRestore`
+
+El guardián de `SavedStateRegistryController.performRestore` se compiló como
+`Ljava/lang/Enum;.compareTo(Ljava/lang/Enum;)I`, no como `Lifecycle.State.isAtLeast`, así que el stub
+de `isAtLeast` nunca despachaba. Se implementó `Enum.compareTo` como operación pura sobre los
+ordinales que `Enum.<init>` ya guarda, y se amplió el reset de `isRestored` desde el controlador a su
+registry (cuyo cuerpo puede venir inlined). Medición:
+
+```text
+antes: 5457 pasos, "performRestore cannot be called when owner is Lifecycle$State"
+después: 5453 pasos, "Iterator.hasNext sobre un objeto nulo"
+```
+
+El error de `performRestore` desaparece y `TestNewPipeSinErrorDePerformRestore` lo fija. Queda como
+frontera declarada el nuevo corte en un iterador nulo de la cadena de aproximaciones de lifecycle;
+no se afirma que NewPipe funcione ni se alcanza «error="" con pasos > 5457». La semilla del singleton
+`Lifecycle$State` se probó y se retiró: `getCurrentState` no es despachable en esta APK (cero
+llamadas instrumentadas), así que era código muerto.
+
+**Suite**: `APK_FDROID=… go test -count=1 ./...` → `ok github.com/ajinasokan/apkc 305.672s`
+(segunda pasada, con los tests de `performRestore` y `AZ` incluidos; la primera pasada de este mismo
+`§` dio `303.821s`).
 `node prueba.js`, `node prueba-flotante.js` (71/71) y `node prueba-navegador.js` en orden.
 No se afirma que F-Droid, NewPipe ni el Gestor «funcionen» en el aparato, ni fidelidad 1:1: la
 captura real del menú abierto del Gestor no existe y el remuestreo anisótropo de §444 sigue siendo
