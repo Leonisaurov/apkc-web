@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§451` (421 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§452` (422 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -464,12 +464,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §449 | La flecha del Gestor (`id/back_button`, verificado en `resources.arsc`) volvía al padre en el cell pero no en el web: `File.getParentFile()` no estaba modelado (`previewinterprete.go:6583-6587`) y `m()` retornaba falso. Stub genérico `objetoDeRuta(ruta[:i])` en `:11665`; Fase 0 con canje atómico y seis criterios en verde, falsación con stubs apagados `--- FAIL`, suite `ok … 252.918s` y CDP final con capturas de vuelta a la raíz. Crítico APROBAR tras corregir el literal del test. Sin gate ni publicación | [51-flecha-gestor.md](evidencia/51-flecha-gestor.md) |
 | §450 | El SW de desarrollo de 8791 precachea el grafo ESM completo: 13 módulos añadidos al `SHELL` de `servidor.js` (entre ellos `registro-sesion.js`) y guard nuevo en `prueba.js` que conserva el de §439. Falsación rc 1/rc 0 con SHELL falso/bueno; offline con red cortada en el target SW, módulo 200 `fromServiceWorker` y contraejemplo falso con MIME HTML rc 1. `sw.js` publicado no se tocó. Servidor relanzado desde `studio/` (PID 60337), módulo 200, SHELL presente y wasm `2d2e2274…`. Crítico APROBAR | [52-shell-precache.md](evidencia/52-shell-precache.md) |
 | §451 | El 404 de `/android-stub.json` era operativo: el servidor 8791 servía desde un worktree sin el JSON ni el jar y sin `ANDROID_STUB_JAR`; la página ya maneja el 404 y cae al SDK local. Relanzado desde `studio/` (PID 60337): endpoint 200, `/android-jar-info` 200, wasm `2d2e2274…`; CDP con dos respuestas 200, cero 404 y cero `Failed to load resource`. Sin gate ni publicación | [53-404-android-stub.md](evidencia/53-404-android-stub.md) |
+| §452 | Auditorías y gate de cierre del 2026-11-28: dos corridas del gate (`FALLO: pestaña omitida: falta APK_FIXTURE` y `e2e: 1 problemas` con `228 comprobaciones bien, 41 mal`), suite Go con `APK_FDROID` en `222.337s`, falsificación WISP, navegador suelto en verde y los 12 frentes `aud12-*` con su recuento de hallazgos; solo se aplican los confirmados y el gate con fixture traducida sigue en verificación | [52-auditorias-y-gate-20261128.md](evidencia/52-auditorias-y-gate-20261128.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450` y `§451`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451` y `§452`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad), `§315-316` (incremental), `§321-325` (infra),
@@ -644,6 +645,15 @@ publicación, sin «0 pendientes».
 worktree sin los ficheros del stub—, no un bug de página: `pestana.js:3468-3497` ya cae al SDK local.
 Tras relanzar desde `studio/`, CDP captura dos respuestas 200, cero 404 y cero mensajes de recurso
 fallido. Recuento vigente: 421 entradas / 422 filas con cabecera. Sin gate ni publicación, sin
+«0 pendientes».
+
+**`§452` medido**: la sesión de auditorías del 2026-11-28 queda registrada con sus salidas: el gate
+sin `APK_FIXTURE` (`FALLO: pestaña omitida: falta APK_FIXTURE`, `e2e: 2 problemas`) y con ella
+(`228 comprobaciones bien, 41 mal`, `e2e: 1 problemas`), la suite Go con `APK_FDROID` en
+`222.337s`, la falsificación WISP, el navegador suelto en verde y los doce frentes `aud12-*` con
+53 celdas `CONFIRMADO` y 16 `incierto` (solo se aplican los confirmados). El comando completo del
+gate y el de la prueba suelta no constan en los logs: quedan `incierto`. Recuento vigente: 422
+entradas / 423 filas con cabecera. Sin gate verde con fixture traducida, sin publicación y sin
 «0 pendientes».
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita

@@ -1,0 +1,93 @@
+## §452 — Auditorías y gate de cierre del 2026-11-28
+
+Fecha: 2026-11-28. Fuentes: los logs bajo `~/.cache/apkc-web/gate-e2e-20261128/`,
+`~/.cache/apkc-web/verif-sueltas-20261128/` y `~/.cache/apkc-web/verif-navegador-final.log`, más los
+doce informes `~/.cache/apkc-web/aud12-*.md`. No se ejecutó gate ni suite para escribir este `§`: se
+transcriben salidas ya producidas. Lo que no está en un log se marca `incierto`.
+
+### Gate con `APK_FIXTURE` y gate previo sin ella
+
+```sh
+PREFIX=$HOME/.cache/apkc-web/gate-e2e-20261128 sh tools/correr.sh gate
+```
+
+El entorno completo de la corrida queda `incierto`: el encargo resume las variables adicionales con
+un `…` y ninguna aparece en los logs; sí constan el `PREFIX` y la tarea. Salida del gate integrado
+(`gate-integrado.log:32-44,53`): las diez plantillas compilan y emulan (`gate-integrado.log:3-22`),
+`FALLO: la pestaña con apkc.wasm`, cinco comprobaciones `FALLA idioma app` sobre una fixture sin
+bloque `es-rMX` (`:33-37`), y cierra con `228 comprobaciones bien, 41 mal` y `e2e: 1 problemas`.
+La corrida previa, sin `APK_FIXTURE`, dejó (`gate.log:30,39,50`) `FALLO: pestaña omitida: falta APK_FIXTURE`, `navegador: 6 problemas` y
+`e2e: 2 problemas`.
+
+### Suite Go completa con `APK_FDROID`
+
+```sh
+APK_FDROID=/home/leonisauro/Downloads/F-Droid.apk sh tools/correr.sh test
+```
+
+Salida (`test-fdroid.log:2`, tras la línea de materialización de `preview*.go` en `:1`):
+`ok  	github.com/ajinasokan/apkc	222.337s`.
+
+### Falsificación WISP y modo externo
+
+```sh
+sh tools/correr.sh wisp
+```
+
+Salida (`wisp.log:39`): `falsificación: los dos gates rechazan lo que tienen que rechazar` (las
+comprobaciones previas cubren el gate por defecto, el de red y el modo externo, `wisp.log:1-38`).
+
+```sh
+sh tools/correr.sh wisp-externo   # sin APKC_WISP_EXTERNO
+```
+
+Salida: `incierto` — no hay salida literal de esa invocación en los logs anteriores. El contrato
+sí está documentado en `gate-e2e-20261128/tmp/pestana-sitio/DEPS.md:301-302`: sin la variable el
+wrapper sale con **rc 2** y «gate externo omitido: fija APKC_WISP_EXTERNO=1…». Es documentación, no
+una ejecución registrada en esta sesión.
+
+### Navegador suelto, tras el arreglo
+
+El comando exacto de esta prueba queda `incierto`: `verif-navegador-final.log` solo guarda la
+salida, no la invocación. Salida (`verif-navegador-final.log:8`): `navegador: todo en orden`;
+las líneas `:1-7` registran la interfaz, el soltar de APK, el Toast, el intercambio de dex, el
+inspector y el clic único. Es una prueba suelta: **no** convierte el gate integrado en verde.
+
+### Los 12 frentes de auditoría
+
+Los doce informes son `aud12-apk-vieja.md`, `aud12-art-min.md`, `aud12-compose-clausula.md`,
+`aud12-compose-g.md`, `aud12-enlazador-min.md`, `aud12-estado.md`, `aud12-evidencia.md`,
+`aud12-fichas.md`, `aud12-jpg-png.md`, `aud12-marcado.md`, `aud12-snackbar.md` y
+`aud12-this-find.md`. Recuento reproducible sobre las filas de tabla de cada informe:
+
+```sh
+for f in /home/leonisauro/.cache/apkc-web/aud12-*.md; do printf '%s\t%s\t%s\n' "$(basename "$f")" "$(grep '^|' "$f" | grep -ic CONFIRMADO)" "$(grep '^|' "$f" | grep -ic incierto)"; done
+```
+
+| Frente | Celdas `CONFIRMADO` | Celdas `incierto` |
+| --- | --- | --- |
+| apk-vieja | 5 | 0 |
+| art-min | 4 | 1 |
+| compose-clausula | 5 | 0 |
+| compose-g | 4 | 2 |
+| enlazador-min | 3 | 3 |
+| estado | 7 | 3 |
+| evidencia | 6 | 0 |
+| fichas | 5 | 1 |
+| jpg-png | 5 | 0 |
+| marcado | 4 | 1 |
+| snackbar | 1 | 4 |
+| this-find | 4 | 1 |
+| **Total** | **53** | **16** |
+
+Las columnas cuentan celdas de tabla, no hallazgos excluyentes: una celda puede contener ambos
+veredictos, como `aud12-compose-g.md:24` («CONFIRMADO para la metodología de §407; incierto para
+un enunciado específico de Fase G»). Solo los hallazgos `CONFIRMADO` entran en la cola de
+reparación; los `incierto` quedan como preguntas abiertas y no se aplican.
+
+### Frontera
+
+Este `§` no cierra filas del plan. El gate con `APK_FIXTURE` sigue rojo (`228` bien, `41` mal), así
+que `--locale` queda **en verificación** aunque la punta Go (§290) y la punta CDP puntual (§326)
+estén medidas; tampoco revalida ni invalida lo ya medido en §11, §44 ni §45 (regla 11: el alcance
+es el cambio). Sin publicación, sin red externa y sin push.
