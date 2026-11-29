@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§455` (425 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§456` (426 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -468,12 +468,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §453 | J5 cerrada el 2026-11-29: el stub full de AOSP se empaqueta (`76 ficheros, version d294de1febc4`, zip 11672544 bytes) y se publica (`Success`, 76 files, 26.1 MB); `prueba-sitio.js` da `18 comprobaciones bien, 0 mal`, con `/android-stub.json` y `/android-stub-34.jar` en 200, el jar servido de 2916833 B con sha `e2ddfb55…`, `apksigner v1/v2/v3`, 0 peticiones fuera del origen y `verificar-publicacion.sh` en `e80031c3…`; CDP con perfil limpio sin errores ni 4xx. Sin gate ni push | [54-j5-publicacion-stub.md](evidencia/54-j5-publicacion-stub.md) |
 | §454 | Organización de módulos medida por CDP el 2026-11-29: el tirador sur del panel inferior estaba tapado por `#hotswap-ayuda`, el tirador oeste movía la arista de enfrente (right 308→248), el asa sacaba el explorador del viewport (bottom 808 en 800) y `max-height` recortaba la altura a 272 px. Corregido con `z-index:1` en `.modulo-tiradores`, `left`/`top` acumulativos en el tirador, recorte del arrastre, `max-height` en línea y persistencia versionada de solo los campos cambiados; quinto defecto (340×240 al soltar sin redimensionar) cerrado con `tieneGeometriaGuardada()`. Sonda 7/7, `prueba.js` en orden, flotante 71/71, navegador en orden; sin gate, e2e ni publicación | [55-organizacion-modulos.md](evidencia/55-organizacion-modulos.md) |
 | §455 | Segunda pasada de la misma zona: diez decisiones mal tomadas o configuración muerta, corregidas. Los módulos nacían en z 40 (z-index 80, banda de diálogos) y el primer clic los bajaba a 19; `anchoPref`/`altoPref` del registro se ignoraban; `height` y `max-height` del panel se contradecían; `#marco-previa` repetía ocho tiradores genéricos bajo los de ARIA; `siguienteZFlotante` y `claves`/`esperarCaja` eran código/config muertos; el modo `en-vez` estaba documentado y persistido sin control; `data-modo` se escribía en cinco módulos pero CSS solo lo implementa en tres; el asa dejaba tres listeners vivos; las capas flotantes escribían dos series de claves frente a una de los módulos. Corregido con CDP 7/7, `prueba.js`/flotante/navegador en orden; sin gate, e2e ni publicación | [56-configuracion-modulos.md](evidencia/56-configuracion-modulos.md) |
+| §456 | Separador y secciones del emulador: un solo filtro de nivel para cuatro consolas, `aria-controls` apuntando a dos niveles distintos, preferencia `arriba` escrita sin alto propio y valores ARIA repetidos en el HTML que el JS recalcula. Corregido con cuatro claves de filtro y `grupoDeFiltro`, seis pestañas que controlan su sección exterior con `aria-labelledby`, borrado de `alto`/`arriba` sin alto propio y retirada de los valores dinámicos del HTML. Sonda CDP: 1 de 4 chips ERROR pulsado, 4 claves, `arriba:null`, 6/6 ARIA; `prueba.js`/flotante/navegador en orden; sin gate, e2e ni publicación | [57-separador-y-secciones.md](evidencia/57-separador-y-secciones.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454` y `§455`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455` y `§456`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad: **reserva vacía, no medición**), `§315-316` (incremental), `§321-325` (infra),
@@ -691,6 +692,18 @@ cada asa dejaba tres listeners en `window`; las capas flotantes escribían clave
 Después: `z="1"` y `z-index:41`, cero tiradores genéricos en `#marco-previa`, `#previa-flotante-en-vez`
 conmuta y sobrevive a la recarga (`pref:"en-vez"`, panel oculto), y el tope móvil de 42dvh gana sobre
 los 480 px. Recuento vigente: 425 entradas / 426 filas con cabecera. `node prueba.js`,
+`node prueba-flotante.js` (71/71) y `node prueba-navegador.js` en orden; sin gate, `e2e.sh`,
+`prueba-pestana.js` ni publicación.
+
+**`§456` medido**: tercera pasada del mismo frente, sobre el separador de la vista dividida y las
+secciones del emulador. Antes, un solo `nivelFiltro`/`apkc-studio/registro-nivel` gobernaba los
+cuatro juegos de chips (panel/Pantalla × Registro/Consola), así que pulsar ERROR en el registro
+cambiaba la consola; los seis botones de sección apuntaban a dos niveles distintos del DOM;
+`pintarMedidas` escribía `arriba=0` sin alto propio; y cinco tiradores repetían en el HTML valores
+ARIA que `actualizarAria()` calcula. Después, la sonda CDP da `pulsadosERROR` `["true","false",
+"false","false"]`, cuatro claves `registro-nivel/<grupo>`, `arribaPref={arriba:null,alto:null,
+ancho:"300"}`, y 6/6 pestañas con `aria-controls` a su sección exterior y `aria-labelledby` en la
+sección. Recuento vigente: 426 entradas / 427 filas con cabecera. `node prueba.js`,
 `node prueba-flotante.js` (71/71) y `node prueba-navegador.js` en orden; sin gate, `e2e.sh`,
 `prueba-pestana.js` ni publicación.
 
