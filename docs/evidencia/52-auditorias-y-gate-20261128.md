@@ -7,6 +7,12 @@ limpieza de caché: sus cifras se transcriben aquí de la sesión con el comando
 acompaña, no como salidas verificables en disco. No se ejecutó gate ni suite para escribir este `§`.
 Lo que no está en un log se marca `incierto`.
 
+Cierre documental posterior, sin gate ni suite completa: los commits `135340d`, `8201478` y
+`a6bcfc2` dejaron ejecutado el oráculo 34.0.0 de `values-rZZ`/`es-rAA` con tres tests focales
+(`TestValuesRZZEsByteAByteComoAapt2`, `TestValuesTresConfiguracionesOracle34` y
+`TestValuesEsRAAOrdenConAapt2`), documentados en la fila 5.17 de `docs/plan.md` y en
+`docs/evidencia/35-fixes-recientes.md`. No cambia ningún estado de fase.
+
 ### Gate con `APK_FIXTURE` y gate previo sin ella
 
 ```sh
