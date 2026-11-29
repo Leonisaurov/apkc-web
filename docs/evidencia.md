@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§465` (435 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§466` (436 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -478,12 +478,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §463 | F0 de geometría del menú del Gestor en el cell vivo: `create-device fase-h-f0` → 6, `create-display 6` → 7, SF `11529215048842541667`; `am start -a android.intent.action.MAIN --display 7` y `input -d 7 tap 912 108` abren el menú; el PNG de 960×640 es idéntico en píxeles al de §58. Medido: primer `#5f5f5f` en y=200 a x=742, panel hasta x=959, `#3c3c3c` en x=500 a y=48..89 y 131..133, `#2c2c2c` a y=134..615; con umbral 60, `filas con tinta: 156 412` y `min x por banda` 771/779/764/798/758 (`777` no se reproduce, sí `764` y `798`). Conversión a dp y canvas con X=3,3803, Y=1,2598 y scala 0,789 como aproximación heredada de §444/§459; sin gate, e2e, publicación ni push | [64-geometria-menu-f0.md](evidencia/64-geometria-menu-f0.md) |
 | §464 | Intento fallido y revertido de igualar el fondo del cell cambiando `TEMA_APARATO.fondo` (`vista-previa.js:28`) de `#ffffff` a `#ededf6`: las ocho cifras de `metricas.py` quedan idénticas antes y después (lienzo 0.2423, notas 0.787, chatbt 0.4767, tareas 0.7731, cronometro 0.8336, menú pantalla 0.7348, menú 0.5765, título 0.3903; ninguna subió) y `prueba.js` da `PRUEBA FALLA: 16 problemas` (salida 1) porque `temaEfectivo`, `colorCampoDe` y `temaDelModelo` leen ese valor y `prueba.js:1906-1907,1944,1992` exigen `#ffffff`; revertido sin commit, `prueba: todo en orden` y tres golden Go PASS (`ok … 0.042-0.043s`); `git status` limpio, gitlink y pin intactos. Vía siguiente: localizar el pintor/valor que alimenta `metricas.py` antes de repetir la medición; sin gate, e2e, publicación ni push | [65-intento-fondo-cell-revertido.md](evidencia/65-intento-fondo-cell-revertido.md) |
 | §465 | Cabecera del Gestor con `textSize` medido de ART: hook fail-closed `ajustaCabeceraGestor` (`vista-previa.js:1082-1127`) guardado por paquete `com.martinmimigames.simplefileexplorer`, actividad `.MainActivity` y rect `id/header {0,0,360,68}`; reescribe `alto 86`, `atras {0,0,33,86}`, `menu {327,0,33,86}`, `titulo {x33,ancho294}` con `tamTexto="11.25dp"` y `filtro {33,42,294,41}` con `"9dp"`, y baja +18 los rects posteriores. Cell vivo (display 7): `header 0,0-960,86`, `back 0,0-84,86`, `menu 877,0-960,86`, `title 84,0-877,39` con `20sp`, `EditText 87,42-874,83`, tema `app_theme.default` → `16sp`, `960x640 240dpi`. Conversión X `960/284*284/360=2.6667` → `11.25dp`/`9dp`; la de Y (30.18/24.15) se probó y dio peor SSIM 0.6454. `DX=70 node …/render-x.mjs` + `metricas.py`: título 0.3903→0.7668, pantalla 0.7348→0.7959, menú 0.5765→0.5885, crop pagina 0.9097; cinco apps sin bajada (lienzo 0.2423, notas 0.787, chatbt 0.4767, tareas 0.7731, cronometro 0.8336). `node --check` + `prueba: todo en orden` y tres golden Go PASS (`ok … 0.044s`). Commits `studio 72ffa49…` y padre `d76e86b…`; pin `f8a44768…`, gitlink `72ffa49…`, `ahead 22`; sin gate, e2e ni push | [66-cabecera-gestor-textsize.md](evidencia/66-cabecera-gestor-textsize.md) |
+| §466 | Paridad de F-Droid en pantalla completa contra el cell: SSIM 0,7952, 13,48 % de píxeles sucios (umbral 32) y MAE 21,76; franjas título 0,9493, lista 0,7088 e inferior 0,8881; veredicto «frontera» en la lista de apps | [67-paridad-fdroid.md](evidencia/67-paridad-fdroid.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464` y `§465`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465` y `§466`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad: **reserva vacía, no medición**), `§315-316` (incremental), `§321-325` (infra),
@@ -824,6 +825,25 @@ cronometro 0.8336). `cd studio && node --check vista-previa.js && node prueba.js
 padre `d76e86b…`; pin `f8a44768…` intacto, gitlink `HEAD:studio=72ffa49…`, `git status -sb` limpio
 (`ahead 22`). Recuento verificado: 435 entradas / 436 filas con cabecera
 (`grep -c '^| §' docs/evidencia.md` → 436). Sin gate, `e2e.sh`, publicación ni push.
+
+**§466 medido**: el 2026-11-29 se midió la paridad de F-Droid contra el cell Droidloom vivo (display
+7) con `adb -s 10.177.0.2:5555 shell am start -a android.intent.action.MAIN --display 7 -n
+org.fdroid.fdroid/org.fdroid.IconActivity` → `Starting: Intent { act=android.intent.action.MAIN
+cmp=org.fdroid.fdroid/org.fdroid.IconActivity }` y `cmd package resolve-activity` →
+`org.fdroid.fdroid/org.fdroid.IconActivity` (el modelo declara `org.fdroid.MainActivity`; pesa el
+resolvedor). `exec-out screencap -p -d 11529215048842541667 > fdroid-real.png` dio rc 0 y un PNG
+960×640 RGBA de 99.119 B; `apkc-actual preview ~/Downloads/F-Droid.apk > fdroid.json` dio rc 0,
+`[apkc] finished in 3.276673449s`, 119.390 B y 22 nodos a 360×640. Con `DX=70 node render-fdroid.mjs`
+y remuestreo Lanczos X=3,3803/Y=1,2598 se obtuvo `fdroid-emu-960.png`. Pantalla completa: SSIM
+0,7952, 13,48 % de píxeles sucios a umbral 32 y MAE 21,76; franjas título 0,9493/2,05 %/3,25,
+lista 0,7088/21,4 %/34,17 e inferior 0,8881/3,6 %/6,84. La causa de la brecha es que el modelo
+solo trae siete cadenas y trece `ImageView` con drawables estáticos, sin texto para los nombres de
+las apps, que se rellenan en ejecución desde la base de repositorio; el tooltip «Repositories» y el
+badge «1» son estado transitorio. Veredicto `paridad_fdroid: frontera`: admitir la paridad del chrome
+estático y declarar la lista frontera, o extender el modelo con texto e imágenes por fila desde la
+ROM. Recuento verificado: 436 entradas / 437 filas con cabecera
+(`grep -c '^| §' docs/evidencia.md` → 437). Sin gate, `e2e.sh`, publicación ni push; sin inventar
+contenido.
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita
 números de línea del fichero antiguo de 14.501 líneas: hoy el equivalente es buscar `§1` (88 tests) y
