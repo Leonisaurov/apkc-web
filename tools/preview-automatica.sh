@@ -8,9 +8,19 @@
 set -eu
 
 HOME_DIR=${HOME:-/home/leonisauro}
-REPO=/home/leonisauro/Develop/Go/apkc-web
-DEST="$HOME_DIR/.cache/apkc-web/preview/apkc.wasm"
-BASE="$HOME_DIR/.cache/apkc-web/preview-automatica"
+# El repo es el directorio de llamada salvo override: antes estaba cableado a un árbol fijo y el
+# vigilante seguía el HEAD de otro worktree. Se valida que sea un repo antes de entrar en el bucle.
+REPO=${APKC_WEB_REPO:-$(pwd -P)}
+if ! git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
+  printf 'APKC_WEB_REPO no es un repo git: %s\n' "$REPO" >&2
+  exit 2
+fi
+REPO=$(CDPATH= cd -P -- "$REPO" && pwd)
+# El wasm servido y el estado del vigilante viven bajo el PREFIX de esta invocación (en escritorio,
+# el mismo ~/.cache/apkc-web de siempre). Así dos worktrees no se pisan el binario ni el HEAD.
+PREFIX=${PREFIX:-${XDG_CACHE_HOME:-$HOME_DIR/.cache}/apkc-web}
+DEST=${APKC_PREVIEW_WASM:-$PREFIX/preview/apkc.wasm}
+BASE=${APKC_PREVIEW_ESTADO:-$PREFIX/preview-automatica}
 ESTADO="$BASE/head-construido"
 LOG="$BASE/vigilante.log"
 DEBOUNCE=8      # espera a que termine la rafaga de commits

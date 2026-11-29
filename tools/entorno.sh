@@ -31,13 +31,24 @@ RAIZ=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 # real antes de reescribirlo porque la toolchain fijada de Go vive en <home-real>/sdk.
 HOME_REAL=$HOME
 HOME=${HOME_APKC_WEB:-$(CDPATH= cd -P -- "$RAIZ/../../.." && pwd)}
-if [ -z "${PREFIX:-}" ] || [ ! -d "${PREFIX:-/no-existe}" ]; then
+if [ -z "${PREFIX:-}" ]; then
   if [ -d /data/data/com.termux/files/usr ]; then
     PREFIX=/data/data/com.termux/files/usr
   else
     PREFIX=${XDG_CACHE_HOME:-$HOME/.cache}/apkc-web
   fi
 fi
+# Si el invocador fija PREFIX, esa ruta es suya: se crea o se aborta con el motivo, pero nunca
+# se calla al default compartido (eso mezclaba artefactos de worktrees distintos sin avisar).
+if [ ! -d "$PREFIX" ] && ! mkdir -p "$PREFIX" 2>/dev/null; then
+  printf 'PREFIX fijado no utilizable: %s (no se puede crear; no se cae al default)\n' "$PREFIX" >&2
+  exit 2
+fi
+[ -d "$PREFIX" ] || { printf 'PREFIX fijado no es un directorio: %s\n' "$PREFIX" >&2; exit 2; }
+# La librería suelta de chromium es una dependencia de sistema de solo lectura: se comparte a
+# propósito entre prefijos. Se recuerda del HOME real antes de reescribirlo y se usa solo si el
+# PREFIX activo no trae su propia copia; SHIMLIB sigue mandando si el invocador lo fija.
+SHIMLIB_COMPARTIDO=$HOME_REAL/.cache/apkc-web-gate-final/shimlib
 ANDROID_HOME=${ANDROID_HOME:-$HOME/Android}
 TMP=${TMP:-$PREFIX/tmp}
 mkdir -p "$TMP"
@@ -96,7 +107,13 @@ export TCR
 
 # El chromium del sistema necesita libsimdutf.so.36, que no está en el ldconfig. Sin
 # esta variable el debugger no abre y e2e.sh lo confunde con un puerto ocupado.
-SHIMLIB=${SHIMLIB:-$HOME/.cache/apkc-web-gate-final/shimlib}
+if [ -n "${SHIMLIB:-}" ]; then
+  :  # override explícito del invocador
+elif [ -d "$PREFIX/shimlib" ]; then
+  SHIMLIB=$PREFIX/shimlib
+else
+  SHIMLIB=$SHIMLIB_COMPARTIDO
+fi
 LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}
 if [ -d "$SHIMLIB" ]; then
   case ":$LD_LIBRARY_PATH:" in
@@ -321,7 +338,8 @@ Corredor de pruebas de apkc-web. Elige una tarea; el entorno ya está fijado.
   sh tools/correr.sh -- <mando>        ejecuta un mando suelto con el entorno puesto
 
 Opciones: CORREDOR_GUARDIA_MB cambia la guardia de RAM de tcr (por defecto 300),
-SHIMLIB apunta a otra librería de chromium y TCR=<ruta> sustituye el envoltorio.
+SHIMLIB apunta a otra librería de chromium (por defecto $PREFIX/shimlib si existe, si no la
+copia compartida de solo lectura) y TCR=<ruta> sustituye el envoltorio.
 AYUDA
     ;;
   doctor)

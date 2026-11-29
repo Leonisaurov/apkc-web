@@ -5,7 +5,11 @@
 set -eu
 URL=${1:?falta la URL publicada}
 GZ=${2:?falta el gz local empaquetado}
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/apkc-publicado.XXXXXX")
+# TMP lo fija entorno.sh; si el guion se invoca suelto, se deriva del PREFIX activo y, en su
+# defecto, de la caché en disco. Nunca /tmp: es tmpfs con cuota y aquí caben decenas de MB.
+BASE_TMP=${TMP:-${PREFIX:-${XDG_CACHE_HOME:-${HOME:-.}/.cache}/apkc-web}/tmp}
+mkdir -p "$BASE_TMP"
+TMP=$(mktemp -d "$BASE_TMP/apkc-publicado.XXXXXX")
 NOMBRE=$(printf '%s' "$URL" | sed 's#^https\?://##; s#/.*##')
 curl --http1.1 -fsS -o "$TMP/apkc.wasm.gz" "https://$NOMBRE/apkc.wasm.gz"
 LOCAL=$(sha256sum "$GZ" | cut -d ' ' -f 1)

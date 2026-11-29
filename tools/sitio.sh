@@ -63,12 +63,19 @@ if ! git -C "$AQUI/studio" archive --format=tar "$ORIGEN_STUDIO" | tar -x -C "$D
   exit 1
 fi
 
-# El paquete publicado es solo la aplicación. Las pruebas, el servidor de desarrollo y la
-# documentación del submódulo no viajan; LICENSE y NOTICE sí, porque son obligatorias.
-for dev in .gitignore AGENTS.md EDITOR.md README.md e2e.sh package.json servidor.js \
-           prueba.js prueba-crear.js prueba-navegador.js prueba-pestana.js prueba-sitio.js \
-           prueba-firefox.js servidor-estatico.js; do
-  rm -f "$DESTINO/$dev"
+# El paquete publicado es solo la aplicación. Antes había una lista literal y cada prueba, sonda o
+# doc de desarrollo nueva del submódulo se colaba en el sitio: ahora se excluyen por patrón, también
+# los directorios. LICENSE y NOTICE sí viajan, porque son obligatorias.
+for ruta in "$DESTINO"/* "$DESTINO"/.[!.]*; do
+  [ -e "$ruta" ] || continue
+  nombre=${ruta##*/}
+  case "$nombre" in
+    prueba-*|sonda-*|*-info.mjs|*-index-local.mjs|wisp-gates.js|\
+    e2e.sh|servidor*.js|package.json|\
+    .gitignore|AGENTS.md|EDITOR.md|README.md|DEPS.md|DESIGN.md|PRODUCT.md|.impeccable)
+      if [ -d "$ruta" ]; then rm -rf "$ruta"; else rm -f "$ruta"; fi
+      ;;
+  esac
 done
 rm -rf "$DESTINO/.github"
 # studio/ posee el gitlink de apkc-emulador: `git archive` versiona .gitmodules como fichero y

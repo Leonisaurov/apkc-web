@@ -84,13 +84,17 @@ jobs:
           chrome-version: stable
       - name: verificar la suma de wasm_exec.js
         # Guion que aporta W2: se invoca desde la raíz, antes de copiar el fichero del GOROOT.
-        run: sh tools/wasm-exec-hash.sh
+        # Se sourcea para exportar WASM_EXEC_ORIGEN y se pasa al siguiente paso por GITHUB_ENV:
+        # así el cp usa exactamente el fichero verificado, no el GOROOT que `go env` resuelva allí.
+        run: |
+          . tools/wasm-exec-hash.sh
+          printf 'WASM_EXEC_ORIGEN=%s\n' "$WASM_EXEC_ORIGEN" >> "$GITHUB_ENV"
       - name: binarios de apkc (nativo y wasm)
         run: |
           mkdir -p "$RUNNER_TEMP/apkc-web-tmp"
           (cd apkc && go build -o "$RUNNER_TEMP/apkc-gate" .)
           (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o "$RUNNER_TEMP/apkc-wasm.wasm" .)
-          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" studio/wasm_exec.js
+          cp "$WASM_EXEC_ORIGEN" studio/wasm_exec.js
       - name: keystore de depuración
         run: |
           mkdir -p "$HOME/.android"
