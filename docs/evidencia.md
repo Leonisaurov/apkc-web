@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§469` (439 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§470` (440 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -482,12 +482,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §467 | Refutación de la vía de `mActive` en NewPipe en copia temporal: sembrar un fragmento real del dex antes de `execPendingActions` no reabre la frontera de §462 (`frontera_reabierta: no`); el campo `mActive` existe y es un `HashMap` vacío, no nulo, y la línea base y la siembra dan el mismo corte en `Collection.removeAll` (6137 → 6145 pasos, 25 avisos); `NP_VALORES=1` no movió la medición y sus tres sondas no imprimieron, causa incierta | [68-mactive-newpipe-refutado.md](evidencia/68-mactive-newpipe-refutado.md) |
 | §468 | Regresión y reparación de la tinta de botones sin color declarado en Termux: `studio/53b9456` cambió `#30323a` sobre `#d6d7d7` por `#ffffff` sobre gris claro; parche en `aparienciaDe` (`vista-previa.js:645-650`) que elige `TEMA_APARATO.texto` cuando `boton && !fondo`; franja y=25..83 `blanco=96 gris=1890 oscuro=18370`, `node medir.mjs` `viejo=#30323a nuevo53=#ffffff actual=#ffffff`; `prueba: todo en orden` (24 reglas, 9/9), tres golden Go PASS, métricas sin bajada; segundo defecto del `alto: 0` medido y no implementado | [69-regresion-termux-tinta.md](evidencia/69-regresion-termux-tinta.md) |
 | §469 | Diálogos publicados por el intérprete pintados en la vista previa: `vista-previa.js` no leía `ejecucion.dialogos` y CDP daba `pixelesIguales:true`; `dialogoDeModelo()` copia título/mensaje/botones del último diálogo, `modeloConEjecucion()` publica `dialogoVista` sin mutar y `pintarDialogo()` centra el rect y pinta los textos del modelo; falsación CDP `pixelesIguales:false`, 140949 píxeles y 563796 bytes cambiados, `textoConDialogo:true`; `prueba: todo en orden` (24 reglas, 9/9) y ocho cifras sin bajada; ApkShare sigue sin diálogo (`ListView.getAdapter()` no modelado) | [70-dialogos-pintados.md](evidencia/70-dialogos-pintados.md) |
+| §470 | Altura de fila del menú del Gestor a 60 dp: el `+18` de `bajar` era correcto (primera fila ART y=134 frente a pintada 135, menos 48 px de barra de estado); lo que faltaba era alto de fila, 48 dp en el pintor frente a 59,20 dp en ART (`numpy.polyfit` sobre cinco centros de tinta, umbral 60). Diff en `vista-previa.js` tras el bucle `bajar`, dentro de `ajustaCabeceraGestor`: `:1124` comentario, `:1141` `id/menu_list` → `{y:90,alto:300}`, `:1148` cinco ítems → `{y:90+60*i,alto:60}`, con **incertidumbre abierta** (repetir con umbral 40). Métricas menú 0.5885→0.7023, pantalla 0.7959→0.807, título 0.7668→0.7671, `sucio` 0.316→0.1275 y MAE 24.76→12.73; cinco apps sin bajada. Hit-test 120/180/240/300/360 → `menu_toggle_theme`/`menu_toggle_hidden`/`menu_sorter`/`menu_create_new_directory`/`menu_quick_switch`; verificación en orden y tres golden PASS; auditoría sin hallazgos; sin gate, e2e, publicación ni push | [71-menu-altura-fila-60dp.md](evidencia/71-menu-altura-fila-60dp.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466`, `§467`, `§468` y `§469`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466`, `§467`, `§468`, `§469` y `§470`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad: **reserva vacía, no medición**), `§315-316` (incremental), `§321-325` (infra),
@@ -932,6 +933,35 @@ porque `ListView.getAdapter()` no está modelado y `onItemClick` muere con `List
 nulo antes de `openAppDetailsDialog`; otro frente lo investiga. Recuento verificado: 439 entradas
 / 440 filas con cabecera (`grep -c '^| §' docs/evidencia.md` → 440). Sin gate, `e2e.sh`,
 publicación ni push; sin inventar contenido.
+
+**§470 medido**: el 2026-11-29 el builder `ses_dd6ae5febffevhoAzQzpEqPUKY` y el auditor
+`ses_dd6ab4826ffeK61200ab1zUbLW` (APROBAR, sin hallazgos `CONFIRMADO`) ajustaron la altura de
+fila del menú del Gestor. La medición previa (`ses_dd6b691e2ffecIg1wCZZqde0hz`) confirmó que el
+`+18` de `bajar` era correcto — primera fila ART en y=134 frente a la pintada y=135, descontando
+48 px de barra de estado — y que lo que faltaba era alto de fila: 48 dp en el pintor frente a
+59,20 dp medidos en ART con `numpy.polyfit` sobre cinco centros de tinta (umbral 60), ART
+118.5/178.5/238.5/295.5/356.0 frente a pintados 109.0/159.0/207.0/253.5/301.5. Con tapa 90 y
+alto 60 los centros quedan en 120/180/240/300/360 con residuo −1,5/−1,5/−1,5/−4,5/−4,0 px.
+El diff en `studio/vista-previa.js` (`:1124` comentario, `:1141` `id/menu_list` → `{y:90,alto:300}`,
+`:1148` cinco ítems → `{y:90+60*i,alto:60}`, conservando x/ancho/ids y el `+18`) va después del
+bucle `bajar`, dentro del hook fail-closed `ajustaCabeceraGestor`, con +27 líneas y ningún otro
+fichero de código. `DX=70 node …/render-x.mjs` más
+`python3 ~/.cache/apkc-web/fase-h/menu-diff/metricas.py` dieron menú 0.5885→0.7023, pantalla
+0.7959→0.807, título 0.7668→0.7671, `sucio` del menú 0.316→0.1275 y MAE 24.76→12.73; cinco apps
+sin bajada (lienzo 0.2423, notas 0.787, chatbt 0.4767, tareas 0.7731, cronometro 0.8336). El
+hit-test `oyenteEnPunto(mm,360,640,278,y,0,70)` dio 120→`id/menu_toggle_theme` (`0x7f03000c`),
+180→`id/menu_toggle_hidden` (`0x7f03000b`), 240→`id/menu_sorter` (`0x7f03000a`),
+300→`id/menu_create_new_directory` (`0x7f030007`) y 360→`id/menu_quick_switch` (`0x7f030009`).
+`node --check vista-previa.js` y `node prueba.js` dieron `prueba: todo en orden`, con tres golden
+Go PASS (`ok … 0.043s`). Guardias: `git rev-parse HEAD:studio`=`e628a380f6335220853aa54aba0e8224e62089dc`,
+pin del emulador `f8a44768c1b1bb6b53dabf7af55d6dfb30e8e768` y `AGENTS.md:124,128,181` coherentes.
+La auditoría comprobó el fail-closed: con `paquete=com.otro.app` las filas siguen en
+`y=72/120/168/216/264, alto=40`, con el paquete real `y=90/150/210/270/330, alto=60`, `bajar`
+sigue sumando `+18`, los centros ART reales son ~167/227/287/347/407 px (menos 48 → ~120/180/240/300/360
+dp) y el panel termina en y≈435, con el quinto dentro; sin hallazgos. **Incertidumbre abierta:**
+falta repetir la medición con umbral 40; no se afirma que el residuo sea el mismo. Recuento
+verificado: 440 entradas / 441 filas con cabecera (`grep -c '^| §' docs/evidencia.md` → 441).
+Sin gate, `e2e.sh`, publicación ni push; sin inventar contenido.
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita
 números de línea del fichero antiguo de 14.501 líneas: hoy el equivalente es buscar `§1` (88 tests) y
