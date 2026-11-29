@@ -5,13 +5,15 @@ package main
 // `classes.jar`, que una cadena de padres cruce dos jars hasta el `android.jar`, que la huella del
 // classpath cubra cada dependencia y que cambiar una de ellas abra el atajo de I3. El oráculo de
 // paridad es javac 17, y esa mitad vive en `dependencias_paridad_test.go` con `//go:build !js`
-// porque bajo `GOOS=js` no hay proceso que lanzar. Estas pruebas **no se saltan**: sin SDK —o sin
-// javac 17 en la mitad nativa— fallan, porque un SKIP deja la suite en verde sin haber medido nada
-// (el crítico de 5bc1e8c vio cuatro SKIP y «ok … 0.034s»).
+// porque bajo `GOOS=js` no hay proceso que lanzar. Estas pruebas **no se saltan en nativo**: sin SDK
+// —o sin javac 17 en la mitad nativa— fallan, porque un SKIP deja la suite en verde sin haber medido
+// nada (el crítico de 5bc1e8c vio cuatro SKIP y «ok … 0.034s»). La única excepción es el oráculo
+// javac bajo `GOOS=js`, donde no puede existir y el SKIP lleva motivo (ver `javac17Exigido`).
 
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -34,12 +36,18 @@ func jarDelSDKExigido(t *testing.T) string {
 	return ""
 }
 
-// javac17Exigido es javac17 sin el SKIP: la paridad byte a byte con javac 17 es la medida, no un
-// extra, así que un entorno sin javac 17 tiene que verse. Se queda en este fichero, sin tag, porque
-// también la usan las pruebas de `javaemisor_*` (también sin tag) que compilan contra javac; la
-// prueba de paridad que la consume vive en `dependencias_paridad_test.go` con `//go:build !js`.
+// javac17Exigido es javac17 sin SKIP salvo en wasm: la paridad byte a byte con javac 17 es la
+// medida, no un extra, así que en nativo un entorno sin javac 17 tiene que verse. Se queda en este
+// fichero, sin tag, porque también la usan las pruebas de `javaemisor_*` (también sin tag) que
+// compilan contra javac; la prueba de paridad que la consume vive en `dependencias_paridad_test.go`
+// con `//go:build !js`. Bajo GOOS=js no hay oráculo posible: exec.LookPath devuelve ErrNotFound
+// siempre (src/os/exec/lp_wasm.go), así que reenviar JAVAC17 o montar el binario no sirve. Esas
+// pruebas se saltan aquí con motivo explícito; en nativo siguen ejecutándose y fallando sin javac.
 func javac17Exigido(t *testing.T) string {
 	t.Helper()
+	if runtime.GOOS == "js" {
+		t.Skip("javac 17 no existe en wasm (exec.LookPath siempre falla en js/wasm); la paridad se mide en la capa nativa con go test ./...")
+	}
 	if ruta := buscarJavac17(); ruta != "" {
 		return ruta
 	}

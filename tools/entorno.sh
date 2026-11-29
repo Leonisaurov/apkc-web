@@ -30,6 +30,9 @@ RAIZ=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 # HOME del repo, no el del shell: apkc-web vive bajo <home>/Develop/Go/apkc-web. Se guarda el HOME
 # real antes de reescribirlo porque la toolchain fijada de Go vive en <home-real>/sdk.
 HOME_REAL=$HOME
+# La caché del usuario (no la del repo) es donde viven las evidencias que leen las pruebas de wasm:
+# en un worktree HOME se reescribe más abajo, así que hay que recordar la ruta real antes.
+CACHE_REAL=${XDG_CACHE_HOME:-$HOME_REAL/.cache}/apkc-web
 HOME=${HOME_APKC_WEB:-$(CDPATH= cd -P -- "$RAIZ/../../.." && pwd)}
 if [ -z "${PREFIX:-}" ]; then
   if [ -d /data/data/com.termux/files/usr ]; then
@@ -201,14 +204,32 @@ case "$tarea" in
     # destino va absoluto porque --montar también expande el destino. El origen sale de jar_del_sdk,
     # la única definición de «dónde está» que comparten doctor y la tarea jar.
     MONTAJES=
+    montar() {
+      if [ -f "$1" ]; then
+        MONTAJES="$MONTAJES --montar $1:$2"
+      else
+        printf 'aviso: falta %s; las pruebas que lo lean fallarán en wasm\n' "$1" >&2
+      fi
+    }
     if JAR_WASM=$(jar_del_sdk 34); then
-      MONTAJES="--montar $JAR_WASM:/android/platforms/android-34/android.jar"
+      montar "$JAR_WASM" /android/platforms/android-34/android.jar
     else
       printf 'aviso: sin android.jar; las pruebas contra el SDK fallarán en wasm\n' >&2
     fi
-    ( cd "$RAIZ/shim" && node navegador-sim.js $MONTAJES \
-        --montar "$RAIZ/apkc/testdata/vista-propia/main.xml:/testdata/vista-propia/main.xml" \
-        "$TMP/apkc-test.wasm" )
+    montar "$RAIZ/apkc/testdata/vista-propia/main.xml" /testdata/vista-propia/main.xml
+    # Además del jar y el layout, las pruebas leen el intérprete, la ROM versionable, el bundle
+    # WISP, la evidencia de la fase D y la APK de Compose. Las rutas de destino son las que abre el
+    # código Go: las relativas se resuelven contra el cwd "/" del hospedador (../studio/... →
+    # /studio/...), y la evidencia usa el HOME fijo del wasm.
+    montar "$RAIZ/apkc/previewinterprete.go" /previewinterprete.go
+    montar "$RAIZ/studio/apkc-emulador/rom.json" /studio/apkc-emulador/rom.json
+    montar "$RAIZ/studio/cas-wisp.js" /studio/cas-wisp.js
+    montar "$CACHE_REAL/fase-d-evidencia/preview-post.json" /home/usuario/.cache/apkc-web/fase-d-evidencia/preview-post.json
+    # APK_FDROID se reenvía tal cual al wasm (ver shim/navegador-sim.js); se monta en su propia ruta.
+    if [ -n "${APK_FDROID:-}" ]; then
+      montar "$APK_FDROID" "$APK_FDROID"
+    fi
+    ( cd "$RAIZ/shim" && node navegador-sim.js $MONTAJES "$TMP/apkc-test.wasm" )
     ;;
   harness)
     if [ ! -f "$APKC_HARNESS/zipcheck.py" ]; then

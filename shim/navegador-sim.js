@@ -433,9 +433,15 @@ const go = new Go();
 go.argv = ["apkc", ...argvReal.slice(1)];
 go.env = { HOME: "/home/usuario", ANDROID_HOME: "/android", JAVA_HOME: "/jvm" };
 // `wisp-get` lee su petición de go.env, no de argv ni de OPFS. Las variables APKC_WISP_ del
-// proceso real se pasan tal cual para poder falsificar el comando sin tocar el shim.
+// proceso real se pasan tal cual para poder falsificar el comando sin tocar el shim. APK_FDROID
+// también viaja tal cual: entorno.sh monta la APK real en ese mismo camino absoluto del fs
+// simulado, así que la prueba abre la ruta que recibe sin distinción entre nativo y wasm.
+// JAVAC17 NO se reenvía: exec.LookPath está inactivo en js/wasm (lp_wasm.go devuelve ErrNotFound
+// siempre), de modo que el oráculo javac no puede existir aquí; esas pruebas se saltan con motivo
+// en la capa wasm y se ejecutan de verdad en la capa nativa.
+const variablesReenviadas = new Set(["APK_FDROID"]);
 for (const clave of Object.keys(procesoReal.env || {})) {
-  if (clave.startsWith("APKC_WISP_")) go.env[clave] = procesoReal.env[clave];
+  if (clave.startsWith("APKC_WISP_") || variablesReenviadas.has(clave)) go.env[clave] = procesoReal.env[clave];
 }
 // wasm_exec.js: run() espera this._exitPromise, y quien lo resuelve es la implementación
 // POR DEFECTO de this.exit. Sustituir go.exit sin resolverla deja el promise de run() sin
