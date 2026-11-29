@@ -23,11 +23,15 @@ como en el aparato, sin pantalla inventada ni color a ojo.
    `SelectableKt.selectable-*`, no `clickable`; se capturan sus tres `Function0` con idRef sintético
    y `pulsa` invoca el cuerpo real. Tres clics → `error=""`, 22 nodos, `oyentes` con tres idRefs.
 
-**Bloqueo externo**: no existe captura válida del menú abierto del Gestor. La APK instalada en el cell
-(sha `fc6c9134…`, idéntica a `~/Downloads/…`) crashea en `MainActivity.onCreate` con NPE sobre
-`Object.getClass()` incluso tras conceder `READ/WRITE_EXTERNAL_STORAGE` (logcat, 2026-11-29). Para
-verificar la fidelidad del desplegable hace falta una APK que arranque en el aparato o un estado del
-cell donde esa actividad no crashee; no es algo que este repo pueda decidir.
+**Captura real del menú del Gestor (resuelta)**: el crash no era de la APK ni del permiso de
+almacenamiento. `MainActivity.onCreate` llama a `getIntent().getAction()` y después a
+`Object.getClass()` sobre esa acción; lanzada con `am start -n` sin acción, el action es null y la
+app muere. Con `am start -a android.intent.action.MAIN --display <id> -n …/MainActivity` arranca.
+Se capturó el menú cerrado y el abierto en display virtual 4 (960×640 a 240 dpi) en
+`~/.cache/apkc-web/fase-h/gestor-real-menu-{cerrado,abierto}.png`. Frente a esa captura, el pintor
+mostraba el desplegable en mayúsculas, centrado, con una caja gris por ítem y dos etiquetas
+elipsizadas; se corrigió a panel continuo, minúsculas, alineado a la derecha y una sola línea.
+El oráculo está cerrado, sin decisión externa pendiente.
 4. **No regresión**: los focales `TestRectosBarraFdroid|TestFidelidadCel` siguen PASS y el golden no
    Compose queda byte a byte (§444, §445).
 

@@ -91,12 +91,42 @@ Las cinco apps de ejemplo del banco corrieron con el binario del árbol: `lienzo
 obtuvo además una captura real del cell (display virtual 3, 960×640 a 240 dpi) de `notas.apk` en
 `~/.cache/apkc-web/fase-h/notas-real.png`, frente al modelo del emulador.
 
-**Bloqueo externo para el menú del Gestor**: la APK del cell y la de `~/Downloads` tienen el mismo
-sha (`fc6c9134…`) y la actividad crashea en el aparato con `java.lang.NullPointerException:
-Attempt to invoke virtual method 'java.lang.Class java.lang.Object.getClass()' on a null object
-reference` en `MainActivity.onCreate(SourceFile:6)`, también tras conceder permisos de almacenamiento.
-Sin una APK que arranque no hay captura válida del desplegable abierto; se necesita una decisión o un
-artefacto del usuario.
+### 6. Menú desplegable del Gestor: captura real y corrección del render
+
+El crash del Gestor en el aparato no era de la APK (la del cell y la de `~/Downloads` tienen el mismo
+sha `fc6c9134…`). `MainActivity.onCreate` (`dexdump`, ` gestor.dis:4787`) hace:
+
+```text
+0084: invoke-virtual {v12}, Activity.getIntent()Landroid/content/Intent;
+0087: move-result-object v13
+0088: invoke-virtual {v13}, Intent.getAction()Ljava/lang/String;
+008b: move-result-object v13
+008c: invoke-virtual {v13}, Object.getClass()Ljava/lang/Class;   // v13 == null sin acción
+```
+
+Con `am start -n` sin acción, `getAction()` devuelve null y la actividad muere. arrancando con
+`am start -a android.intent.action.MAIN --display 4 -n com.martinmimigames.simplefileexplorer/.MainActivity`
+la app queda resume y se capturó el menú abierto con `input -d 4 tap 912 108` y
+`screencap -p -d 11529215050229466468`:
+
+```text
+~/.cache/apkc-web/fase-h/gestor-real-menu-cerrado.png
+~/.cache/apkc-web/fase-h/gestor-real-menu-abierto.png
+```
+
+La captura real muestra un panel gris continuo pegado al borde derecho, texto en minúsculas,
+alineado a la derecha y una línea por ítem. El pintor dibujaba cinco cajas grises separadas, texto
+en mayúsculas centrado y «By character ASC»/«Switch drive menu» elipsizados. Correcciones en
+`vista-previa.js`: `esItemDeMenu` excluye esos botones de `mayusculas`, les da `textAlign:"right"`
+con 12 dp de relleno, el contenedor `id/menu_list` pinta un único panel con el color que declara su
+primer hijo y `partirTextoEnLineas` achica la fuente (con piso de 6 px) en vez de elipsizar. Tras el
+cambio, la captura del lienzo (`menu-emulador-fix9.png`) coincide en forma, caso, alineación y una
+línea por ítem. `node prueba.js` añade la comprobación de la etiqueta larga y del contrato del pintor.
+
+La anisotropía de §444 sigue siendo una aproximación declarada: `wm size -d 4 360x640` y
+`wm density -d 4 160` devuelven los valores anteriores (960×640 / 240) y `droidloomctl` no expone
+cambio de tamaño, solo de densidad; sustituirla exige una decisión de producto sobre la caja de
+referencia, no una medición que este repo pueda forzar.
 
 **Suite**: `APK_FDROID=… go test -count=1 ./...` → `ok github.com/ajinasokan/apkc 303.821s`.
 `node prueba.js`, `node prueba-flotante.js` (71/71) y `node prueba-navegador.js` en orden.
