@@ -31,3 +31,8 @@ __pycache__/
 # planes y ajustes locales de los agentes: no son del repo
 .hermes/
 .qoder/
+
+# temporales de dependencias y cachés/configuraciones locales de herramientas
+deps-*/
+.cache/
+.config/

@@ -1,9 +1,11 @@
 ## §452 — Auditorías y gate de cierre del 2026-11-28
 
-Fecha: 2026-11-28. Fuentes: los logs bajo `~/.cache/apkc-web/gate-e2e-20261128/`,
-`~/.cache/apkc-web/verif-sueltas-20261128/` y `~/.cache/apkc-web/verif-navegador-final.log`, más los
-doce informes `~/.cache/apkc-web/aud12-*.md`. No se ejecutó gate ni suite para escribir este `§`: se
-transcriben salidas ya producidas. Lo que no está en un log se marca `incierto`.
+Fecha: 2026-11-28. Fuentes vivas: los logs `~/.cache/apkc-web/gate-e2e-20261128/gate*.log` y
+`~/.cache/apkc-web/verif-navegador-final.log`, más los doce informes
+`~/.cache/apkc-web/aud12-*.md`. Los logs de pruebas sueltas de aquella sesión se retiraron en la
+limpieza de caché: sus cifras se transcriben aquí de la sesión con el comando reproducible que las
+acompaña, no como salidas verificables en disco. No se ejecutó gate ni suite para escribir este `§`.
+Lo que no está en un log se marca `incierto`.
 
 ### Gate con `APK_FIXTURE` y gate previo sin ella
 
@@ -25,7 +27,7 @@ La corrida previa, sin `APK_FIXTURE`, dejó (`gate.log:30,39,50`) `FALLO: pesta�
 APK_FDROID=/home/leonisauro/Downloads/F-Droid.apk sh tools/correr.sh test
 ```
 
-Salida (`test-fdroid.log:2`, tras la línea de materialización de `preview*.go` en `:1`):
+Transcripción de la sesión (log retirado en la limpieza de caché; comando reproducible arriba):
 `ok  	github.com/ajinasokan/apkc	222.337s`.
 
 ### Falsificación WISP y modo externo
@@ -34,8 +36,10 @@ Salida (`test-fdroid.log:2`, tras la línea de materialización de `preview*.go`
 sh tools/correr.sh wisp
 ```
 
-Salida (`wisp.log:39`): `falsificación: los dos gates rechazan lo que tienen que rechazar` (las
-comprobaciones previas cubren el gate por defecto, el de red y el modo externo, `wisp.log:1-38`).
+Transcripción de la sesión (log retirado en la limpieza de caché; comando reproducible arriba):
+`falsificación: los dos gates rechazan lo que tienen que rechazar`. Las comprobaciones previas
+cubrían el gate por defecto, el de red y el modo externo; sin log disponible, su detalle queda
+`incierto`.
 
 ```sh
 sh tools/correr.sh wisp-externo   # sin APKC_WISP_EXTERNO
