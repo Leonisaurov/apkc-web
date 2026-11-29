@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§472` (442 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§473` (443 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -485,12 +485,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §470 | Altura de fila del menú del Gestor a 60 dp: el `+18` de `bajar` era correcto (primera fila ART y=134 frente a pintada 135, menos 48 px de barra de estado); lo que faltaba era alto de fila, 48 dp en el pintor frente a 59,20 dp en ART (`numpy.polyfit` sobre cinco centros de tinta, umbral 60). Diff en `vista-previa.js` tras el bucle `bajar`, dentro de `ajustaCabeceraGestor`: `:1124` comentario, `:1141` `id/menu_list` → `{y:90,alto:300}`, `:1148` cinco ítems → `{y:90+60*i,alto:60}`, con **incertidumbre abierta** (repetir con umbral 40). Métricas menú 0.5885→0.7023, pantalla 0.7959→0.807, título 0.7668→0.7671, `sucio` 0.316→0.1275 y MAE 24.76→12.73; cinco apps sin bajada. Hit-test 120/180/240/300/360 → `menu_toggle_theme`/`menu_toggle_hidden`/`menu_sorter`/`menu_create_new_directory`/`menu_quick_switch`; verificación en orden y tres golden PASS; auditoría sin hallazgos; sin gate, e2e, publicación ni push | [71-menu-altura-fila-60dp.md](evidencia/71-menu-altura-fila-60dp.md) |
 | §471 | Piso de altura anclado de los botones de Termux: los 37 avisos de consola eran ruido (quitar 14 no movió un solo rect); la causa era `alto=0`/`alto=1` (`new_session` crudo `{x:123,y:0,ancho:120,alto:0}` → escalado `{x:328,y:0,ancho:320,alto:1}`) y el piso centrado de `modeloConMinimos` (`y=-20`). `anclarPisoBoton` (`vista-previa.js:1520-1539`, invocada en `:1628-1634` dentro de `rectsEscalados`, antes de escalar) ancla `y` con 40 dp solo para botones; `prueba.js` y el contrato página↔Go intactos. Sonda: crudo `y=0,alto=1`, mínimos `y=-20,alto=40`, `HEAD` `y=0,alto=40`; tres golden PASS y ocho SSIM sin bajada, con la salvedad de `metricas.py`. Evidencia corregida: la pristine no era `vista-previa.mine.js`, SHA-256 `666d1778…` | [72-piso-botones-termux.md](evidencia/72-piso-botones-termux.md) |
 | §472 | Texto tecleado en el EditText del filtro conservado y repintado: el intérprete ya publicaba `textoDinamico` (`preview --escribir 0x7f030002/hola`, pasos 1440), el fallo era de la pestaña (`escribirAhora()` sin `await` y `modeloDelEmulador()` borrando el texto, más una captura `TextView.setText` vieja reaplicada); oráculo real: «hola» y lista vacía al teclear, «hola» y menú de desbordamiento con Enter, sin `onEditorAction`. Diff en `previa-panel.js` (`:4344`, `:4353`, `:4436`, `:4443`, `:4791`, `:4802`, `:4810-4825`), con `prueba.js:2797` intacto; falsación CDP con wasm real `VEREDICTO PASS textoDinamico=hola fillText_hola=2`; ocho SSIM sin bajada, tres golden PASS y deuda intermitente en `abrirApkSoltada` | [73-texto-edittext-filtro.md](evidencia/73-texto-edittext-filtro.md) |
+| §473 | `getAdapter` genérico y aviso de nativos no ejecutados: `previewinterprete.go:9898-9905` devuelve el objeto real del dex para `ListView`/`AdapterView` sin adaptador declarado (antes aviso de `getAdapter` y `onItemClick` nulo, sin diálogo); `preview.go:2964-2994` publica una sola vez la cadena `nativos-no-ejecutados` sin abrir los `.so`. Seis tests `--- PASS`, suite `ok … 238.065s` con `APK_FDROID`, ocho SSIM sin bajada, contrato página↔Go con puertos 8851/9421 y ApkShare sin aviso de `getAdapter`; tres incertidumbres no afirmadas | [74-getadapter-y-aviso-nativos.md](evidencia/74-getadapter-y-aviso-nativos.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466`, `§467`, `§468`, `§469`, `§470`, `§471` y `§472`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466`, `§467`, `§468`, `§469`, `§470`, `§471`, `§472` y `§473`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad: **reserva vacía, no medición**), `§315-316` (incremental), `§321-325` (infra),
@@ -1019,6 +1020,38 @@ Deuda: el primer arranque vía `abrirApkSoltada` falla a veces con
 no causado por este cambio. Recuento verificado: 442 entradas / 443 filas con cabecera
 (`grep -c '^| §' docs/evidencia.md` → 443). Sin gate, `e2e.sh`, publicación ni push; sin
 inventar contenido.
+
+**§473 medido**: el 2026-11-29 el builder `ses_dd683ee91ffeMipRyNNeuXH0J4` y el
+auditor `ses_dd677e3dfffe3PinEouQzYFI2S` (RECHAZAR por falta de ejecución y,
+después, APROBAR al ejecutarse todo) cerraron el `getAdapter` genérico y el aviso
+de nativos no ejecutados. Commits: emulador `2bb7f77d4a8157b11eebac29b93077af1dbbf3f6`,
+studio `f485216457d69a799fb5c4b1c86a155275296382` y padre
+`05f2c5b46ce81ecd94e6542c7a95a295d3905069`; guardias verificadas al documentar
+(`git -C studio rev-parse HEAD:apkc-emulador` → `2bb7f77…`,
+`git rev-parse HEAD:studio` → `f485216…`), `AGENTS.md:123,124,127,128,181`
+coherentes, tres `git status -sb` limpios y `ahead 36` sin push. El cambio en
+`previewinterprete.go:9898-9905` añade `case "getAdapter"` antes de `setAdapter`
+y devuelve el objeto real del dex cuando no hay adaptador declarado y el receptor
+es un `ListView`/`AdapterView` con `obj.adaptador != nil`; antes aparecía el aviso
+de `getAdapter` y `onItemClick` fallaba con `ListAdapter.getItem` nulo, sin
+diálogo. En `preview.go:2964-2994` se publica una sola vez la cadena exacta
+`nativos-no-ejecutados: el apk declara 4 librerías nativas (.so) en lib/<abi>/; el emulador solo publica su nombre, ABI y tamaño del directorio central del ZIP y no ejecuta código nativo, así que no simula la pantalla de la app`, sin
+abrir los `.so` ni añadir un `.Open()` al inventario. El orquestador ejecutó, con
+el binario fresco `~/.cache/apkc-web/fase-h/apkc-cabeza`, seis tests `--- PASS`
+(`TestComposeNoCambiaModeloNoCompose`, `TestRectosBarraFdroidNoComposeGoldenByteIgual`,
+`TestFidelidadCelNoComposeGoldenByteIgual`, `TestGetAdapterEntregaElAdaptadorDeLaLista`,
+`TestInventarioNativoSinAbrirContenido` y `TestAvisoNativosNoEjecutados`),
+`ok … 0.064s`, suite completa `ok … 238.065s` con `APK_FDROID`, `node prueba.js`
+en orden, ocho SSIM sin bajada y `curl -sI :8791/` → 200. `notas.apk` dio
+`nativos 0, avisoNativos 0, error None`; F-Droid y Memory Game, un aviso cada uno.
+El contrato página↔Go con wasm fresco y puertos 8851/9421 dio
+`launcher: modelos iguales (… raiz …); prueba del launcher: todo en orden`, y
+ApkShare `dialogos [{}] dialogo None error None` con `getAdapter_aviso []`.
+Quedan tres incertidumbres no afirmadas: sesión viva ejecutada dos veces sin
+medir, baseline de SSIM no pegado en la salida y comprobación CDP de `id/app_name`
+no corrida. Recuento verificado: 443 entradas / 444 filas con cabecera
+(`grep -c '^| §' docs/evidencia.md` → 444). Sin gate, `e2e.sh`, publicación ni
+push; sin inventar contenido.
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita
 números de línea del fichero antiguo de 14.501 líneas: hoy el equivalente es buscar `§1` (88 tests) y
