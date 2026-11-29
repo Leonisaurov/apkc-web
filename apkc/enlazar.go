@@ -110,8 +110,9 @@ func valorDeAtributo(attr attrFuente, m *marcoRecursos, ids map[string]uint32) (
 		}
 		return valorEscribir{tipo: tipoReferencia, datos: id}, nil
 	}
-	// minWidth y minHeight se escriben como dimensión compleja, no como cadena: es el
-	// Res_value que aapt2 pone en el mismo atributo, medido byte a byte en el §436.
+	// Los atributos con el bit de `dimension` en su formato se escriben como dimensión compleja,
+	// no como cadena: es el Res_value que aapt2 pone en minWidth y en layout_width, medido
+	// byte a byte en el §436.
 	if v, ok := dimensionDeAtributo(attr.nombre, attr.texto, m); ok {
 		return v, nil
 	}

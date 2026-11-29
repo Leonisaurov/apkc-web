@@ -563,7 +563,8 @@ func nombreDeVersionDeAndroid(api int) (string, bool) {
 	// La versión de Android que corresponde a la API. La 34/14 es la medida en el §37; las demás
 	// salen de la misma tabla que usa aapt2 (`--compile-sdk-version-code`/`--compile-sdk-version-name`)
 	// y se comprobaron con el volcado del §98. Las que no tienen nombre numérico (API 32 = 12L, 27 =
-	// 8.1) se dejan fuera: `platformBuildVersionName` las escribiría como entero y eso no se midió.
+	// 8.1) también entran: aapt2 escribe `platformBuildVersionName` como cadena para esos dos
+	// nombres y como entero para el resto, medido en el §98.
 	switch api {
 	case 27:
 		return "8.1", true

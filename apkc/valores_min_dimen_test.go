@@ -5,24 +5,40 @@ import (
 	"testing"
 )
 
-// TestMinWidthHeightResValueEsDimension falsifica la pregunta abierta del §436: los atributos
-// minWidth (0x0101013f) y minHeight (0x01010140) del framework se escriben como TYPE_DIMENSION,
-// no como TYPE_STRING. Los datos esperados salen de `aapt2 dump xmltree` sobre el APK que
-// aapt2 enlaza del mismo proyecto, y del Res_value leído en resources.arsc:
+// TestMinWidthHeightResValueEsDimension falsifica la pregunta abierta del §436: la decisión de
+// escribir TYPE_DIMENSION sale del bit de formato `dimension` del atributo del framework, no de
+// dos ids. `aapt2 dump resources` sobre android-34 da `type=dimension` para minWidth (0x0101013f),
+// minHeight (0x01010140), padding (0x010100d5) y textSize (0x01010095), y `type=dimension|enum`
+// para layout_width (0x010100f4) y layout_height (0x010100f5); `aapt2 dump xmltree` escribe los
+// seis como `200.000000dp`. Los datos esperados del Res_value son:
 //
 //	200dp -> 0x0000c801, 120dp -> 0x00007801, 200.5dp -> 0x64400021, 0.5dp -> 0x40000031.
 //
-// La rama se acota por id de atributo: el mismo texto en otro atributo sigue siendo cadena.
+// La rama se acota por formato: un atributo sin el bit 0x40 sigue siendo cadena, aunque su texto
+// tenga unidades.
 func TestMinWidthHeightResValueEsDimension(t *testing.T) {
 	m := &marcoRecursos{
 		ids: map[string]uint32{
-			"attr/minWidth":     idMinWidth,
-			"attr/minHeight":    idMinHeight,
+			"attr/minWidth":     0x0101013f,
+			"attr/minHeight":    0x01010140,
+			"attr/padding":      0x010100d5,
 			"attr/layout_width": 0x010100f4,
+			"attr/layout_height": 0x010100f5,
 			"attr/textSize":     0x01010095,
+			"attr/alpha":        0x01010031,
 		},
-		porId:   map[uint32]string{},
+		porId: map[uint32]string{},
 		valores: map[string]map[string]valorEscribir{},
+		// los bits son los que `aapt2 dump resources` imprime como type=… del attr (§106)
+		formatos: map[string]uint32{
+			"minWidth":      0x40,
+			"minHeight":     0x40,
+			"padding":       0x40,
+			"layout_width":  0x00010040,
+			"layout_height": 0x00010040,
+			"textSize":      0x40,
+			"alpha":         0x20, // float: no tiene el bit de dimension
+		},
 	}
 
 	casos := []struct {
@@ -42,6 +58,10 @@ func TestMinWidthHeightResValueEsDimension(t *testing.T) {
 		{"minHeight", "4in", 0x00000404},
 		{"minWidth", "5mm", 0x00000505},
 		{"minHeight", "-5dp", 0xfffffb01},
+		{"padding", "16dp", 0x00001001},
+		{"layout_width", "200dp", 0x0000c801},
+		{"layout_height", "120dp", 0x00007801},
+		{"textSize", "14sp", 0x00000e02},
 	}
 	for _, caso := range casos {
 		// La decisión del layout (valorDeAtributo) y la del estilo (valorDeTexto) deben
@@ -69,14 +89,16 @@ func TestMinWidthHeightResValueEsDimension(t *testing.T) {
 		}
 	}
 
-	// La rama es la causa del cambio: sin los ids del framework (o con otro atributo) la misma
-	// decisión cae en cadena, que es el comportamiento anterior a este arreglo.
-	sinIds := &marcoRecursos{ids: map[string]uint32{}, valores: map[string]map[string]valorEscribir{}}
-	fallo, err := valorDeAtributo(attrFuente{nombre: "minWidth", texto: "200dp"}, sinIds, nil)
+	// La rama es la causa del cambio: sin la máscara del framework la misma decisión cae en
+	// cadena, que es el comportamiento anterior a este arreglo.
+	sinFormato := &marcoRecursos{ids: map[string]uint32{}, valores: map[string]map[string]valorEscribir{}, formatos: map[string]uint32{}}
+	fallo, err := valorDeAtributo(attrFuente{nombre: "minWidth", texto: "200dp"}, sinFormato, nil)
 	if err != nil || fallo.tipo != tipoCadena || fallo.texto != "200dp" {
-		t.Errorf("sin id de minWidth: tipo 0x%x texto %q err %v, quiero cadena 200dp", fallo.tipo, fallo.texto, err)
+		t.Errorf("sin formato de minWidth: tipo 0x%x texto %q err %v, quiero cadena 200dp", fallo.tipo, fallo.texto, err)
 	}
-	for _, attr := range []string{"layout_width", "textSize"} {
+	// Un atributo con otro formato (float, 0x20) y otro sin formato siguen en cadena aunque el
+	// texto lleve unidades: solo cuenta el bit 0x40.
+	for _, attr := range []string{"alpha", "desconocido"} {
 		v, err := valorDeAtributo(attrFuente{nombre: attr, texto: "200dp"}, m, nil)
 		if err != nil || v.tipo != tipoCadena || v.texto != "200dp" {
 			t.Errorf("%s=200dp: tipo 0x%x texto %q err %v, quiero cadena sin tocar", attr, v.tipo, v.texto, err)

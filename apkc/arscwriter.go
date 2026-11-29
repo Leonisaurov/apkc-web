@@ -424,6 +424,28 @@ func navegacionDe(c string) uint8 {
 	return 0
 }
 
+// paquetaRegionSola: aapt2 guarda un calificador `rXX` sin idioma como un código de tres letras
+// "XXr" en language: cinco bits por letra, en orden inverso y sin el prefijo 'a', con la marca
+// 0x80 en el primer byte. Medido con build-tools 34.0.0 y 35.0.1: values-rMX da dd 91 (0x5d91) y
+// values-rZZ da e7 31 (0x6731), que `aapt2 dump resources` imprime como `(rmx)` y `(rzz)`.
+func paquetaRegionSola(p string) (byte, byte, bool) {
+	if len(p) != 3 || (p[0] != 'r' && p[0] != 'R') {
+		return 0, 0, false
+	}
+	a, b := p[1], p[2]
+	if a >= 'A' && a <= 'Z' {
+		a += 'a' - 'A'
+	}
+	if b >= 'A' && b <= 'Z' {
+		b += 'a' - 'A'
+	}
+	if a < 'a' || a > 'z' || b < 'a' || b > 'z' {
+		return 0, 0, false
+	}
+	empaquetado := uint16(b-'a')<<10 | uint16(a-'a')<<5 | uint16('r'-'a')
+	return byte(empaquetado>>8) | 0x80, byte(empaquetado), true
+}
+
 func esLengua(s string) bool {
 	if len(s) != 2 {
 		return false
@@ -488,6 +510,12 @@ func camposDeConfig(c string) camposConfig {
 				(partes[i+1][0] == 'r' || partes[i+1][0] == 'R') {
 				f.locale |= uint32(partes[i+1][1])<<16 | uint32(partes[i+1][2])<<24
 			}
+		case len(p) == 3 && (p[0] == 'r' || p[0] == 'R'):
+			// región sin idioma (values-rZZ): aapt2 la empaqueta como un código de tres letras
+			// en language, con la marca 0x80 en el primer byte (medido con 34.0.0 y 35.0.1)
+			if x, y, ok := paquetaRegionSola(p); ok {
+				f.locale = uint32(y) | uint32(x)<<8
+			}
 		}
 	}
 	if f.version == 0 {
@@ -523,6 +551,13 @@ func configDe(calificador string) []byte {
 				b[10], b[11] = partes[i+1][1], partes[i+1][2]
 			}
 			break
+		}
+		if len(p) == 3 && (p[0] == 'r' || p[0] == 'R') {
+			// values-rZZ: el `(rzz)` que aapt2 pone al lado de la configuración base
+			// (build-tools 34.0.0 y 35.0.1)
+			if x, y, ok := paquetaRegionSola(p); ok {
+				b[8], b[9] = x, y
+			}
 		}
 	}
 	for _, p := range partes {

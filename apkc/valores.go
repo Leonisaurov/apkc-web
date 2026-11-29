@@ -895,11 +895,10 @@ const (
 	// `aapt2 dump resources` sobre los items `android:minWidth` de un estilo: el Res_value es
 	// `08 00 00 05 01 c8 00 00` para 200dp (mantisa 200, radix 0, unidad dp).
 	tipoDimenCompleja byte = 0x05
-	// Los dos unicos ids del framework que este enlazador decide como dimension: minWidth y
-	// minHeight. Acotar por id —y no por el sufijo del texto— evita cambiar otros atributos
-	// que tambien aceptan `200dp` como cadena.
-	idMinWidth  uint32 = 0x0101013f
-	idMinHeight uint32 = 0x01010140
+	// formatoDimension es el bit de `android:format="dimension"` en la máscara del atributo del
+	// framework (§106): el mismo 0x40 que formatoDeAttr pone y que aapt2 guarda en el primer
+	// registro del valor complejo del attr.
+	formatoDimension uint32 = 0x40
 )
 
 // escalasDeDimension convierte la mantisa compleja en valor: radix 0 multiplicado por 1, y los
@@ -907,15 +906,15 @@ const (
 // 200.5dp (radix 2), 0.25dp (radix 3) y los enteros 200dp/120dp (radix 0).
 var escalasDeDimension = [...]float32{1, 1.0 / 128, 1.0 / 32768, 1.0 / 8388608}
 
-// dimensionDeAtributo solo responde para minWidth y minHeight del framework, y solo cuando el
-// texto se valida como dimension. Devuelve false en cualquier otro caso para que la decision
-// habitual (enum, booleano, color, entero, cadena) siga siendo la misma que antes.
+// dimensionDeAtributo responde para cualquier atributo del framework cuya máscara de formato
+// tenga el bit de dimension, y solo cuando el texto se valida como dimensión. La decisión sale del
+// formato del attr (§106) y no de una lista de ids: `aapt2 dump resources` sobre android-34 da
+// `minWidth`/`minHeight`/`padding`/`textSize` con `type=dimension` y `layout_width`/
+// `layout_height` con `type=dimension|enum`, y `aapt2 dump xmltree` escribe los seis como
+// `200.000000dp` (§436). Devuelve false en cualquier otro caso para que la decisión habitual
+// (enum, booleano, color, entero, cadena) siga siendo la misma que antes.
 func dimensionDeAtributo(atributo, texto string, m *marcoRecursos) (valorEscribir, bool) {
-	if m == nil {
-		return valorEscribir{}, false
-	}
-	id, err := m.idDeAtributo(atributo)
-	if err != nil || (id != idMinWidth && id != idMinHeight) {
+	if m == nil || m.formatos[atributo]&formatoDimension == 0 {
 		return valorEscribir{}, false
 	}
 	v, err := dimensionDeTexto(texto)
