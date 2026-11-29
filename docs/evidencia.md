@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§471` (441 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§472` (442 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -484,12 +484,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §469 | Diálogos publicados por el intérprete pintados en la vista previa: `vista-previa.js` no leía `ejecucion.dialogos` y CDP daba `pixelesIguales:true`; `dialogoDeModelo()` copia título/mensaje/botones del último diálogo, `modeloConEjecucion()` publica `dialogoVista` sin mutar y `pintarDialogo()` centra el rect y pinta los textos del modelo; falsación CDP `pixelesIguales:false`, 140949 píxeles y 563796 bytes cambiados, `textoConDialogo:true`; `prueba: todo en orden` (24 reglas, 9/9) y ocho cifras sin bajada; ApkShare sigue sin diálogo (`ListView.getAdapter()` no modelado) | [70-dialogos-pintados.md](evidencia/70-dialogos-pintados.md) |
 | §470 | Altura de fila del menú del Gestor a 60 dp: el `+18` de `bajar` era correcto (primera fila ART y=134 frente a pintada 135, menos 48 px de barra de estado); lo que faltaba era alto de fila, 48 dp en el pintor frente a 59,20 dp en ART (`numpy.polyfit` sobre cinco centros de tinta, umbral 60). Diff en `vista-previa.js` tras el bucle `bajar`, dentro de `ajustaCabeceraGestor`: `:1124` comentario, `:1141` `id/menu_list` → `{y:90,alto:300}`, `:1148` cinco ítems → `{y:90+60*i,alto:60}`, con **incertidumbre abierta** (repetir con umbral 40). Métricas menú 0.5885→0.7023, pantalla 0.7959→0.807, título 0.7668→0.7671, `sucio` 0.316→0.1275 y MAE 24.76→12.73; cinco apps sin bajada. Hit-test 120/180/240/300/360 → `menu_toggle_theme`/`menu_toggle_hidden`/`menu_sorter`/`menu_create_new_directory`/`menu_quick_switch`; verificación en orden y tres golden PASS; auditoría sin hallazgos; sin gate, e2e, publicación ni push | [71-menu-altura-fila-60dp.md](evidencia/71-menu-altura-fila-60dp.md) |
 | §471 | Piso de altura anclado de los botones de Termux: los 37 avisos de consola eran ruido (quitar 14 no movió un solo rect); la causa era `alto=0`/`alto=1` (`new_session` crudo `{x:123,y:0,ancho:120,alto:0}` → escalado `{x:328,y:0,ancho:320,alto:1}`) y el piso centrado de `modeloConMinimos` (`y=-20`). `anclarPisoBoton` (`vista-previa.js:1520-1539`, invocada en `:1628-1634` dentro de `rectsEscalados`, antes de escalar) ancla `y` con 40 dp solo para botones; `prueba.js` y el contrato página↔Go intactos. Sonda: crudo `y=0,alto=1`, mínimos `y=-20,alto=40`, `HEAD` `y=0,alto=40`; tres golden PASS y ocho SSIM sin bajada, con la salvedad de `metricas.py`. Evidencia corregida: la pristine no era `vista-previa.mine.js`, SHA-256 `666d1778…` | [72-piso-botones-termux.md](evidencia/72-piso-botones-termux.md) |
+| §472 | Texto tecleado en el EditText del filtro conservado y repintado: el intérprete ya publicaba `textoDinamico` (`preview --escribir 0x7f030002/hola`, pasos 1440), el fallo era de la pestaña (`escribirAhora()` sin `await` y `modeloDelEmulador()` borrando el texto, más una captura `TextView.setText` vieja reaplicada); oráculo real: «hola» y lista vacía al teclear, «hola» y menú de desbordamiento con Enter, sin `onEditorAction`. Diff en `previa-panel.js` (`:4344`, `:4353`, `:4436`, `:4443`, `:4791`, `:4802`, `:4810-4825`), con `prueba.js:2797` intacto; falsación CDP con wasm real `VEREDICTO PASS textoDinamico=hola fillText_hola=2`; ocho SSIM sin bajada, tres golden PASS y deuda intermitente en `abrirApkSoltada` | [73-texto-edittext-filtro.md](evidencia/73-texto-edittext-filtro.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466`, `§467`, `§468`, `§469`, `§470` y `§471`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466`, `§467`, `§468`, `§469`, `§470`, `§471` y `§472`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad: **reserva vacía, no medición**), `§315-316` (incremental), `§321-325` (infra),
@@ -986,6 +987,38 @@ pristine (tenía `anclarPisoBoton` ×3) y la pristine de `bb333c58^` da SHA-256 
 `f8a44768c1b1bb6b53dabf7af55d6dfb30e8e768`, rama `ahead 33` sin push. Recuento verificado:
 441 entradas / 442 filas con cabecera (`grep -c '^| §' docs/evidencia.md` → 442). Sin gate,
 `e2e.sh`, publicación ni push; sin inventar contenido.
+
+**§472 medido**: el 2026-11-29 el builder `ses_dd6ac3850ffeQCeJxjj778B9Ok` y el auditor
+`ses_dd681a0cdffeRduFlFcS4wJid2` (APROBAR, sin hallazgos `CONFIRMADO`) repararon el texto
+del `EditText` del filtro del Gestor. Los commits de este frente son
+`studio 13a3c5bc7bfaa449b6317506dc86da89df9c4727` y padre
+`65bd127c6d261a1dc12a0fdcd4fb5f78bf430ffc`; el `HEAD:studio` vigente al documentar es
+`bb333c5803ab7f06219589673317ab1e32476485`, avanzado por otros frentes, y se registra el
+del commit de la medición, no el actual. El intérprete ya publicaba `textoDinamico`
+(`timeout 120 apkc-actual preview --escribir 0x7f030002/hola gestor-instalado.apk`, pasos
+1440, captura `{'origen':'usuario.escribir','id':'id/filter','idRef':'0x7f030002','texto':'hola'}`
+y nodo con `textoDinamico:"hola"`), con `TextWatcher` modelado en
+`previewinterprete.go:1982,1990-2012,3084-3096,10782`; el fallo era de la pestaña:
+`escribirAhora()` sin `await` al cerrar o pulsar Enter, `modeloDelEmulador()` borrando el
+texto y `modeloConEjecucion` reaplicando una captura `TextView.setText` anterior vacía. El
+oráculo real, corregido con `-a android.intent.action.MAIN`, muestra «hola» y lista vacía
+al teclear y «hola» con menú de desbordamiento al pulsar Enter, por lo que Enter es acción
+de menú y se descarta `onEditorAction`. El diff en `studio/previa-panel.js` (`:4344`,
+`:4353`, `:4436`, `:4443`, `:4791`, `:4802`, `:4810-4825`) clona el árbol y aparta la
+captura obsoleta solo en la copia pintada; `modeloCrudo()` conserva el texto y
+`prueba.js:2797` no se tocó. La falsación CDP con wasm real (`apkc-actual.wasm` sha
+`271d0e19…`, `wasm_exec.js` sha `0c949f49…`) dio `pagina {"listo":true,"aislado":true}`,
+`base {"pasos":1369,"error":null,"nodos":30}`, `tecleo` con `valor:"hola"`, `final` con
+`textoDinamico:"hola"`, `escrituras:["0x7f030002/hola"]`, `pasos:1440`,
+`fillTrazas:["hola","hola"]` y `VEREDICTO PASS textoDinamico=hola fillText_hola=2`.
+`node prueba.js`, ocho SSIM sin bajada, tres golden `--- PASS` (`ok … 0.040s`) y
+`prueba-launcher.js` con `raiz` idéntico (puertos limpios 8841/9411; con otros puertos
+falló `listo:null`, síntoma intermitente conocido). Pin del emulador `f8a44768…` intacto.
+Deuda: el primer arranque vía `abrirApkSoltada` falla a veces con
+`--rom /sdk/instaladas/<id>/rom.json: No such file or directory` y el reintento arranca;
+no causado por este cambio. Recuento verificado: 442 entradas / 443 filas con cabecera
+(`grep -c '^| §' docs/evidencia.md` → 443). Sin gate, `e2e.sh`, publicación ni push; sin
+inventar contenido.
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita
 números de línea del fichero antiguo de 14.501 líneas: hoy el equivalente es buscar `§1` (88 tests) y
