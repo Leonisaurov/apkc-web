@@ -277,6 +277,20 @@ func (v *verificacion) verificarV4(ruta string) {
 		firmantes = append(firmantes, extra)
 	}
 
+	// El número de SigningInfo lo dictan los esquemas del apk: uno sin v3.1 y dos con
+	// v3.1 (el principal y el de la clave nueva, V4.1). Comparar solo los que haya en
+	// el .idsig aprobaba uno recortado al principal de una rotación; apksigner lo rechaza
+	// con "V4.1 signature requires two signers". Exigir el número cierra ese falso verde.
+	esperados := 1
+	if v.v31 {
+		esperados = 2
+	}
+	if len(firmantes) != esperados {
+		v.maloV4(fmt.Sprintf("el .idsig trae %d SigningInfo y el apk pide %d (v3.1=%v)",
+			len(firmantes), esperados, v.v31))
+		return
+	}
+
 	// el árbol que el fichero lleva tiene que ser el del apk, byte a byte
 	raiz, arbol, err := arbolVerity(apk, sal)
 	if err != nil {

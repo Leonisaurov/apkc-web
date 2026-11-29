@@ -23,13 +23,17 @@ package main
 //
 // POLÍTICA fail-closed: `apkc verify` no tiene --min-sdk-version y SIEMPRE verifica la v1 y exige
 // que los certificados cuadren entre esquemas, que la raíz del linaje sea el firmante v2 y que los
-// esquemas declarados en X-Android-APK-Signed estén presentes. Por eso rechaza tres paquetes que
-// `apksigner verify --min-sdk-version 24` ACEPTA: v1-cert-ajeno, sf-sin-v3 y v4-cert-ajeno (a partir
-// del SDK 24 la plataforma no usa la v1 y apksigner relaja esas comprobaciones). Con
-// `apksigner verify --min-sdk-version 18` los dos primeros también se rechazan; el tercero solo se
-// comprueba si se le pasa `--v4-signature-file`, y entonces apksigner coincide con apkc. Es una
-// decisión deliberada de estrictitud, no un falso verde: quien quiera la política de la plataforma
-// con minSdk >= 24 puede pasarle ese valor a apksigner; apkc no ofrece el interruptor.
+// esquemas declarados en X-Android-APK-Signed estén presentes. La única excepción es el bundle: un
+// .aab es JAR v1 sin APK Signing Block y no se le piden v2/v3, pero se reconoce **por contenido**
+// (BundleConfig.pb sin bloque de firmas), nunca por la extensión del nombre:
+// renombrar un apk a .aab no salta ninguna comprobación. Por eso rechaza cuatro paquetes que
+// `apksigner verify --min-sdk-version 24` ACEPTA: v1-cert-ajeno, sf-sin-v3, v4-cert-ajeno y
+// v31-sin-prueba (un v3.1 firmado por otro certificado sin proof-of-rotation; apksigner dice
+// "Verified using v3.1 scheme: true" también con minSdk 18 y 33). Los tres primeros se rechazan
+// con `--min-sdk-version 18` —el de v4 solo si se le pasa `--v4-signature-file`— y entonces
+// apksigner coincide con apkc; el cuarto es una decisión deliberada de estrictitud, no un falso
+// verde: quien quiera la política de la plataforma puede pasarle ese valor a apksigner; apkc no
+// ofrece el interruptor.
 
 import (
 	"archive/zip"
@@ -236,12 +240,18 @@ func verificarApk(ruta string) (v *verificacion, err error) {
 	}
 
 	v = &verificacion{entradas: len(zr.File)}
-	// un .aab es un zip firmado como JAR: no tiene bloque v2/v3, y pedirle uno sería
-	// reprocharle el formato que le corresponde.
-	if strings.HasSuffix(strings.ToLower(ruta), ".aab") {
+	// Un bundle es un zip firmado como JAR: no tiene bloque v2/v3, y pedirle uno sería
+	// reprocharle el formato que le corresponde. El modo se decide por CONTENIDO, no por
+	// la extensión: basta renombrar un apk a .aab para que un verificador que mire el
+	// sufijo salte v2/v3, la coherencia de firmantes y X-Android-APK-Signed y dé un falso
+	// verde (medido con v1-cert-ajeno y v4-cert-ajeno renombrados). Exigimos la marca de
+	// bundle (BundleConfig.pb en la raíz) y la ausencia de APK Signing Block; la extensión
+	// no se consulta.
+	if esBundlePorContenido(zr, f, info.Size()) {
 		v.bundle = true
 		v.verificarV1(zr)
-		v.notas = append(v.notas, "el paquete es un .aab: la firma es JAR v1 y no lleva bloque v2/v3")
+		v.notas = append(v.notas,
+			"el paquete es un .aab (bundle por contenido: BundleConfig.pb sin bloque de firmas): la firma es JAR v1 y no lleva bloque v2/v3")
 		return v, nil
 	}
 	v.verificarV2(f, info.Size())
@@ -251,6 +261,31 @@ func verificarApk(ruta string) (v *verificacion, err error) {
 	v.verificarV4(ruta)
 	v.verificarSourceStamp(f, zr, info.Size())
 	return v, nil
+}
+
+// esBundlePorContenido reconoce un .aab por lo que lleva dentro, nunca por el sufijo de su nombre.
+// Todo bundle (el de bundletool, el que ensambla `build --aab` y el fixture de `studio/e2e.sh`)
+// trae BundleConfig.pb en la raíz y nunca pone un APK Signing Block porque la firma es solo JAR v1.
+// No se exige el prefijo `base/`: `python3 -m zipfile -c` lo aplana en el fixture de e2e.sh, así que
+// pedirlo rechazaría un .aab válido. Un APK renombrado a .aab no tiene esa marca, así que se
+// verifica como APK y v2 echa de menos el bloque. La extensión queda fuera de la política fail-closed.
+func esBundlePorContenido(zr *zip.Reader, f *os.File, tamano int64) bool {
+	var marca bool
+	for _, file := range zr.File {
+		if file.Name == "BundleConfig.pb" {
+			marca = true
+			break
+		}
+	}
+	if !marca {
+		return false
+	}
+	eocd, err := leerRegistroFinal(f, tamano)
+	if err != nil {
+		return false
+	}
+	bloque, err := leerBloqueDeFirmas(f, eocd)
+	return err == nil && bloque == nil
 }
 
 // --- v1: manifiesto, fichero de firma y bloque PKCS#7 ---------------------------------------------
@@ -902,6 +937,11 @@ func (v *verificacion) verificarCoherenciaRotacion() {
 						v.v3 = false
 					}
 				}
+			} else if b.es31 && len(v.certV31DER) > 0 && !bytes.Equal(v.certV31DER, v.certV2DER) {
+				// Un v3.1 sin proof-of-rotation no trae raíz que cuadrar con el v2: sin
+				// esta rama simétrica se aprueba un v3.1 firmado por otro certificado.
+				v.maloV31("el firmante v3.1 no es el firmante v2 y no hay linaje que lo explique")
+				v.v31 = false
 			} else if !b.es31 && len(v.certV3DER) > 0 && !bytes.Equal(v.certV3DER, v.certV2DER) {
 				v.maloV3("el firmante v3 no es el firmante v2 y no hay linaje que lo explique")
 				v.v3 = false
