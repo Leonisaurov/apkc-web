@@ -557,7 +557,7 @@ func watch() {
 	if err != nil {
 		LogF("watch", err)
 	}
-	rutaPassword, err := escribirPasswordTemporal("apkc-storepass-*", password)
+	rutaPassword, err := escribirPasswordTemporal(filepath.Dir(o.keyStore), "apkc-storepass-*", password)
 	if err != nil {
 		LogF("watch", err)
 	}

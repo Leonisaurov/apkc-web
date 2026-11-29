@@ -221,6 +221,37 @@ func TestArgumentosDeFirmaNoLlevanLaPassword(t *testing.T) {
 	}
 }
 
+// TestPasswordTemporalNoVaATmp: el fichero de la contraseña se crea junto al keystore, nunca
+// en la tmpfs de /tmp (regla 12 del repo), y sigue siendo de solo el dueño.
+func TestPasswordTemporalNoVaATmp(t *testing.T) {
+	dir := t.TempDir()
+	keystore := filepath.Join(dir, "debug.p12")
+	args, borrar, err := argumentosDeFirma(keystore, "secreta", "androiddebugkey")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer borrar()
+	var ruta string
+	for _, a := range args {
+		if strings.HasPrefix(a, "file:") {
+			ruta = strings.TrimPrefix(a, "file:")
+		}
+	}
+	if ruta == "" {
+		t.Fatal("apksigner no recibió --ks-pass file:")
+	}
+	if filepath.Dir(ruta) != dir {
+		t.Errorf("la contraseña se escribió en %s, fuera del directorio del keystore %s", ruta, dir)
+	}
+	info, err := os.Stat(ruta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if permiso := info.Mode().Perm(); permiso&0o077 != 0 {
+		t.Errorf("el fichero de la contraseña es legible por otros: %o", permiso)
+	}
+}
+
 // TestSigningKeyAceptaLaPasswordEnFichero: el hijo del vigilante recibe --storepass file:<ruta>, y
 // el lector del keystore tiene que abrirlo igual que con la contraseña literal.
 func TestSigningKeyAceptaLaPasswordEnFichero(t *testing.T) {

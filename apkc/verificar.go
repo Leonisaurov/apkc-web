@@ -95,6 +95,9 @@ type verificacion struct {
 	v2              bool
 	v3              bool
 	v31             bool
+	v2Presente      bool
+	v3Presente      bool
+	v31Presente     bool
 	v4              bool
 	bundle          bool
 	v4Presente      bool
@@ -107,6 +110,10 @@ type verificacion struct {
 	firmantes       int
 	firmantesV3     int
 	certificado     string
+	certV1DER       []byte
+	certV2DER       []byte
+	certV3DER       []byte
+	certV31DER      []byte
 	digestV2        []byte
 	digestV3        []byte
 	sello           bool
@@ -118,6 +125,7 @@ type verificacion struct {
 // cubre, si trae la prueba del linaje y, en su caso, el rotation-min-sdk-version.
 type rotacionBloque struct {
 	es31            bool
+	raizDER         []byte
 	minSdk          uint32
 	maxSdk          uint32
 	tienePrueba     bool
@@ -229,6 +237,7 @@ func verificarApk(ruta string) (v *verificacion, err error) {
 	v.verificarV2(f, info.Size())
 	v.verificarV3(f, info.Size())
 	v.verificarV1(zr)
+	v.verificarCoherenciaFirmantes()
 	v.verificarV4(ruta)
 	v.verificarSourceStamp(f, zr, info.Size())
 	return v, nil
@@ -391,7 +400,35 @@ func (v *verificacion) verificarV1(zr *zip.Reader) {
 		return
 	}
 
+	// El .SF declara en X-Android-APK-Signed qué esquemas cubría la firma. Si alguno
+	// ya no está en el bloque, el paquete fue degradado después de firmarse: apksigner
+	// lo rechaza con "Signature stripped?" (duda 5). La v1 de un .aab no hace esta
+	// promesa porque un bundle no lleva bloque v2/v3.
+	if !v.bundle {
+		declarados := atributoDe(primerSeccion(bytesSF), attrApkSigned)
+		for _, trozo := range strings.Split(declarados, ",") {
+			switch esquema := strings.TrimSpace(trozo); esquema {
+			case "", "1":
+			case "2":
+				if !v.v2Presente {
+					v.maloV1("el .SF anuncia la v2 pero el paquete ya no trae el bloque v2")
+				}
+			case "3":
+				if !v.v3Presente && !v.v31Presente {
+					v.maloV1("el .SF anuncia la v3 pero el paquete ya no trae el bloque v3/v3.1")
+				}
+			case "3.1":
+				if !v.v31Presente {
+					v.maloV1("el .SF anuncia la v3.1 pero el paquete ya no trae el bloque v3.1")
+				}
+			default:
+				v.notar("el .SF anuncia el esquema " + esquema + ", que aquí no se mide")
+			}
+		}
+	}
+
 	v.registrarCertificado(cert)
+	v.certV1DER = cert.Raw
 	v.v1 = len(v.v1Motivos) == 0
 }
 
@@ -595,6 +632,7 @@ func (v *verificacion) verificarV2(f *os.File, tamano int64) {
 		}
 		return
 	}
+	v.v2Presente = true
 
 	// el valor del par es una secuencia de versiones, cada versión una secuencia de firmantes y cada
 	// firmante una secuencia de tres elementos: datos-firmados, firma y clave pública. Son tres
@@ -718,6 +756,7 @@ func (v *verificacion) verificarV2(f *os.File, tamano int64) {
 	}
 
 	v.registrarCertificado(cert)
+	v.certV2DER = cert.Raw
 	v.v2 = len(v.v2Motivos) == 0
 }
 
@@ -781,8 +820,10 @@ func (v *verificacion) verificarV3(f *os.File, tamano int64) {
 	for _, par := range bloque.pares {
 		switch par.id {
 		case idParV3:
+			v.v3Presente = true
 			v.verificarUnBloqueV3(par.valor, f, eocd, bloque, tamano, false)
 		case idParV3_1:
+			v.v31Presente = true
 			v.verificarUnBloqueV3(par.valor, f, eocd, bloque, tamano, true)
 		}
 	}
@@ -833,6 +874,44 @@ func (v *verificacion) verificarCoherenciaRotacion() {
 	if v31 != nil && !v31.tienePrueba && v31.tieneMinSdkAttr {
 		v.maloV31("el bloque v3.1 no trae la prueba de rotación")
 		v.v31 = false
+	}
+	// La rotación no puede colgar de un certificado ajeno: apksigner exige que la
+	// raíz del linaje sea el firmante v1/v2, y que un bloque v3 sin linaje lo sea
+	// también (duda 4). Sin esto un APK firmado por A con un linaje que arranca en
+	// C se aprueba aquí y se rechaza allí.
+	if len(v.certV2DER) > 0 {
+		for i := range v.rotacionBloques {
+			b := &v.rotacionBloques[i]
+			if len(b.raizDER) > 0 {
+				if !bytes.Equal(b.raizDER, v.certV2DER) {
+					if b.es31 {
+						v.maloV31("la raíz del linaje no es el certificado del firmante v2")
+						v.v31 = false
+					} else {
+						v.maloV3("la raíz del linaje no es el certificado del firmante v2")
+						v.v3 = false
+					}
+				}
+			} else if !b.es31 && len(v.certV3DER) > 0 && !bytes.Equal(v.certV3DER, v.certV2DER) {
+				v.maloV3("el firmante v3 no es el firmante v2 y no hay linaje que lo explique")
+				v.v3 = false
+			}
+		}
+	}
+}
+
+// verificarCoherenciaFirmantes exige que v1 y v2 firmen con el mismo certificado. Cada
+// esquema se verificaba por separado con su propio certificado, así que un APK con la
+// JAR firmada por B y el bloque v2 por A se aprobaba aquí y apksigner lo rechaza con
+// "No APK Signature Scheme v2 signature from this signer" (duda 4).
+func (v *verificacion) verificarCoherenciaFirmantes() {
+	if v.bundle || !v.v1 || !v.v2 || len(v.certV1DER) == 0 || len(v.certV2DER) == 0 {
+		return
+	}
+	if !bytes.Equal(v.certV1DER, v.certV2DER) {
+		v.maloV1("el certificado de la firma v1 no es el del bloque v2")
+		v.maloV2("el certificado del bloque v2 no es el de la firma v1")
+		v.v1, v.v2 = false, false
 	}
 }
 
@@ -985,6 +1064,10 @@ func (v *verificacion) verificarUnBloqueV3(blob []byte, f *os.File, eocd *regist
 					falla("la cadena de firmas del linaje no verifica: " + errCadena.Error())
 				} else if !laHojaEsElFirmante(nodos, cert.Raw) {
 					falla("el certificado del firmante no es la hoja del linaje")
+				} else {
+					// la raíz del linaje tiene que ser el firmante v1/v2 del que cuelga
+					// la rotación; apksigner lo exige y sin esto un linaje ajeno se aprueba
+					info.raizDER = nodos[0].certDER
 				}
 			}
 			if valor, hay := attrs[rotationMinSdkAttr]; hay {
@@ -1006,6 +1089,11 @@ func (v *verificacion) verificarUnBloqueV3(blob []byte, f *os.File, eocd *regist
 		}
 		v.digestV3 = obtenido
 		v.registrarCertificado(cert)
+		if es31 {
+			v.certV31DER = cert.Raw
+		} else {
+			v.certV3DER = cert.Raw
+		}
 	}
 }
 

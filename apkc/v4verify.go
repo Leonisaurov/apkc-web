@@ -4,8 +4,9 @@ package main
 // se recalcula el árbol de verity del fichero y se comprueba la firma de cada
 // SigningInfo. Un apk con rotación v3.1 lleva dos (el viejo como principal y el nuevo en
 // un SigningInfoBlock con id 0x1b93ad61); sin rotación, uno. El formato es el que escribe
-// `v4sign.go`, medido contra `apksigner`; lo que no se ha medido (sal no vacía, bloques
-// de otros ids) se rechaza con su nombre.
+// `v4sign.go`, medido contra `apksigner`. La sal no vacía se acepta y se usa en cada bloque
+// del árbol de verity y en la carga firmada (§165); lo que no se ha medido (bloques con otros
+// ids) se rechaza con su nombre.
 
 import (
 	"bytes"
@@ -345,6 +346,23 @@ func (v *verificacion) verificarV4(ruta string) {
 				v.maloV4(quien + ": la firma ECDSA del .idsig no verifica con su certificado")
 				return
 			}
+		}
+		// Que la firma del .idsig cuadre con el certificado que el propio .idsig
+		// lleva no basta: apksigner exige además que ese certificado sea el del
+		// firmante v2/v3 del apk (o el de la clave nueva en el bloque v3.1).
+		// Sin esto un .idsig firmado por B sobre un apk firmado por A se aprueba
+		// aquí y se rechaza allí (duda 3).
+		esperado := v.certV2DER
+		if len(firmantes) > 1 && i > 0 {
+			esperado = v.certV31DER
+		}
+		if len(esperado) == 0 {
+			v.maloV4(quien + ": no hay certificado v2/v3 con el que comparar el del .idsig")
+			return
+		}
+		if !bytes.Equal(s.certDER, esperado) {
+			v.maloV4(quien + ": el certificado del .idsig no es el del firmante v2/v3 del apk")
+			return
 		}
 	}
 	v.v4 = len(v.v4Motivos) == 0

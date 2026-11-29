@@ -68,7 +68,7 @@ func argumentosDeFirma(keyStore, storePass, keyAlias string) ([]string, func(), 
 	if err != nil {
 		return nil, func() {}, err
 	}
-	ruta, err := escribirPasswordTemporal("apkc-kspass-*", password)
+	ruta, err := escribirPasswordTemporal(filepath.Dir(keyStore), "apkc-kspass-*", password)
 	if err != nil {
 		return nil, func() {}, err
 	}

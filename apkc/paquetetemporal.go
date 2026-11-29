@@ -43,9 +43,11 @@ func resolverPassword(valor string) (string, error) {
 
 // escribirPasswordTemporal deja la contraseña en un fichero de solo el dueño y devuelve su ruta,
 // que el llamador borra. Es el puente entre una contraseña que llega en memoria y un programa
-// externo que sabe leerla con --ks-pass file:.
-func escribirPasswordTemporal(prefijo, password string) (string, error) {
-	f, err := os.CreateTemp("", prefijo)
+// externo que sabe leerla con --ks-pass file:. El directorio lo elige el llamador —el del
+// keystore— para no escribir nunca en la tmpfs de /tmp, que en escritorio tiene cuota y está
+// prohibida por la regla 12 del repo. CreateTemp abre con O_EXCL y modo 0600.
+func escribirPasswordTemporal(dir, prefijo, password string) (string, error) {
+	f, err := os.CreateTemp(dir, prefijo)
 	if err != nil {
 		return "", err
 	}
