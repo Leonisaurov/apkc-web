@@ -149,7 +149,13 @@ type par struct {
 
 func (a *anotacion) clave() string {
 	s := fmt.Sprintf("%02x:%s", a.visibilidad, a.tipo)
-	for _, p := range a.elementos {
+	// `escribePares` ya emite los pares por `name_idx`, pero la clave de deduplicación no debe
+	// depender del orden en que el `.class` trajo los pares: dos anotaciones con los mismos pares
+	// invertidos son el mismo annotation_item y d8 lo escribe una sola vez. Ordenar una copia por
+	// nombre (no tocar `a.elementos`) mantiene el orden de escritura intacto.
+	ordenados := append([]par(nil), a.elementos...)
+	sort.Slice(ordenados, func(i, j int) bool { return ordenados[i].nombre < ordenados[j].nombre })
+	for _, p := range ordenados {
 		s += "|" + p.nombre + "=" + p.valor.clave()
 	}
 	return s

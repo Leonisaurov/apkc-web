@@ -149,10 +149,8 @@ func checkMUTF8(s string) (int, error) {
 	if back != s {
 		return 0, fmt.Errorf("round trip changed the string: %q in, %q out", s, back)
 	}
-	for i, r := range s {
-		if r == utf8.RuneError && i == 0 {
-			return 0, errors.New("input is not valid utf-8")
-		}
+	if !utf8.ValidString(s) {
+		return 0, errors.New("input is not valid utf-8")
 	}
 	return utf16Len(s), nil
 }

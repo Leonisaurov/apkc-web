@@ -476,3 +476,47 @@ func TestLaMarcaDeOrigenDeD8NoSeCopia(t *testing.T) {
 		t.Errorf("el item de la marca no tiene pinta de string_data_item: % x", item)
 	}
 }
+
+// TestAreaListasDistingueListasPorLongitud: con la clave Join sin delimitador, una lista de un tipo
+// y otra de dos que concatenan lo mismo compartían un único type_list: la segunda apuntaba a una
+// cuenta de una palabra y ART leía la siguiente como parte de ella. El prefijo de longitud las separa.
+func TestAreaListasDistingueListasPorLongitud(t *testing.T) {
+	td := newDexTables()
+	td.typeIdx["LA;B;"] = 1
+	td.typeIdx["LA;"] = 2
+	td.typeIdx["B;"] = 3
+	clases := []classFull{
+		{Interfaces: []string{"LA;B;"}},
+		{Interfaces: []string{"LA;", "B;"}},
+	}
+	buf, rels, cuantas, err := td.areaListas(clases)
+	if err != nil {
+		t.Fatalf("areaListas: %v", err)
+	}
+	if cuantas != 2 || len(rels) != 2 {
+		t.Fatalf("%d listas y %d claves, esperaba dos de cada", cuantas, len(rels))
+	}
+	cuentas := map[uint32]int{}
+	for _, rel := range rels {
+		if int(rel)+4 > len(buf) {
+			t.Fatalf("offset %d fuera del area (%d bytes)", rel, len(buf))
+		}
+		cuentas[binary.LittleEndian.Uint32(buf[rel:])]++
+	}
+	if cuentas[1] != 1 || cuentas[2] != 1 {
+		t.Errorf("las listas anuncian %v, esperaba una de una palabra y otra de dos", cuentas)
+	}
+}
+
+// TestAreaListasRechazaTipoNoInternado: escribir la cuenta sin la palabra del tipo dejaría un hueco
+// que el u32 dice, así que el error tiene que llegar antes de ensamblar el fichero.
+func TestAreaListasRechazaTipoNoInternado(t *testing.T) {
+	td := newDexTables()
+	_, _, _, err := td.areaListas([]classFull{{Interfaces: []string{"LFalta;"}}})
+	if err == nil {
+		t.Fatal("areaListas escribió una type_list con un tipo no internado")
+	}
+	if !strings.Contains(err.Error(), "LFalta;") {
+		t.Errorf("el error %q no nombra el tipo ausente", err)
+	}
+}

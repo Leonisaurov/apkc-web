@@ -70,7 +70,10 @@ func (td *dexTables) armaDex(clases []classFull) ([]byte, error) {
 
 	// 1. areas cuyo contenido no depende de ningún offset absoluto
 	cadenas, relCadenas := td.areaCadenas()
-	listas, relListas, cuantasListas := td.areaListas(clases)
+	listas, relListas, cuantasListas, err := td.areaListas(clases)
+	if err != nil {
+		return nil, err
+	}
 	codigo, relCodigo, pcsMetodo, cuerpos, err := td.areaCodigo(clases)
 	if err != nil {
 		return nil, err
@@ -141,7 +144,8 @@ func (td *dexTables) armaDex(clases []classFull) ([]byte, error) {
 	for _, k := range td.protos {
 		protoIDs = putU32(protoIDs, uint32(td.stringIdx[k.shorty]))
 		protoIDs = putU32(protoIDs, uint32(td.typeIdx[k.ret]))
-		if r, ok := relListas[k.params]; ok && k.params != "" {
+		_, _, ps := splitDescriptor("(" + k.params + ")V")
+		if r, ok := relListas[claveLista(ps)]; ok && k.params != "" {
 			protoIDs = putU32(protoIDs, uint32(base[0x1001])+r)
 			continue
 		}
@@ -173,7 +177,7 @@ func (td *dexTables) armaDex(clases []classFull) ([]byte, error) {
 		} else {
 			classDefs = putU32(classDefs, uint32(td.typeIdx[cf.Super]))
 		}
-		if r, ok := relListas[strings.Join(cf.Interfaces, "")]; ok {
+		if r, ok := relListas[claveLista(cf.Interfaces)]; ok {
 			classDefs = putU32(classDefs, uint32(base[0x1001])+r)
 		} else {
 			classDefs = putU32(classDefs, 0)
@@ -321,23 +325,43 @@ func (td *dexTables) areaCadenas() ([]byte, []uint32) {
 	return buf, rels
 }
 
+// claveLista: la clave con la que se deduplica un type_list. El prefijo de longitud distingue listas
+// que al concatenar sus descriptores darían la misma cadena. La usan tanto el productor del área como
+// quienes parchean los offsets de proto_ids y class_defs.
+func claveLista(tipos []string) string {
+	return fmt.Sprintf("%d:", len(tipos)) + strings.Join(tipos, "")
+}
+
 // áreaListas: el área de type_list. La regla, medida en el §60 sobre el fichero de d8: las listas se
 // internan **por contenido**, sin distinguir la que nombra los parámetros de un proto de la que nombra
 // las interfaces de una clase. En el fixture la lista `[Landroid/view/MenuItem$OnMenuItemClickListener;]`
 // sirve a las dos cosas y d8 la escribe **una vez** (offset +0, apuntada por el proto y por el class_def);
 // este fork la escribía dos porque las claves llevaban prefijo de origen, y de ahí salía el type_list
 // sobrante (nueve contra sus ocho). Una lista vacía no se escribe, porque su offset es cero.
-func (td *dexTables) areaListas(clases []classFull) ([]byte, map[string]uint32, int) {
+func (td *dexTables) areaListas(clases []classFull) ([]byte, map[string]uint32, int, error) {
 	buf := []byte{}
 	rels := map[string]uint32{}
 	cuantas := 0
-	pone := func(tipos []string) {
+	pone := func(tipos []string) error {
 		if len(tipos) == 0 {
-			return
+			return nil
 		}
-		clave := strings.Join(tipos, "")
+		// El prefijo de longitud evita que dos listas distintas colisionen al concatenar sus tipos:
+		// [LA;B;C;] y [LA;B;, C;] daban la misma clave con un Join sin delimitador, y la segunda
+		// apuntaba a un type_list con dos palabras menos de las que su class_def anunciaba.
+		clave := claveLista(tipos)
 		if _, visto := rels[clave]; visto {
-			return
+			return nil
+		}
+		idx := make([]uint16, len(tipos))
+		for i, t := range tipos {
+			n, ok := td.typeIdx[t]
+			if !ok {
+				// saltarse el tipo dejaría un hueco en la cuenta que el u32 dice, y ART leería el
+				// type_list siguiente como si fuera parte de esta: mejor fallar con el nombre.
+				return fmt.Errorf("type_list: el tipo %q no está internado", t)
+			}
+			idx[i] = uint16(n)
 		}
 		for uint32(len(buf))%4 != 0 {
 			buf = append(buf, 0)
@@ -345,29 +369,30 @@ func (td *dexTables) areaListas(clases []classFull) ([]byte, map[string]uint32, 
 		rels[clave] = uint32(len(buf))
 		cuantas++
 		buf = putU32(buf, uint32(len(tipos)))
-		for _, t := range tipos {
-			i, ok := td.typeIdx[t]
-			if !ok {
-				continue
-			}
-			buf = putU16(buf, uint16(i))
+		for _, n := range idx {
+			buf = putU16(buf, n)
 		}
+		return nil
 	}
 	// el orden de escritura es el de d8: primero las interfaces de las clases, despues los parametros de
 	// los protos, en el orden ya medido de las dos tablas
 	for _, cf := range clases {
-		pone(cf.Interfaces)
+		if err := pone(cf.Interfaces); err != nil {
+			return nil, nil, 0, err
+		}
 	}
 	for _, k := range td.protos {
 		if k.params == "" {
 			continue
 		}
 		_, _, ps := splitDescriptor("(" + k.params + ")V")
-		pone(ps)
+		if err := pone(ps); err != nil {
+			return nil, nil, 0, err
+		}
 	}
 	// cada item se alinea a 4 al entrar, pero el area **no se remata con relleno**: medido en el §60,
 	// d8 la deja en 66 bytes y la seccion siguiente (string_data_item, alineacion 1) empieza justo detras
-	return buf, rels, cuantas
+	return buf, rels, cuantas, nil
 }
 
 // áreaCodigo: un code_item por método con cuerpo, con su posición dentro del área y las palabras del

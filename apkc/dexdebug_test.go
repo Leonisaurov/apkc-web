@@ -316,3 +316,42 @@ func TestLasLineasDeDepuracionSonLasDeD8Release(t *testing.T) {
 		}
 	}
 }
+
+// TestPalabraUltimoReturnSigueLaLineaDeCierre: los cuatro opcodes de vuelta ocupan una palabra,
+// pero javac no anota el pc del `return` de los 11x: su línea de cierre queda en la sentencia
+// anterior. Esta prueba fija esa convención, que es la que hace que el area coincida con d8.
+func TestPalabraUltimoReturnSigueLaLineaDeCierre(t *testing.T) {
+	casos := []struct {
+		nombre string
+		opcode uint16
+		quiero int
+	}{
+		{"return-void", 0x000e, 2},
+		{"return", 0x010f, 1},
+		{"return-wide", 0x0210, 1},
+		{"return-object", 0x0311, 1},
+	}
+	for _, c := range casos {
+		insns := []uint16{0x0001, 0x0002, c.opcode}
+		if got := palabraUltimoReturn(insns); got != c.quiero {
+			t.Errorf("%s: palabraUltimoReturn dio %d, esperaba %d", c.nombre, got, c.quiero)
+		}
+	}
+}
+
+// TestItemDebugDescartaLaCierreConReturnDeUnaUnidad: la política del `--release` (§60, medida
+// contra el dex de d8 y repetida en TestLasLineasDeDepuracionSonLasDeD8Release) suelta la posición
+// de la llave de cierre. Con un `return-object` al final, esa posición está en la palabra anterior
+// al return: si se buscara en la última palabra la llave sobreviviría y sobraría una línea.
+func TestItemDebugDescartaLaCierreConReturnDeUnaUnidad(t *testing.T) {
+	td := newDexTables()
+	m := classMethod{Name: "devuelve", Desc: "()Ljava/lang/String;", HasCode: true, ArgCount: 1,
+		Lines: []classLine{{pc: 0, line: 10}, {pc: 4, line: 11}, {pc: 6, line: 12}}}
+	cuerpo := []uint16{0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0111} // return-object v1
+	pcs := map[int]int{0: 0, 4: 3, 6: 4, 8: 5}
+	got := td.itemDebug(m, pcs, cuerpo)
+	pos, _ := posicionesDebug(t, append(append([]byte(nil), got...), 0, 0, 0), 0)
+	if len(pos) != 2 || pos[0] != [2]int{0, 10} || pos[1] != [2]int{3, 11} {
+		t.Errorf("releido: %v (% x); la posición de la unidad 4 (línea 12) debía descartarse", pos, got)
+	}
+}

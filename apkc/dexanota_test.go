@@ -216,3 +216,37 @@ func TestElLayoutVerificaConElBloqueDeAnotaciones(t *testing.T) {
 	verificaLayout(t, b, "nuestro dex con anotaciones")
 	verificaLayout(t, fixtureDex(t), "el dex de d8")
 }
+
+// TestArmaAnotacionesComparteItemsConParesInvertidos: d8 deduplica los annotation_item por su
+// contenido, no por el orden en que el `.class` trajo los pares. Dos anotaciones con los mismos pares
+// invertidos tienen que caer en el mismo offset del area; antes, `clave()` seguía el orden de entrada
+// y escribía dos items.
+func TestArmaAnotacionesComparteItemsConParesInvertidos(t *testing.T) {
+	td := newDexTables()
+	td.typeIdx["LA;"] = 0
+	td.stringIdx["a"] = 1
+	td.stringIdx["b"] = 2
+	primera := anotacion{tipo: "LA;", visibilidad: visibilidadRuntime, elementos: []par{
+		{nombre: "a", valor: valorEntero(1)},
+		{nombre: "b", valor: valorEntero(2)},
+	}}
+	segunda := anotacion{tipo: "LA;", visibilidad: visibilidadRuntime, elementos: []par{
+		{nombre: "b", valor: valorEntero(2)},
+		{nombre: "a", valor: valorEntero(1)},
+	}}
+	if primera.clave() != segunda.clave() {
+		t.Fatalf("claves distintas para la misma anotación: %q contra %q", primera.clave(), segunda.clave())
+	}
+	clases := []classFull{{Name: "LC1;"}, {Name: "LC2;"}}
+	de := map[string]anotacionesDe{
+		"LC1;": {clase: []anotacion{primera}},
+		"LC2;": {clase: []anotacion{segunda}},
+	}
+	p := td.armaAnotaciones(clases, de)
+	if p.nItems != 1 {
+		t.Fatalf("%d annotation_items, esperaba uno compartido (% x)", p.nItems, p.items)
+	}
+	if p.nSets != 2 || len(p.sets) != 16 {
+		t.Errorf("%d sets de %d bytes: dos clases con una anotación cada una", p.nSets, len(p.sets))
+	}
+}

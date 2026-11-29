@@ -79,6 +79,10 @@ func TestEncodeMUTF8IsNotUTF8InItsTwoSpecialCases(t *testing.T) {
 		{"nul", "a\x00b", []byte{0x61, 0xC0, 0x80, 0x62}},
 		{"dos bytes", "é", []byte{0xC3, 0xA9}},
 		{"tres bytes", "€", []byte{0xE2, 0x82, 0xAC}},
+		// U+FFFD es un carácter válido, también al principio: el viejo checkMUTF8 confundía el
+		// RuneError que devuelve `range` con un byte inválido y lo rechazaba
+		{"reemplazo válido al inicio", "\uFFFDinicio",
+			[]byte{0xEF, 0xBF, 0xBD, 'i', 'n', 'i', 'c', 'i', 'o'}},
 		// outside the plane: two three-byte surrogates, not one four-byte sequence
 		{"astral", "\U0001F600", []byte{0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80}},
 	}

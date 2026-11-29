@@ -41,10 +41,16 @@ const (
 	dbgLineRange    = 15
 )
 
-// palabraUltimoReturn: la unidad dalvik en la que arranca el `return` final del cuerpo, o -1 si el
-// cuerpo no termina en un return (caso no medido: entonces no se suelta ninguna posición). Los cuatro
-// opcodes de vuelta valen 0x0e, 0x0f, 0x10 y 0x11; el primero ocupa una unidad y los otros dos, medido
-// sobre las palabras que escribe este traductor.
+// palabraUltimoReturn: la unidad dalvik a la que hay que quitarle la posición de cierre para imitar
+// el `--release` de d8, o -1 si el cuerpo no termina en un return. Los cuatro opcodes de vuelta son
+// 0x0e (`return-void`, 10x), 0x0f (`return`, 11x), 0x10 (`return-wide`, 11x) y 0x11 (`return-object`,
+// 11x); los cuatro ocupan **una** palabra, con el opcode en el byte bajo (en los 11x el registro va
+// en el alto). Pero eso no significa que la posición a soltar esté siempre en la última palabra:
+// javac no pone entrada de `LineNumberTable` en el pc del `return` de los 11x, sino en la sentencia
+// anterior —medido en el fixture del estudio: `onMenuItemClick` termina en la unidad 13 con
+// `return v2`, y su línea 23 (la llave) está en la unidad 12—. Con `return-void` sí hay entrada en
+// la propia vuelta. Confundir ambas cosas y usar `len(insns)-1` para todo deja una línea de más y
+// rompe la paridad con el fichero medido de d8.
 func palabraUltimoReturn(insns []uint16) int {
 	if len(insns) == 0 {
 		return -1

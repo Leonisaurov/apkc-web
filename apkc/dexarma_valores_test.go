@@ -39,3 +39,58 @@ func TestDexLosElementosDeAnotacionVanPorNameIdx(t *testing.T) {
 		t.Errorf("elementos % x, esperaba % x", got, quiero)
 	}
 }
+
+// TestLaCadenaEstaticaNoUsadaLlevaSuStringIdx: el literal de un `static final String` al que nadie
+// más se refiere solo vive en el ConstantValue del campo. Si `collectClasses` no lo interna,
+// `valorEstatico` no halla el índice y el `static_values_off` sale con `valueNull` en vez de con el
+// VALUE_STRING que escribe d8 (medido sobre el .class de javac).
+func TestLaCadenaEstaticaNoUsadaLlevaSuStringIdx(t *testing.T) {
+	cf := classFull{
+		Name:  "LSaludo;",
+		Super: "Ljava/lang/Object;",
+		Fields: []classField{{
+			Access:   0x0018, // ACC_STATIC | ACC_FINAL
+			Name:     "SALUDO",
+			Desc:     "Ljava/lang/String;",
+			HasConst: true,
+			ConstTag: cpString,
+			ConstStr: "hola",
+		}},
+	}
+	dex, err := dexDeClases([]classFull{cf})
+	if err != nil {
+		t.Fatalf("dexando: %v", err)
+	}
+	d, err := readDex(dex)
+	if err != nil {
+		t.Fatalf("el dex no se relee: %v", err)
+	}
+	var objetivo *dexClass
+	for i := range d.classes {
+		if d.classes[i].name == "LSaludo;" {
+			objetivo = &d.classes[i]
+		}
+	}
+	if objetivo == nil {
+		t.Fatal("la clase no está en el dex")
+	}
+	valores, err := valoresCrudos(d, objetivo.staticValuesOff)
+	if err != nil {
+		t.Fatalf("leyendo static_values_off: %v", err)
+	}
+	if len(valores) != 1 {
+		t.Fatalf("%d valores para un campo estático", len(valores))
+	}
+	v := valores[0]
+	if v[0]&0x1f != valueString {
+		t.Fatalf("el encoded_value es %#02x, esperaba VALUE_STRING (%#02x)", v[0], valueString)
+	}
+	ancho := int(v[0]>>5) + 1
+	var idx uint32
+	for i := 0; i < ancho; i++ {
+		idx |= uint32(v[1+i]) << (8 * uint(i))
+	}
+	if int(idx) >= len(d.strings) || d.strings[idx] != "hola" {
+		t.Fatalf("el string_idx %d no nombra «hola» (tabla: %q)", idx, d.strings)
+	}
+}

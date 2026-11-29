@@ -140,6 +140,12 @@ func (t *dexTables) collectClasses(classes []classFull) error {
 		}
 		for _, f := range cf.Fields {
 			t.internField(cf.Name, f.Desc, f.Name)
+			// El literal de un `static final String` solo vive en el ConstantValue del campo: el
+			// cuerpo no lo nombra, así que sin internarlo aquí `valorEstatico` no halla el
+			// string_idx y el `static_values_off` sale con `valueNull` (medido contra d8).
+			if f.ConstTag == cpString {
+				t.internString(f.ConstStr)
+			}
 		}
 		for _, m := range cf.Methods {
 			t.internMethod(cf.Name, m.Desc, m.Name)
