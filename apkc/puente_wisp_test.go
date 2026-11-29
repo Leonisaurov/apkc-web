@@ -25,7 +25,7 @@ const (
 )
 
 func TestPuenteWispValidarPeticion(t *testing.T) {
-	cfg, carpeta, err := validarPeticionPuente(contratoPuenteWisp, RelaysWISP()[0], coordPuentePrueba, destinoPuentePrueba)
+	cfg, carpeta, err := validarPeticionPuente(contratoPuenteWisp, RelaysWISP()[0], coordPuentePrueba, destinoPuentePrueba, 0)
 	if err != nil {
 		t.Fatalf("la petición del contrato fue rechazada: %v", err)
 	}
@@ -57,13 +57,13 @@ func TestPuenteWispValidarPeticion(t *testing.T) {
 	}
 	for _, caso := range casos {
 		t.Run(caso.nombre, func(t *testing.T) {
-			if _, _, err := validarPeticionPuente(caso.version, caso.relay, caso.coord, caso.destino); err == nil {
+			if _, _, err := validarPeticionPuente(caso.version, caso.relay, caso.coord, caso.destino, 0); err == nil {
 				t.Fatal("la petición debía rechazarse")
 			}
 		})
 	}
 
-	_, _, err = validarPeticionPuente(contratoPuenteWisp, "wss://relay-ajeno.test/wisp/", coordPuentePrueba, destinoPuentePrueba)
+	_, _, err = validarPeticionPuente(contratoPuenteWisp, "wss://relay-ajeno.test/wisp/", coordPuentePrueba, destinoPuentePrueba, 0)
 	if !errors.Is(err, ErrRelayNoAutorizado) {
 		t.Fatalf("un relay ajeno debe rechazarlo la allowlist de Validar: %v", err)
 	}

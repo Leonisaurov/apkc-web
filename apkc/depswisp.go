@@ -32,6 +32,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -42,7 +43,72 @@ var (
 	ErrRelayNoAutorizado   = errors.New("wisp: relay no autorizado")
 	ErrDestinoNoAutorizado = errors.New("wisp: destino no autorizado")
 	ErrCoordenadaInvalida  = errors.New("wisp: coordenada Maven inválida")
+
+	// ErrDecisionRevocada nombra el rechazo de una resolución cuyo relay sigue en
+	// la allowlist pero cuya decisión de consentimiento ya no está vigente.
+	ErrDecisionRevocada = errors.New("wisp: decisión de consentimiento revocada")
 )
+
+// decisionWISP registra en esta instancia la decisión de consentimiento por
+// relay. Es defensa en profundidad: la página ya exige un `asegurarDecision()`
+// vigente antes de llamar al núcleo, y el núcleo no se fía solo de que el relay
+// figure en `relaysWISP`. Si la persona revoca, el núcleo retira su decisión y
+// ninguna resolución posterior abre un socket hacia ese relay, aunque la página
+// conservara el relay en su Set por error o un llamador directo reutilizara una
+// petición antigua.
+type decisionWISP struct {
+	mu     sync.Mutex
+	estado map[string]estadoDecisionWISP
+}
+
+type estadoDecisionWISP struct {
+	gen    uint64 // generación de la decisión vigente
+	activa bool
+}
+
+var decisionesWISP = &decisionWISP{estado: make(map[string]estadoDecisionWISP)}
+
+// autorizarDecisionWISP emite una decisión nueva para el relay y devuelve su
+// generación. Quien recibe esa generación puede presentarla en la resolución:
+// si el relay se revoca mientras tanto, la generación queda vieja y se rechaza.
+func autorizarDecisionWISP(relay string) uint64 {
+	decisionesWISP.mu.Lock()
+	defer decisionesWISP.mu.Unlock()
+	e := decisionesWISP.estado[relay]
+	e.gen++
+	e.activa = true
+	decisionesWISP.estado[relay] = e
+	return e.gen
+}
+
+// revocarDecisionWISP retira la decisión del relay. Sube la generación para que
+// ni un token anterior ni el token 0 de los llamadores heredados vuelvan a
+// abrirlo: la revocación no se deshace con una generación posterior igual.
+func revocarDecisionWISP(relay string) {
+	decisionesWISP.mu.Lock()
+	defer decisionesWISP.mu.Unlock()
+	e := decisionesWISP.estado[relay]
+	e.gen++
+	e.activa = false
+	decisionesWISP.estado[relay] = e
+}
+
+// decisionVigenteWISP decide si la resolución puede seguir. El token 0 es el
+// de los llamadores que aún no registran decisiones (el puente actual): vale
+// solo mientras el relay no haya sido revocado en esta instancia. Un token
+// explícito exige ser la generación vigente y estar activo.
+func decisionVigenteWISP(relay string, token uint64) bool {
+	decisionesWISP.mu.Lock()
+	defer decisionesWISP.mu.Unlock()
+	e, visto := decisionesWISP.estado[relay]
+	if !visto {
+		return token == 0
+	}
+	if token == 0 {
+		return e.activa
+	}
+	return e.activa && e.gen == token
+}
 
 // AtribucionWISP es el crédito que exige la licencia CC-BY-4.0 de la spec.
 const AtribucionWISP = "WISP v1.2, Copyright (c) ading2210, CC-BY-4.0, https://github.com/MercuryWorkshop/wisp-protocol"
@@ -168,6 +234,22 @@ func parseDestinoExtra(entrada string) (string, uint16, error) {
 	return host, uint16(puerto), nil
 }
 
+// quitarPuntosFinales retira todos los puntos al final del host, no solo uno:
+// `esIpLiteral` de studio/red-general.js usa la expresión /\.+$/, así que un
+// host con dos o más puntos finales no debe colarse por la diferencia.
+func quitarPuntosFinales(host string) string {
+	return strings.TrimRight(host, ".")
+}
+
+// esLocalhostNombre reconoce exactamente `localhost` y cualquier `*.localhost`
+// después de quitar todos los puntos finales y pasar a minúsculas. Es el espejo
+// en Go del primer bloque de `esIpLiteral` de la página: `foo.localhost`,
+// `foo.localhost.` y `foo.localhost..` son el mismo nombre y se rechazan igual.
+func esLocalhostNombre(host string) bool {
+	limpio := strings.ToLower(quitarPuntosFinales(host))
+	return limpio == "localhost" || strings.HasSuffix(limpio, ".localhost")
+}
+
 // hostMavenValido exige un nombre DNS con al menos dos etiquetas, etiquetas
 // válidas y un TLD alfabético de dos letras o más. El TLD alfabético es lo que
 // cierra las direcciones IPv4 en todas sus formas: la canónica (127.0.0.1), la
@@ -178,7 +260,11 @@ func parseDestinoExtra(entrada string) (string, uint16, error) {
 // blindaje real contra eso es el interruptor `PermitirDestinosPersonalizados`,
 // que nace en false.
 func hostMavenValido(host string) bool {
-	if host == "" || net.ParseIP(host) != nil || host == "localhost" {
+	if host == "" || net.ParseIP(host) != nil || esLocalhostNombre(host) {
+		return false
+	}
+	host = quitarPuntosFinales(host)
+	if host == "" {
 		return false
 	}
 	etiquetas := strings.Split(host, ".")

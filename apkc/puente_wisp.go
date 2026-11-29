@@ -62,7 +62,7 @@ type respuestaPuenteWisp struct {
 // la única allowlist: no se duplica aquí ninguna lista de relays ni de destinos.
 // `destino` se compara con la carpeta que sale de la coordenada para que un
 // llamador no pueda pedir un artefacto y declarar otro sitio distinto.
-func validarPeticionPuente(version, relay, coord, destino string) (ConfigWISP, string, error) {
+func validarPeticionPuente(version, relay, coord, destino string, decision uint64) (ConfigWISP, string, error) {
 	if version != contratoPuenteWisp {
 		return ConfigWISP{}, "", fmt.Errorf("puente wisp: contrato %q no reconocido; se esperaba %q", version, contratoPuenteWisp)
 	}
@@ -76,6 +76,12 @@ func validarPeticionPuente(version, relay, coord, destino string) (ConfigWISP, s
 	// allowlist de `Validar` queda intacta.
 	if err := cfg.Validar(); err != nil {
 		return ConfigWISP{}, "", err
+	}
+	// Pertenecer a la allowlist no basta: la resolución exige una decisión de
+	// consentimiento vigente para ese relay. Tras revocar, el núcleo no abre el
+	// socket aunque la página conservara el relay en su Set en memoria.
+	if !decisionVigenteWISP(relay, decision) {
+		return ConfigWISP{}, "", fmt.Errorf("%w: el relay %q no tiene una decisión vigente en este núcleo", ErrDecisionRevocada, relay)
 	}
 
 	grupo, artefacto, versionCoord, err := ValidarCoordenadaMaven(coord)

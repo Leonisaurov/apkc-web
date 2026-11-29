@@ -29,6 +29,10 @@ type peticionWispGet struct {
 	Destino    string `json:"destino"`
 	PEM        string `json:"pem"`
 	Huella     string `json:"huella"`
+	// Decision es la generación de la decisión de consentimiento vigente. Cero
+	// es el valor de los llamadores que aún no la registran; si el relay se
+	// revocó en esta instancia, ni cero ni una generación vieja autorizan.
+	Decision uint64 `json:"decision"`
 }
 
 type salidaWispGet struct {
@@ -45,7 +49,7 @@ type obtenerWispGetFunc func(ConfigWISP, *x509.CertPool, string) (respuestaPuent
 // el error sin bytes parciales: el núcleo luego no escribe ninguna línea de marca.
 func resolverWispGet(peticion peticionWispGet, obtener obtenerWispGetFunc) (respuestaPuenteWisp, error) {
 	var vacia respuestaPuenteWisp
-	cfg, _, err := validarPeticionPuente(peticion.Version, peticion.Relay, peticion.Coordenada, peticion.Destino)
+	cfg, _, err := validarPeticionPuente(peticion.Version, peticion.Relay, peticion.Coordenada, peticion.Destino, peticion.Decision)
 	if err != nil {
 		return vacia, err
 	}

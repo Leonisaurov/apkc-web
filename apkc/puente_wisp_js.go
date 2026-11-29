@@ -20,6 +20,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"syscall/js"
 )
@@ -65,6 +66,31 @@ func init() {
 			return cargarCAsPuente(args[0])
 		})
 	}))
+	// La decisión de consentimiento también se registra en el núcleo. La página
+	// ya vacía su Set al revocar; estos dos enganches permiten que el núcleo
+	// retire su propia decisión y niegue la resolución sin abrir socket.
+	global.Set("apkcWispDecision", map[string]any{
+		"autorizar": js.FuncOf(func(this js.Value, args []js.Value) (valor any) {
+			defer func() {
+				if r := recover(); r != nil {
+					valor = uint64(0)
+				}
+			}()
+			if len(args) == 0 {
+				return uint64(0)
+			}
+			return autorizarDecisionWISP(campoTextoPuente(args[0], "relay"))
+		}),
+		"revocar": js.FuncOf(func(this js.Value, args []js.Value) (valor any) {
+			defer func() {
+				_ = recover()
+			}()
+			if len(args) > 0 {
+				revocarDecisionWISP(campoTextoPuente(args[0], "relay"))
+			}
+			return nil
+		}),
+	})
 }
 
 // promesaRechazadaPuente es la salida de emergencia cuando el propio registro
@@ -117,6 +143,22 @@ func campoTextoPuente(objeto js.Value, clave string) string {
 	return valor.String()
 }
 
+// campoUintPuente lee un contador del objeto de la página. Un campo ausente es
+// el token 0 de los llamadores heredados; un campo con texto que no sea un
+// decimal sin signo se rechaza en vez de convertirse en 0 y colarse como
+// "sin decisión registrada".
+func campoUintPuente(objeto js.Value, clave string) (uint64, error) {
+	texto := campoTextoPuente(objeto, clave)
+	if texto == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseUint(texto, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("puente wisp: %q debe ser un decimal sin signo; recibido %q", clave, texto)
+	}
+	return n, nil
+}
+
 // obtenerPuente es la mitad del contrato con `js.Value`. Toda la política vive
 // en `validarPeticionPuente` y en el cliente WISP; aquí solo se junta el pool,
 // se llama a `obtenerConCfg` —el mismo camino que `wisp-get`— y se convierte la
@@ -126,8 +168,12 @@ func obtenerPuente(peticion js.Value) (any, error) {
 	relay := campoTextoPuente(peticion, "relay")
 	coord := campoTextoPuente(peticion, "coordenada")
 	destino := campoTextoPuente(peticion, "destino")
+	decision, err := campoUintPuente(peticion, "decision")
+	if err != nil {
+		return nil, err
+	}
 
-	cfg, _, err := validarPeticionPuente(version, relay, coord, destino)
+	cfg, _, err := validarPeticionPuente(version, relay, coord, destino, decision)
 	if err != nil {
 		return nil, err
 	}

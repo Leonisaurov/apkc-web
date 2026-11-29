@@ -165,6 +165,12 @@ type conexion struct {
 	flujos  map[uint32]*flujo
 	escribe sync.Mutex
 	unaVez  sync.Once
+
+	// conectos cuenta los CONNECT admitidos en toda la vida de la conexión. El
+	// hueco de `flujos` se libera al cerrar cada flujo, pero la resolución DNS
+	// ya se pagó: sin este tope, un cliente podría encadenar CONNECTs que fallan
+	// al dialear y forzar una resolución por cada uno con maxFlujos=8.
+	conectos uint32
 }
 
 type flujo struct {
@@ -381,17 +387,13 @@ func (c *conexion) abrirFlujo(id uint32, carga []byte) {
 		return
 	}
 
-	// La allowlist de destinos se aplica antes de resolver y antes de dialear.
-	ctx, cancel := context.WithTimeout(context.Background(), plazoDial)
-	defer cancel()
-	dir, motivo := c.srv.resolverDestino(ctx, sol.host, sol.puerto, sol.tipoFlujo)
-	if motivo != 0 {
-		_ = c.escribirPaquete(tipoClose, id, []byte{motivo})
-		return
-	}
-
+	// Reserva el hueco ANTES de resolver. Cada resolución cuesta hasta plazoDial
+	// (5 s) y un solo WebSocket podía provocar una por CONNECT aunque solo
+	// cupieran 8 flujos. El contador de CONNECTs complementa al de flujos: un
+	// flujo que se cierra enseguida (dial fallido) libera su hueco, pero no debe
+	// devolver presupuesto para resolver de nuevo.
 	c.mu.Lock()
-	if len(c.flujos) >= c.srv.maxFlujos {
+	if len(c.flujos) >= c.srv.maxFlujos || c.conectos >= uint32(c.srv.maxFlujos) {
 		c.mu.Unlock()
 		_ = c.escribirPaquete(tipoClose, id, []byte{motivoLimitado})
 		return
@@ -401,10 +403,20 @@ func (c *conexion) abrirFlujo(id uint32, carga []byte) {
 		_ = c.escribirPaquete(tipoClose, id, []byte{motivoCierreGenerico})
 		return
 	}
+	c.conectos++
 	f := nuevoFlujo(id, sol.tipoFlujo)
 	f.creditoEntrada = c.srv.credito
 	c.flujos[id] = f
 	c.mu.Unlock()
+
+	// La allowlist de destinos se aplica antes de resolver y antes de dialear.
+	ctx, cancel := context.WithTimeout(context.Background(), plazoDial)
+	defer cancel()
+	dir, motivo := c.srv.resolverDestino(ctx, sol.host, sol.puerto, sol.tipoFlujo)
+	if motivo != 0 {
+		c.cerrarFlujo(id, motivo, true)
+		return
+	}
 
 	red := "tcp"
 	if sol.tipoFlujo == tipoFlujoUDP {

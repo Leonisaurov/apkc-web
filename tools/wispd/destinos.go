@@ -40,13 +40,20 @@ type politicaDestinos struct {
 	ip   func(ip net.IP, puerto uint16, tipo byte) byte
 }
 
-// redesNoEnrutables amplía la lista con CGNAT, los bloques de documentación y
-// prueba, el de benchmarking y el espacio reservado, que no son destinos
-// globalmente enrutables aunque no sean privados según net.IP.IsPrivate.
+// redesNoEnrutables amplía la lista con los bloques especiales del registro
+// IANA que no son destinos globalmente enrutables aunque no los cubra
+// net.IP.IsPrivate/IsLoopback/IsLinkLocal: CGNAT, documentación, benchmarking,
+// el espacio reservado y el bloque «este equipo en esta red» (0.0.0.0/8), que
+// antes solo se bloqueaba en su dirección exacta y dejaba pasar, p. ej., 0.1.2.3.
 var redesNoEnrutables = redesDeCIDR(
+	"0.0.0.0/8",
 	"100.64.0.0/10",
 	"192.0.0.0/24",
 	"192.0.2.0/24",
+	"192.31.196.0/24", // AS112-v4
+	"192.52.193.0/24", // AMT
+	"192.88.99.0/24",  // relay 6to4, en desuso
+	"192.175.48.0/24", // AS112 de delegación directa
 	"198.18.0.0/15",
 	"198.51.100.0/24",
 	"203.0.113.0/24",
