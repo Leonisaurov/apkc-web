@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§470` (440 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§471` (441 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -483,12 +483,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §468 | Regresión y reparación de la tinta de botones sin color declarado en Termux: `studio/53b9456` cambió `#30323a` sobre `#d6d7d7` por `#ffffff` sobre gris claro; parche en `aparienciaDe` (`vista-previa.js:645-650`) que elige `TEMA_APARATO.texto` cuando `boton && !fondo`; franja y=25..83 `blanco=96 gris=1890 oscuro=18370`, `node medir.mjs` `viejo=#30323a nuevo53=#ffffff actual=#ffffff`; `prueba: todo en orden` (24 reglas, 9/9), tres golden Go PASS, métricas sin bajada; segundo defecto del `alto: 0` medido y no implementado | [69-regresion-termux-tinta.md](evidencia/69-regresion-termux-tinta.md) |
 | §469 | Diálogos publicados por el intérprete pintados en la vista previa: `vista-previa.js` no leía `ejecucion.dialogos` y CDP daba `pixelesIguales:true`; `dialogoDeModelo()` copia título/mensaje/botones del último diálogo, `modeloConEjecucion()` publica `dialogoVista` sin mutar y `pintarDialogo()` centra el rect y pinta los textos del modelo; falsación CDP `pixelesIguales:false`, 140949 píxeles y 563796 bytes cambiados, `textoConDialogo:true`; `prueba: todo en orden` (24 reglas, 9/9) y ocho cifras sin bajada; ApkShare sigue sin diálogo (`ListView.getAdapter()` no modelado) | [70-dialogos-pintados.md](evidencia/70-dialogos-pintados.md) |
 | §470 | Altura de fila del menú del Gestor a 60 dp: el `+18` de `bajar` era correcto (primera fila ART y=134 frente a pintada 135, menos 48 px de barra de estado); lo que faltaba era alto de fila, 48 dp en el pintor frente a 59,20 dp en ART (`numpy.polyfit` sobre cinco centros de tinta, umbral 60). Diff en `vista-previa.js` tras el bucle `bajar`, dentro de `ajustaCabeceraGestor`: `:1124` comentario, `:1141` `id/menu_list` → `{y:90,alto:300}`, `:1148` cinco ítems → `{y:90+60*i,alto:60}`, con **incertidumbre abierta** (repetir con umbral 40). Métricas menú 0.5885→0.7023, pantalla 0.7959→0.807, título 0.7668→0.7671, `sucio` 0.316→0.1275 y MAE 24.76→12.73; cinco apps sin bajada. Hit-test 120/180/240/300/360 → `menu_toggle_theme`/`menu_toggle_hidden`/`menu_sorter`/`menu_create_new_directory`/`menu_quick_switch`; verificación en orden y tres golden PASS; auditoría sin hallazgos; sin gate, e2e, publicación ni push | [71-menu-altura-fila-60dp.md](evidencia/71-menu-altura-fila-60dp.md) |
+| §471 | Piso de altura anclado de los botones de Termux: los 37 avisos de consola eran ruido (quitar 14 no movió un solo rect); la causa era `alto=0`/`alto=1` (`new_session` crudo `{x:123,y:0,ancho:120,alto:0}` → escalado `{x:328,y:0,ancho:320,alto:1}`) y el piso centrado de `modeloConMinimos` (`y=-20`). `anclarPisoBoton` (`vista-previa.js:1520-1539`, invocada en `:1628-1634` dentro de `rectsEscalados`, antes de escalar) ancla `y` con 40 dp solo para botones; `prueba.js` y el contrato página↔Go intactos. Sonda: crudo `y=0,alto=1`, mínimos `y=-20,alto=40`, `HEAD` `y=0,alto=40`; tres golden PASS y ocho SSIM sin bajada, con la salvedad de `metricas.py`. Evidencia corregida: la pristine no era `vista-previa.mine.js`, SHA-256 `666d1778…` | [72-piso-botones-termux.md](evidencia/72-piso-botones-termux.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466`, `§467`, `§468`, `§469` y `§470`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466`, `§467`, `§468`, `§469`, `§470` y `§471`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad: **reserva vacía, no medición**), `§315-316` (incremental), `§321-325` (infra),
@@ -962,6 +963,29 @@ dp) y el panel termina en y≈435, con el quinto dentro; sin hallazgos. **Incert
 falta repetir la medición con umbral 40; no se afirma que el residuo sea el mismo. Recuento
 verificado: 440 entradas / 441 filas con cabecera (`grep -c '^| §' docs/evidencia.md` → 441).
 Sin gate, `e2e.sh`, publicación ni push; sin inventar contenido.
+
+**§471 medido**: el 2026-11-29 el builder `ses_dd691fbfcffeb5J0nAd8PCNUlD` y el auditor
+`ses_dd6841902ffew5ehkGw07h2T51` (RECHAZO por evidencia y, tras cerrarla, APROBAR)
+anclaron el piso de altura de los botones de Termux en
+`studio/vista-previa.js:1520-1539` (`anclarPisoBoton`, invocada en `:1628-1634` dentro de
+`rectsEscalados`, antes de escalar, para que pintura e hit-test usen la misma capa). Los 37
+avisos de consola eran ruido —quitar 14 no movió un solo rect—; la causa era `alto=0`/`alto=1`
+(`new_session` crudo `{x:123,y:0,ancho:120,alto:0}` → escalado `{x:328,y:0,ancho:320,alto:1}`)
+y el piso centrado de `modeloConMinimos` (`y=-20`). La sonda dio crudo
+`toggle_keyboard`/`new_session` en `y=0,alto=1` con `arriba=34.33333333333333 /
+35.83333333333333`, mínimos en `y=-20,alto=40` con `arriba=14.333333333333329 /
+15.833333333333329`, y `HEAD` en `y=0,alto=40` con `arriba=34.33/35.83`; el JSON tiene 13
+nodos y `rectsEscalados` emite 12. El fail-closed con `com.otra.app` mantuvo los botones
+anclados por firma, `boton_normal` (`alto=48`) en `y=24`/`y=28` y `id/fuera_de_firma`
+(`y=-4,alto=40,declarado`) sin mover. La evidencia se corrigió: `vista-previa.mine.js` no era
+pristine (tenía `anclarPisoBoton` ×3) y la pristine de `bb333c58^` da SHA-256 `666d1778…`.
+`node prueba.js`, `prueba-launcher.js` con `raiz` idéntico, tres golden `--- PASS`
+(`ok … 0.043-0.045s`) y ocho SSIM sin bajada frente a §470, con la salvedad de que
+`metricas.py` compara PNG almacenados y no regenera el pintor. Guardias:
+`git rev-parse HEAD:studio`=`bb333c5803ab7f06219589673317ab1e32476485` y pin
+`f8a44768c1b1bb6b53dabf7af55d6dfb30e8e768`, rama `ahead 33` sin push. Recuento verificado:
+441 entradas / 442 filas con cabecera (`grep -c '^| §' docs/evidencia.md` → 442). Sin gate,
+`e2e.sh`, publicación ni push; sin inventar contenido.
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita
 números de línea del fichero antiguo de 14.501 líneas: hoy el equivalente es buscar `§1` (88 tests) y
