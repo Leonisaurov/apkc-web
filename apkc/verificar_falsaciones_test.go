@@ -305,6 +305,37 @@ func TestSfQueAnunciaV3SinBloqueV3SeRechaza(t *testing.T) {
 	}
 }
 
+// TestPoliticaFailClosedFrenteApksignerSinMinSdk fija la decisión de política: apkc no tiene
+// --min-sdk-version y rechaza estos tres paquetes aunque `apksigner verify --min-sdk-version 24`
+// los acepte (desde el SDK 24 la plataforma no usa la v1). Con --min-sdk-version 18 apksigner
+// rechaza los dos de v1; el de v4 exige además --v4-signature-file, y entonces coincide con apkc.
+// La diferencia es solo de política, no de verdad sobre la firma.
+func TestPoliticaFailClosedFrenteApksignerSinMinSdk(t *testing.T) {
+	dir := t.TempDir()
+	casos := []struct {
+		nombre  string
+		crear   func(*testing.T, string) string
+		esperar func(*verificacion) bool
+	}{
+		{"v1-cert-ajeno", materializarV1CertAjeno, func(v *verificacion) bool { return !v.v1 && !v.v2 }},
+		{"sf-sin-v3", materializarSfSinV3, func(v *verificacion) bool { return !v.v1 }},
+		{"v4-cert-ajeno", materializarV4CertAjeno, func(v *verificacion) bool { return !v.v4 }},
+	}
+	for _, caso := range casos {
+		t.Run(caso.nombre, func(t *testing.T) {
+			ruta := caso.crear(t, dir)
+			v, err := verificarApk(ruta)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !caso.esperar(v) {
+				t.Errorf("apkc aprobó %s bajo política fail-closed: v1=%v v2=%v v4=%v",
+					caso.nombre, v.v1, v.v2, v.v4)
+			}
+		})
+	}
+}
+
 // TestMaterializarFalsacionesParaOraculo deja los cinco artefactos en $FALSACION_DIR para
 // poder correr `apkc verify` y `apksigner verify` sobre exactamente los mismos bytes.
 func TestMaterializarFalsacionesParaOraculo(t *testing.T) {

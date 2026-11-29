@@ -20,6 +20,16 @@ package main
 // Tampoco se valida la cadena de confianza: el certificado de debug es auto-firmado
 // y no hay ancla que lo respalde, así que se informa de él (asunto, serie, caducidad) sin afirmar
 // que sea digno de confianza; `apksigner` hace exactamente lo mismo y lo llama "not trusted".
+//
+// POLÍTICA fail-closed: `apkc verify` no tiene --min-sdk-version y SIEMPRE verifica la v1 y exige
+// que los certificados cuadren entre esquemas, que la raíz del linaje sea el firmante v2 y que los
+// esquemas declarados en X-Android-APK-Signed estén presentes. Por eso rechaza tres paquetes que
+// `apksigner verify --min-sdk-version 24` ACEPTA: v1-cert-ajeno, sf-sin-v3 y v4-cert-ajeno (a partir
+// del SDK 24 la plataforma no usa la v1 y apksigner relaja esas comprobaciones). Con
+// `apksigner verify --min-sdk-version 18` los dos primeros también se rechazan; el tercero solo se
+// comprueba si se le pasa `--v4-signature-file`, y entonces apksigner coincide con apkc. Es una
+// decisión deliberada de estrictitud, no un falso verde: quien quiera la política de la plataforma
+// con minSdk >= 24 puede pasarle ese valor a apksigner; apkc no ofrece el interruptor.
 
 import (
 	"archive/zip"

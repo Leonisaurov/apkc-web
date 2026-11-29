@@ -221,25 +221,47 @@ func TestArgumentosDeFirmaNoLlevanLaPassword(t *testing.T) {
 	}
 }
 
-// TestPasswordTemporalNoVaATmp: el fichero de la contraseña se crea junto al keystore, nunca
-// en la tmpfs de /tmp (regla 12 del repo), y sigue siendo de solo el dueño.
-func TestPasswordTemporalNoVaATmp(t *testing.T) {
-	dir := t.TempDir()
-	keystore := filepath.Join(dir, "debug.p12")
-	args, borrar, err := argumentosDeFirma(keystore, "secreta", "androiddebugkey")
+// dirFueraDeTmp da un directorio de prueba en la caché de apkc-web, no en la tmpfs de /tmp.
+func dirFueraDeTmp(t *testing.T) string {
+	t.Helper()
+	cache, err := os.UserCacheDir()
+	if err != nil || cache == "" {
+		t.Skipf("sin directorio de caché del usuario: %v", err)
+	}
+	base := filepath.Join(cache, "apkc-web")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(base, "pass-test-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+// rutaPasswordDeArgs saca de --ks-pass file: la ruta del temporal que apksigner va a leer.
+func rutaPasswordDeArgs(t *testing.T, args []string) string {
+	t.Helper()
+	for _, a := range args {
+		if strings.HasPrefix(a, "file:") {
+			return strings.TrimPrefix(a, "file:")
+		}
+	}
+	t.Fatal("apksigner no recibió --ks-pass file:")
+	return ""
+}
+
+// TestPasswordTemporalQuedaJuntoAlKeystoreFueraDeTmp: con un keystore en un directorio
+// normal, el temporal se crea a su lado y sigue siendo de solo el dueño.
+func TestPasswordTemporalQuedaJuntoAlKeystoreFueraDeTmp(t *testing.T) {
+	dir := dirFueraDeTmp(t)
+	args, borrar, err := argumentosDeFirma(filepath.Join(dir, "debug.p12"), "secreta", "androiddebugkey")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer borrar()
-	var ruta string
-	for _, a := range args {
-		if strings.HasPrefix(a, "file:") {
-			ruta = strings.TrimPrefix(a, "file:")
-		}
-	}
-	if ruta == "" {
-		t.Fatal("apksigner no recibió --ks-pass file:")
-	}
+	ruta := rutaPasswordDeArgs(t, args)
 	if filepath.Dir(ruta) != dir {
 		t.Errorf("la contraseña se escribió en %s, fuera del directorio del keystore %s", ruta, dir)
 	}
@@ -249,6 +271,36 @@ func TestPasswordTemporalNoVaATmp(t *testing.T) {
 	}
 	if permiso := info.Mode().Perm(); permiso&0o077 != 0 {
 		t.Errorf("el fichero de la contraseña es legible por otros: %o", permiso)
+	}
+}
+
+// TestPasswordTemporalHuyeDeTmp: la falsificación del crítico. Con `--keystore /tmp/x.p12`
+// el directorio del keystore es /tmp, prohibido por la regla 12; el temporal tiene que
+// caer en la caché propia (PREFIX o UserCacheDir), nunca bajo /tmp, y seguir en 0600.
+func TestPasswordTemporalHuyeDeTmp(t *testing.T) {
+	args, borrar, err := argumentosDeFirma("/tmp/x.p12", "secreta", "androiddebugkey")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer borrar()
+	ruta := rutaPasswordDeArgs(t, args)
+	t.Logf("keystore=/tmp/x.p12 -> fichero=%s", ruta)
+	if esBajoTmp(ruta) {
+		t.Errorf("el temporal %q sigue cayendo en /tmp aunque el keystore esté en /tmp", ruta)
+	}
+	info, err := os.Stat(ruta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if permiso := info.Mode().Perm(); permiso != 0o600 {
+		t.Errorf("el fichero de la contraseña tiene permisos %o, se esperaba 600", permiso)
+	}
+	datos, err := os.ReadFile(ruta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(datos) != "secreta" {
+		t.Errorf("el temporal guardó %q en vez de la contraseña", datos)
 	}
 }
 
