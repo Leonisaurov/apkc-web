@@ -511,6 +511,12 @@ func camposDeConfig(c string) camposConfig {
 				f.locale |= uint32(partes[i+1][1])<<16 | uint32(partes[i+1][2])<<24
 			}
 		case len(p) == 3 && (p[0] == 'r' || p[0] == 'R'):
+			if i > 0 && esLengua(partes[i-1]) {
+				// el `rXX` de `es-rMX` ya lo consumió el caso de lengua y escribió language y
+				// country; volver a empaquetarlo sobrescribe el locale con un código menor y
+				// desordena los bloques (medido con values-es-rAA, oráculo 34.0.0)
+				break
+			}
 			// región sin idioma (values-rZZ): aapt2 la empaqueta como un código de tres letras
 			// en language, con la marca 0x80 en el primer byte (medido con 34.0.0 y 35.0.1)
 			if x, y, ok := paquetaRegionSola(p); ok {
