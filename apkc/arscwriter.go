@@ -424,11 +424,10 @@ func navegacionDe(c string) uint8 {
 	return 0
 }
 
-// paquetaRegionSola: aapt2 guarda un calificador `rXX` sin idioma como un código de tres letras
-// "XXr" en language: cinco bits por letra, en orden inverso y sin el prefijo 'a', con la marca
-// 0x80 en el primer byte. Medido con build-tools 34.0.0 y 35.0.1: values-rMX da dd 91 (0x5d91) y
-// values-rZZ da e7 31 (0x6731), que `aapt2 dump resources` imprime como `(rmx)` y `(rzz)`.
-func paquetaRegionSola(p string) (byte, byte, bool) {
+// letrasRegion valida un calificador `rXX` (o `RXX`) y devuelve sus dos letras en minúscula.
+// La normalización es común a los tres sitios que escriben región: el empaquetado de `rXX` solo,
+// `language`+`country` en camposDeConfig y los bytes de configDe.
+func letrasRegion(p string) (byte, byte, bool) {
 	if len(p) != 3 || (p[0] != 'r' && p[0] != 'R') {
 		return 0, 0, false
 	}
@@ -440,6 +439,18 @@ func paquetaRegionSola(p string) (byte, byte, bool) {
 		b += 'a' - 'A'
 	}
 	if a < 'a' || a > 'z' || b < 'a' || b > 'z' {
+		return 0, 0, false
+	}
+	return a, b, true
+}
+
+// paquetaRegionSola: aapt2 guarda un calificador `rXX` sin idioma como un código de tres letras
+// "XXr" en language: cinco bits por letra, en orden inverso y sin el prefijo 'a', con la marca
+// 0x80 en el primer byte. Medido con build-tools 34.0.0 y 35.0.1: values-rMX da dd 91 (0x5d91) y
+// values-rZZ da e7 31 (0x6731), que `aapt2 dump resources` imprime como `(rmx)` y `(rzz)`.
+func paquetaRegionSola(p string) (byte, byte, bool) {
+	a, b, ok := letrasRegion(p)
+	if !ok {
 		return 0, 0, false
 	}
 	empaquetado := uint16(b-'a')<<10 | uint16(a-'a')<<5 | uint16('r'-'a')
@@ -506,9 +517,12 @@ func camposDeConfig(c string) camposConfig {
 			// locale es el u32 little endian de los cuatro bytes language[2] country[2], que es
 			// lo que compara ResTable_config::compare (medido con es y es-rMX)
 			f.locale = uint32(p[0]) | uint32(p[1])<<8
-			if i+1 < len(partes) && len(partes[i+1]) == 3 &&
-				(partes[i+1][0] == 'r' || partes[i+1][0] == 'R') {
-				f.locale |= uint32(partes[i+1][1])<<16 | uint32(partes[i+1][2])<<24
+			if i+1 < len(partes) {
+				if a, b, ok := letrasRegion(partes[i+1]); ok {
+					// aapt2 normaliza country a mayúsculas: `values-es-rmx` escribe 65 73 4d 58 y
+					// `dump resources` imprime `(es-rMX)` (medido con build-tools 34.0.0 y 35.0.1)
+					f.locale |= uint32(a-('a'-'A'))<<16 | uint32(b-('a'-'A'))<<24
+				}
 			}
 		case len(p) == 3 && (p[0] == 'r' || p[0] == 'R'):
 			if i > 0 && esLengua(partes[i-1]) {
@@ -553,9 +567,10 @@ func configDe(calificador string) []byte {
 	for i, p := range partes {
 		if esLengua(p) {
 			b[8], b[9] = p[0], p[1]
-			if i+1 < len(partes) && len(partes[i+1]) == 3 &&
-				(partes[i+1][0] == 'r' || partes[i+1][0] == 'R') {
-				b[10], b[11] = partes[i+1][1], partes[i+1][2]
+			if i+1 < len(partes) {
+				if a, z, ok := letrasRegion(partes[i+1]); ok {
+					b[10], b[11] = a-('a'-'A'), z-('a'-'A')
+				}
 			}
 			break
 		}
