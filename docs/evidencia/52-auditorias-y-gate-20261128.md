@@ -90,4 +90,6 @@ reparación; los `incierto` quedan como preguntas abiertas y no se aplican.
 Este `§` no cierra filas del plan. El gate con `APK_FIXTURE` sigue rojo (`228` bien, `41` mal), así
 que `--locale` queda **en verificación** aunque la punta Go (§290) y la punta CDP puntual (§326)
 estén medidas; tampoco revalida ni invalida lo ya medido en §11, §44 ni §45 (regla 11: el alcance
-es el cambio). Sin publicación, sin red externa y sin push.
+es el cambio). Tras la integración de los frentes de esta sesión, la punta CDP del gate y la
+publicación siguen pendientes: ninguna fila del plan cambia de estado sin su comando en verde. Sin
+publicación, sin red externa y sin push.
