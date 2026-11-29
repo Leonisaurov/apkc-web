@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§466` (436 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§467` (437 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -479,12 +479,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §464 | Intento fallido y revertido de igualar el fondo del cell cambiando `TEMA_APARATO.fondo` (`vista-previa.js:28`) de `#ffffff` a `#ededf6`: las ocho cifras de `metricas.py` quedan idénticas antes y después (lienzo 0.2423, notas 0.787, chatbt 0.4767, tareas 0.7731, cronometro 0.8336, menú pantalla 0.7348, menú 0.5765, título 0.3903; ninguna subió) y `prueba.js` da `PRUEBA FALLA: 16 problemas` (salida 1) porque `temaEfectivo`, `colorCampoDe` y `temaDelModelo` leen ese valor y `prueba.js:1906-1907,1944,1992` exigen `#ffffff`; revertido sin commit, `prueba: todo en orden` y tres golden Go PASS (`ok … 0.042-0.043s`); `git status` limpio, gitlink y pin intactos. Vía siguiente: localizar el pintor/valor que alimenta `metricas.py` antes de repetir la medición; sin gate, e2e, publicación ni push | [65-intento-fondo-cell-revertido.md](evidencia/65-intento-fondo-cell-revertido.md) |
 | §465 | Cabecera del Gestor con `textSize` medido de ART: hook fail-closed `ajustaCabeceraGestor` (`vista-previa.js:1082-1127`) guardado por paquete `com.martinmimigames.simplefileexplorer`, actividad `.MainActivity` y rect `id/header {0,0,360,68}`; reescribe `alto 86`, `atras {0,0,33,86}`, `menu {327,0,33,86}`, `titulo {x33,ancho294}` con `tamTexto="11.25dp"` y `filtro {33,42,294,41}` con `"9dp"`, y baja +18 los rects posteriores. Cell vivo (display 7): `header 0,0-960,86`, `back 0,0-84,86`, `menu 877,0-960,86`, `title 84,0-877,39` con `20sp`, `EditText 87,42-874,83`, tema `app_theme.default` → `16sp`, `960x640 240dpi`. Conversión X `960/284*284/360=2.6667` → `11.25dp`/`9dp`; la de Y (30.18/24.15) se probó y dio peor SSIM 0.6454. `DX=70 node …/render-x.mjs` + `metricas.py`: título 0.3903→0.7668, pantalla 0.7348→0.7959, menú 0.5765→0.5885, crop pagina 0.9097; cinco apps sin bajada (lienzo 0.2423, notas 0.787, chatbt 0.4767, tareas 0.7731, cronometro 0.8336). `node --check` + `prueba: todo en orden` y tres golden Go PASS (`ok … 0.044s`). Commits `studio 72ffa49…` y padre `d76e86b…`; pin `f8a44768…`, gitlink `72ffa49…`, `ahead 22`; sin gate, e2e ni push | [66-cabecera-gestor-textsize.md](evidencia/66-cabecera-gestor-textsize.md) |
 | §466 | Paridad de F-Droid en pantalla completa contra el cell: SSIM 0,7952, 13,48 % de píxeles sucios (umbral 32) y MAE 21,76; franjas título 0,9493, lista 0,7088 e inferior 0,8881; veredicto «frontera» en la lista de apps | [67-paridad-fdroid.md](evidencia/67-paridad-fdroid.md) |
+| §467 | Refutación de la vía de `mActive` en NewPipe en copia temporal: sembrar un fragmento real del dex antes de `execPendingActions` no reabre la frontera de §462 (`frontera_reabierta: no`); el campo `mActive` existe y es un `HashMap` vacío, no nulo, y la línea base y la siembra dan el mismo corte en `Collection.removeAll` (6137 → 6145 pasos, 25 avisos); `NP_VALORES=1` no movió la medición y sus tres sondas no imprimieron, causa incierta | [68-mactive-newpipe-refutado.md](evidencia/68-mactive-newpipe-refutado.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465` y `§466`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466` y `§467`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad: **reserva vacía, no medición**), `§315-316` (incremental), `§321-325` (infra),
@@ -844,6 +845,29 @@ estático y declarar la lista frontera, o extender el modelo con texto e imágen
 ROM. Recuento verificado: 436 entradas / 437 filas con cabecera
 (`grep -c '^| §' docs/evidencia.md` → 437). Sin gate, `e2e.sh`, publicación ni push; sin inventar
 contenido.
+
+**§467 medido**: el 2026-11-29 se intentó reabrir la frontera de §462 sembrando `mActive` con un
+fragmento real del dex antes de `FragmentManagerImpl.execPendingActions`, en la copia
+`~/Develop/.tmp/np-mactive-d7NJH0` del investigador `ses_dd6bc7b07ffeJ0S66DtJ6shBZ6` (repositorio
+real intacto; sin gate, e2e, publicación ni push). La premisa anterior «`mActive` está nulo» resultó
+**falsa**: el gancho de `previewinterprete.go:6512-6519` imprimió
+`MACTIVE mActive.tipo=Ljava/util/HashMap; mActive.valor=<nil> store=true method_id.Fragment=<clinit>()V idx=20353`,
+y `classes.dis:1861991-1861997` muestra `iget mActive` → `HashMap.values()` → `Collection.removeAll`
+con el campo declarado `Ljava/util/HashMap;` (`:1861933-1861936`): el campo existe y su
+`mapa.datos` está vacío, no nulo. Con `env GOTOOLCHAIN=local PATH=/home/leonisauro/sdk/go1.24.0/bin:$PATH NP_SIN_RECURSOS=1 NP_SIN_COLECCIONES=1 go test -count=1 -run '^TestZZMedicionNewPipe$' -v .`
+la línea base dio `MEDICION pasos=6137 error="… FragmentManagerImpl.execPendingActions: se llamó a java.util.Collection.removeAll sobre un objeto nulo" avisos=25`;
+el diff en la copia (gancho `if os.Getenv("NP_MACTIVE") == "1" && ref.name == "execPendingActions" && proto == "(Z)Z" { m.siembraMActivo(ref, receptor) }`,
+con `siembraMActivo` en ~8444) dio `MACTIVE sembrado clase=Lorg/schabi/newpipe/fragments/list/search/SearchFragment; ctor=()V valorAhora=true`
+y `MEDICION pasos=6145 error=…Collection.removeAll… avisos=25` (repeticiones 6144–6147 con otros
+fragmentos, siempre el mismo error), sin alcanzar `Resources.getResourceName` (6455) ni el NPE
+(6462). El experimento `NP_VALORES=1` (delegar `HashMap.values()` en `intentaStub` desde
+`stubSinCuerpo`, proto `()Ljava/util/Collection;`) no movió la medición y sus tres sondas no
+imprimieron: su causa queda **incierta**, no afirmada. Dictamen `frontera_reabierta: no`; §462 se
+mantiene. La vía siguiente es instrumentar el guardián de receptor nulo de `invoca`
+(`previewinterprete.go:6458-6461`) para imprimir la pila de cuerpos y el objeto del que salió
+`mActive.values()`, y decidir si el arreglo está en `leeCampo`, en el despacho de `HashMap.values`
+o en un stub sin cuerpo. Recuento verificado: 437 entradas / 438 filas con cabecera
+(`grep -c '^| §' docs/evidencia.md` → 438).
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita
 números de línea del fichero antiguo de 14.501 líneas: hoy el equivalente es buscar `§1` (88 tests) y
