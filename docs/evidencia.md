@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§463` (433 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§464` (434 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -476,12 +476,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §461 | F0 del plan `.so`: coste de `io.Copy(sha256.New(), …)` sobre 69.790.576 B medido en nativo (0,060–0,077 s) y en wasm (0,684–0,834 s sostenido, 5,06 s en la primera ejecución), con 208 B/op y 3 allocs/op en ambos. Dos ABI no caben en 1 s en wasm (1,37–1,67 s); la vía es no hashear `.so` grandes dentro de wasm. Benchmark temporal en `previewfirma_test.go`, sin commitear en el submódulo; sin gate, e2e, publicación ni push | [62-hash-nativo-coste.md](evidencia/62-hash-nativo-coste.md) |
 | §462 | Reauditoría del corte de 6137 de NewPipe en copia temporal con instrumentación en `previewinterprete.go:6458`: el símbolo ausente es `Collection.removeAll` (`owner=Ljava/util/Collection;`, `proto=(Ljava/util/Collection;)Z`, receptor nulo), invocado desde `FragmentManagerImpl.execPendingActions`; no es ofuscación, la tabla `parchesInvocacion` no se extiende. El servicio de colecciones lo resuelve (6455, corte en `Resources.getResourceName`) y con los tres servicios 6462 con NPE de `MainActivity.onCreate`; `error==''` no alcanzable, se mantiene la frontera de §460 corrigiendo su etiqueta: el corte inmediato es de colecciones, no un `method_id` Fragment; tests focales en `zz_auditoria_test.go`; sin gate, e2e ni publicación | [63-recorte-newpipe-collection-removeall.md](evidencia/63-recorte-newpipe-collection-removeall.md) |
 | §463 | F0 de geometría del menú del Gestor en el cell vivo: `create-device fase-h-f0` → 6, `create-display 6` → 7, SF `11529215048842541667`; `am start -a android.intent.action.MAIN --display 7` y `input -d 7 tap 912 108` abren el menú; el PNG de 960×640 es idéntico en píxeles al de §58. Medido: primer `#5f5f5f` en y=200 a x=742, panel hasta x=959, `#3c3c3c` en x=500 a y=48..89 y 131..133, `#2c2c2c` a y=134..615; con umbral 60, `filas con tinta: 156 412` y `min x por banda` 771/779/764/798/758 (`777` no se reproduce, sí `764` y `798`). Conversión a dp y canvas con X=3,3803, Y=1,2598 y scala 0,789 como aproximación heredada de §444/§459; sin gate, e2e, publicación ni push | [64-geometria-menu-f0.md](evidencia/64-geometria-menu-f0.md) |
+| §464 | Intento fallido y revertido de igualar el fondo del cell cambiando `TEMA_APARATO.fondo` (`vista-previa.js:28`) de `#ffffff` a `#ededf6`: las ocho cifras de `metricas.py` quedan idénticas antes y después (lienzo 0.2423, notas 0.787, chatbt 0.4767, tareas 0.7731, cronometro 0.8336, menú pantalla 0.7348, menú 0.5765, título 0.3903; ninguna subió) y `prueba.js` da `PRUEBA FALLA: 16 problemas` (salida 1) porque `temaEfectivo`, `colorCampoDe` y `temaDelModelo` leen ese valor y `prueba.js:1906-1907,1944,1992` exigen `#ffffff`; revertido sin commit, `prueba: todo en orden` y tres golden Go PASS (`ok … 0.042-0.043s`); `git status` limpio, gitlink y pin intactos. Vía siguiente: localizar el pintor/valor que alimenta `metricas.py` antes de repetir la medición; sin gate, e2e, publicación ni push | [65-intento-fondo-cell-revertido.md](evidencia/65-intento-fondo-cell-revertido.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462` y `§463`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463` y `§464`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad: **reserva vacía, no medición**), `§315-316` (incremental), `§321-325` (infra),
@@ -777,6 +778,29 @@ el `777` que el crítico no pudo reproducir no se reproduce con esa definición 
 scala 0,789 (`vista-previa.js:758`) se declara como **aproximación heredada de §444/§459**, no como
 medición nueva. Recuento verificado: 433 entradas / 434 filas con cabecera
 (`grep -c '^| §' docs/evidencia.md` → 434). Sin gate, `e2e.sh`, publicación ni push.
+
+**§464 medido**: el 2026-11-29 el builder `ses_dd6c0a4acffeN04HGSJVRE7Ryh` intentó igualar el fondo
+del cell cambiando `TEMA_APARATO.fondo` (`vista-previa.js:28`) de `#ffffff` a `#ededf6`, con la
+hipótesis de que el fondo por defecto medido en seis apps es `(237,237,246)`. El comando
+`python3 ~/.cache/apkc-web/fase-h/menu-diff/metricas.py`, antes y después, dio las ocho cifras
+idénticas: lienzo 0.2423, notas 0.787, chatbt 0.4767, tareas 0.7731, cronometro 0.8336, menú
+pantalla 0.7348, menú 0.5765 y título 0.3903; ninguna subió, así que la regla 18 descarta el cambio.
+`cd studio && node prueba.js` con el cambio aplicado dio `PRUEBA FALLA: 16 problemas` (salida 1):
+`temaEfectivo` cambió al añadir la regla de lista (`{"fondo":"#ededf6",…}`), siete temas
+(catppuccin, rose-pine, tokyo-night, gruvbox, taller, terminal y azul-refinado) dejaron de separar
+la pantalla del tema del editor, `temaEfectivo` no usó el tema del aparato sin color declarado, la
+pantalla de Contador no se pintó con el blanco del aparato (`{"fondoPintado":"#ededf6","marcos":2}`),
+el alfa heredado rompió el contraste derivado, `temaDelModelo` sin segundo argumento cambió y el
+`EditText` sin fondo no pintó el blanco del tema. Causa: `temaEfectivo` (`vista-previa.js:700`),
+`colorCampoDe` (`:714,719`) y `temaDelModelo` leen `TEMA_APARATO.fondo`, y
+`prueba.js:1906-1907,1944,1992` exigen `#ffffff`. Tras revertir, `prueba: todo en orden` y tres
+golden Go PASS antes, durante y después (`ok … 0.042-0.043s`). Decisión: revertido, sin commit;
+`git status -sb` limpio (`## web...origin/web [ahead 20]`), `git -C studio status -sb` limpio, gitlink
+`HEAD:studio=18d6dc0…` y pin del emulador `f8a44768…` intactos. Vía siguiente concreta: la métrica no
+reaccionó porque el fondo del cell no pasa por `TEMA_APARATO.fondo` en la ruta que comparan las
+capturas; hace falta localizar el pintor/valor que alimenta `metricas.py` antes de repetir la
+medición. Recuento verificado: 434 entradas / 435 filas con cabecera
+(`grep -c '^| §' docs/evidencia.md` → 435). Sin gate, `e2e.sh`, publicación ni push.
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita
 números de línea del fichero antiguo de 14.501 líneas: hoy el equivalente es buscar `§1` (88 tests) y
