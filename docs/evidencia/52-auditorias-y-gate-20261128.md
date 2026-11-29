@@ -4,8 +4,9 @@ Fecha: 2026-11-28. Fuentes vivas: los logs `~/.cache/apkc-web/gate-e2e-20261128/
 `~/.cache/apkc-web/verif-navegador-final.log`, más los doce informes
 `~/.cache/apkc-web/aud12-*.md`. Los logs de pruebas sueltas de aquella sesión se retiraron en la
 limpieza de caché: sus cifras se transcriben aquí de la sesión con el comando reproducible que las
-acompaña, no como salidas verificables en disco. No se ejecutó gate ni suite para escribir este `§`.
-Lo que no está en un log se marca `incierto`.
+acompaña, no como salidas verificables en disco. No se ejecutó gate ni suite para transcribir los
+hallazgos de aquella sesión; el gate final que se documenta al final sí corrió sobre el árbol
+integrado. Lo que no está en un log se marca `incierto`.
 
 Cierre documental posterior, sin gate ni suite completa: los commits `135340d`, `8201478` y
 `a6bcfc2` dejaron ejecutado el oráculo 34.0.0 de `values-rZZ`/`es-rAA` con tres tests focales
@@ -100,6 +101,28 @@ reparación; los `incierto` quedan como preguntas abiertas y no se aplican.
 Este `§` no cierra filas del plan. El gate con `APK_FIXTURE` sigue rojo (`228` bien, `41` mal), así
 que `--locale` queda **en verificación** aunque la punta Go (§290) y la punta CDP puntual (§326)
 estén medidas; tampoco revalida ni invalida lo ya medido en §11, §44 ni §45 (regla 11: el alcance
-es el cambio). Tras la integración de los frentes de esta sesión, la punta CDP del gate y la
-publicación siguen pendientes: ninguna fila del plan cambia de estado sin su comando en verde. Sin
-publicación, sin red externa y sin push.
+es el cambio). Tras la integración de los frentes de esta sesión, la punta CDP del gate ya está en
+verde sobre el árbol final (párrafo final de este `§`); la publicación sigue pendiente: no se ha
+hecho `surge` ni push. Ninguna fila del plan cambia de estado sin su comando en verde.
+
+### Gate final sobre el árbol integrado (`1fad569`)
+
+```sh
+PREFIX=$HOME/.cache/apkc-web/gate-e2e-20261128 \
+APKC_HARNESS=$HOME/.cache/apkc-web/apkc-harness \
+STUDIO_SERVIDOR_PORT=8793 STUDIO_CREAR_PORT=8794 STUDIO_PORT=9346 \
+sh tools/correr.sh gate
+```
+
+Salida literal (`$HOME/.cache/apkc-web/gate-e2e-20261128/gate-final5.log`):
+
+```
+  crear: todo en orden (36 comprobaciones)
+  pestaña: 269 comprobaciones, apk firmada dentro de chromium de 10262 bytes y verificada
+e2e: todo en orden
+```
+
+Este gate sustituye sobre el árbol final los estados rojos anteriores (`228 comprobaciones bien,
+41 mal` con `APK_FIXTURE` y `268 comprobaciones bien, 1 mal` en la corrida posterior) y deja la
+punta CDP en verde. No cubre la fixture traducida de `--locale`; no hay publicación (`surge`) ni
+push.
