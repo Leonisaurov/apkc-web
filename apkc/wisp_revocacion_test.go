@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -67,6 +68,43 @@ func TestDecisionWISPRevocadaCierraElNucleo(t *testing.T) {
 	}
 	if _, _, err := validarPeticionPuente(contratoPuenteWisp, relay, coordPuentePrueba, destinoPuentePrueba, token); !errors.Is(err, ErrDecisionRevocada) {
 		t.Fatalf("la generación vieja no debía volver a valer: %v", err)
+	}
+}
+
+// Condición 2b: el token viaja a la página como cadena decimal. Un uint64
+// devuelto por el global de js/wasm se convierte a float64 en syscall/js y
+// pierde el bit de 2^53+1; aquí se falsifica el round-trip exacto y se comprueba
+// que la generación resultante sigue gobernando la autorización y la revocación.
+func TestTokenDecisionJSRoundTripExacto(t *testing.T) {
+	const gen = uint64(9007199254740993) // 2^53 + 1
+	token := tokenDecisionWISP(gen)
+	if _, ok := any(token).(string); !ok {
+		t.Fatalf("el token devuelto al puente no es string sino %T", token)
+	}
+	if token != "9007199254740993" {
+		t.Fatalf("token=%q, se esperaba \"9007199254740993\"", token)
+	}
+	// El mismo ParseUint(...,10,64) que usa campoUintPuente al leer la petición.
+	recibido, err := strconv.ParseUint(token, 10, 64)
+	if err != nil || recibido != gen {
+		t.Fatalf("round-trip=%d err=%v, se esperaba %d", recibido, err, gen)
+	}
+	// Evidencia del fallo evitado: la ruta float64 sí redondea el token.
+	redondeado := strconv.FormatUint(uint64(float64(gen)), 10)
+	if redondeado == token {
+		t.Fatal("la conversión float64 no redondeó; la falsificación no muestra el fallo")
+	}
+	t.Logf("generación=%d token=%q (%T) por float64=%q round-trip=%d", gen, token, token, redondeado, recibido)
+
+	relay := RelaysWISP()[0]
+	conDecisionRestaurada(t, relay)
+	decisionesWISP.estado[relay] = estadoDecisionWISP{gen: gen, activa: true}
+	if !decisionVigenteWISP(relay, recibido) {
+		t.Fatal("la generación reconstruida desde la cadena no autoriza el relay")
+	}
+	revocarDecisionWISP(relay)
+	if decisionVigenteWISP(relay, recibido) {
+		t.Fatal("la revocación por generación no alcanzó al token reconstruido")
 	}
 }
 

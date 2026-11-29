@@ -93,6 +93,16 @@ func revocarDecisionWISP(relay string) {
 	decisionesWISP.estado[relay] = e
 }
 
+// tokenDecisionWISP convierte la generación al decimal exacto que espera la
+// página. Se entrega como cadena, nunca como número: syscall/js convierte
+// uint64 a float64 (js.go:184-185), que redondea cualquier generación mayor que
+// 2^53 antes de llegar al hospedador; un string cruza el límite sin perder
+// bits. La firma interna sigue siendo uint64 y la revocación sigue comparando
+// generaciones.
+func tokenDecisionWISP(gen uint64) string {
+	return strconv.FormatUint(gen, 10)
+}
+
 // decisionVigenteWISP decide si la resolución puede seguir. El token 0 es el
 // de los llamadores que aún no registran decisiones (el puente actual): vale
 // solo mientras el relay no haya sido revocado en esta instancia. Un token

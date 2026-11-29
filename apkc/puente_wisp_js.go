@@ -69,17 +69,19 @@ func init() {
 	// La decisión de consentimiento también se registra en el núcleo. La página
 	// ya vacía su Set al revocar; estos dos enganches permiten que el núcleo
 	// retire su propia decisión y niegue la resolución sin abrir socket.
+	// `autorizar` entrega el token como cadena decimal: devolver el uint64 haría
+	// que syscall/js lo redondeara a float64 por encima de 2^53.
 	global.Set("apkcWispDecision", map[string]any{
 		"autorizar": js.FuncOf(func(this js.Value, args []js.Value) (valor any) {
 			defer func() {
 				if r := recover(); r != nil {
-					valor = uint64(0)
+					valor = tokenDecisionWISP(0)
 				}
 			}()
 			if len(args) == 0 {
-				return uint64(0)
+				return tokenDecisionWISP(0)
 			}
-			return autorizarDecisionWISP(campoTextoPuente(args[0], "relay"))
+			return tokenDecisionWISP(autorizarDecisionWISP(campoTextoPuente(args[0], "relay")))
 		}),
 		"revocar": js.FuncOf(func(this js.Value, args []js.Value) (valor any) {
 			defer func() {
