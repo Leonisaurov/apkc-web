@@ -124,5 +124,45 @@ e2e: todo en orden
 
 Este gate sustituye sobre el árbol final los estados rojos anteriores (`228 comprobaciones bien,
 41 mal` con `APK_FIXTURE` y `268 comprobaciones bien, 1 mal` en la corrida posterior) y deja la
-punta CDP en verde. No cubre la fixture traducida de `--locale`; no hay publicación (`surge`) ni
-push.
+punta CDP en verde. No cubre la fixture traducida de `--locale`.
+
+### Publicación y verificación sobre el árbol final (2026-11-28)
+
+Con posterioridad al gate de arriba se empujó, se publicó y se verificó el árbol final, así que
+la publicación **ya no está pendiente**. Los cuatro comandos y sus salidas, transcriptos de la
+sesión:
+
+```sh
+git push origin web
+```
+
+Salida: `52051e1..73d0ec1  web -> web`. En el mismo empuje se publicaron `apkc-emulador`
+(`HEAD:refs/heads/integrar-interprete`, commit `4c2b197`) y `apkc-studio`
+(`HEAD:refs/heads/main`, commit `8292f64`).
+
+```sh
+PREFIX=$HOME/.cache/apkc-web/publicar-20261128 \
+ANDROID_STUB_JAR=/home/leonisauro/.cache/apkc-web/androidjar/android-stub-34-full.jar \
+sh tools/correr.sh sitio
+```
+
+Salida: `sitio: … (76 ficheros, version 243ba75925fe)` y `zip: …/sitio.zip (11670060 bytes)`,
+con el `apkc.wasm` del HEAD.
+
+```sh
+surge . publish
+```
+
+Ejecutado desde `sitio/`. Salida: `Success! - Published to apkc-studio.surge.sh`, versión
+`243ba75925fe`, 76 ficheros.
+
+```sh
+PREFIX=$HOME/.cache/apkc-web/verif-sitio-20261128 \
+SITIO_URL=https://apkc-studio.surge.sh/ ANDROID_JAR=… APKSIGNER=… \
+CHROME_BIN=/usr/bin/chromium SITIO_SERVIDOR_PORT=8795 SITIO_PORT=9347 \
+node studio/prueba-sitio.js
+```
+
+Salida: **`16 comprobaciones bien, 0 mal`**, `103 peticiones, 0 fuera`, y un apk de 9187 bytes
+verificada por `apksigner` v1/v2/v3. Con esto la fila 6 de `docs/plan.md` pasa a hecha sobre el
+árbol final: el host sirve la versión `243ba75925fe` y la publicación ya no está pendiente.
