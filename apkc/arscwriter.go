@@ -514,7 +514,8 @@ func camposDeConfig(c string) camposConfig {
 			// región sin idioma (values-rZZ): aapt2 la empaqueta como un código de tres letras
 			// en language, con la marca 0x80 en el primer byte (medido con 34.0.0 y 35.0.1)
 			if x, y, ok := paquetaRegionSola(p); ok {
-				f.locale = uint32(y) | uint32(x)<<8
+				// locale se lee little endian: x en +8 y y en +9, igual que en `es` ('e','s')
+				f.locale = uint32(x) | uint32(y)<<8
 			}
 		}
 	}

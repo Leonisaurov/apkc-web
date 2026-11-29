@@ -176,7 +176,9 @@ func tablaDeRecursos(recursos []recursoEntabla, layouts, ficheros []fuenteXML, s
 	for cfg := range configsGlobal {
 		nombresConfig = append(nombresConfig, cfg)
 	}
-	sort.Strings(nombresConfig)
+	// el pool global sigue el orden de configuracion del arsc, no el alfabetico: con values-es y
+	// values-rZZ, aapt2 pone primero "Region rZZ" (locale 0x31e7) y despues "Region es" (0x7365)
+	sort.SliceStable(nombresConfig, func(a, b int) bool { return menorConfig(nombresConfig[a], nombresConfig[b]) })
 	for _, cfg := range nombresConfig {
 		textos := configsGlobal[cfg]
 		sort.Strings(textos)
@@ -241,15 +243,7 @@ func tablaDeRecursos(recursos []recursoEntabla, layouts, ficheros []fuenteXML, s
 		// las configuraciones van en el orden de su valor, no en el del nombre: port (1) antes que
 		// land (2) y las densidades de menor a mayor (ldpi, mdpi, …), medido en el §137
 		sort.SliceStable(configs[1:], func(a, b int) bool {
-			ga, na, ta := claveDeConfig(configs[1:][a])
-			gb, nb, tb := claveDeConfig(configs[1:][b])
-			if ga != gb {
-				return ga < gb
-			}
-			if na != nb {
-				return na < nb
-			}
-			return ta < tb
+			return menorConfig(configs[1:][a], configs[1:][b])
 		})
 		bloques := []bloqueEscribir{}
 		for _, cfg := range configs {
@@ -350,6 +344,22 @@ func claveDeConfig(cfg string) (grupo, numero int, texto string) {
 		f.locale, f.screenType, f.input, f.screenSize, f.version,
 		f.screenLayout, f.uiMode, f.smallestWidth, f.screenSizeDp)
 	return grupo, numero, texto
+}
+
+// menorConfig compara dos calificadores por los campos de ResTable_config, en el orden en que
+// aapt2 los coloca en los bloques y en el pool global (§137). Lo usan los dos sitios que antes
+// coincidian solo porque ordenaban el mismo texto de distinta forma: los bloques de tipo y las
+// cadenas de configuracion del pool global.
+func menorConfig(a, b string) bool {
+	ga, na, ta := claveDeConfig(a)
+	gb, nb, tb := claveDeConfig(b)
+	if ga != gb {
+		return ga < gb
+	}
+	if na != nb {
+		return na < nb
+	}
+	return ta < tb
 }
 
 // mascaraConfig: las banderas del spec_map que aapt2 pone para cada configuración medida. Son la
