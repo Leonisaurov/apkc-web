@@ -123,8 +123,10 @@ tools/sitio.sh:252:[ -f "$DESTINO/wasm_exec.js" ] || { printf 'falta wasm_exec.j
 .github/workflows/gate.yml:123:            https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
 ```
 
-Mitigación pendiente: fijar commit de `apkc-harness`, publicar la suma SHA-256 de `bundletool` y
-registrar la versión de Go que produjo `wasm_exec.js` en cada artefacto.
+Mitigaciones fijadas el 2026-11-29: el commit de `apkc-harness` y la suma SHA-256 de `bundletool`
+(`gate.yml:105-126`, verificado en local). Sigue pendiente registrar la versión de Go que produjo
+`wasm_exec.js` en cada artefacto publicado; el CI la valida contra el GOROOT fijado, pero no la
+escribe en el artefacto.
 
 ### B4. El zip elegido por el usuario se descomprime sin cota de tamaño
 
