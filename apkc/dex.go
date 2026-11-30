@@ -10,9 +10,11 @@ package main
 //
 // Lo que entra tienen que ser `.class` ya compilados: hasta que la Fase 1G escriba el compilador de
 // Java en Go, el `javac` del equipo sigue siendo el que produce esos `.class`. Lo que sale es un dex
-// del subconjunto medido (§14, §21 y §110): una lambda estática sin capturas se desugra a una clase
-// sintética; las capturas, las referencias de instancia y la concatenación dinámica se rechazan por
-// nombre.
+// del subconjunto medido (§14, §21 y §110-§116): el `invokedynamic` no se rechaza por nombre, se
+// desugra —lambdas estáticas y con capturas (`val$x`, receptor `this`), referencias de método con y
+// sin receptor, `altMetafactory` y la concatenación de `StringConcatFactory`— a clases sintéticas y
+// a llamadas `new`/`invoke-direct` (§111-§116). Lo que queda fuera de ese conjunto sí se rechaza
+// con su nombre, no se emite a medias.
 
 import (
 	"crypto/sha1"

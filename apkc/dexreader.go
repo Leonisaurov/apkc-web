@@ -131,6 +131,28 @@ type dexFile struct {
 	tableOff map[string][2]uint32
 }
 
+// rangoDex acota el rango de n bytes que empieza en off contra el fichero. Toda la aritmética es
+// uint64: en wasm int tiene 32 bits, y convertir un offset con el bit alto a uno (0x80000000) da
+// un número negativo que salta un guard como off+4 > len(raw) y acaba recortando fuera del
+// fichero. dexreuso.go:114 evita la misma trampa en la caché. Este es el único sitio donde se
+// comprueban los rangos del dex; quien llama dice qué representa el rango.
+func rangoDex(raw []byte, off uint32, n uint64, que string) error {
+	if uint64(off)+n > uint64(len(raw)) {
+		return fmt.Errorf("%s at %d spans %d bytes, past the %d-byte file", que, off, n, len(raw))
+	}
+	return nil
+}
+
+// indiceDex comprueba que idx nombra una entrada de una tabla de n elementos. Comparar en uint64
+// evita que un índice con el bit alto a uno se vuelva negativo al convertirlo a int en wasm, pase
+// el guard y después indexe una rebanada fuera de rango.
+func indiceDex(idx uint32, n int, que string) error {
+	if uint64(idx) >= uint64(n) {
+		return fmt.Errorf("%s index %d out of range (table holds %d)", que, idx, n)
+	}
+	return nil
+}
+
 func readDex(b []byte) (*dexFile, error) {
 	if len(b) < dexHeaderSize {
 		return nil, fmt.Errorf("a dex file starts with a %X byte header, and this is %d bytes", dexHeaderSize, len(b))
@@ -155,6 +177,20 @@ func readDex(b []byte) (*dexFile, error) {
 		o := dexLittleEndian.Uint32(b[dexStringIdsOff+i*8+4:])
 		d.tableOff[name] = [2]uint32{n, o}
 	}
+	// las siete parejas de la cabecera se acotan antes de leerlas: la sección "data" no tiene
+	// paso fijo (stride 0, basta con que su offset no pase del final) y las seis restantes sí.
+	for _, t := range []struct {
+		nombre string
+		kind   dexKind
+	}{
+		{"string_ids", 0x0001}, {"type_ids", 0x0002}, {"proto_ids", 0x0003},
+		{"field_ids", 0x0004}, {"method_ids", 0x0005}, {"class_defs", 0x0006}, {"data", 0},
+	} {
+		n, off := d.tableOff[t.nombre][0], d.tableOff[t.nombre][1]
+		if err := rangoDex(b, off, uint64(n)*uint64(dexItemStride(t.kind)), t.nombre); err != nil {
+			return nil, err
+		}
+	}
 
 	if err := d.readInts(); err != nil {
 		return nil, err
@@ -176,7 +212,7 @@ func readDex(b []byte) (*dexFile, error) {
 
 func (d *dexFile) readInts() error {
 	mapOff := dexLittleEndian.Uint32(d.raw[dexMapOffAt:])
-	if int(mapOff)+4 > len(d.raw) {
+	if err := rangoDex(d.raw, mapOff, 4, "map_list offset"); err != nil {
 		return fmt.Errorf("map_list offset %d is past the end of the file", mapOff)
 	}
 	n := dexLittleEndian.Uint32(d.raw[mapOff:])
@@ -188,8 +224,10 @@ func (d *dexFile) readInts() error {
 		kind := dexKind(binary.LittleEndian.Uint16(d.raw[o:]))
 		size := dexLittleEndian.Uint32(d.raw[o+4:])
 		off := dexLittleEndian.Uint32(d.raw[o+8:])
-		if uint64(off)+uint64(size)*uint64(dexItemStride(kind)) > uint64(len(d.raw)) && kind != 0x0000 && kind != 0x1000 {
-			return fmt.Errorf("section %s at %d with %d items does not fit the file", kind, off, size)
+		if kind != 0x0000 && kind != 0x1000 {
+			if err := rangoDex(d.raw, off, uint64(size)*uint64(dexItemStride(kind)), kind.String()); err != nil {
+				return fmt.Errorf("section %s at %d with %d items does not fit the file", kind, off, size)
+			}
 		}
 		d.maps = append(d.maps, dexMapEntry{kind: kind, size: size, offset: off})
 		o += dexMapEntrySize
@@ -261,6 +299,9 @@ func dexItemStride(kind dexKind) uint32 {
 
 func (d *dexFile) readStringData() error {
 	n, off := d.tableOff["string_ids"][0], d.tableOff["string_ids"][1]
+	if err := rangoDex(d.raw, off, uint64(n)*4, "string_ids"); err != nil {
+		return err
+	}
 	d.strings = make([]string, 0, n)
 	for i := uint32(0); i < n; i++ {
 		at := dexLittleEndian.Uint32(d.raw[off+i*4:])
@@ -311,7 +352,7 @@ func (d *dexFile) uleb(at uint32) (uint32, uint32, error) {
 	var shift uint
 	o := at
 	for {
-		if int(o) >= len(d.raw) {
+		if uint64(o) >= uint64(len(d.raw)) {
 			return 0, 0, errors.New("uleb128 runs past the end of the file")
 		}
 		b := d.raw[o]
@@ -334,7 +375,7 @@ func (d *dexFile) sleb(at uint32) (int32, uint32, error) {
 	var shift uint
 	o := at
 	for {
-		if int(o) >= len(d.raw) {
+		if uint64(o) >= uint64(len(d.raw)) {
 			return 0, 0, errors.New("sleb128 runs past the end of the file")
 		}
 		b := d.raw[o]
@@ -365,14 +406,17 @@ func (d *dexFile) at(section string, i uint32) (uint32, error) {
 }
 
 func (d *dexFile) stringAt(i uint32) (string, error) {
-	if int(i) >= len(d.strings) {
-		return "", fmt.Errorf("string index %d out of range (table holds %d)", i, len(d.strings))
+	if err := indiceDex(i, len(d.strings), "string"); err != nil {
+		return "", err
 	}
 	return d.strings[i], nil
 }
 
 func (d *dexFile) resolveTypes() error {
 	n, off := d.tableOff["type_ids"][0], d.tableOff["type_ids"][1]
+	if err := rangoDex(d.raw, off, uint64(n)*dexTypeSize, "type_ids"); err != nil {
+		return err
+	}
 	d.types = make([]string, 0, n)
 	for i := uint32(0); i < n; i++ {
 		idx := dexLittleEndian.Uint32(d.raw[off+i*dexTypeSize:])
@@ -384,6 +428,9 @@ func (d *dexFile) resolveTypes() error {
 	}
 
 	pn, poff := d.tableOff["proto_ids"][0], d.tableOff["proto_ids"][1]
+	if err := rangoDex(d.raw, poff, uint64(pn)*dexProtoSize, "proto_ids"); err != nil {
+		return err
+	}
 	d.protos = make([]dexProto, 0, pn)
 	for i := uint32(0); i < pn; i++ {
 		base := poff + i*dexProtoSize
@@ -394,13 +441,25 @@ func (d *dexFile) resolveTypes() error {
 		if err != nil {
 			return fmt.Errorf("proto_ids #%d: %w", i, err)
 		}
+		if err := indiceDex(retIdx, len(d.types), "proto_ids return type"); err != nil {
+			return fmt.Errorf("proto_ids #%d: %w", i, err)
+		}
 		p := dexProto{shorty: shorty, returnType: d.types[retIdx]}
 		if paramsOff != 0 {
 			// type_item es un ushort por parametro, packed: avanzar de a 4 leia el
 			// doble de lejos y devolvia descriptores que no existian
+			if err := rangoDex(d.raw, paramsOff, 4, "proto_ids params"); err != nil {
+				return fmt.Errorf("proto_ids #%d: %w", i, err)
+			}
 			count := dexLittleEndian.Uint32(d.raw[paramsOff:])
+			if err := rangoDex(d.raw, paramsOff, 4+uint64(count)*2, "proto_ids params"); err != nil {
+				return fmt.Errorf("proto_ids #%d: %w", i, err)
+			}
 			for k := uint32(0); k < count; k++ {
-				tidx := binary.LittleEndian.Uint16(d.raw[paramsOff+4+k*2:])
+				tidx := uint32(binary.LittleEndian.Uint16(d.raw[paramsOff+4+k*2:]))
+				if err := indiceDex(tidx, len(d.types), "proto_ids param type"); err != nil {
+					return fmt.Errorf("proto_ids #%d: %w", i, err)
+				}
 				p.params = append(p.params, d.types[tidx])
 			}
 		}
@@ -411,11 +470,14 @@ func (d *dexFile) resolveTypes() error {
 
 func (d *dexFile) resolveMembers() error {
 	fn, foff := d.tableOff["field_ids"][0], d.tableOff["field_ids"][1]
+	if err := rangoDex(d.raw, foff, uint64(fn)*dexFieldIDSize, "field_ids"); err != nil {
+		return err
+	}
 	d.fields = make([]dexField, 0, fn)
 	for i := uint32(0); i < fn; i++ {
 		base := foff + i*dexFieldIDSize
-		cls := binary.LittleEndian.Uint16(d.raw[base:])
-		typ := binary.LittleEndian.Uint16(d.raw[base+2:])
+		cls := uint32(binary.LittleEndian.Uint16(d.raw[base:]))
+		typ := uint32(binary.LittleEndian.Uint16(d.raw[base+2:]))
 		// name_idx es un ushort: los dos bytes que siguen son relleno, y el item mide 8 no 6. Leer
 		// el u32 pasaba con d8 porque su relleno es cero; con nuestro propio fichero, donde el
 		// relleno lo escribe quien sea, el u32 se llevaba los bytes de delante y el indice salia
@@ -425,22 +487,34 @@ func (d *dexFile) resolveMembers() error {
 		if err != nil {
 			return fmt.Errorf("field_ids #%d: %w", i, err)
 		}
+		if err := indiceDex(cls, len(d.types), "field_ids class"); err != nil {
+			return fmt.Errorf("field_ids #%d: %w", i, err)
+		}
+		if err := indiceDex(typ, len(d.types), "field_ids type"); err != nil {
+			return fmt.Errorf("field_ids #%d: %w", i, err)
+		}
 		d.fields = append(d.fields, dexField{owner: d.types[cls], typeOf: d.types[typ], name: s})
 	}
 
 	mn, moff := d.tableOff["method_ids"][0], d.tableOff["method_ids"][1]
+	if err := rangoDex(d.raw, moff, uint64(mn)*dexMethodIDSize, "method_ids"); err != nil {
+		return err
+	}
 	d.methods = make([]dexMethod, 0, mn)
 	for i := uint32(0); i < mn; i++ {
 		base := moff + i*dexMethodIDSize
-		cls := binary.LittleEndian.Uint16(d.raw[base:])
-		proto := binary.LittleEndian.Uint16(d.raw[base+2:])
+		cls := uint32(binary.LittleEndian.Uint16(d.raw[base:]))
+		proto := uint32(binary.LittleEndian.Uint16(d.raw[base+2:]))
 		name := uint32(binary.LittleEndian.Uint16(d.raw[base+4:])) // igual que field_ids: u16 y dos de relleno
 		s, err := d.stringAt(name)
 		if err != nil {
 			return fmt.Errorf("method_ids #%d: %w", i, err)
 		}
-		if int(proto) >= len(d.protos) {
-			return fmt.Errorf("method_ids #%d points at proto %d and there are %d", i, proto, len(d.protos))
+		if err := indiceDex(cls, len(d.types), "method_ids class"); err != nil {
+			return fmt.Errorf("method_ids #%d: %w", i, err)
+		}
+		if err := indiceDex(proto, len(d.protos), "method_ids proto"); err != nil {
+			return fmt.Errorf("method_ids #%d: %w", i, err)
 		}
 		d.methods = append(d.methods, dexMethod{owner: d.types[cls], proto: d.protos[proto], name: s})
 	}
@@ -449,6 +523,9 @@ func (d *dexFile) resolveMembers() error {
 
 func (d *dexFile) resolveClasses() error {
 	n, off := d.tableOff["class_defs"][0], d.tableOff["class_defs"][1]
+	if err := rangoDex(d.raw, off, uint64(n)*dexClassDefSize, "class_defs"); err != nil {
+		return err
+	}
 	d.classes = make([]dexClass, 0, n)
 	for i := uint32(0); i < n; i++ {
 		base := off + i*dexClassDefSize
@@ -457,8 +534,11 @@ func (d *dexFile) resolveClasses() error {
 		super := dexLittleEndian.Uint32(d.raw[base+8:])
 		classDataOff := dexLittleEndian.Uint32(d.raw[base+24:])
 		staticValuesOff := dexLittleEndian.Uint32(d.raw[base+28:])
-		if int(cidx) >= len(d.types) || int(super) >= len(d.types) {
-			return fmt.Errorf("class_defs #%d names type %d or %d out of range", i, cidx, super)
+		if err := indiceDex(cidx, len(d.types), "class_defs class"); err != nil {
+			return fmt.Errorf("class_defs #%d: %w", i, err)
+		}
+		if err := indiceDex(super, len(d.types), "class_defs super"); err != nil {
+			return fmt.Errorf("class_defs #%d: %w", i, err)
 		}
 		c := dexClass{name: d.types[cidx], super: d.types[super], access: access, dataOff: classDataOff,
 			staticValuesOff: staticValuesOff}
