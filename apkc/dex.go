@@ -10,11 +10,11 @@ package main
 //
 // Lo que entra tienen que ser `.class` ya compilados; esta orden suelta no compila el fuente, solo
 // dex. Lo que sale es un dex del subconjunto medido (§14, §21 y §110-§116): el `invokedynamic` no se
-// rechaza por nombre, se
-// desugra —lambdas estáticas y con capturas (`val$x`, receptor `this`), referencias de método con y
-// sin receptor, `altMetafactory` y la concatenación de `StringConcatFactory`— a clases sintéticas y
-// a llamadas `new`/`invoke-direct` (§111-§116). Lo que queda fuera de ese conjunto sí se rechaza
-// con su nombre, no se emite a medias.
+// rechaza por nombre, se desugra —lambdas estáticas y con capturas (incluido el receptor `this`),
+// referencias de método con receptor fijo (`this::m`), SAM genérico, `altMetafactory` y la
+// concatenación de `StringConcatFactory`— a clases sintéticas y a llamadas `new`/`invoke-direct`
+// (§111-§116). La referencia sin receptor (`Tipo::m`) sí se rechaza por nombre, al igual que
+// cualquier otro bootstrap: nada se emite a medias.
 
 import (
 	"crypto/sha1"
@@ -37,9 +37,9 @@ output of a jar); the output is the named file, because the progress lines share
 the user and a dex does not belong among them.
 
 Only the measured subset is dexed: invokedynamic is desugared to synthetic classes and to
-new/invoke-direct calls (static and capturing lambdas, method references with or without a
-receiver, altMetafactory and StringConcatFactory). Anything outside that set is rejected by name,
-not emitted half-way.
+new/invoke-direct calls (static and capturing lambdas, method references with a fixed receiver
+'this::m', generic SAM, altMetafactory and StringConcatFactory). An unbound reference 'Tipo::m',
+like any other bootstrap, is rejected by name; nothing is emitted half-way.
 `)
 	}
 	out := set.String("o", "build/outputs/classes.dex", "where the classes.dex goes")
