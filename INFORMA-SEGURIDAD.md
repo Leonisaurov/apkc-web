@@ -92,26 +92,35 @@ política se crea con ese nombre en `studio/tt.js:5-10`.
 
 ### B3. Suministro: `wasm_exec.js` se copia del GOROOT de quien compila
 
-El sitio publicado incluye un fichero JavaScript que no está versionado ni fijado por hash: se copia
-del GOROOT de la máquina que empaqueta. Lo mismo pasa en el CI. Son oráculos de CI (no viajan en la
-página), pero tampoco llevan checksum: `apkc-harness` se clona por HEAD y `bundletool` se descarga
-por versión sin verificar la suma.
+El sitio publicado incluye un fichero JavaScript que no está versionado ni fijado por hash en el
+artefacto que se publica: se copia del GOROOT de la máquina que empaqueta. **Salvedad verificada
+(2026-11-29)**: en el CI `gate.yml` sí hay un paso «verificar la suma de wasm_exec.js» (`:85`) que
+invoca `tools/wasm-exec-hash.sh` antes de copiar el fichero (`gate.yml:97` y
+`tools/sitio.sh:108-110`); además `apkc-harness` se fija por SHA y su `zipcheck.py` lleva la suma
+comprobada (`gate.yml:109-117`) y `bundletool` verifica su SHA-256 (`gate.yml:126`). Lo anterior
+describía el estado cuando se escribió el informe; la etiqueta de B3 y la deuda de §194 se mantienen.
 
 Evidencia (ejecutado):
 
 ```
 $ grep -n 'wasm_exec.js\|apkc-harness\|bundletool' tools/sitio.sh .github/workflows/gate.yml
-tools/sitio.sh:3:# apkc.wasm y wasm_exec.js. No mete el android.jar, keystores ni OPFS: eso vive en el navegador.
-tools/sitio.sh:27:# solo lo versionado del submódulo: nada de wasm_exec.js local, apkc.wasm ni perfiles de prueba
-tools/sitio.sh:46:cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$DESTINO/wasm_exec.js"
-tools/sitio.sh:110:[ -f "$DESTINO/wasm_exec.js" ] || { printf 'falta wasm_exec.js\n' >&2; exit 1; }
-.github/workflows/gate.yml:79:          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" studio/wasm_exec.js
+tools/sitio.sh:3:# apkc.wasm y wasm_exec.js. No mete keystores ni OPFS: eso vive en el navegador. El android.jar
+tools/sitio.sh:60:# solo lo versionado del submódulo: nada de wasm_exec.js local, apkc.wasm ni perfiles de prueba
+tools/sitio.sh:108:# La versión de Go y la suma de wasm_exec.js se fijan en un solo sitio; el cp lee de ahí.
+tools/sitio.sh:110:cp "$WASM_EXEC_ORIGEN" "$DESTINO/wasm_exec.js"
+tools/sitio.sh:252:[ -f "$DESTINO/wasm_exec.js" ] || { printf 'falta wasm_exec.js\n' >&2; exit 1; }
+.github/workflows/gate.yml:85:      - name: verificar la suma de wasm_exec.js
+.github/workflows/gate.yml:97:          cp "$WASM_EXEC_ORIGEN" studio/wasm_exec.js
 .github/workflows/gate.yml:105:      - name: oráculo zipcheck (apkc-harness)
-.github/workflows/gate.yml:89:          git clone --depth 1 https://github.com/Leonisaurov/apkc-harness.git "$RUNNER_TEMP/apkc-harness"
-.github/workflows/gate.yml:90:          echo "APKC_HARNESS=$RUNNER_TEMP/apkc-harness" >> "$GITHUB_ENV"
-.github/workflows/gate.yml:91:      - name: oráculo bundletool
-.github/workflows/gate.yml:93:          mkdir -p "$RUNNER_TEMP/bundletool"
-.github/workflows/gate.yml:94:          curl -fsSL -o "$RUNNER_TEMP/bundletool/bundletool-all-1.18.3.jar" \
+.github/workflows/gate.yml:113:          git clone --depth 1 https://github.com/Leonisaurov/apkc-harness.git "$RUNNER_TEMP/apkc-harness"
+.github/workflows/gate.yml:114:          git -C "$RUNNER_TEMP/apkc-harness" fetch --depth 1 origin "$HARNESS_SHA"
+.github/workflows/gate.yml:115:          git -C "$RUNNER_TEMP/apkc-harness" checkout --detach "$HARNESS_SHA"
+.github/workflows/gate.yml:116:          echo "$ZIPCHECK_SHA256  $RUNNER_TEMP/apkc-harness/zipcheck.py" | sha256sum -c -
+.github/workflows/gate.yml:117:          echo "APKC_HARNESS=$RUNNER_TEMP/apkc-harness" >> "$GITHUB_ENV"
+.github/workflows/gate.yml:118:      - name: oráculo bundletool
+.github/workflows/gate.yml:120:          mkdir -p "$RUNNER_TEMP/bundletool"
+.github/workflows/gate.yml:121:          JAR="$RUNNER_TEMP/bundletool/bundletool-all-1.18.3.jar"
+.github/workflows/gate.yml:123:            https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
 ```
 
 Mitigación pendiente: fijar commit de `apkc-harness`, publicar la suma SHA-256 de `bundletool` y
