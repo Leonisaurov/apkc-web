@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 392 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 445 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -26,12 +26,19 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 | `tools/progreso.html` | la página del panel: pendientes primero, hechos plegados y una caja «Ahora mismo» con el trabajo en curso, remarcada | `virtual_screen page show --html tools/progreso.html` (el `tareas.json` va en `~/.cache/pantalla-secundaria/www/`) |
 | `shim/navegador-sim.js` | hospedador con forma de navegador (un `fs` en memoria con la API de Node; monta ficheros reales con `--montar` y devuelve resultados con `--exportar`) | `node shim/navegador-sim.js "$PREFIX/tmp/apkc-wasm.wasm" create /miapp` |
 | `shim/prueba-salida.js`, `shim/prueba-relink.js` y `shim/prueba-modo.js` | falsaciones del hospedador: código de salida, árbol tras `unlink` y modo de creación | `node shim/prueba-<nombre>.js` (necesitan `go` y `shim/wasm_exec.js` del GOROOT) |
-| `apkc/` | **el fork de la herramienta** (subtree desde `../apkc`, MIT, pin `a909214`): donde se escribe el dexer, el compilador y los recursos en Go | `cd apkc && go test ./...` y el wasm: `GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o "$PREFIX/tmp/apkc-web-wasm.wasm" .` |
+| `apkc/` | **el fork de la herramienta** (subtree desde `../apkc`, MIT, pin `a909214`): donde se escribe el dexer, el compilador y los recursos en Go. Sus `preview*.go` son copias generadas desde el submódulo `studio/apkc-emulador` por `tools/materializar-emulador.sh` y están ignoradas: editarlas no tiene efecto | `cd apkc && go test ./...` y el wasm: `GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o "$PREFIX/tmp/apkc-web-wasm.wasm" .` |
 | `studio/` | apkc-studio: genera proyectos apkc, los edita y **hace correr `apkc.wasm` en la pestaña** (OPFS + worker); `_headers` es para Netlify/Cloudflare y **`sw.js` pone COOP/COEP en hosts que no los fijan**, con una recarga única | `cd studio && APKC=<binario> sh e2e.sh`; `APKC_WASM=… node studio/prueba-pestana.js`; sobre el host real, `SITIO_URL=… node studio/prueba-sitio.js` |
 | `sitio/` | el paquete estático que se sube a **`https://apkc-studio.surge.sh/`**; se construye, no se versiona, y lleva `CNAME` | `tools/entorno.sh sitio && cd sitio && surge . publish` |
 | `studio/EDITOR.md` | el editor de la pestaña: estructura, ids, atajos, pruebas y límites | leerlo |
 | `studio/AGENTS.md` | lo que un agente necesita al tocar `studio/`: comandos, contratos y trampas de OPFS/wasm | leerlo antes de cambiar la página |
-| `banco/` | **el banco de ejecución**: dos fuentes de prueba y un guion que corre el mismo programa por los cinco caminos (JVM, `d8` sobre javac, `d8` sobre lo que emitimos, **nuestro dex en `app_process`** y, desde el §66, **nuestro dex con nuestro `main`**, sin javac ni d8) — sin instalar nada, sin pantalla | `sh banco/banco.sh` (necesita `APKC` compilado, `ANDROID_JAR`, `build-tools` y `rish` o `/usr/sbin/sudo`) |
+| `banco/` | **el banco de ejecución**: varios proyectos de prueba (apps de ejemplo, validación de apk, dependencias, ART, `aab-multidex` e incremental) y trece guiones `.sh` que corren el mismo programa por los cinco caminos (JVM, `d8` sobre javac, `d8` sobre lo que emitimos, **nuestro dex en `app_process`** y, desde el §66, **nuestro dex con nuestro `main`**, sin javac ni d8) — sin instalar nada, sin pantalla. Los `.jar` de dependencias se generan en las carpetas `jar/` y no se versionan | `sh banco/banco.sh` (necesita `APKC` compilado, `ANDROID_JAR`, `build-tools` y `rish` o `/usr/sbin/sudo`) |
+| [INFORMA-SEGURIDAD.md](INFORMA-SEGURIDAD.md) | informe de seguridad de la página y el CI: sumideros HTML y de URL, CSP, service worker, suministro y estado de los hallazgos | leerlo y cotejar cada `§` citado |
+| `docs/ESTADO-SESION.md` | traspaso operativo para una sesión limpia: repos, SHAs, fases y frentes abiertos; no es una medición nueva | leerlo y comprobar que su `§` existe |
+| `tools/wispd/` | relay WISP v1.2 propio en Go, en módulo aparte para que `gorilla/websocket` no entre en el wasm de `apkc/`; su licencia BSD-2 está en `LICENSE-gorilla.txt` | `cd tools/wispd && go test ./...` y leer su `README.md` |
+| `tools/metricas-visual.py` | oráculo de diff: compara la cell 960x640 con el canvas del emulador realineado y da SSIM y contadores | `python3 tools/metricas-visual.py` (necesita numpy y Pillow) |
+| `.github/workflows/android-jar.yml` | genera en CI el `android.jar` redistribuible desde fuentes de AOSP | leerlo; el job se dispara con `git push` (regla 16) |
+| `.github/workflows/deps-maven.yml` | resuelve y fija las dependencias Maven en CI | leerlo |
+| `.impeccable/` | estado local de la skill Impeccable para revisiones de interfaz; sus dos `.gitignore` ignoran todo, así que no se versiona | solo existe en local, no editar |
 
 ## Reglas del repo
 
@@ -61,7 +68,8 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
    Todo cambio ya confirmado —código, documentación o configuración— se cierra con su commit: no se
    deja trabajo confirmado sin commitear.
 7. **El registro tiene tres sitios y no son intercambiables.** Una medición nueva es un `§` en
-   `docs/evidencia/NN-*.md`, con el comando que la reproduce; `docs/evidencia.md` solo enruta y su tabla
+   `docs/evidencia/NN-*.md` —con la excepción de nombres descriptivos ya indexados, como
+   `cdp-boton-406.md`—, con el comando que la reproduce; `docs/evidencia.md` solo enruta y su tabla
    se actualiza con ese `§`. Si cambia lo que el subconjunto acepta o rechaza, actualiza **la fila** del
    inventario de la Fase 5 en `docs/plan.md` (y la tabla Estado del plan si cambia el estado de una fase).
    Este fichero **no admite bullets de hallazgos**: reglas, mapa, entorno, gate y la tabla de áreas — y no

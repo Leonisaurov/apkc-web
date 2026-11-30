@@ -15,6 +15,19 @@ El ejecutor de WebAssembly que el navegador necesita (`wasm_exec.js`) es parte d
 de Go y se usa bajo la licencia BSD de tres cláusulas de The Go Authors. No se versiona: cada
 quien lo copia de su `GOROOT` (`$(go env GOROOT)/lib/wasm/wasm_exec.js`).
 
+## Dependencias Go del fork
+
+`apkc/go.mod` declara tres dependencias que no son propias y que `go version -m` lista en el
+binario `apkc` compilado desde el fork (medición en `docs/evidencia/15-apps-reales.md`):
+
+- `github.com/fsnotify/fsnotify` v1.10.1, licencia BSD de tres cláusulas (The Go Authors y los
+  autores de fsnotify).
+- `github.com/hashicorp/go-version` v1.6.0, licencia MPL 2.0.
+- `golang.org/x/sys` v0.13.0, licencia BSD de tres cláusulas de The Go Authors; es indirecta.
+
+Cada una viaja con el texto de su licencia en el módulo del que se descarga; no se copia a este
+repositorio.
+
 ## SDK de Android
 
 El `android.jar` es un componente del SDK de Android de Google. **No se distribuye con este
@@ -33,6 +46,15 @@ no viaja con el sitio.
 El sitio no carga nada de terceros: ni CDN, ni fuentes, ni telemetría, ni runtimes ajenos. Las
 paletas de los temas son listas de colores; no incluyen ficheros de los proyectos que las
 inspiran.
+
+## Bundle de certificados del modo WISP
+
+`studio/cas-wisp.js` incrusta como texto, en el propio origen y sin `fetch` ni CDN, un conjunto de
+118 certificados extraídos del `cacert.pem` de curl (Mozilla CA store). La sección «CA certificate
+store license» de curl dice que ese PEM convertido se rige por MPL 2.0, y la «Mozilla Root Store
+Policy» v3.1 permite redistribuir el store añadiendo o quitando certificados. La confirmación
+escrita, la huella fija del bundle y el recuento están en `docs/evidencia.md` §349 y §399. Ese
+conjunto no es código propio y se distribuye bajo esos términos, no bajo la licencia MIT de aquí.
 
 ## Lo que no cubre esta licencia
 

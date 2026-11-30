@@ -9,7 +9,7 @@ que funciona hoy.
 ## Estado, en una línea
 
 El objetivo está cumplido: **https://apkc-studio.surge.sh/** abre en el navegador, crea un proyecto,
-compila los recursos y el Java en Go, dexа, empaqueta, firma y verifica **dentro de la pestaña**, sin
+compila los recursos y el Java en Go, dexa, empaqueta, firma y verifica **dentro de la pestaña**, sin
 servidor, sin SDK en la máquina del visitante, sin red y sin un solo proceso. El sitio se construye
 con `sh tools/entorno.sh sitio` y se publica a mano con `cd sitio && surge . publish`. Medido sobre
 el host real: 9/9 comprobaciones, apk verificada por `apksigner` y cero peticiones fuera del origen
@@ -44,6 +44,7 @@ git clone --recurse-submodules https://github.com/Leonisaurov/apkc-web.git
 | --- | --- |
 | [LICENSE](LICENSE) | MIT del código propio |
 | [NOTICE.md](NOTICE.md) | qué es de terceros: el fork `apkc`, Go/`wasm_exec.js`, el SDK de Android y el navegador de las pruebas |
+| [INFORMA-SEGURIDAD.md](INFORMA-SEGURIDAD.md) | informe de seguridad de la página y el CI, con el estado posterior de cada hallazgo |
 | [AGENTS.md](AGENTS.md) | reglas del repo, entorno de Termux y el gate que hay que pasar antes de dar nada por hecho |
 | [USO.md](USO.md) | uso concreto: construir, arrancar, abrir en Brave Nightly, editar, compilar, firmar y pasar el gate |
 | [docs/plan.md](docs/plan.md) | el plan detallado: fases, tareas con su criterio de aceptación, y lo que abandona cada una |
@@ -61,8 +62,10 @@ git clone --recurse-submodules https://github.com/Leonisaurov/apkc-web.git
   comando que la reprodujo no entra en `docs/evidencia.md`; va a `docs/plan.md` como hipótesis.
 - **Todo lo relacionado con la web vive aquí.** La página de fricción viajó de `~/Develop/Web` a
   [`studio/`](studio/) para eso: un solo sitio donde versionar, comprobar y romper lo del navegador.
-- **La prioridad sigue en apkc.** Mientras la herramienta de línea de comandos y su página no hagan
-  lo que deben, las fases 1 y siguientes de [docs/plan.md](docs/plan.md) no se empiezan.
+- **La prioridad sigue en apkc.** La herramienta de línea de comandos y su página ya hacen lo que
+  deben, y las fases 1 y siguientes de [docs/plan.md](docs/plan.md) se empezaron: su tabla de Estado
+  dice cuál está hecha, cerrada por decisión o en verificación, y ninguna se da por terminada sin su
+  medición.
 
 ## Empezar por aquí
 

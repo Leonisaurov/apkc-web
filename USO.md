@@ -12,8 +12,9 @@ Usa siempre el envoltorio del repo; fija `HOME`, `PREFIX`, `ANDROID_HOME` y `PAT
 tools/entorno.sh doctor
 ```
 
-Las tareas disponibles son `test`, `wasm`, `gate`, `banco`, `jar`, `doctor` y `env`. Para
-cualquier comando suelto:
+Las tareas disponibles son `test`, `wasm`, `wisp`, `wisp-externo`, `gate`, `banco`, `jar`, `harness`,
+`sitio`, `publicar`, `doctor`, `corredor` y `tareas`; `env` imprime las asignaciones para `eval`.
+La lista completa la da `tools/entorno.sh tareas`. Para cualquier comando suelto:
 
 ```sh
 tools/entorno.sh -- <comando...>
@@ -27,22 +28,23 @@ Construye el binario wasm:
 tools/entorno.sh -- sh -c 'cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o "$PREFIX/tmp/apkc-wasm.wasm" .'
 ```
 
-Arranca el servidor de la página (deja el puerto 8787):
+Arranca el servidor de la página en el puerto fijo del preview, 8791 (`studio/servidor.js` toma
+8787 solo como valor por defecto; el preview vivo usa 8791):
 
 ```sh
-tools/entorno.sh -- sh -c 'cd studio && APKC_WASM="$PREFIX/tmp/apkc-wasm.wasm" node servidor.js'
+tools/entorno.sh -- sh -c 'cd studio && APKC_WASM="$PREFIX/tmp/apkc-wasm.wasm" node servidor.js 8791'
 ```
 
 O en segundo plano:
 
 ```sh
-tools/entorno.sh -- sh -c 'cd studio && APKC_WASM="$PREFIX/tmp/apkc-wasm.wasm" nohup node servidor.js >"$PREFIX/tmp/studio-server.log" 2>&1 &'
+tools/entorno.sh -- sh -c 'cd studio && APKC_WASM="$PREFIX/tmp/apkc-wasm.wasm" nohup node servidor.js 8791 >"$PREFIX/tmp/studio-server.log" 2>&1 &'
 ```
 
 Comprueba que responde:
 
 ```sh
-curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8787/index.html
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8791/index.html
 ```
 
 Debe imprimir `200`.
@@ -52,7 +54,7 @@ Debe imprimir `200`.
 En Brave Nightly, desde esta sesión:
 
 ```sh
-termux-open-url 'http://127.0.0.1:8787/'
+termux-open-url 'http://127.0.0.1:8791/'
 ```
 
 Si no abre, usa el intento explícito:
@@ -60,7 +62,7 @@ Si no abre, usa el intento explícito:
 ```sh
 am start --user 0 \
   -n com.brave.browser_nightly/org.chromium.chrome.browser.ChromeTabbedActivity \
-  -a android.intent.action.VIEW -d 'http://127.0.0.1:8787/'
+  -a android.intent.action.VIEW -d 'http://127.0.0.1:8791/'
 ```
 
 No uses `sudo am`, `sudo cmd`, `sudo -u shell cmd`, `input` ni `pm` para abrir la página: no
@@ -194,17 +196,21 @@ Para repetir la verificación sobre el sitio publicado, con Chromium y las build
 
 ```sh
 SITIO_URL=https://apkc-studio.surge.sh/ PREFIX=$PREFIX \
-  CHROME_BIN=chromium ANDROID_JAR=$HOME/Android/platforms/android-34/android.jar \
-  APKSIGNER=$ANDROID_HOME/build-tools/34.0.0/apksigner node studio/prueba-sitio.js
+  CHROME_BIN=chromium \
+  ANDROID_JAR=/data/data/com.termux/files/home/Android/platforms/android-34/android.jar \
+  APKSIGNER=$ANDROID_HOME/build-tools/34.9.0/apksigner node studio/prueba-sitio.js
 ```
 
+Usa la ruta absoluta del SDK: si el shell arrancó con `HOME=/home/leonisauro`, ahí no existe
+`Android/`. Las build-tools accesibles son `34.9.0` (las de `34.0.0` quedaron inaccesibles).
 Da 9 comprobaciones y deja la apk compilada en `$PREFIX/tmp/sitio-publicado.apk`. Medido en
 `docs/evidencia.md` §155.
 
 ## 7. Errores típicos
 
 - **El servidor no arranca**: falta `APKC_WASM` o el binario no existe. Repite el paso 2.
-- **El puerto 8787 está ocupado**: usa otro, por ejemplo `node servidor.js 8790`, y abre
+- **El puerto 8791 está ocupado**: comprueba primero con `curl -sI http://127.0.0.1:8791/`; si
+  hace falta una prueba puntual, usa otro, por ejemplo `node servidor.js 8790`, y abre
   `http://127.0.0.1:8790/`.
 - **No hay OPFS / el worker no arranca / la página está muda**: los ES modules no cargan por
   `file://`; abre la página por `http://` con `servidor.js`.

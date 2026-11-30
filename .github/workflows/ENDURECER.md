@@ -10,9 +10,10 @@ Hecho:
 
 - **bundletool con suma**: el paso «oráculo bundletool» de `gate.yml` ejecuta `sha256sum -c -`
   contra la suma medida en local (abajo) y aborta el job si el jar descargado no coincide.
-- **Permisos mínimos**: los cinco jobs de `gate.yml` que solo leen el repo (`rapido`, `pesado`,
-  `webkit`, `safari`, `art`) declaran `permissions: contents: read`. `publicar` conserva
-  `contents: write`. `android-jar.yml` y `deps-maven.yml` ya lo declaraban a nivel de workflow.
+- **Permisos mínimos**: los seis jobs de `gate.yml` son `rapido`, `pesado`, `webkit`, `safari`,
+  `art` y `publicar`. Los cinco que solo leen el repo declaran `permissions: contents: read`;
+  `publicar` conserva `contents: write`. `android-jar.yml` y `deps-maven.yml` ya lo declaraban a
+  nivel de workflow.
 - **CSP con `form-action 'none'`** en la política que genera `tools/sitio.sh` (la que se inyecta en
   `studio/sw.js` y en el `<meta>` de `index.html`). El chequeo que aborta si queda el marcador
   `__APKC_CSP__` sin sustituir sigue intacto (`tools/sitio.sh:141-144`).

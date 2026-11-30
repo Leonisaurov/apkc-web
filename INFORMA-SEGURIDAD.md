@@ -7,31 +7,31 @@ han incluido claves, contraseñas ni secretos.
 
 ## Medio
 
-### M1. Las contraseñas de los keystores se escriben en la consola visible de la página
+### M1. Las contraseñas de los keystores se escribían en la consola visible de la página (cerrado, §188)
 
-`correr()` muestra en la consola del editor la línea de comandos completa, y los comandos de firma,
-generación y rotación meten la contraseña en `argv`. La consola se guarda en un buffer de 300 000
-caracteres (`studio/consola.js:97-102`) y se pinta en el DOM (`studio/consola.js:105-109`), así que
-la contraseña queda a la vista de quien mire la pestaña, de una captura de pantalla o de un informe
-pegado desde ese texto. No sale del origen, pero no debería mostrarse.
+`correr()` mostraba en la consola del editor la línea de comandos completa, y los comandos de firma,
+generación y rotación metían la contraseña en `argv`. La consola se guarda en un buffer de 300 000
+caracteres (`studio/consola.js:132`) y se pinta en el DOM (`studio/consola.js:149` y `:162`), así que
+la contraseña quedaba a la vista de quien mirara la pestaña. **Cerrado**: `redactarArgv()` sustituye
+los valores de `--*pass*` por `***` antes de escribir la línea (`studio/pestana.js:3008`, `:3040` y
+`:3048`), medido en `docs/evidencia.md` §188.
 
-Evidencia (ejecutado):
+Evidencia (ejecutado sobre el árbol integrado):
 
 ```
 $ grep -n 'CONSOLA.escribir("\$ apkc\|--storepass\|--old-storepass' studio/pestana.js
-1843:  CONSOLA.escribir("$ apkc " + argv.join(" ") + "\n");
-1913:  const argv = ["sign", "--keystore", k.ruta, "--storepass", k.pass,
-1926:      "--old-storepass", passV, "--old-keyalias", aliasV, "--rotation-min-sdk", rotMin);
-2157:      "--storepass", pass, "--keyalias", alias,
-2226:  const r = await correr(["keystore", "--keystore", cfg.ruta, "--storepass", pass]);
-2299:  const r = await correr(["rotate", "--old-keystore", RUTA_VIEJO, "--old-storepass", pass,
-2528:    "--storepass", DEBUG_KEY.pass, "--keyalias", DEBUG_KEY.alias]);
-2565:    "--keystore", k.ruta, "--storepass", k.pass, "--keyalias", k.alias,
+3048:  CONSOLA.escribir("$ apkc " + redactarArgv(argv).join(" ") + "\n");
+3123:    const argv = ["sign", "--keystore", k.ruta, "--storepass", k.pass,
+3136:        "--old-storepass", passV, "--old-keyalias", aliasV, "--rotation-min-sdk", rotMin);
+3372:      "--storepass", pass, "--keyalias", alias,
+3441:  const r = await correr(["keystore", "--keystore", cfg.ruta, "--storepass", pass]);
+3514:  const r = await correr(["rotate", "--old-keystore", RUTA_VIEJO, "--old-storepass", pass,
+3787:    "--storepass", DEBUG_KEY.pass, "--keyalias", DEBUG_KEY.alias]);
+3998:      "--keystore", k.ruta, "--storepass", k.pass, "--keyalias", k.alias,
 ```
 
-Mitigación pendiente (fuera del alcance de esta rama: `studio/` es submódulo): ocultar los
-valores de las opciones `--*pass*` antes de `CONSOLA.escribir`, por ejemplo sustituyéndolos por
-`***`. El campo se limpia al terminar (`studio/pestana.js:1930-1935`), pero el buffer de consola no.
+M1 ya está cerrado: la redacción ocurre antes de `CONSOLA.escribir`, así que el buffer de consola
+no guarda el valor. Está registrado como cerrado en la sección «Estado posterior» (§188).
 
 ### M2. El job WebKit de Linux era un falso verde
 
@@ -40,16 +40,16 @@ la caché de npm, no en `node_modules`. Como `studio/prueba-webkit.js:15` hace `
 la importación fallaba y el guion imprimía «sin playwright: se omite la prueba» y salía con 0: el
 job podía estar verde sin haber abierto la página.
 
-Evidencia (ejecutado). Antes del arreglo, `.github/workflows/gate.yml:138` era
+Evidencia (ejecutado). Antes del arreglo, `.github/workflows/gate.yml:176` era
 `- run: npx -y playwright@latest install webkit --with-deps`; ahora dice:
 
 ```
 $ grep -n 'playwright' .github/workflows/gate.yml studio/prueba-webkit.js
-.github/workflows/gate.yml:139:      # `import("playwright")` de prueba-webkit.js falla y el trabajo se omite solo (falso verde).
-.github/workflows/gate.yml:140:      - run: npm install --no-save --no-package-lock playwright@latest
-.github/workflows/gate.yml:141:      - run: npx playwright install webkit --with-deps
-.github/workflows/gate.yml:171:          npm install --no-save --no-package-lock playwright@latest
-.github/workflows/gate.yml:172:          npx playwright install webkit
+.github/workflows/gate.yml:176:      # `import("playwright")` de prueba-webkit.js falla y el trabajo se omite solo (falso verde).
+.github/workflows/gate.yml:177:      - run: npm install --no-save --no-package-lock playwright@latest
+.github/workflows/gate.yml:178:      - run: npx playwright install webkit --with-deps
+.github/workflows/gate.yml:246:          npm install --no-save --no-package-lock playwright@latest
+.github/workflows/gate.yml:247:          npx playwright install webkit
 studio/prueba-webkit.js:15:  ({ webkit: chromium } = await import("playwright"));
 studio/prueba-webkit.js:17:  console.log("sin playwright: se omite la prueba de WebKit (solo corre en CI con la dependencia instalada)");
 ```
@@ -106,7 +106,7 @@ tools/sitio.sh:27:# solo lo versionado del submódulo: nada de wasm_exec.js loca
 tools/sitio.sh:46:cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$DESTINO/wasm_exec.js"
 tools/sitio.sh:110:[ -f "$DESTINO/wasm_exec.js" ] || { printf 'falta wasm_exec.js\n' >&2; exit 1; }
 .github/workflows/gate.yml:79:          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" studio/wasm_exec.js
-.github/workflows/gate.yml:87:      - name: oráculo zipcheck (apkc-harness)
+.github/workflows/gate.yml:105:      - name: oráculo zipcheck (apkc-harness)
 .github/workflows/gate.yml:89:          git clone --depth 1 https://github.com/Leonisaurov/apkc-harness.git "$RUNNER_TEMP/apkc-harness"
 .github/workflows/gate.yml:90:          echo "APKC_HARNESS=$RUNNER_TEMP/apkc-harness" >> "$GITHUB_ENV"
 .github/workflows/gate.yml:91:      - name: oráculo bundletool
