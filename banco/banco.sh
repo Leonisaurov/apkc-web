@@ -47,6 +47,10 @@ fi
 MODO_SUDO=0
 case ${RISH##*/} in
 	sudo) MODO_SUDO=1 ;;
+	# Adaptador ADB para el cell de Droidloom: `adb shell sh -c`, mismo patrón que sudo,
+	# pero adbd ya hereda BOOTCLASSPATH/DEX2OATBOOTCLASSPATH de init y /proc/<zygote>/environ
+	# no es legible para uid shell. Modo 2 = sin preludio, la shell del aparato lo trae.
+	sudo-adb) MODO_SUDO=2 ;;
 esac
 
 # con `sudo`, `app_process64` arranca sin el entorno de Android y aborta con
@@ -84,7 +88,7 @@ fi
 # hace falta aquí (escribir en /data/local/tmp, correr `app_process64` y `dexdump`). MODO_SUDO
 # distingue los dos: con un RISH absoluto, `$RISH -c` sería `sudo -c`, forma inválida.
 enAparato() {
-	if [ "$MODO_SUDO" = 1 ]; then
+	if [ "$MODO_SUDO" -ge 1 ]; then
 		if [ -n "$PRELUDIO_APARATO" ]; then
 			"$RISH" sh -c "$PRELUDIO_APARATO; $1"
 		else
