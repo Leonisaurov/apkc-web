@@ -15,6 +15,7 @@ package main
 import (
 	"archive/zip"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -53,6 +54,23 @@ type rotacion struct {
 }
 
 var rotacionActiva *rotacion
+
+// validarDigestsRotacion impide una rotación cuyas claves piden hashes distintos para el
+// digest del contenido. El bloque se calcula una sola vez con el hash de la clave vieja:
+// si la nueva pidiera SHA-512 (P-384/P-521), el bloque v3.1 y el segundo SigningInfo de la
+// v4 anunciarían 0x0202 y llevarían 32 bytes en vez de 64. No hay oráculo que valide esa
+// combinación, así que se rechaza antes de escribir el bloque y antes de renombrar el
+// paquete, con un error que nombra la frontera.
+func validarDigestsRotacion(vieja, nueva *firmante) error {
+	if nueva == nil || vieja == nil {
+		return errors.New("la rotación necesita las dos claves para comparar sus digests")
+	}
+	if nueva.contentHash == vieja.contentHash {
+		return nil
+	}
+	return fmt.Errorf("la rotación de %s (digest de %d bytes) a %s (digest de %d bytes) no está medida: el bloque v3.1 y la v4 de la clave nueva necesitan su propio digest y aquí solo se calcula uno; usa dos claves con el mismo hash",
+		vieja.contentHash, vieja.contentHash.Size(), nueva.contentHash, nueva.contentHash.Size())
+}
 
 // minAPIForSHA256Digest is the level apksigner itself draws at when it decides whether
 // the JAR signature has to carry SHA-1 digest pairs along with the SHA-256 ones: the
@@ -170,6 +188,12 @@ func packageWithGo(plan []bundleEntry, recorded map[string]string, keyPath, stor
 // format decisions, so they live once.
 func finishSignedPackage(out *os.File, tmpPath, finalPath string, records []packedRecord,
 	plan []bundleEntry, digests map[string]string, f *firmante) error {
+	// Un rechazo aquí no toca ni el temporal ni el paquete que se está reemplazando.
+	if rot := rotacionActiva; rot != nil {
+		if err := validarDigestsRotacion(f, rot.nueva); err != nil {
+			return err
+		}
+	}
 	// The JAR signature is part of the package: its three files have to be inside
 	// before the central directory is written, and before the signing block that
 	// covers every byte up to it.
@@ -241,26 +265,31 @@ func finishSignedPackage(out *os.File, tmpPath, finalPath string, records []pack
 	if err := out.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, finalPath); err != nil {
-		return err
-	}
-	// La v4 no va dentro del apk: es un `.idsig` al lado, y se calcula sobre el fichero
-	// final (con el bloque v2/v3 ya escrito). El digest que firma es el mismo que el
-	// bloque v3 lleva dentro, no uno recalculado.
+	// La v4 no va dentro del apk: es un `.idsig` al lado, y se calcula sobre el temporal
+	// (los mismos bytes que tendrá el final, con el bloque v2/v3 ya escrito). El digest
+	// que firma es el mismo que el bloque v3 lleva dentro, no uno recalculado. Se calcula
+	// antes del rename para que un fallo aquí no deje el paquete final a medias.
+	var idsig []byte
 	if escribirV4 {
-		datos, err := os.ReadFile(finalPath)
+		datos, err := os.ReadFile(tmpPath)
 		if err != nil {
 			return err
 		}
-		var idsig []byte
-		if rotacionActiva != nil && rotacionActiva.minSdk > 32 {
-			idsig, err = v4SignatureRotada(datos, digest, f, rotacionActiva.nueva)
+		if rot := rotacionActiva; rot != nil && rot.minSdk > 32 {
+			idsig, err = v4SignatureRotada(datos, digest, f, rot.nueva)
 		} else {
 			idsig, err = v4Signature(datos, digest, f)
 		}
 		if err != nil {
 			return err
 		}
+	}
+	// El rename va al final de toda la firma: hasta aquí, cualquier error —incluido el
+	// de la v4— deja el paquete anterior intacto y el temporal lo borra el llamador.
+	if err := os.Rename(tmpPath, finalPath); err != nil {
+		return err
+	}
+	if escribirV4 {
 		if err := os.WriteFile(finalPath+".idsig", idsig, 0644); err != nil {
 			return err
 		}

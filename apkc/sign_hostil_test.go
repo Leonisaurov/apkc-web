@@ -2,10 +2,11 @@ package main
 
 // Pruebas de la firma con nombres hostiles: el plan de copia de un paquete que se vuelve a firmar
 // conservaba los nombres tal cual, y uno con ".." o barra inicial salía del directorio al que se
-// extraiga. Además, una entrada META-INF que acabara en .MF/.SF/.RSA/.DSA/.EC se descartaba en
-// silencio, aunque fuera contenido como META-INF/services/x.MF: ahora se avisa.
+// extraiga. Además, una entrada META-INF que acabara en .MF/.SF/.RSA/.DSA/.EC se descartaba por
+// sufijo, aunque fuera contenido como META-INF/services/x.MF: ahora se conserva.
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,28 +37,35 @@ func TestSignRechazaNombreQueSaleDelPaquete(t *testing.T) {
 	}
 }
 
-// TestSignAvisaAlDescartarUnaFirmaEscondida: META-INF/services/x.MF es contenido, y la regla de
-// sufijos lo confunde con la firma. Descartarlo es lo que hay que hacer —no puede viajar en un
-// paquete firmado— pero no en silencio: el aviso nombra la entrada.
-func TestSignAvisaAlDescartarUnaFirmaEscondida(t *testing.T) {
+// TestRefirmaConservaServicios: META-INF/services/x.MF es contenido, y la regla de sufijos lo
+// confundía con la firma y lo descartaba con un aviso. Viaja en el paquete re-firmado y la firma
+// v1 sigue verificando: la v1 no cubre META-INF, así que conservarlo no la debilita.
+func TestRefirmaConservaServicios(t *testing.T) {
 	dir := t.TempDir()
-	entrada := filepath.Join(dir, "escondida.apk")
+	entrada := filepath.Join(dir, "servicios.apk")
+	servicio := []byte("contenido de META-INF/services/x.MF")
 	if err := os.WriteFile(entrada, zipDeEntradas(t, map[string][]byte{
 		"res/raw/ok.txt":         []byte("contenido que sí viaja"),
-		"META-INF/services/x.MF": []byte("contenido que se descarta"),
+		"META-INF/services/x.MF": servicio,
 	}), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	key, cert := signingPair(t)
 	salida := filepath.Join(dir, "firmado.apk")
-	aviso := capturarSalida(t, func() {
-		if _, err := resignWithKey(entrada, salida, key, cert); err != nil {
-			t.Fatalf("no se pudo firmar el paquete: %v", err)
-		}
-	})
-	if !strings.Contains(aviso, "META-INF/services/x.MF") {
-		t.Errorf("el descarte no se avisó: %q", aviso)
+	if _, err := resignWithKey(entrada, salida, key, cert); err != nil {
+		t.Fatalf("no se pudo firmar el paquete: %v", err)
+	}
+	contenido := readPackage(t, salida)
+	if !bytes.Equal(contenido["META-INF/services/x.MF"], servicio) {
+		t.Errorf("la entrada de servicios no viajó: %q", contenido["META-INF/services/x.MF"])
+	}
+	v, err := verificarApk(salida)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.v1 {
+		t.Errorf("la firma v1 ya no verifica: %v", v.v1Motivos)
 	}
 }
 

@@ -104,6 +104,11 @@ func sign() {
 		if errR != nil {
 			LogF("sign", errR.Error())
 		}
+		// La comprobación se repite aquí para fallar antes de abrir el temporal; la de
+		// finishSignedPackage cubre a quien llame al firmante sin pasar por la orden.
+		if errR := validarDigestsRotacion(oldF, newF); errR != nil {
+			LogF("sign", errR.Error())
+		}
 		rotacionActiva = &rotacion{nueva: newF, linaje: inner, minSdk: *rotMin}
 		defer func() { rotacionActiva = nil }()
 		carried, err = resignWithFirmante(packages[0], final, oldF)
@@ -322,10 +327,11 @@ func carryPlan(pkg *previousPackage, inPath string) ([]bundleEntry, map[string]s
 		if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, "..") {
 			return nil, nil, fmt.Errorf("%s carries the entry %q, whose name cannot start with a slash or contain ..", inPath, name)
 		}
-		if oldSignatureEntry(name) {
-			if !ownSignatureEntry(name) {
-				LogW("sign", inPath, "drops", name, "because it looks like a JAR signature file, and a re-sign cannot keep it")
-			}
+		if ownSignatureEntry(name) {
+			// Solo se reescriben los ficheros que una firma JAR pone directamente bajo
+			// META-INF. Una entrada más profunda con extensión de firma, como
+			// META-INF/services/x.MF, es contenido: soltarla rompería el paquete y no
+			// mejoraría la v1, que de todos modos no cubre nada de META-INF.
 			continue
 		}
 		if seen[name] {
@@ -390,19 +396,13 @@ func oldSignatureEntry(name string) bool {
 // META-INF: MANIFEST.MF and the signer's .SF with its .RSA/.DSA/.EC block. Those are
 // the ones a re-sign rewrites on purpose. A deeper entry that happens to end in .MF,
 // like META-INF/services/x.MF, is content that a suffix rule would eat, so carryPlan
-// warns before dropping it.
+// keeps it instead of dropping it.
 func ownSignatureEntry(name string) bool {
-	if !strings.HasPrefix(name, "META-INF/") {
+	if !oldSignatureEntry(name) {
 		return false
 	}
 	resto := name[len("META-INF/"):]
-	if strings.Contains(resto, "/") {
-		return false
-	}
-	for _, ext := range []string{".SF", ".RSA", ".DSA", ".EC", ".MF"} {
-		if strings.HasSuffix(strings.ToUpper(resto), ext) {
-			return true
-		}
-	}
-	return false
+	// Un nombre con subdirectorio no es una firma: es contenido que viaja, aunque
+	// acabe en .MF/.SF/.RSA (por ejemplo META-INF/services/x.MF).
+	return !strings.Contains(resto, "/")
 }

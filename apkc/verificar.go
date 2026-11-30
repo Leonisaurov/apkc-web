@@ -302,8 +302,13 @@ func (v *verificacion) verificarV1(zr *zip.Reader) {
 			sfs = append(sfs, file)
 		case strings.HasPrefix(name, "META-INF/") && strings.HasSuffix(name, ".RSA"):
 			bloques = append(bloques, file)
-		case strings.HasPrefix(name, "META-INF/") && (strings.HasSuffix(name, ".DSA") || strings.HasSuffix(name, ".EC")):
-			v.maloV1(name + " no es un bloque RSA: aquí solo se verifica RSASSA-PKCS1-v1_5")
+		case strings.HasPrefix(name, "META-INF/") && strings.HasSuffix(name, ".EC"):
+			// apksigner escribe el bloque de una clave EC con esta extensión y el OID
+			// ecdsa-with-SHA384 cuando el certificado es P-384 (§122); la firma sigue
+			// siendo sobre el SHA-256 del .SF.
+			bloques = append(bloques, file)
+		case strings.HasPrefix(name, "META-INF/") && strings.HasSuffix(name, ".DSA"):
+			v.maloV1(name + " no es un bloque RSA ni EC: aquí no se verifica DSA")
 		}
 	}
 	// dos .SF o dos bloques PKCS#7 son dos firmantes v1, y aquí solo se verifica uno: quedarse con
@@ -615,6 +620,8 @@ func leerPKCS7(b []byte) (*x509.Certificate, []byte, error) {
 	}
 	if !signer.DigestEncryptionAlgorithm.Algorithm.Equal(oidRSAEncryption) &&
 		!signer.DigestEncryptionAlgorithm.Algorithm.Equal(oidECDSAWithSHA256) &&
+		!signer.DigestEncryptionAlgorithm.Algorithm.Equal(oidECDSAWithSHA384) &&
+		!signer.DigestEncryptionAlgorithm.Algorithm.Equal(oidECDSAWithSHA512) &&
 		!signer.DigestEncryptionAlgorithm.Algorithm.Equal(oidECDSAWithSHA1) {
 		return nil, nil, fmt.Errorf("la firma no es RSA ni ECDSA, sino %s", signer.DigestEncryptionAlgorithm.Algorithm.String())
 	}
