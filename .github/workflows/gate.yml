@@ -524,15 +524,22 @@ jobs:
             [ "$rcs" = '0' ] || fallar "safari: rc=$rcs (se exige rc=0)"
           fi
 
-          # art: KVM real, banco en orden y sin omisión ni fallo.
+          # art: KVM real y banco en orden, salvo omisión CON CAUSA. El propio contrato de este
+          # job (comentario de arriba) permite omitir cuando el runner no tiene /dev/kvm: eso es
+          # `kvm=no|omitido=si`. Lo que se prohíbe es omitir con kvm=si, sin motivo.
           if [[ "$a" != art\|* ]]; then
             fallar "falta el marcador de art"
           else
             kvm=$(campo "$a" kvm)
             banco=$(campo "$a" banco)
-            [ "$kvm" = 'si' ] || fallar "art: kvm=$kvm (se exige kvm=si)"
-            [ "$banco" = 'rc0' ] || fallar "art: banco=$banco (se exige banco=rc0)"
-            [ "$(campo "$a" omitido)" != 'si' ] || fallar "art: omitido=si (se prohíbe)"
+            omitido=$(campo "$a" omitido)
+            if [ "$kvm" = 'no' ] && [ "$omitido" = 'si' ]; then
+              echo "art: omitido con causa (KVM=no en el runner); banco no ejecutado"
+            else
+              [ "$kvm" = 'si' ] || fallar "art: kvm=$kvm (se exige kvm=si)"
+              [ "$banco" = 'rc0' ] || fallar "art: banco=$banco (se exige banco=rc0)"
+              [ "$omitido" != 'si' ] || fallar "art: omitido=si con kvm=$kvm (sin causa)"
+            fi
             [ "$(campo "$a" fallo)" != 'si' ] || fallar "art: fallo=si (se prohíbe)"
           fi
 
