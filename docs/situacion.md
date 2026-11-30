@@ -533,7 +533,7 @@ por falta de red: `zipcheck.py` solo si el clon de `apkc-harness` está en `$APK
   javac y su dex byte a byte el suyo (1192 bytes); ejecutado en ART por el camino «todo nuestro» da
   `1 2 1 2 …` como la JVM, y el banco lleva `Ver.compara(2)` (6). `javaemisor_compara_test.go` (dos) fija el
   par `cmp`+branquia de cada método.
-- **El reparto de temporales se reintenta** (§81): la base se mide con una conjetura holgada y se escribe con
+- **El reparto de temporales se reintenta** (§82): la base se mide con una conjetura holgada y se escribe con
   la base = pico; si esa pasada pide más (visto con `Ver.compara`), la conjetura sube por encima del pico
   pedido y se repite el par entero. `esPresupuesto` distingue el fallo de marco (se reintenta) de un opcode o
   un tipo sin medir (se devuelve), y la conjetura crece en cada vuelta, así que el bucle termina.
