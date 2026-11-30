@@ -115,6 +115,9 @@ cp "$TRABAJO/jc/p/Arranque.class" "$TRABAJO/nuestro/p/"
 # 1b. el camino "todo nuestro" (§66): las DOS fuentes compiladas por `apkc compile` —el `main` con
 #     `String[]` incluido— y dexadas por `apkc dex`. "Ni javac ni d8" se comprueba, no se afirma
 #     por construcción: dos señuelos en el PATH dejan marca y fallan si apkc levanta uno.
+#     Límite de esta comprobación: `apkc/doctor.go` resuelve `javacPath`/`d8Path` a rutas absolutas,
+#     así que un lanzamiento por ruta absoluta NO dejaría marca en el PATH. Para falsificar eso
+#     haría falta `strace` o correr el banco en el aparato (fuera del alcance de este guion).
 mkdir -p "$TRABAJO/todo" "$TRABAJO/sin-procesos"
 for herramienta in javac d8; do
 	cat > "$TRABAJO/sin-procesos/$herramienta" <<SENUELO
