@@ -163,7 +163,10 @@ jobs:
       - name: preparar el sitio estático
         env:
           APKC_WASM: ${{ runner.temp }}/apkc-wasm.wasm
-        run: sh tools/sitio.sh "$RUNNER_TEMP/sitio"
+        run: |
+          # tools/sitio.sh también verifica wasm_exec.js: fijar el GOROOT real de setup-go.
+          export APKC_GOROOT="$(go env GOROOT)"
+          sh tools/sitio.sh "$RUNNER_TEMP/sitio"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: sitio
