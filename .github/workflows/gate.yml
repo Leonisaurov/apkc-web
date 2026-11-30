@@ -87,6 +87,9 @@ jobs:
         # Se sourcea para exportar WASM_EXEC_ORIGEN y se pasa al siguiente paso por GITHUB_ENV:
         # así el cp usa exactamente el fichero verificado, no el GOROOT que `go env` resuelva allí.
         run: |
+          # setup-go instala 1.24.0 en su propia ruta, no en $HOME/sdk/go1.24.0: fijar el GOROOT
+          # real antes de sourcear, como exige el propio verificador en su comentario W1.
+          export APKC_GOROOT="$(go env GOROOT)"
           . tools/wasm-exec-hash.sh
           printf 'WASM_EXEC_ORIGEN=%s\n' "$WASM_EXEC_ORIGEN" >> "$GITHUB_ENV"
       - name: binarios de apkc (nativo y wasm)
