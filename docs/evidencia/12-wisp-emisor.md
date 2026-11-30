@@ -1025,20 +1025,20 @@ auditoría de seguridad: el módulo validaba la forma de la URL del relay pero n
 `AbrirTLSWISP` abría cualquier `TCP:puerto` desde la IP del relay. Solo valen las **6** URLs
 verificadas por handshake —`wss://wisp.mercurywork.shop/wisp/`, `wss://terbiumon.top/wisp/`,
 `wss://anura.pro/wisp/`, `wss://lichology.com/wisp/`, `wss://wisp.waved.site/w/` y
-`wss://gointospace.app/wisp/` (`apkc/depswisp.go:63-70`)— y los destinos `repo1.maven.org:443` y
-`repo.maven.apache.org:443` (`apkc/depswisp.go:90-93`). Encima del flujo WISP va TLS de punta a
+`wss://gointospace.app/wisp/` (`apkc/depswisp.go:139-146`)— y los destinos `repo1.maven.org:443` y
+`repo.maven.apache.org:443` (`apkc/depswisp.go:176-179`). Encima del flujo WISP va TLS de punta a
 punta: el relay solo ve registros cifrados y no puede leer ni alterar los artefactos, así que la
 lista autoriza la **pareja host:puerto** y no el host suelto; el mismo host en un puerto en claro
 delataría el tráfico.
 
-**El orden de la comprobación.** `Validar` (`apkc/depswisp.go:275`) pasa forma → allowlist de relay
-→ forma de los destinos extra; `validarRelayAutorizado` (`:317`) compara la **URL canónica**
-(`relayCanonico`, `:338`), de modo que cambiar la ruta de un relay conocido también lo convierte en
-otro relay; `ValidarDestino` (`:373`) rechaza host o puerto fuera de la lista antes del CONNECT;
-`ValidarCoordenadaMaven` (`:452`) y `RutaDependenciaMaven` (`:474`) exigen
+**El orden de la comprobación.** `Validar` (`apkc/depswisp.go:436`) pasa forma → allowlist de relay
+→ forma de los destinos extra; `validarRelayAutorizado` (`:489`) compara la **URL canónica**
+(`relayCanonico`, `:527`), de modo que cambiar la ruta de un relay conocido también lo convierte en
+otro relay; `ValidarDestino` (`:562`) rechaza host o puerto fuera de la lista antes del CONNECT;
+`ValidarCoordenadaMaven` (`:641`) y `RutaDependenciaMaven` (`:663`) exigen
 `grupo:artefacto:version` y una ruta bajo `deps/` sin traversal, con la extensión acotada a
 `aar`/`jar`/`pom`; y `AbrirTLSWISP`
-(`:517`) valida configuración y destino **antes** del pool de CAs y del CONNECT, que sale por
+(`:706`) valida configuración y destino **antes** del pool de CAs y del CONNECT, que sale por
 `AbrirTCPAutorizado` (`apkc/wisp.go:465`).
 
 **Las falsificaciones.** Un relay ajeno pasa toda la forma y solo la allowlist lo rechaza. Sin la
