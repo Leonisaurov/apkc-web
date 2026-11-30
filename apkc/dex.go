@@ -8,9 +8,9 @@ package main
 // que no comparten código con este fork (el propio `d8` re-dexando la salida, docs/evidencia.md
 // §22).
 //
-// Lo que entra tienen que ser `.class` ya compilados: hasta que la Fase 1G escriba el compilador de
-// Java en Go, el `javac` del equipo sigue siendo el que produce esos `.class`. Lo que sale es un dex
-// del subconjunto medido (§14, §21 y §110-§116): el `invokedynamic` no se rechaza por nombre, se
+// Lo que entra tienen que ser `.class` ya compilados; esta orden suelta no compila el fuente, solo
+// dex. Lo que sale es un dex del subconjunto medido (§14, §21 y §110-§116): el `invokedynamic` no se
+// rechaza por nombre, se
 // desugra —lambdas estáticas y con capturas (`val$x`, receptor `this`), referencias de método con y
 // sin receptor, `altMetafactory` y la concatenación de `StringConcatFactory`— a clases sintéticas y
 // a llamadas `new`/`invoke-direct` (§111-§116). Lo que queda fuera de ese conjunto sí se rechaza
@@ -36,9 +36,10 @@ subprocess anywhere. The input is whatever javac left on disk (build/classes, or
 output of a jar); the output is the named file, because the progress lines share stdout with
 the user and a dex does not belong among them.
 
-Only the measured subset is dexed: a static lambda without captures is desugared to a synthetic
-class; captures, instance method references or a dynamic concatenation stop the command with their
-name, not a half-written dex.
+Only the measured subset is dexed: invokedynamic is desugared to synthetic classes and to
+new/invoke-direct calls (static and capturing lambdas, method references with or without a
+receiver, altMetafactory and StringConcatFactory). Anything outside that set is rejected by name,
+not emitted half-way.
 `)
 	}
 	out := set.String("o", "build/outputs/classes.dex", "where the classes.dex goes")
