@@ -133,6 +133,14 @@ jobs:
           # Si falla, el paso falla y el gate no sigue con un jar manipulado.
           echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $JAR" | sha256sum -c -
           echo "BUNDLETOOL_JAR=$JAR" >> "$GITHUB_ENV"
+      - name: kotlin-stdlib para la variante Kotlin
+        # e2e.sh busca la stdlib en $SDK (y en rutas de escritorio); en el runner no aparece.
+        # Se baja del repositorio Maven y se verifica contra la suma del jar que usamos en local.
+        run: |
+          JAR="$ANDROID_HOME/kotlin-stdlib-1.9.0.jar"
+          curl -fsSL -o "$JAR" \
+            https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.0/kotlin-stdlib-1.9.0.jar
+          echo "35aeffbe2db5aa446072cee50fcee48b7fa9e2fc51ca37c0cc7d7d0bc39d952e  $JAR" | sha256sum -c -
       - name: gate completo
         env:
           PREFIX: ${{ runner.temp }}
