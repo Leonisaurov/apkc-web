@@ -123,6 +123,8 @@ jobs:
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          submodules: recursive
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5
         with:
@@ -146,6 +148,11 @@ jobs:
         with:
           name: android-stub-34
           path: dist
+
+      - name: Materializar las fuentes del emulador
+        #Los 35 ficheros apkc/preview*.go se copian del submódulo y están ignorados: sin este
+        #paso el checkout no los trae y `go build` falla con `undefined: previewSesion`.
+        run: sh tools/materializar-emulador.sh . studio/apkc-emulador
 
       - name: Compilar apkc
         run: go -C apkc build -o "$RUNNER_TEMP/apkc" .
