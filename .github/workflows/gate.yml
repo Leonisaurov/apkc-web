@@ -236,7 +236,15 @@ jobs:
           fi
           marcador="webkit|resultado=$resultado|comprobaciones=$comprobaciones|rc=$rc"
           echo "marcador=$marcador" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$marcador" > "$RUNNER_TEMP/marcador-webkit.txt"
           echo "$marcador"
+      - name: subir el marcador de webkit
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: marcador-webkit
+          path: ${{ runner.temp }}/marcador-webkit.txt
+          if-no-files-found: error
 
   # El WebKit de Playwright se puede automatizar; la app Safari no. En macos-latest lo que se
   # ejecuta es el motor WebKit empaquetado por Playwright, que es el mismo motor pero no la app
@@ -300,7 +308,15 @@ jobs:
           if [ -z "$rc" ]; then rc=1; fi
           marcador="safari|motor=$motor|ejecutable=$ejecutable|rc=$rc"
           echo "marcador=$marcador" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$marcador" > "$RUNNER_TEMP/marcador-safari.txt"
           echo "$marcador"
+      - name: subir el marcador de safari
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: marcador-safari
+          path: ${{ runner.temp }}/marcador-safari.txt
+          if-no-files-found: error
       - name: por qué este job no bloquea
         if: failure()
         run: |
@@ -424,7 +440,15 @@ jobs:
             marcador="art|kvm=si|banco=rc$rc|fallo=si"
           fi
           echo "marcador=$marcador" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$marcador" > "$RUNNER_TEMP/marcador-art.txt"
           echo "$marcador"
+      - name: subir el marcador de art
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: marcador-art
+          path: ${{ runner.temp }}/marcador-art.txt
+          if-no-files-found: error
       - name: por qué este job no bloquea
         if: failure()
         run: |
@@ -442,16 +466,20 @@ jobs:
     permissions:
       contents: read
     steps:
+      # needs.<job>.outputs llega vacío en este workflow; el canal verificable es el artefacto
+      # que cada job informativo sube con su marcador. Sin artefacto no hay marcador y el job
+      # falla con el mismo criterio que antes.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          pattern: marcador-*
+          path: marcadores
+          merge-multiple: true
       - name: comprobar los marcadores
-        env:
-          MARCA_WEBKIT: ${{ needs.webkit.outputs.marcador }}
-          MARCA_SAFARI: ${{ needs.safari.outputs.marcador }}
-          MARCA_ART: ${{ needs.art.outputs.marcador }}
         shell: bash
         run: |
-          w=${MARCA_WEBKIT:-}
-          s=${MARCA_SAFARI:-}
-          a=${MARCA_ART:-}
+          w=$(cat marcadores/marcador-webkit.txt 2>/dev/null || true)
+          s=$(cat marcadores/marcador-safari.txt 2>/dev/null || true)
+          a=$(cat marcadores/marcador-art.txt 2>/dev/null || true)
           printf 'webkit: %s\n' "$w"
           printf 'safari: %s\n' "$s"
           printf 'art:    %s\n' "$a"
