@@ -34,7 +34,11 @@ const cabeceraR = `/* AUTO-GENERATED FILE. DO NOT MODIFY.
 // rDeTabla da el texto completo de R.java para la tabla que se va a escribir. Rechaza lo que no está
 // medido: un tipo cuyas entradas no van ordenadas por nombre (aapt2 las ordena, y el id depende de su
 // lugar) y dos recursos que al desfigurar el nombre chocan en el mismo identificador.
-func rDeTabla(t tablaEscribir) (string, error) {
+func rDeTabla(t tablaEscribir, marco ...*marcoRecursos) (string, error) {
+	var m *marcoRecursos
+	if len(marco) > 0 {
+		m = marco[0]
+	}
 	sb := strings.Builder{}
 	sb.WriteString(cabeceraR)
 	sb.WriteString("package " + t.nombrePaquete + ";\n\n")
@@ -90,6 +94,18 @@ func rDeTabla(t tablaEscribir) (string, error) {
 			ids := make([]uint32, 0, len(st.attrs))
 			for _, a := range st.attrs {
 				id, ok := attrID[a]
+				if !ok && m != nil {
+					// un `<attr name="android:…"/>` no se declara en el paquete: su id sale
+					// del marco, igual que los items de un estilo (auditoría R-1, frente 8)
+					if sinPrefijo, conPrefijo := sinPrefijoAndroid(a); conPrefijo {
+						var err error
+						id, err = m.idDeAtributo(sinPrefijo)
+						if err != nil {
+							return "", fmt.Errorf("el styleable %s referencia el attr de marco %s: %w", st.nombre, a, err)
+						}
+						ok = true
+					}
+				}
 				if !ok {
 					return "", fmt.Errorf("el styleable %s referencia el attr %s, que no esta en la tabla", st.nombre, a)
 				}

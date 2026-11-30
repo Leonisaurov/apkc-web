@@ -437,7 +437,7 @@ func enlazarProyecto(valores, layouts, ficheros []fuenteXML, manifiesto fuenteXM
 		}
 		salida.layouts[f.nombre] = *doc
 	}
-	r, err := rDeTabla(*tabla)
+	r, err := rDeTabla(*tabla, m)
 	if err != nil {
 		return nil, err
 	}

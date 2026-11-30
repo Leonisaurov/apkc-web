@@ -146,6 +146,7 @@ func tablaDeRecursos(recursos []recursoEntabla, layouts, ficheros []fuenteXML, s
 	// cada idioma, también ordenado por texto. Medido en el parrafo 94: `Icono`, `Uno` (base) y
 	// `Icono ES` (es); con `Dos`/`Uno` la base sale `Dos`, `Uno`.
 	global := []string{}
+	configsGlobal := map[string][]string{}
 	for _, f := range layouts {
 		global = append(global, f.nombre)
 	}
@@ -157,16 +158,21 @@ func tablaDeRecursos(recursos []recursoEntabla, layouts, ficheros []fuenteXML, s
 			global = append(global, r.texto)
 		}
 		if r.compleja {
-			// los `string-array` y los `plurals` llevan sus textos en los registros, no en r.texto
+			// los `string-array` y los `plurals` llevan sus textos en los registros, no en r.texto;
+			// si la entrada es localizada, el texto va en su configuración, no en la base
+			// (auditoría R-1, frente 8)
 			for _, item := range r.items {
 				if item.valor.tipo == tipoCadena && item.valor.texto != "" {
-					global = append(global, item.valor.texto)
+					if r.config == "" {
+						global = append(global, item.valor.texto)
+					} else {
+						configsGlobal[r.config] = append(configsGlobal[r.config], item.valor.texto)
+					}
 				}
 			}
 		}
 	}
 	sort.Strings(global)
-	configsGlobal := map[string][]string{}
 	for _, r := range recursos {
 		if r.config != "" && r.valor.tipo == tipoCadena && r.texto != "" {
 			configsGlobal[r.config] = append(configsGlobal[r.config], r.texto)
@@ -620,7 +626,9 @@ func hijosDeAttr(d *xml.Decoder, attr string, bits uint32) ([]registroEscribir, 
 		if _, err := textoDeElemento(d, el.Name.Local); err != nil {
 			return nil, nil, err
 		}
-		n, err := strconv.ParseInt(valor, 0, 32)
+		// aapt2 lee estos enteros en decimal: con base 0, `010` sería 8 y `08` ni siquiera
+		// se podría leer (auditoría R-1, frente 8). Los negativos funcionan igual en base 10.
+		n, err := strconv.ParseInt(valor, 10, 32)
 		if err != nil {
 			return nil, nil, fmt.Errorf("el valor %q del %s %s no es un entero: %w", valor, el.Name.Local, nombre, err)
 		}
