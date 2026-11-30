@@ -6,7 +6,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§474` (444 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§475` (445 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -487,12 +487,13 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §472 | Texto tecleado en el EditText del filtro conservado y repintado: el intérprete ya publicaba `textoDinamico` (`preview --escribir 0x7f030002/hola`, pasos 1440), el fallo era de la pestaña (`escribirAhora()` sin `await` y `modeloDelEmulador()` borrando el texto, más una captura `TextView.setText` vieja reaplicada); oráculo real: «hola» y lista vacía al teclear, «hola» y menú de desbordamiento con Enter, sin `onEditorAction`. Diff en `previa-panel.js` (`:4344`, `:4353`, `:4436`, `:4443`, `:4791`, `:4802`, `:4810-4825`), con `prueba.js:2797` intacto; falsación CDP con wasm real `VEREDICTO PASS textoDinamico=hola fillText_hola=2`; ocho SSIM sin bajada, tres golden PASS y deuda intermitente en `abrirApkSoltada` | [73-texto-edittext-filtro.md](evidencia/73-texto-edittext-filtro.md) |
 | §473 | `getAdapter` genérico y aviso de nativos no ejecutados: `previewinterprete.go:9898-9905` devuelve el objeto real del dex para `ListView`/`AdapterView` sin adaptador declarado (antes aviso de `getAdapter` y `onItemClick` nulo, sin diálogo); `preview.go:2964-2994` publica una sola vez la cadena `nativos-no-ejecutados` sin abrir los `.so`. Seis tests `--- PASS`, suite `ok … 238.065s` con `APK_FDROID`, ocho SSIM sin bajada, contrato página↔Go con puertos 8851/9421 y ApkShare sin aviso de `getAdapter`; tres incertidumbres no afirmadas | [74-getadapter-y-aviso-nativos.md](evidencia/74-getadapter-y-aviso-nativos.md) |
 | §474 | Oráculo de diff visual versionado en `tools/metricas-visual.py` desde `~/.cache/apkc-web/fase-h/menu-diff/metricas.py`: rutas por `argv`/entorno (`APKC_METRICAS_DIR`/`APKC_METRICAS_SALIDA`), bloque F-Droid sobre `fdroid-real.png` frente a `fdroid-emu-960.png` en cuatro regiones que escribe `metricas-fdroid.json`. SHA vigente del oráculo `f13d8146…` (procedencia `2758e4fc…`); insumos congelados `fdroid-real.png` `13de1665…` y `fdroid-vivo.xml` `d68a8056…`, XML de 77 nodos de `org.fdroid.fdroid` volcado en display 7; `metricas-fdroid.json` `734a614e…` antes y tras la ejecución, byte a byte idéntico. Factores `3,3803`/`1,2598` como aproximación heredada de §463. Sin gate, `e2e.sh`, publicación ni push | [75-oraculo-visual-versionado.md](evidencia/75-oraculo-visual-versionado.md) |
+| §475 | Frontera de las etiquetas del carrusel de F-Droid: cuatro intentos revertidos sin commits. Fuente medida con `uiautomator dump --compressed` (display 7, 77 nodos de `org.fdroid.fdroid`): siete etiquetas en y ART 344..386, iconos `[x,223][x+115,386]` con x=23/161/299/437/575/713/851, ausentes en `pm list packages -3` (24 paquetes), con anchos naturales de 58,53/44,69/133,22/104,91/49,59/115,06/147,00 dp frente a 10,75 dp de holgura, escala 0,7889 y `partirTextoEnLineas` que rompe por caracteres. `wrap_content` 0,6664, anchos fijos 0,6932 con tinta fragmentada, capa `fillText` en bordes 0,6716 y en centros 0,6720, todos frente a 0,7088 de partida; verificación verde en los dos últimos (CDP con una `fillText` por cadena y `maxWidth=null`, suite `ok … 208.413s`, `node prueba.js`, launcher en orden, golden y ocho cifras sin bajada). Frontera: no acercar la lista sin inventar el índice o romper la geometría; vía siguiente, alimentarla desde un índice F-Droid real dentro del modelo, sin conexión | [76-frontera-etiquetas-fdroid.md](evidencia/76-frontera-etiquetas-fdroid.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
 aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla sigue el orden del fichero
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
-añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466`, `§467`, `§468`, `§469`, `§470`, `§471`, `§472`, `§473` y `§474`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
+añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466`, `§467`, `§468`, `§469`, `§470`, `§471`, `§472`, `§473`, `§474` y `§475`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad: **reserva vacía, no medición**), `§315-316` (incremental), `§321-325` (infra),
@@ -1077,6 +1078,40 @@ byte a byte idéntica, sin inventar un hash distinto. Los factores
 `3,3803`/`1,2598` quedan declarados como aproximación heredada de §463, no como
 medición nueva. Recuento verificado: 444 entradas / 445 filas con cabecera
 (`grep -c '^| §' docs/evidencia.md` → 445). Sin gate, `e2e.sh`, publicación ni
+push; sin inventar contenido.
+
+**§475 medido**: el 2026-11-29 el builder `ses_dd662d31cffeY9zNNTXB6lNA0Y`
+(continuado en `ses_dd6520060ffegCyUQfTnBlAP6K`) y el crítico
+`ses_dd6548959ffe3kShzQC6MRRBgG` (dos hallazgos `CONFIRMADO` de diseño, después
+eliminados; ejecución cumplida pero SSIM bajada) cerraron la frontera de las
+etiquetas del carrusel de F-Droid con cuatro variantes revertidas y sin commits.
+El oráculo versionado de §474 con `python3 tools/metricas-visual.py
+/home/leonisauro/.cache/apkc-web/fase-h
+/home/leonisauro/.cache/apkc-web/fase-h/menu-diff | tail -9` tiene como cifras de
+partida pantalla 0,7952, título 0,9493, lista 0,7088 e inferior 0,8881, con
+insumos congelados `13de1665…`/`d68a8056…`/`734a614e…`. Al documentar se repitió
+el comando y dio lista 0,672 (pantalla 0,7741, título 0,9493, inferior 0,8881),
+porque el PNG de caché seguía en el estado del último intento; el JSON se
+restauró a `734a614e…`. La fuente, con `uiautomator dump --compressed` en display
+7 (77 nodos de `org.fdroid.fdroid`), sitúa las siete etiquetas en y ART 344..386
+con iconos `[x,223][x+115,386]`, x=23/161/299/437/575/713/851, ausentes en
+`pm list packages -3` (24 paquetes): vienen del índice, no de la ROM. Anchos
+naturales 58,53/44,69/133,22/104,91/49,59/115,06/147,00 dp frente a 10,75 dp de
+holgura, escala 0,7889, piso legal 12 px y `partirTextoEnLineas` que rompe por
+caracteres. Las cuatro cifras finales de la lista fueron 0,6664
+(`wrap_content`, con solape), 0,6932 (anchos fijos, tinta fragmentada), 0,6716
+(`fillText` centrado en bordes) y 0,6720 (centros de icono), todas peores que
+0,7088. En los dos últimos, CDP con una `fillText` por cadena y `maxWidth=null`,
+`go test ./...` con `APK_FDROID` → `ok … 208.413s`, `node prueba.js` en orden,
+launcher con `etiquetasCarrusel` en `CAMPOS` → `modelos iguales …; todo en
+orden`, golden Hola byte a byte y ocho cifras del gestor sin bajada. Frontera:
+no acercar la lista sin inventar el índice ni romper la geometría compartida; la
+alternativa de §466 es admitir la paridad del chrome estático (título 0,9493,
+inferior 0,8881) y declarar la lista como frontera. Vía siguiente no ejecutada:
+alimentar el carrusel desde un índice F-Droid real dentro del modelo, sin
+conexión, con medición nueva; no reintentar anclajes de texto. Recuento
+verificado: 445 entradas / 446 filas con cabecera
+(`grep -c '^| §' docs/evidencia.md` → 446). Sin gate, `e2e.sh`, publicación ni
 push; sin inventar contenido.
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita
