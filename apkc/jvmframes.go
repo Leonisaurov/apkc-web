@@ -315,6 +315,15 @@ func unirTipos(a, b tipoVerif) (tipoVerif, error) {
 // caminos lleven un valor; en la otra, una local declarada FUERA del `try` y muerta después de él
 // conserva el tipo y la unión de dos referencias distintas sale `Object`. La diferencia entre las dos
 // es el ámbito del fuente, no lo que se leyó después.
+//
+// La segunda mitad de un `long`/`double` NO es una variable: es la mitad alta de la local que vive en
+// el hueco anterior y `localesEscritos` la quita del marco. Podarla separadamente la convierte en un
+// `top` suelto que ya no se filtra y el marco gana una entrada que javac no escribe —medido en
+// `p.Ver.flotantes`: cinco entradas (`int, double, top, long, String`) contra las cuatro de javac
+// (`int, double, long, Object`), con `StackMapTable format error` en `java -Xverify:all`. La muerte
+// de un bloque nombra las dos mitades (`reserva`), así que podar la primera basta para cerrar el
+// ámbito; una muerte ajena que caiga sobre la mitad alta de un ancho vivo se ignora, que es lo que
+// hacía falta aquí (el emisor acumula `muertes` entre métodos, ver `seLeeDesde`).
 func podaHuecos(e estadoFrame, indices []int) estadoFrame {
 	if len(indices) == 0 {
 		return e
@@ -323,7 +332,7 @@ func podaHuecos(e estadoFrame, indices []int) estadoFrame {
 	// corrompería el camino que se está simulando
 	loc := append([]tipoVerif(nil), e.locales...)
 	for _, i := range indices {
-		if i >= 0 && i < len(loc) {
+		if i >= 0 && i < len(loc) && loc[i].etiqueta != 's' {
 			loc[i] = verifTop
 		}
 	}
