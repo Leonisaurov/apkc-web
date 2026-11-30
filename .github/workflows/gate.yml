@@ -103,8 +103,17 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
       - name: oráculo zipcheck (apkc-harness)
+        # R-1/frente 14: este oráculo corre en el mismo job que empaqueta el sitio del que
+        # `publicar` descarga el artefacto. Sin pin, un HEAD móvil cambiaría el oráculo sin que
+        # este repo lo viera. Se fija el commit y se verifica la suma de zipcheck.py antes de usarlo.
+        env:
+          HARNESS_SHA: d4793e9a7b4644a9abd4a5e10ba00bcc56e96c43
+          ZIPCHECK_SHA256: adc6e6f6a40e6fcc6be1fffbd29f5c6bccdc5906f081e1a9827f7c29ff2236f0
         run: |
           git clone --depth 1 https://github.com/Leonisaurov/apkc-harness.git "$RUNNER_TEMP/apkc-harness"
+          git -C "$RUNNER_TEMP/apkc-harness" fetch --depth 1 origin "$HARNESS_SHA"
+          git -C "$RUNNER_TEMP/apkc-harness" checkout --detach "$HARNESS_SHA"
+          echo "$ZIPCHECK_SHA256  $RUNNER_TEMP/apkc-harness/zipcheck.py" | sha256sum -c -
           echo "APKC_HARNESS=$RUNNER_TEMP/apkc-harness" >> "$GITHUB_ENV"
       - name: oráculo bundletool
         run: |
@@ -184,10 +193,12 @@ jobs:
       - name: marcador informativo
         id: marcador
         if: always()
+        env:
+          RC_WEBKIT: ${{ steps.webkit.outputs.rc }}
         shell: bash
         run: |
           log="$RUNNER_TEMP/webkit.log"
-          rc="${{ steps.webkit.outputs.rc }}"
+          rc="${RC_WEBKIT:-}"
           if [ -z "$rc" ]; then rc=1; fi
           if grep -q 'sin playwright' "$log" 2>/dev/null; then
             resultado=omitido
@@ -252,6 +263,8 @@ jobs:
       - name: marcador informativo
         id: marcador
         if: always()
+        env:
+          RC_WEBKIT: ${{ steps.prueba_webkit.outputs.rc }}
         shell: bash
         run: |
           log="$RUNNER_TEMP/safari-info.log"
@@ -262,7 +275,7 @@ jobs:
           else
             motor=sin-identidad
           fi
-          rc="${{ steps.prueba_webkit.outputs.rc }}"
+          rc="${RC_WEBKIT:-}"
           if [ -z "$rc" ]; then rc=1; fi
           marcador="safari|motor=$motor|ejecutable=$ejecutable|rc=$rc"
           echo "marcador=$marcador" >> "$GITHUB_OUTPUT"
@@ -372,10 +385,13 @@ jobs:
       - name: marcador informativo
         id: marcador
         if: always()
+        env:
+          KVM: ${{ steps.kvm.outputs.kvm }}
+          RC_BANCO: ${{ steps.banco.outputs.rc }}
         shell: bash
         run: |
-          kvm="${{ steps.kvm.outputs.kvm }}"
-          rc="${{ steps.banco.outputs.rc }}"
+          kvm="${KVM:-}"
+          rc="${RC_BANCO:-}"
           if [ "$kvm" != 'si' ]; then
             marcador='art|kvm=no|omitido=si'
           elif [ -z "$rc" ]; then
