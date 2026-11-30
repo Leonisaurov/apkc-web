@@ -13,6 +13,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { go, asegurarWasmExec } = require("./go-fijado");
 
 const dirShim = __dirname;
 const shim = process.env.SHIM ? path.resolve(process.env.SHIM) : path.join(dirShim, "navegador-sim.js");
@@ -21,10 +22,9 @@ const cache = process.env.XDG_CACHE_HOME
   : path.join(os.homedir(), ".cache", "apkc-web");
 const tmp = path.join(cache, "prueba-modo");
 
-if (!fs.existsSync(path.join(path.dirname(shim), "wasm_exec.js"))) {
-  console.error("falta wasm_exec.js junto al shim: cp \"$(go env GOROOT)/lib/wasm/wasm_exec.js\" shim/");
-  process.exit(1);
-}
+// Unico sitio para la toolchain y el JS: go1.24.0 validado y wasm_exec.js junto al shim que corre.
+// Antes aquí se miraba path.dirname(shim) y en las otras sondas __dirname: ahora todas igual.
+asegurarWasmExec(path.dirname(shim));
 
 // la sonda hace las cuatro formas de crear que usa apkc: CreateTemp (el caso que fallaba), un
 // O_CREAT|O_EXCL con 0600, un O_CREAT sobre algo que ya está —Linux ignora el modo ahí— y un
@@ -91,8 +91,8 @@ func main() {
 
 const entorno = { ...process.env, GOOS: "js", GOARCH: "wasm", CGO_ENABLED: "0", GOTMPDIR: path.join(tmp, "gotmp") };
 fs.mkdirSync(entorno.GOTMPDIR, { recursive: true });
-if (spawnSync("go", ["version"], { encoding: "utf8" }).status !== 0) {
-  console.error("esta prueba compila su sonda con go, y go no está en el PATH");
+if (spawnSync(go, ["version"], { encoding: "utf8" }).status !== 0) {
+  console.error("esta prueba compila su sonda con el go fijado, y " + go + " no arranca");
   process.exit(1);
 }
 
@@ -100,7 +100,7 @@ const dirSonda = path.join(tmp, "sonda");
 fs.mkdirSync(dirSonda, { recursive: true });
 fs.writeFileSync(path.join(dirSonda, "main.go"), SONDA);
 const wasm = path.join(tmp, "sonda.wasm");
-const compilado = spawnSync("go", ["build", "-o", wasm, "main.go"], { cwd: dirSonda, env: entorno, encoding: "utf8", timeout: 180000 });
+const compilado = spawnSync(go, ["build", "-o", wasm, "main.go"], { cwd: dirSonda, env: entorno, encoding: "utf8", timeout: 180000 });
 if (compilado.status !== 0) {
   console.error("no compilé la sonda: " + ((compilado.stderr || "") + (compilado.stdout || "")));
   process.exit(1);

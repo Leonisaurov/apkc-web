@@ -11,6 +11,7 @@ const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
 const { spawnSync } = require("child_process");
+const { go, asegurarWasmExec } = require("./go-fijado");
 
 const raiz = path.resolve(__dirname, "..");
 const cache = process.env.XDG_CACHE_HOME
@@ -22,17 +23,13 @@ fs.mkdirSync(path.join(base, "gotmp"), { recursive: true });
 fs.mkdirSync(path.join(base, "gocache"), { recursive: true });
 fs.mkdirSync(tmp, { recursive: true });
 
-const goroot = spawnSync("go", ["env", "GOROOT"], { encoding: "utf8" }).stdout.trim();
-const wasmExec = path.join(goroot, "lib", "wasm", "wasm_exec.js");
-if (!fs.existsSync(wasmExec)) {
-  console.error("falta wasm_exec.js en " + wasmExec);
-  process.exit(1);
-}
+// toolchain y wasm_exec.js resueltos por el mismo verificador que las otras tres falsaciones:
+// antes aquí se tomaba el GOROOT del `go` del PATH (go1.27.4 en este escritorio, vedado).
 fs.copyFileSync(path.join(__dirname, "navegador-sim.js"), path.join(tmp, "navegador-sim.js"));
-fs.copyFileSync(wasmExec, path.join(tmp, "wasm_exec.js"));
+asegurarWasmExec(tmp);
 
 const wasm = path.join(tmp, "apkc-wasm.wasm");
-const compila = spawnSync("go", ["build", "-o", wasm, "."], {
+const compila = spawnSync(go, ["build", "-o", wasm, "."], {
   cwd: path.join(raiz, "apkc"), encoding: "utf8", timeout: 300000,
   env: {
     ...process.env, GOOS: "js", GOARCH: "wasm", CGO_ENABLED: "0",

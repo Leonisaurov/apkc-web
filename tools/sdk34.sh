@@ -11,7 +11,6 @@
 # imprime la ruta del espejo.
 set -eu
 
-AQUI=$(cd "$(dirname "$0")/.." && pwd)
 REAL=${ANDROID_HOME:-$HOME/Android}
 # Regla 12: /tmp es tmpfs con cuota y está prohibido para temporales. Sin TMP explícito se usa
 # la misma cache que entorno.sh fija para el resto del gate.

@@ -12,6 +12,10 @@
 # `System.exit(total)`, así que cualquier error de emisor, traductor o asignación de registros se ve
 # como un rc distinto o como un VerifyError en el stderr.
 set -e
+# `pipefail` no es POSIX (dash no lo tiene), pero mksh/bash sí: sin él `base64 -w0 | enAparato`
+# devuelve el rc de enAparato aunque base64 haya fallado y subiera un dex vacío. Se pide con
+# guardia porque con `set -e` una opción no soportada abortaría aquí sin motivo.
+set -o pipefail 2>/dev/null || true
 P=/data/data/com.termux/files/usr
 AQUI=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 APKC=${APKC:-$P/tmp/apkc-gate}
@@ -20,46 +24,78 @@ JAR=${ANDROID_JAR:-$HOME/Android/platforms/android-34/android.jar}
 # fija: tras un reset de fabrica los enlaces de la carpeta vieja quedan con el contexto SELinux del
 # usuario anterior y son inaccesibles (aapt2 y d8: permission denied).
 BT=${BT:-$(ls -d "$HOME/Android/build-tools"/* 2>/dev/null | sort -V | tail -1)}
+[ -x "${BT:-}/d8" ] || { echo "banco: no hay d8 ejecutable en ${BT:-<sin build-tools>}/d8" >&2; exit 1; }
 JDK=$P/lib/jvm/java-21-openjdk
 TRABAJO=${TRABAJO:-$P/tmp/banco}
 DEXDUMP=/apex/com.android.art/bin/dexdump
-# El aparato se alcanza con `rish` (el shell de Shizuku) o, si hay root, con `sudo`: los dos valen
-# igual, `<comando> -c "…"`, porque quien lee y escribe /data/local/tmp es la shell del otro lado.
-# `sudo sh -c` equivale a `rish -c`, y así el resto del guion no cambia.
+# El aparato se alcanza con `rish` (el shell de Shizuku) o, si hay root, con `/usr/sbin/sudo`:
+# el `sudo` de Termux no encuentra un `su` que soporte -c. `sudo sh -c` equivale a `rish -c`, pero
+# hay que distinguirlos: con un RISH absoluto, llamar `sudo -c` sería una forma inválida.
+SUDO=/usr/sbin/sudo
 RISH=${RISH:-}
 if [ -z "$RISH" ]; then
 	if command -v rish >/dev/null 2>&1; then
 		RISH=rish
-	elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-		RISH=sudo
+	elif [ -x "$SUDO" ] && "$SUDO" -n true 2>/dev/null; then
+		RISH=$SUDO
 	fi
 fi
+MODO_SUDO=0
+case ${RISH##*/} in
+	sudo) MODO_SUDO=1 ;;
+esac
 
 # con `sudo`, `app_process64` arranca sin el entorno de Android y aborta con
 # «BOOTCLASSPATH and DEX2OATBOOTCLASSPATH must not be empty». Shizuku ya lo trae; para root se copia
 # el de zygote64, que es el mismo que usa el sistema (medido tras el reset, 2026-11-08).
 PRELUDIO_APARATO=
-if [ "$RISH" = "sudo" ]; then
-	zygote=$(sudo sh -c 'pidof zygote64 2>/dev/null || pidof zygote 2>/dev/null' | tr -d '\r')
-	if [ -n "$zygote" ]; then
-		PRELUDIO_APARATO=$(sudo sh -c "tr '\0' '\n' < /proc/$zygote/environ |
-			grep -E '^(BOOTCLASSPATH|DEX2OATBOOTCLASSPATH|SYSTEMSERVERCLASSPATH|STANDALONE_SYSTEMSERVER_JARS)=' |
-			sed 's/^/export /'")
+if [ "$MODO_SUDO" = 1 ]; then
+	zygote=$("$RISH" sh -c 'pidof zygote64 2>/dev/null || pidof zygote 2>/dev/null' | tr -d '\r') || true
+	if [ -z "$zygote" ]; then
+		echo "banco: no hay zygote64 ni zygote en el aparato; sin su BOOTCLASSPATH app_process64 aborta" >&2
+		exit 1
+	fi
+	# sin grep|sed: un grep sin coincidencias devolvía 1 y dejaba el preludio vacío en silencio
+	entorno=$("$RISH" sh -c "tr '\0' '\n' < /proc/$zygote/environ" | tr -d '\r') || true
+	while IFS= read -r fila; do
+		case $fila in
+		BOOTCLASSPATH=*|DEX2OATBOOTCLASSPATH=*|SYSTEMSERVERCLASSPATH=*|STANDALONE_SYSTEMSERVER_JARS=*)
+			if [ -z "$PRELUDIO_APARATO" ]; then
+				PRELUDIO_APARATO="export $fila"
+			else
+				PRELUDIO_APARATO="$PRELUDIO_APARATO; export $fila"
+			fi
+			;;
+		esac
+	done <<EOF
+$entorno
+EOF
+	if [ -z "$PRELUDIO_APARATO" ]; then
+		echo "banco: el entorno de zygote ($zygote) no trae BOOTCLASSPATH; app_process64 no arrancaría" >&2
+		exit 1
 	fi
 fi
 
 # enAparato: un comando en la shell del aparato. `rish -c` y `sudo sh -c` son lo mismo para lo que
-# hace falta aquí (escribir en /data/local/tmp, correr `app_process64` y `dexdump`), y el resto del
-# guion llama a esta función en vez de a `$RISH` porque el modo root son dos palabras.
+# hace falta aquí (escribir en /data/local/tmp, correr `app_process64` y `dexdump`). MODO_SUDO
+# distingue los dos: con un RISH absoluto, `$RISH -c` sería `sudo -c`, forma inválida.
 enAparato() {
-	case $RISH in
-	sudo) if [ -n "$PRELUDIO_APARATO" ]; then sudo sh -c "$PRELUDIO_APARATO; $1"; else sudo sh -c "$1"; fi ;;
-	*) "$RISH" -c "$1" ;;
-	esac
+	if [ "$MODO_SUDO" = 1 ]; then
+		if [ -n "$PRELUDIO_APARATO" ]; then
+			"$RISH" sh -c "$PRELUDIO_APARATO; $1"
+		else
+			"$RISH" sh -c "$1"
+		fi
+	else
+		"$RISH" -c "$1"
+	fi
 }
 
 [ -x "$APKC" ] || { echo "banco: falta el binario en $APKC (go build -o $APKC . en apkc/)"; exit 1; }
-[ -n "$RISH" ] || { echo "banco: ni rish (Shizuku) ni sudo en el PATH; sin uno de los dos el banco no puede ejecutar dex"; exit 1; }
+[ -n "$RISH" ] || { echo "banco: ni rish (Shizuku) ni /usr/sbin/sudo; sin uno de los dos el banco no puede ejecutar dex" >&2; exit 1; }
+# dexdump vive en el aparato: comprobar allí que existe y es ejecutable, no en el escritorio
+enAparato "[ -x $DEXDUMP ] && echo dexdump=ok" 2>/dev/null | grep -q 'dexdump=ok' || {
+	echo "banco: no hay dexdump ejecutable en $DEXDUMP (en el aparato)" >&2; exit 1; }
 # el trabajo tiene que quedar bajo el tmp de Termux: el guion lo borra al empezar
 case $TRABAJO in
 	$P/tmp/*) ;;
@@ -77,13 +113,30 @@ mkdir -p "$TRABAJO/jc" "$TRABAJO/scr" "$TRABAJO/nuestro" "$TRABAJO/d8" "$TRABAJO
 cp "$TRABAJO/jc/p/Arranque.class" "$TRABAJO/nuestro/p/"
 
 # 1b. el camino "todo nuestro" (§66): las DOS fuentes compiladas por `apkc compile` —el `main` con
-#     `String[]` incluido— y dexadas por `apkc dex`. Ni javac ni d8 en el camino.
-mkdir -p "$TRABAJO/todo"
+#     `String[]` incluido— y dexadas por `apkc dex`. "Ni javac ni d8" se comprueba, no se afirma
+#     por construcción: dos señuelos en el PATH dejan marca y fallan si apkc levanta uno.
+mkdir -p "$TRABAJO/todo" "$TRABAJO/sin-procesos"
+for herramienta in javac d8; do
+	cat > "$TRABAJO/sin-procesos/$herramienta" <<SENUELO
+#!/bin/sh
+printf '%s\n' "$herramienta" >> "$TRABAJO/sin-procesos/uso"
+exit 99
+SENUELO
+	chmod +x "$TRABAJO/sin-procesos/$herramienta"
+done
+PATH_ORIGINAL=$PATH
+PATH="$TRABAJO/sin-procesos:$PATH"
 "$APKC" compile --android-jar "$JAR" -o "$TRABAJO/todo" \
 	"$AQUI/banco/src/p/Ver.java" "$AQUI/banco/src/p/Arranque.java" >"$TRABAJO/todo.log" 2>&1 || {
 	echo "banco: apkc compile (todo nuestro) fallo"; tail -3 "$TRABAJO/todo.log"; exit 1; }
 "$APKC" dex -o "$TRABAJO/todo.dex" "$TRABAJO/todo" >"$TRABAJO/tododex.log" 2>&1 || {
 	echo "banco: apkc dex (todo nuestro) fallo"; tail -3 "$TRABAJO/tododex.log"; exit 1; }
+PATH=$PATH_ORIGINAL
+if [ -f "$TRABAJO/sin-procesos/uso" ]; then
+	echo "banco: el camino «todo nuestro» levantó $(sort -u "$TRABAJO/sin-procesos/uso" | tr '\n' ' ')(se esperaba sin javac ni d8)" >&2
+	exit 1
+fi
+echo "banco: el camino «todo nuestro» no levantó javac ni d8  ok"
 
 # 2. los tres dex: el nuestro (nuestra Ver + javac Arranque), el de d8 sobre javac, y el de d8
 #    sobre nuestra Ver (para separar "el emisor escribe bien" de "el traductor dexa bien")
@@ -91,7 +144,7 @@ mkdir -p "$TRABAJO/todo"
 	echo "banco: apkc dex fallo"; tail -3 "$TRABAJO/dex.log"; exit 1; }
 "$BT/d8" --release --min-api 21 --lib "$JAR" --output "$TRABAJO/d8" \
 	"$TRABAJO/scr/p/"*.class "$TRABAJO/jc/p/Arranque.class" >/dev/null 2>&1
-"$BT/d8" --release --min-api 21 --output "$TRABAJO/d8desde" \
+"$BT/d8" --release --min-api 21 --lib "$JAR" --output "$TRABAJO/d8desde" \
 	"$TRABAJO/nuestro/p/"*.class >/dev/null 2>&1
 
 # 3. la JVM, que es el oráculo que no necesita teléfono: código de salida **y texto**
@@ -99,10 +152,15 @@ set +e
 java_out=$("$JDK/bin/java" -cp "$TRABAJO/scr:$TRABAJO/jc" p.Arranque 2>&1); jvm=$?
 set -e
 echo "  jvm (javac): rc=$jvm, salida: $(printf '%s' "$java_out" | tr '\n' '|')"
+# 102 es el rc medido de p.Arranque (Ver.total): sin este literal, un oráculo cambiado haría
+# que todos los dex «pasaran» aunque ejecutaran otra cosa. Fail-closed.
+[ "$jvm" = 102 ] || { echo "banco: la JVM devolvió rc=$jvm, se esperaba 102; el oráculo cambió" >&2; exit 1; }
 
 # 4. el aparato ejecuta los tres dex, sin instalar nada
 sube() { # nombre -> /data/local/tmp/ nombre .dex
-	base64 -w0 "$2" | enAparato "toybox base64 -d > /data/local/tmp/$1.dex"
+	b64=$(base64 -w0 "$2") || return 1
+	[ -n "$b64" ] || { echo "banco: base64 dejó vacío $2; no subo un dex vacío" >&2; return 1; }
+	printf '%s' "$b64" | enAparato "toybox base64 -d > /data/local/tmp/$1.dex"
 }
 corre() { # alias -> salida y rc del app_process. La salida se deja en un fichero del aparato y se baja
 	# en base64: con una tuberia directa el cliente de rish deja el texto del programa en el terminal y

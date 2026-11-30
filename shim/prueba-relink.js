@@ -13,6 +13,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { go, asegurarWasmExec } = require("./go-fijado");
 
 const dirShim = __dirname;
 const shim = process.env.SHIM ? path.resolve(process.env.SHIM) : path.join(dirShim, "navegador-sim.js");
@@ -21,10 +22,8 @@ const cache = process.env.XDG_CACHE_HOME
   : path.join(os.homedir(), ".cache", "apkc-web");
 const tmp = path.join(cache, "prueba-relink");
 
-if (!fs.existsSync(path.join(dirShim, "wasm_exec.js"))) {
-  console.error("falta shim/wasm_exec.js: cp \"$(go env GOROOT)/lib/wasm/wasm_exec.js\" shim/");
-  process.exit(1);
-}
+// Unico sitio para la toolchain y el JS: go1.24.0 validado y wasm_exec.js junto al shim que corre.
+asegurarWasmExec(path.dirname(shim));
 
 // la sonda repite lo que hace el enlazador: escribe un recurso, vacía `build/res`, rehace el
 // directorio y vuelve a escribir; y comprueba aparte la semántica de unlink/rmdir de Linux
@@ -74,6 +73,9 @@ func main() {
 		os.Exit(2)
 	}
 	fmt.Println("arbol=coherente")
+	// marca propia para la relectura: sin ella la comprobación «el recurso reescrito se relee»
+	// repetía la misma cadena que «sin huérfanos» y no medía nada distinto
+	fmt.Println("releido=adios")
 
 	// unlink sobre un directorio es EISDIR (Linux); si no, os.Remove no cae a rmdir
 	if err := syscall.Unlink(raiz); err != syscall.EISDIR {
@@ -92,8 +94,8 @@ func main() {
 
 const entorno = { ...process.env, GOOS: "js", GOARCH: "wasm", CGO_ENABLED: "0", GOTMPDIR: path.join(tmp, "gotmp") };
 fs.mkdirSync(entorno.GOTMPDIR, { recursive: true });
-if (spawnSync("go", ["version"], { encoding: "utf8" }).status !== 0) {
-  console.error("esta prueba compila su sonda con go, y go no está en el PATH");
+if (spawnSync(go, ["version"], { encoding: "utf8" }).status !== 0) {
+  console.error("esta prueba compila su sonda con el go fijado, y " + go + " no arranca");
   process.exit(1);
 }
 
@@ -101,7 +103,7 @@ const dirSonda = path.join(tmp, "sonda");
 fs.mkdirSync(dirSonda, { recursive: true });
 fs.writeFileSync(path.join(dirSonda, "main.go"), SONDA);
 const wasm = path.join(tmp, "sonda.wasm");
-const compilado = spawnSync("go", ["build", "-o", wasm, "main.go"], { cwd: dirSonda, env: entorno, encoding: "utf8", timeout: 180000 });
+const compilado = spawnSync(go, ["build", "-o", wasm, "main.go"], { cwd: dirSonda, env: entorno, encoding: "utf8", timeout: 180000 });
 if (compilado.status !== 0) {
   console.error("no compilé la sonda: " + ((compilado.stderr || "") + (compilado.stdout || "")));
   process.exit(1);
@@ -122,7 +124,7 @@ function comprobar(nombre, condicion, detalle) {
 console.log("1. RemoveAll de build/res + MkdirAll + WriteFile tienen que dejar el recurso escrito");
 comprobar("rc 0", corrida.status === 0, `rc ${corrida.status}, salida: ${salida.trim().slice(0, 300)}`);
 comprobar("sin huérfanos tras RemoveAll", salida.includes("arbol=coherente"), salida.trim().slice(0, 300));
-comprobar("el recurso reescrito se relee", salida.includes("arbol=coherente"));
+comprobar("el recurso reescrito se relee", salida.includes("releido=adios"), salida.trim().slice(0, 300));
 
 console.log("2. unlink/rmdir con la semántica de Linux");
 comprobar("unlink de directorio = EISDIR y rmdir no vacío = ENOTEMPTY", salida.includes("semantica=linux"), salida.trim().slice(0, 300));

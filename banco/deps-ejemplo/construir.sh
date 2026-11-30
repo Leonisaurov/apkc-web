@@ -37,8 +37,10 @@ if [ ! -f "$JAR" ]; then
 	exit 1
 fi
 SDK=$(CDPATH= cd -- "$(dirname -- "$(dirname -- "$(dirname -- "$JAR")")")" && pwd)
-D8=${D8:-$(ls "$SDK"/build-tools/*/d8 2>/dev/null | sort -V | head -1)}
-DEXDUMP=${DEXDUMP:-$(ls "$SDK"/build-tools/*/dexdump 2>/dev/null | sort -V | head -1)}
+# la mas alta, como en banco.sh y studio/e2e.sh: la carpeta vieja puede tener enlaces con el
+# contexto SELinux del usuario anterior (permission denied) tras un reset de fabrica.
+D8=${D8:-$(ls "$SDK"/build-tools/*/d8 2>/dev/null | sort -V | tail -1)}
+DEXDUMP=${DEXDUMP:-$(ls "$SDK"/build-tools/*/dexdump 2>/dev/null | sort -V | tail -1)}
 [ -x "${D8:-}" ] || { echo "no encuentro d8 en $SDK/build-tools" >&2; exit 1; }
 [ -x "${DEXDUMP:-}" ] || { echo "no encuentro dexdump en $SDK/build-tools" >&2; exit 1; }
 

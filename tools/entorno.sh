@@ -362,6 +362,7 @@ Corredor de pruebas de apkc-web. Elige una tarea; el entorno ya está fijado.
   sh tools/correr.sh harness           clona el oráculo de zip si falta
   sh tools/correr.sh sitio             empaqueta el sitio estático
   sh tools/correr.sh publicar          empaqueta, publica y verifica sobre el host
+  sh tools/correr.sh env               exports del entorno resuelto (eval "$(... env)")
   sh tools/correr.sh doctor            entorno resuelto
   sh tools/correr.sh corredor          envoltorio de tcr y librería de chromium
   sh tools/correr.sh -- <mando>        ejecuta un mando suelto con el entorno puesto
@@ -375,22 +376,31 @@ AYUDA
     verifica_entorno
     ;;
   env)
-    # para `eval "$(tools/entorno.sh env)"` en fish/bash
+    # para `eval "$(tools/entorno.sh env)"` en fish/bash. Tiene que reproducir TODO el entorno
+    # que fijan las demás tareas: sin LD_LIBRARY_PATH chromium no abre libsimdutf.so.36 y e2e.sh
+    # lo confunde con un puerto ocupado; sin TCR un mando suelto compila sin la guardia de RAM.
     printf 'export HOME=%s\n' "$HOME"
     printf 'export PREFIX=%s\n' "$PREFIX"
     printf 'export ANDROID_HOME=%s\n' "$ANDROID_HOME"
     printf 'export TMP=%s\n' "$TMP"
     printf 'export PATH=%s\n' "$PATH"
+    printf 'export LD_LIBRARY_PATH=%s\n' "${LD_LIBRARY_PATH:-}"
+    printf 'export TCR=%s\n' "${TCR:-}"
+    printf 'export GOROOT=%s\n' "${GOROOT:-}"
+    printf 'export APKC_GOROOT=%s\n' "${APKC_GOROOT:-}"
+    printf 'export APKC_HARNESS=%s\n' "$APKC_HARNESS"
     ;;
   --)
     # Un `go test` suelto también compila apkc/: sin los 35 preview*.go materializados puede
     # quedarse con copias viejas o fallar en el setup. Materializar antes de ejecutar el mando.
+    # El mando pasa por tcr_o_directo igual que las tareas: un `go test ./...` suelto no puede
+    # compilar sin la guardia de memoria y de un solo núcleo (la semántica de tcr_o_directo no cambia).
     materializar_emulador
-    exec "$@"
+    tcr_o_directo "$@"
     ;;
   *)
     # comando suelto: `tools/entorno.sh -- go test ./...` o `tools/entorno.sh go env GOROOT`
     materializar_emulador
-    exec "$tarea" "$@"
+    tcr_o_directo "$tarea" "$@"
     ;;
 esac

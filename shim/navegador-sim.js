@@ -42,6 +42,9 @@ for (let i = 0; i < argvOpciones.length; ) {
     argvOpciones.splice(i, 2);
     continue;
   }
+  // El primer camino al wasm cierra las opciones del hospedador: lo que viene después es argv
+  // de apkc, y un `--montar`, `--exportar` o `--` suyo no puede ser robado por aquí.
+  if (arg.endsWith(".wasm")) break;
   if (arg === "--") { argvOpciones.splice(i, 1); break; }
   i++;
 }
@@ -112,10 +115,11 @@ let proximoFd = 10;
 const descriptores = new Map();
 
 // el código con el que se va el programa dentro del hospedador: lo anotan las dos salidas
-// que existen (process.exit y la que informa wasm_exec), y solo una de las dos gana
+// que existen (process.exit y la que informa wasm_exec). Gana la ÚLTIMA: un exit(0) temprano
+// seguido de un fallo real tenía que devolver 0 y ocultaba el fallo.
 let codigoDeSalida = null;
 function anotarSalida(c) {
-  if (codigoDeSalida === null) codigoDeSalida = (c === undefined ? 0 : c);
+  codigoDeSalida = (c === undefined ? 0 : c);
 }
 
 // el único camino por el que node se va: fija el código en el proceso REAL y espera a que
