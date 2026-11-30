@@ -178,7 +178,6 @@ jobs:
   webkit:
     needs: pesado
     runs-on: ubuntu-latest
-    continue-on-error: true
     # Canal entre jobs: el summary es por job y `verificar-informativos` no puede leerlo.
     outputs:
       marcador: ${{ steps.marcador.outputs.marcador }}
@@ -201,6 +200,9 @@ jobs:
           path: sitio
       - name: WebKit sobre el sitio publicado
         id: webkit
+        # informativo: el rc se publica en GITHUB_OUTPUT y lo lee el marcador; el job NO lleva
+        # continue-on-error, porque eso vacía las salidas que consume verificar-informativos.
+        continue-on-error: true
         shell: bash
         run: |
           set +e
@@ -243,7 +245,6 @@ jobs:
   safari:
     needs: pesado
     runs-on: macos-latest
-    continue-on-error: true
     timeout-minutes: 30
     outputs:
       marcador: ${{ steps.marcador.outputs.marcador }}
@@ -269,6 +270,7 @@ jobs:
         run: node tools/safari-info.mjs 2>&1 | tee "$RUNNER_TEMP/safari-info.log"
       - name: el sitio sobre WebKit en macOS
         id: prueba_webkit
+        continue-on-error: true
         env:
           SITIO_DIR: ${{ github.workspace }}/sitio
         shell: bash
@@ -312,7 +314,6 @@ jobs:
   art:
     needs: rapido
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 50
     outputs:
       marcador: ${{ steps.marcador.outputs.marcador }}
@@ -345,6 +346,7 @@ jobs:
           fi
       - name: SDK y emulador con KVM
         if: steps.kvm.outputs.kvm == 'si'
+        continue-on-error: true
         run: |
           echo "ANDROID_HOME=$HOME/android-sdk" >> "$GITHUB_ENV"
           export ANDROID_HOME="$HOME/android-sdk"
@@ -375,6 +377,7 @@ jobs:
       - name: banco ART (app_process64 y dexdump)
         id: banco
         if: steps.kvm.outputs.kvm == 'si'
+        continue-on-error: true
         env:
           ANDROID_HOME: ${{ env.ANDROID_HOME }}
           # JAVA_HOME lo exporta actions/setup-java para los pasos siguientes; no se copia aquí.
