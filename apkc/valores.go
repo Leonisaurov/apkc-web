@@ -628,7 +628,13 @@ func hijosDeAttr(d *xml.Decoder, attr string, bits uint32) ([]registroEscribir, 
 		}
 		// aapt2 lee estos enteros en decimal: con base 0, `010` sería 8 y `08` ni siquiera
 		// se podría leer (auditoría R-1, frente 8). Los negativos funcionan igual en base 10.
-		n, err := strconv.ParseInt(valor, 10, 32)
+		// El prefijo `0x` se acepta de forma explícita para no perder el hex que sí admitía
+		// la base cero; `010` sigue siendo decimal porque solo se mira el prefijo, no la base.
+		base, cifras := 10, valor
+		if strings.HasPrefix(valor, "0x") || strings.HasPrefix(valor, "0X") {
+			base, cifras = 16, valor[2:]
+		}
+		n, err := strconv.ParseInt(cifras, base, 32)
 		if err != nil {
 			return nil, nil, fmt.Errorf("el valor %q del %s %s no es un entero: %w", valor, el.Name.Local, nombre, err)
 		}

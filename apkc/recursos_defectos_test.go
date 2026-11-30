@@ -98,7 +98,7 @@ func TestPoolLocalizadoPorConfig(t *testing.T) {
 
 // TestEnteroDecimalConCeroIzquierda: aapt2 lee los valores de enum/flag en decimal, así que `010`
 // es diez y `08` es ocho; la base cero de ParseInt los leía octales y abortaba con `08` (auditoría
-// R-1, frente 8).
+// R-1, frente 8). El prefijo `0x` se sigue aceptando de forma explícita.
 func TestEnteroDecimalConCeroIzquierda(t *testing.T) {
 	valores := []fuenteXML{{
 		nombre: "res/values/attrs.xml",
@@ -106,6 +106,7 @@ func TestEnteroDecimalConCeroIzquierda(t *testing.T) {
   <attr name="modo" format="enum">
     <enum name="diez" value="010" />
     <enum name="ocho" value="08" />
+    <enum name="dieciseis" value="0x10" />
   </attr>
 </resources>`),
 	}}
@@ -130,7 +131,7 @@ func TestEnteroDecimalConCeroIzquierda(t *testing.T) {
 			}
 		}
 	}
-	if datos["diez"] != 10 || datos["ocho"] != 8 {
-		t.Errorf("los enteros salieron %v, quiero diez=10 y ocho=8", datos)
+	if datos["diez"] != 10 || datos["ocho"] != 8 || datos["dieciseis"] != 16 {
+		t.Errorf("los enteros salieron %v, quiero diez=10, ocho=8 y dieciseis=16", datos)
 	}
 }
