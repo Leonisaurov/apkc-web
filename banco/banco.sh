@@ -16,16 +16,20 @@ set -e
 # devuelve el rc de enAparato aunque base64 haya fallado y subiera un dex vacío. Se pide con
 # guardia porque con `set -e` una opción no soportada abortaría aquí sin motivo.
 set -o pipefail 2>/dev/null || true
-P=/data/data/com.termux/files/usr
+# En Termux PREFIX es /data/data/com.termux/files/usr; en escritorio tools/entorno.sh lo fija al
+# directorio de cache de apkc-web. Usar la ruta de Termux quemada hacia que el banco abortara antes
+# de mirar el aparato, sin motivo ni mensaje (auditoria R-3, pendiente de autorizacion).
+P=${PREFIX:-/data/data/com.termux/files/usr}
 AQUI=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 APKC=${APKC:-$P/tmp/apkc-gate}
-JAR=${ANDROID_JAR:-$HOME/Android/platforms/android-34/android.jar}
+SDK=${ANDROID_HOME:-$HOME/Android}
+JAR=${ANDROID_JAR:-$SDK/platforms/android-34/android.jar}
 # La version de build-tools se elige como en studio/e2e.sh —la mas alta del SDK—, no por una ruta
 # fija: tras un reset de fabrica los enlaces de la carpeta vieja quedan con el contexto SELinux del
 # usuario anterior y son inaccesibles (aapt2 y d8: permission denied).
-BT=${BT:-$(ls -d "$HOME/Android/build-tools"/* 2>/dev/null | sort -V | tail -1)}
+BT=${BT:-$(ls -d "$SDK"/build-tools/* 2>/dev/null | sort -V | tail -1)}
 [ -x "${BT:-}/d8" ] || { echo "banco: no hay d8 ejecutable en ${BT:-<sin build-tools>}/d8" >&2; exit 1; }
-JDK=$P/lib/jvm/java-21-openjdk
+JDK=${JAVA_HOME:-$(dirname "$(dirname "$(command -v javac)")")}
 TRABAJO=${TRABAJO:-$P/tmp/banco}
 DEXDUMP=/apex/com.android.art/bin/dexdump
 # El aparato se alcanza con `rish` (el shell de Shizuku) o, si hay root, con `/usr/sbin/sudo`:
