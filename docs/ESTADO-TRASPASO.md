@@ -26,8 +26,11 @@ demostrarlo en su salida, no dejar el navegador vivo.
   headless corre sin `LD_LIBRARY_PATH`.
 - Integrados antes del corte: visor de solo lectura (`c576c92`), switch del cell (`a53aa20`), JPEG
   en el emulador (`e2c4180`, pin `a8f184a…`) y normalización JPG→PNG en la subida (`09c40ba`).
-  Guardia del pin vigente: `git -C studio rev-parse HEAD:apkc-emulador` debe dar
-  `a8f184ad7b776c702a1a4339f59fe1c20bebeae4`.
+  Guardia del pin vigente **en aquel traspaso**: `git -C studio rev-parse HEAD:apkc-emulador` debía
+  dar `a8f184ad7b776c702a1a4339f59fe1c20bebeae4`. El pin vigente hoy es
+  `2bb7f77d4a8157b11eebac29b93077af1dbbf3f6` (regla 14 de `AGENTS.md`), con el gitlink
+  `HEAD:studio` `f485216457d69a799fb5c4b1c86a155275296382`; el de arriba queda como registro
+  histórico fechado.
 
 ## Compose G (cerrado en esta sesión; era el frente único pendiente)
 

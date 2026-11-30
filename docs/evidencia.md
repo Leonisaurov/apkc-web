@@ -464,7 +464,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §449 | La flecha del Gestor (`id/back_button`, verificado en `resources.arsc`) volvía al padre en el cell pero no en el web: `File.getParentFile()` no estaba modelado (`previewinterprete.go:6583-6587`) y `m()` retornaba falso. Stub genérico `objetoDeRuta(ruta[:i])` en `:11665`; Fase 0 con canje atómico y seis criterios en verde, falsación con stubs apagados `--- FAIL`, suite `ok … 252.918s` y CDP final con capturas de vuelta a la raíz. Crítico APROBAR tras corregir el literal del test. Sin gate ni publicación | [51-flecha-gestor.md](evidencia/51-flecha-gestor.md) |
 | §450 | El SW de desarrollo de 8791 precachea el grafo ESM completo: 13 módulos añadidos al `SHELL` de `servidor.js` (entre ellos `registro-sesion.js`) y guard nuevo en `prueba.js` que conserva el de §439. Falsación rc 1/rc 0 con SHELL falso/bueno; offline con red cortada en el target SW, módulo 200 `fromServiceWorker` y contraejemplo falso con MIME HTML rc 1. `sw.js` publicado no se tocó. Servidor relanzado desde `studio/` (PID 60337), módulo 200, SHELL presente y wasm `2d2e2274…`. Crítico APROBAR | [52-shell-precache.md](evidencia/52-shell-precache.md) |
 | §451 | El 404 de `/android-stub.json` era operativo: el servidor 8791 servía desde un worktree sin el JSON ni el jar y sin `ANDROID_STUB_JAR`; la página ya maneja el 404 y cae al SDK local. Relanzado desde `studio/` (PID 60337): endpoint 200, `/android-jar-info` 200, wasm `2d2e2274…`; CDP con dos respuestas 200, cero 404 y cero `Failed to load resource`. Sin gate ni publicación | [53-404-android-stub.md](evidencia/53-404-android-stub.md) |
-| §452 | Auditorías y gate de cierre del 2026-11-28: dos corridas del gate (`FALLO: pestaña omitida: falta APK_FIXTURE` y `e2e: 1 problemas` con `228 comprobaciones bien, 41 mal`), suite Go con `APK_FDROID` en `222.337s`, falsificación WISP, navegador suelto en verde y los 12 frentes `aud12-*` con su recuento de hallazgos; solo se aplican los confirmados y el gate con fixture traducida sigue en verificación | [52-auditorias-y-gate-20261128.md](evidencia/52-auditorias-y-gate-20261128.md) |
+| §452 | Auditorías y gate de cierre del 2026-11-28: primero dos corridas rojas del gate (`FALLO: pestaña omitida: falta APK_FIXTURE` y `e2e: 1 problemas` con `228 comprobaciones bien, 41 mal`), suite Go con `APK_FDROID` en `222.337s`, falsificación WISP, navegador suelto en verde y los 12 frentes `aud12-*` con su recuento de hallazgos; solo se aplican los confirmados. **Después, sobre el árbol integrado `1fad569`, el gate final está en verde** (`pestaña: 269 comprobaciones`, apk de 10262 B verificada, `e2e: todo en orden`); y el sitio publicado con `surge . publish` da `Success! - Published to apkc-studio.surge.sh` (versión `243ba75925fe`, 76 ficheros) con `prueba-sitio.js` en `16 comprobaciones bien, 0 mal`, `103 peticiones, 0 fuera` y apk de 9187 B verificada v1/v2/v3 (`:149-168` del fichero). La corrida con fixture traducida para `--locale` sigue en verificación; el gate verde corrió sin esa fixture | [52-auditorias-y-gate-20261128.md](evidencia/52-auditorias-y-gate-20261128.md) |
 | §453 | J5 cerrada el 2026-11-29: el stub full de AOSP se empaqueta (`76 ficheros, version d294de1febc4`, zip 11672544 bytes) y se publica (`Success`, 76 files, 26.1 MB); `prueba-sitio.js` da `18 comprobaciones bien, 0 mal`, con `/android-stub.json` y `/android-stub-34.jar` en 200, el jar servido de 2916833 B con sha `e2ddfb55…`, `apksigner v1/v2/v3`, 0 peticiones fuera del origen y `verificar-publicacion.sh` en `e80031c3…`; CDP con perfil limpio sin errores ni 4xx. Sin gate ni push | [54-j5-publicacion-stub.md](evidencia/54-j5-publicacion-stub.md) |
 | §454 | Organización de módulos medida por CDP el 2026-11-29: el tirador sur del panel inferior estaba tapado por `#hotswap-ayuda`, el tirador oeste movía la arista de enfrente (right 308→248), el asa sacaba el explorador del viewport (bottom 808 en 800) y `max-height` recortaba la altura a 272 px. Corregido con `z-index:1` en `.modulo-tiradores`, `left`/`top` acumulativos en el tirador, recorte del arrastre, `max-height` en línea y persistencia versionada de solo los campos cambiados; quinto defecto (340×240 al soltar sin redimensionar) cerrado con `tieneGeometriaGuardada()`. Sonda 7/7, `prueba.js` en orden, flotante 71/71, navegador en orden; sin gate, e2e ni publicación | [55-organizacion-modulos.md](evidencia/55-organizacion-modulos.md) |
 | §455 | Segunda pasada de la misma zona: diez decisiones mal tomadas o configuración muerta, corregidas. Los módulos nacían en z 40 (z-index 80, banda de diálogos) y el primer clic los bajaba a 19; `anchoPref`/`altoPref` del registro se ignoraban; `height` y `max-height` del panel se contradecían; `#marco-previa` repetía ocho tiradores genéricos bajo los de ARIA; `siguienteZFlotante` y `claves`/`esperarCaja` eran código/config muertos; el modo `en-vez` estaba documentado y persistido sin control; `data-modo` se escribía en cinco módulos pero CSS solo lo implementa en tres; el asa dejaba tres listeners vivos; las capas flotantes escribían dos series de claves frente a una de los módulos. Corregido con CDP 7/7, `prueba.js`/flotante/navegador en orden; sin gate, e2e ni publicación | [56-configuracion-modulos.md](evidencia/56-configuracion-modulos.md) |
@@ -505,6 +505,12 @@ está escrita en este índice. `§349` ya no está reservado: su medición está
 `§326` ya no está reservado: su medición está escrita en este índice.
 `§314` ya no está reservado: su medición está escrita en este índice.
 `§346` y `§347` ya no están libres: sus mediciones están escritas en este índice.
+**Saltos y etiquetas de fase declaradas.** `§300`-`§309` son un salto de numeración sin
+medición: no aparecen en este índice ni en ningún fichero de `docs/evidencia/` y no se
+reutilizan. `§363` y `§364` son etiquetas de fase, no mediciones propias: `§363` es Fase F
+(`docs/plan.md:84`), con su trabajo registrado en `§434`, `§438` y `§440` y sin párrafo
+`§363`; `§364` es Fase G (`docs/plan.md:85`), aún pendiente. Ambas siguen reservadas y no
+se reutilizan hasta que exista su medición con comando.
 Actualización de la numeración del plan de apps reales reanudado: `§358` medido y registrado (opcode `0x1d`/`0x1e`), `§359` Fase C, `§360` Fase B, `§361` Fase D, `§362` Fase E, `§363` Fase F y `§364` Fase G, en ese orden; `§365` ya está medido en este índice. **`§366` ya está medido**: línea base del cuarto APK (`com.martinmimigames.simplefileexplorer_20.apk`), anterior a Fase D, con su fila en el índice y el recuento en 332. Sus 12 avisos y su `ejecucion.error` son pre-corrección y no se fusionan con `§361`. **`§367` ya está medido**: quinta APK (`org.quentin_bettoum.librememorygame_9.apk`), caso negativo fail-closed con la etiqueta «solo envoltorio, sin lógica Godot», con su fila en el índice y el recuento en 333; no sustituye a `§366`, no se cuenta como app cubierta y no se fusiona con `§361`. **`§359` (Fase C), `§360` (Fase B), `§361` (Fase D), `§362` (Fase E) y `§368` (integración de los cuatro frentes) ya están medidos**: cada uno con su fila en el índice y el recuento en 338; C, B, D y E quedan hechos en capa Go/node y en verificación CDP/gate, sin que ninguna APK se dé por funcionando. **`§369` (ROM con permisos), `§370` (lote integrado sobre `c448442`), `§371` (colecciones, cadenas y trazas) y `§372` (recursos y preferencias de Termux, integrados en `688a7ad` con 4784 pasos en la corrida final) ya están medidos**: cada uno con su fila en el índice y el recuento en 342; las cuatro mediciones siguen en `docs/evidencia/15-apps-reales.md`, con CDP, gate y publicación fuera, y sin que ninguna APK se dé por funcionando. **`§373` ya está medido**: relay WISP propio como opción precargada sin activar el módulo, con su fila en el índice y el recuento en 343; el relay Go de `tools/wispd/` está aprobado, sin petición externa mientras el módulo está apagado, sin gate externo, CDP, red ni publicación. **`§374` ya está medido**: primer relay WISP propio desplegado y verificado en remoto (VM Ubuntu 22.04.5 en `163.192.151.24`, SHA `0c7f334b…`, certificado Let's Encrypt hasta `2027-02-23`, servicio `wispd.service` `active`/`enabled`, handshake de 9 bytes y siete resultados, con la discrepancia `0x41`/`0x48` aceptada), con su fila en el índice y el recuento en 344; el módulo WISP sigue apagado y sin integrar en la navegación, con `prueba-sitio.js`/CDP pendientes de autorización y sin gate con variable externa ni publicación.
 **`§375` ya está medido**: lote Boolean/gestor integrado en `c179a0b` sobre el pin `bf7477e…`, con el pin de entonces `2a42a846a87df44d66178ca9000aabdc764d9a04`, suite `162.890s`, 11 focales PASS, 34 ficheros byte-idénticos y las cinco APK en `~/.cache/apkc-web/integracion-gestor-boolean/`; el gestor sin clic pasa a 1330 pasos y 33 nodos y las sondas de clic cambian de actividad hasta `Download` sin mostrar todavía `leeme.txt`. Tiene su fila en el índice y el recuento en 345; CDP, gate y publicación siguen fuera y ninguna APK se da por funcionando.
 
@@ -643,11 +649,11 @@ no se afirma «Gestor funciona» ni «0 pendientes».
 conserva `println`, avisos y errores con nivel y tiempo relativo, y el aviso de fin de carga expira
 solo salvo error reciente. Sonda 5/5 y oráculos en verde sobre el árbol integrado; `prueba-pestana.js`
 sigue rojo con los mismos 35 fallos del prístino, así que no se afirma que esté en verde. Recuento
-vigente: 417 entradas / 418 filas con cabecera. Sin gate ni publicación; no se afirma «0 pendientes».
+de ese punto: 417 entradas / 418 filas con cabecera. Sin gate ni publicación; no se afirma «0 pendientes».
 
 **`§448` medido**: el `403` de `registro-sesion.js` se debió a un servidor con la lista blanca
 cargada antes del fichero nuevo, no al código ni al service worker. Tras reiniciar el servidor, CDP
-no registra ningún 403 ni error de carga. Recuento vigente: 418 entradas / 419 filas con cabecera.
+no registra ningún 403 ni error de carga. Recuento de ese punto: 418 entradas / 419 filas con cabecera.
 Quedan abiertas la ausencia del módulo en el `SHELL` precaché y la vigilancia de `servidor.js` por
 parte del regenerador; no se afirma «0 pendientes».
 
@@ -675,9 +681,13 @@ sin `APK_FIXTURE` (`FALLO: pestaña omitida: falta APK_FIXTURE`, `e2e: 2 problem
 (`228 comprobaciones bien, 41 mal`, `e2e: 1 problemas`), la suite Go con `APK_FDROID` en
 `222.337s`, la falsificación WISP, el navegador suelto en verde y los doce frentes `aud12-*` con
 53 celdas `CONFIRMADO` y 16 `incierto` (solo se aplican los confirmados). El comando completo del
-gate y el de la prueba suelta no constan en los logs: quedan `incierto`. Recuento vigente: 422
-entradas / 423 filas con cabecera. Sin gate verde con fixture traducida, sin publicación y sin
-«0 pendientes».
+gate y el de la prueba suelta no constan en los logs de esas dos corridas rojas: quedan `incierto`.
+**Después**, sobre el árbol integrado `1fad569`, el gate final y la publicación corrieron en verde
+(`:149-168`): `pestaña: 269 comprobaciones`, apk de 10262 B verificada, `e2e: todo en orden`,
+`Success! - Published to apkc-studio.surge.sh` y `prueba-sitio.js` con 16 comprobaciones bien, 103
+peticiones y 0 fuera; con eso la fila 6 de `docs/plan.md` quedó hecha sobre el árbol final. Recuento
+de ese punto: 422 entradas / 423 filas con cabecera; el vigente es 445 / 446 (`docs/evidencia.md:9`).
+Sigue sin gate verde con la fixture traducida para `--locale` y sin «0 pendientes».
 
 **`§453` medido**: J5 se cerró el 2026-11-29 sobre el sitio publicado: el stub full de AOSP se
 empaquetó con `PREFIX=$HOME/.cache/apkc-web/publicar-j5 ANDROID_STUB_JAR=… sh tools/correr.sh sitio`
@@ -685,8 +695,9 @@ empaquetó con `PREFIX=$HOME/.cache/apkc-web/publicar-j5 ANDROID_STUB_JAR=… sh
 (`Success`, 76 files, 26.1 MB). El oráculo `SITIO_URL=https://apkc-studio.surge.sh/ … tcr node
 studio/prueba-sitio.js` dio `18 comprobaciones bien, 0 mal`, con los dos endpoints del stub en
 200, el jar servido idéntico al de J4 (2916833 B, sha `e2ddfb55…`), firma `apksigner v1/v2/v3` y
-0 peticiones fuera del origen; `verificar-publicacion.sh` dio `e80031c3…`. Recuento vigente: 423
-entradas / 424 filas con cabecera. Sin gate ni push; el cierre es de J5, no se afirma «0
+0 peticiones fuera del origen; `verificar-publicacion.sh` dio `e80031c3…`. Recuento de ese punto:
+423 entradas / 424 filas con cabecera (el vigente es 445 / 446, `docs/evidencia.md:9`). Sin gate ni
+push; el cierre es de J5, no se afirma «0
 pendientes» para el proyecto.
 
 **`§454` medido**: el 2026-11-29 una sonda CDP focal sobre `studio/` a 1280×800 falsó cuatro

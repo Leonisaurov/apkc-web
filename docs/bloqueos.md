@@ -5,8 +5,10 @@ que dejar de ser un proceso. Esto es lo que hay y lo que costaría, por orden de
 
 ## Dónde está la costura exacta
 
-`os/exec` se usa en seis ficheros: `aab.go`, `apk.go`, `build.go`, `device.go`, `doctor.go` y los
-`proc_*.go`. Ese es el listado real de lo que hay que convertir en interfaz, y también lo que acota
+`os/exec` se usa en ocho ficheros no de test: `aab.go`, `apk.go`, `build.go`, `device.go`,
+`doctor.go`, `proc_stub.go`, `proc_unix.go` y `proc_windows.go` (`grep -rl 'os/exec' apkc
+--include='*.go'` da también ficheros `_test.go`, que no cuentan aquí). Ese es el listado real de lo
+que hay que convertir en interfaz, y también lo que acota
 el trabajo: **no es "reescribir apkc"**, es dar una segunda implementación a esas llamadas.
 
 La interfaz hace falta aunque el navegador consiguiera las herramientas: `js/wasm` no tiene
@@ -85,7 +87,7 @@ que no está medido: el emisor lo rechaza por nombre (§41, §42) en vez de impr
 
 - **Memoria y tamaño**: `android.jar` del API 34 pesa decenas de MB y los demos reales son de 142 MB
   (un apk de `MnnChat`). Con la decisión de no prestar runtime, lo que baja a la pestaña es
-  `apkc.wasm` (9,46 MB medidos) más lo que se resuelva de SDK; un build del proyecto Firebase (60
+  `apkc.wasm` (12,78 MB medidos, §173) más lo que se resuelva de SDK; un build del proyecto Firebase (60
   jars) en una pestaña sigue siendo otro planeta respecto al teléfono.
 - **El primer arranque**: sin descarga de terceros, el coste es compilar e instanciar el wasm. Medido:
   `create` ~1,3 s y `sign` ~1 s dentro de chromium, incluyendo la bajada local del binario.
@@ -96,5 +98,5 @@ que no está medido: el emisor lo rechaza por nombre (§41, §42) en vez de impr
   `resources.arsc` por nosotros. Al negarnos el runtime prestado, el trabajo de las fases 2G, 1G y 3
   pasa a ser entero nuestro; es más lento y es el único camino que cumple "sin conexión". *(Escrito antes
   de hacerlas: hoy ese trabajo está hecho y medido —§20 a §23, §28 a §38 y §40 a §46—, y lo que queda de
-  este punto es el tamaño: el `android.jar` de 26 MB y los ~9,5 MB de `apkc.wasm` siguen viajando a la
-  pestaña.)*
+  este punto es el tamaño: el `android.jar` de 26 MB y los ~12,8 MB de `apkc.wasm` siguen viajando a
+  la pestaña (§173).)*

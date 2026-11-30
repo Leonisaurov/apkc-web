@@ -301,9 +301,12 @@ nueva»; el linaje y el keystore viejo quedan en OPFS y `firmar` pasa `--lineage
 Pruebas: `TestElLinajeEnlazaYFirmaElNodoNuevo` y `TestLaRotacionV31EscribeV2V31V3` en
 `apkc/lineage_test.go`; `studio/e2e.sh` firma una rotación con `apkc rotate` + `apkc sign`
 y exige v1/v2/v3/v3.1 y el `.idsig` a `apksigner`, y `studio/prueba-pestana.js` conduce la
-rotación desde la página. Frontera: `apkc verify` no verifica la firma de los bloques
-v3/v3.1 (los nombra y no los aprueba); la rotación se apoya en el `.idsig` de dos firmantes
-y en `apksigner` como oráculo.
+rotación desde la página. **Corrección**: este párrafo decía que `apkc verify` no verificaba la
+firma de los bloques v3/v3.1 (los nombraba y no los aprobaba); aquello quedó cerrado en el §164
+(`apkc/verificar.go:968-1148` comprueba el digest de los tres tramos y la firma sobre `signedData`
+de v3 y v3.1, con `apksigner` como oráculo). La rotación se apoya en el `.idsig` de dos firmantes y
+en `apksigner` como oráculo. Frontera vigente: la rotación con claves EC no se ha medido con
+`apksigner` (fila 5.31 del inventario).
 
 ## 122. EC en el firmante: los algoritmos medidos (5.32, aún abierto)
 

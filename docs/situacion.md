@@ -77,11 +77,11 @@ por falta de red: `zipcheck.py` solo si el clon de `apkc-harness` está en `$APK
 ## Lo que ya se sabe, para no reabrirlo
 
 - El bloque de apkc que no lanza procesos (escritor con alineado, firma v1+v2, lectores de keystore,
-  `create`) **corre en hospedador tipo navegador**: 98/98 tests.
+  `create`) **corre en hospedador tipo navegador**: 98/98 tests (§1; el recuento de 98 es el de §8).
 - **Y corre en chromium de verdad**: `studio/` tiene hospedador con OPFS (worker de módulo + servidor
   sin dependencias con COOP/COEP) y editor de fuente; `create`, editar entre sesiones y `sign` funcionan
   dentro de la pestaña, verificado por fuera (16 comprobaciones en `docs/evidencia.md` §11 y §15).
-- **`apkc sign` existe** (apkc `a909214`) y **firma dentro de wasm**: 1,20 s para un apk de 9504
+- **`apkc sign` existe** (§7, apkc `a909214`) y **firma dentro de wasm** (§8): 1,20 s para un apk de 9504
   bytes, cuyo resultado verifica `apksigner` (v1 y v2), `zipalign -c -p 4`, `jarsigner -verify` y
   `zipcheck.py`. Es la primera pieza de un build real que corre del lado del cliente.
 - **`apkc dex` existe y corre dentro de wasm** (§23, rama `web`): `.class` -> `classes.dex` en Go, sin
@@ -97,11 +97,11 @@ por falta de red: `zipcheck.py` solo si el clon de `apkc-harness` está en `$APK
   fichero que sale del binario `GOOS=js` es **idéntico byte a byte** al del binario nativo.
   Formato medido en §20, §21 y §22: cuatro afirmaciones que estaban mal en el §20 se corrigieron
   comparando nuestro fichero con el de `d8`, no con un manual.
-- Al re-firmar un archivo que no hicimos nosotros hay dos reglas que **se leyeron de un oráculo**, no
+- (§9) Al re-firmar un archivo que no hicimos nosotros hay dos reglas que **se leyeron de un oráculo**, no
   se adivinaron: los **directorios** viajan en el paquete y **fuera del manifiesto** (así lo hace
   `java.util.jar`, medido con `jarsigner`), y el firmante anterior se descarta **por sufijo** porque
   este keystore de debug hace que `apksigner` escriba `ANDROIDD.SF`, no `ANDROID.SF`.
-- `apkc build` en wasm responde `aapt2 compile never started: pipe: not implemented on js`: el muro
+- (§4) `apkc build` en wasm responde `aapt2 compile never started: pipe: not implemented on js`: el muro
   es la ausencia de proceso, no una ruta mal. **Ningún flag lo arregla.**
 - **No se presta una JVM: se emite en Go** (decisión 2026-10-27, sin conexión y sin terceros). El
   objetivo del dexer está medido (§13: 2844 bytes, 217 objetos para el proyecto del studio) y la
@@ -133,7 +133,9 @@ por falta de red: `zipcheck.py` solo si el clon de `apkc-harness` está en `$APK
   `/sdk/android.jar`; el botón `compilar-apk` corre `build --linker go --compiler go` con `--keystore` y deja
   el apk listo para descargar. Medido en chromium real: 26361808 bytes de jar que entran y se releen
   iguales, último código de salida `0`, apk de **9141 bytes** con **los mismos bytes en cada entrada** que el
-  build nativo del mismo proyecto, aprobado por `apksigner` (v1 y v2), `zipalign -c -p 4`, `zipcheck.py` y
+  build nativo del mismo proyecto (salvedad de §44: el apk **no** es reproducible byte a byte —dos
+  `build` separados por dos segundos difieren en 301 bytes por la hora que el zip guarda—; la comparación
+  es entrada por entrada), aprobado por `apksigner` (v1 y v2), `zipalign -c -p 4`, `zipcheck.py` y
   `aapt2 dump badging`; 12 peticiones y ninguna fuera del origen. Cuesta dos fallos del hospedador arreglarlo
   (carrera de arranque en `hospedador.js`, directorios intermedios que `fs-fragmento.js` no creaba en
   memoria), y el aviso de «intermitencia de OPFS» del §39 era en realidad el primero.
@@ -1077,7 +1079,8 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
 - WISP: dos avisos sin herencia (`§400`), relay con dos endpoints (`/wisp/` y `/wisp-general/`), default `maven`, ocho CIDR no enrutables, 118 CAs (`§399`, huella `69d60370…`, tope 256 KiB), intención de red del intérprete con `red-sin-respuesta:` y código 0; pin `be84e075…`.
 - Clic único y API visible: la deuda de §287 queda **cerrada en navegador con el matiz** (`§401`): CDP real con chromium headless y wasm sha `e42ee478…`; el clic abre el panel, selecciona Compilar y enfoca `#compilar-debug`, y la compilación la dispara el segundo clic —no se afirma «un clic compila»—; `apksigner`/`zipalign` sobre el APK resultante quedan `incierto` y los 5 fallos de `prueba-navegador.js` son preexistentes. Sin gate ni publicación.
 - Frontera explícita: **no se afirma internet general en las apps**; el túnel está medido (`§403`, handshake 101 con cuerpo de 577 bytes contra `/wisp-general/`) con cliente Go de caché, y el cuerpo real ya se obtuvo desde la pestaña en la repetición CDP (`§406`); los 10 fallos de `prueba-pestana.js` son preexistentes.
-- Índice 377 entradas / 378 filas con cabecera; `AGENTS.md:11` = 377.
+- Recuento histórico de ese punto: índice 377 entradas / 378 filas con cabecera; `AGENTS.md:11` = 377.
+  El recuento vigente es 445 entradas / 446 filas con cabecera (`docs/evidencia.md:9`).
 - §401: clic único verificado en navegador con CDP real, con el matiz de `pestana.js:3864-3878`
   (primer clic abre y enfoca `#compilar-debug`, segundo clic compila); `apksigner verify` y
   `zipalign -c` del APK resultante quedan `incierto`.
@@ -1247,14 +1250,15 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   (`critico-final-cierre.md:35`) quedó cerrada: `TestVolcadoConservaLasAppsDeLaRom`
   (`volcadoapps_test.go:14`) da tres subcasos PASS en §433 (`38:34-36`), con `0.115s` que no se
   confunde con los `0.177s` de los once de este §. Sin suite completa ni gate.
-- Recuento actualizado: el índice pasa a **402 entradas / 403 filas con cabecera** y `§432`;
+- Recuento de ese cierre: el índice pasó a **402 entradas / 403 filas con cabecera** y `§432`;
   `docs/evidencia.md:9` quedó actualizado a 402 en su preámbulo (`AGENTS.md:11` se actualizó a 392
   en su día y no se tocó en este frente). La reparación del partido de líneas está integrada y
   re-falsada por sonda CDP; F3 quedó integrada y verificada en `9c91350` (studio `2c015d2`), pero no
-  se corrió el gate, así que no se afirma «0 pendientes» ni «terminado».
+  se corrió el gate, así que no se afirma «0 pendientes» ni «terminado». Cifra histórica: el recuento
+  vigente es 445 entradas / 446 filas con cabecera (`docs/evidencia.md:9`).
 - §433: la ROM parcial que genera `studio/instaladas.js` (solo `apps:[{paquete,etiqueta,actividad}]`) ya no sustituye la ROM sembrada: con `--rom` se deserializa `romPorDefectoJSON` y después el fichero encima, de modo que `apps` gana y `almacenamiento.ruta` se conserva; sin `--rom` no hay cambio. Tres focales PASS (`ok github.com/ajinasokan/apkc 0.115s`), falsación sin el merge con `--- FAIL`/exit 1 y oráculo del MISMO wasm de la pestaña sin el error (ApkShare `nodos:11`/`pasos:323`, Gestor `nodos:30` y 35 con `READ_EXTERNAL_STORAGE`), pin `0db6d9631604f3bcd4ac621885e4eb90c06e2b4a`. Sin gate, suite completa ni publicación; el
 `critico` del frente cerró con **APROBAR sin hallazgos `CONFIRMADO`**
-(`critico-rom-parcial.md:39`), seis ataques `DESCARTADO` (`critico-rom-parcial.md:37-39`). Recuento vigente: el índice pasa a **403 entradas / 404 filas con cabecera** y `§433` (`docs/evidencia.md:9` actualizado a 403); no se afirma «0 pendientes».
+(`critico-rom-parcial.md:39`), seis ataques `DESCARTADO` (`critico-rom-parcial.md:37-39`). Recuento de ese cierre: el índice pasó a **403 entradas / 404 filas con cabecera** y `§433` (`docs/evidencia.md:9` actualizado a 403); no se afirma «0 pendientes». Cifra histórica: el recuento vigente es 445 entradas / 446 filas con cabecera (`docs/evidencia.md:9`).
 - Preguntas abiertas del `critico` final (`critico-final-cierre.md`), no hallazgos `CONFIRMADO`: la
   lista mixta `solicitudesPermisos` ya no está del todo abierta. Se midió un JSON con helper y
   petición real a la vez en `audit-nuevo-helper-extremo.md:14,30-35`, que dio `CONFIRMADO` (MEDIA)
@@ -1380,5 +1384,6 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
   y jar en 200, jar de 2916833 B con sha `e2ddfb55…`, `apksigner v1/v2/v3`, 0 peticiones fuera
   del origen); CDP con perfil limpio sin errores ni 4xx y `verificar-publicacion.sh` en
   `e80031c3…`. Sin gate ni push; cierre de J5, no «0 pendientes».
-- Recuento vigente: el índice pasa a 423 entradas / 424 filas con cabecera y `§453`
-  (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes».
+- Recuento de ese cierre: el índice pasó a 423 entradas / 424 filas con cabecera y `§453`
+  (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes». Cifra histórica: el recuento
+  vigente es 445 entradas / 446 filas con cabecera (`docs/evidencia.md:9`).

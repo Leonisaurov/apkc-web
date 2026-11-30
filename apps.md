@@ -257,7 +257,7 @@ En un `chroot` a pelo (sin `enter.sh`), `/system` y `/apex` son directorios vac�
    ```sh
    printf '%s\n' "${BOOTCLASSPATH:+BOOTCLASSPATH puesto}" \
                  "${DEX2OATBOOTCLASSPATH:+DEX2OATBOOTCLASSPATH puesto}"
-   /usr/sbin/sudo sh -c 'echo "${BOOTCLASSPATH:+sudo tambien lo conserva}"'
+   /usr/sbin/sudo sh -c 'echo "${BOOTCLASSPATH:+sudo también lo conserva}"'
    ```
 
 1. **Abrir una URL** desde la sesión actual:
@@ -315,15 +315,15 @@ id
 cat /proc/self/attr/current
 awk '$5=="/"{print $4}' /proc/self/mountinfo
 
-# 2. fallo historico sin entorno (solo en sesiones anteriores al fix)
+# 2. fallo histórico sin entorno (solo en sesiones anteriores al fix)
 am start -a android.intent.action.VIEW -d 'http://127.0.0.1:8787/'   # rc 134
 logcat -d -t 80 | grep 'BOOTCLASSPATH and DEX2OATBOOTCLASSPATH'
 
-# 3. en una sesion nueva de enter.sh esto ya viene puesto:
+# 3. en una sesión nueva de enter.sh esto ya viene puesto:
 printf '%s\n' "${BOOTCLASSPATH:+BOOTCLASSPATH puesto}" \
               "${DEX2OATBOOTCLASSPATH:+DEX2OATBOOTCLASSPATH puesto}"
 
-# 3b. fallback si la sesion es anterior al fix: copiar el entorno de zygote64
+# 3b. fallback si la sesión es anterior al fix: copiar el entorno de zygote64
 zygote=$(/usr/sbin/sudo sh -c 'pidof zygote64 2>/dev/null || pidof zygote 2>/dev/null' | tr -d '\r')
 eval "$(/usr/sbin/sudo sh -c "tr '\0' '\n' < /proc/$zygote/environ" |
   grep -E '^(BOOTCLASSPATH|DEX2OATBOOTCLASSPATH)=' | sed 's/^/export /')"
@@ -366,7 +366,7 @@ Comprobado en esta sesión, como uid 10237 y sin exportar nada a mano:
 ```sh
 printf '%s\n' "${BOOTCLASSPATH:+BOOTCLASSPATH puesto}" \
               "${DEX2OATBOOTCLASSPATH:+DEX2OATBOOTCLASSPATH puesto}"
-/usr/sbin/sudo sh -c 'echo "${BOOTCLASSPATH:+sudo tambien lo conserva}"'
+/usr/sbin/sudo sh -c 'echo "${BOOTCLASSPATH:+sudo también lo conserva}"'
 
 am start --user 0 -n com.android.settings/.Settings
 am start --user 0 -n org.smart.connection/.MainActivity
@@ -375,7 +375,7 @@ am start --user 0 -n org.smart.connection/.MainActivity
 ```text
 BOOTCLASSPATH puesto
 DEX2OATBOOTCLASSPATH puesto
-sudo tambien lo conserva
+sudo también lo conserva
 Starting: Intent { cmp=com.android.settings/.Settings }
 Starting: Intent { cmp=org.smart.connection/.MainActivity }
 Warning: Activity not started, its current task has been brought to the front

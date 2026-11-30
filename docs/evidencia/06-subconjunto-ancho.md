@@ -546,10 +546,12 @@ costaba a `Ver.compara` un temporal más por uso y su marco se salía también d
 a nibbles el segundo y el tercer registro: los dos campos de esa palabra son de **ocho** bits, como
 demuestra el `add-int v10, v10, v16` medido arriba.
 
-Frontera, rechazada por nombre: las formas `/range` de las llamadas y cualquier `/from16` de una cuenta
-(`const/16`, `add-int/lit16`) siguen sin emitirse —plan 5.4—; con el `move` abajo basta para lo que hoy
-compila el subconjunto, y escribir SOBRE un registro alto no lo hace `d8`, así que no está medido y no se
-hace.
+Frontera, rechazada por nombre: cualquier `/from16` de una cuenta (`const/16`, `add-int/lit16`) sigue
+sin emitirse —fila 5.4 del inventario—; con el `move` abajo basta para lo que hoy compila el
+subconjunto, y escribir SOBRE un registro alto no lo hace `d8`, así que no está medido y no se hace.
+**Corrección**: este párrafo decía que las formas `/range` de las llamadas también seguían sin
+emitirse; aquello quedó cerrado en el §90 (`apkc/dexinstr.go:2505-2512` emite `invoke-*/range` 3rc,
+fila 5.4 del inventario), así que la única frontera que queda aquí es el `/from16` de una cuenta.
 
 Prueba permanente: `apkc/dex16_test.go`, dos fuentes cuyo cuerpo entero es leer un argumento alto y
 volverlo, para que el cuerpo salga predecible palabra por palabra —`[move/from16 v0, v17][return v0]` y

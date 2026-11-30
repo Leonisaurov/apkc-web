@@ -76,6 +76,9 @@ Actualización (LayoutParams de Termux, commit `acc7d44`): el pin pasó a
 sobre `0c01986` en `studio/apkc-emulador`, el gitlink de studio
 `b54a0b4342356657ecafbdf3d7e19293a332a6dc` y la guardia `git -C studio rev-parse HEAD:apkc-emulador`
 → `c54e551…`. La nota de las filas del gestor queda como registro histórico fechado.
+**Pin vigente hoy**: `2bb7f77d4a8157b11eebac29b93077af1dbbf3f6`, con el gitlink `HEAD:studio`
+`f485216457d69a799fb5c4b1c86a155275296382`, según la guardia de la regla 14 (`AGENTS.md`). Todo lo
+anterior en este bloque es registro histórico fechado, no estado vigente.
 
 ## 2. Hecho y verificado (en su capa: node, Go y sitio empaquetado)
 
@@ -188,8 +191,8 @@ Go/node y en verificación CDP/gate; la suite integrada está en verde (`196.940
 `§363`): son el trabajo abierto ahora, no un resultado medido, y no se registra aquí ninguna cifra
 suya. Fase G (`§364`, fidelidad en navegador y publicación) sigue sin ejecutar.
 
-El pin vigente de la regla 14 es `6e85f44ec9115fe8ca31d69a6f59b6dc106665ac`
-(`git -C studio rev-parse HEAD:apkc-emulador` → `6e85f44…`, ejecutado y anotado), vigente tras integrar ApkShare; `b7854d6ad010518676e42f0090914c53eba89fda` queda como registro histórico fechado; `bc4946ad599be3a986b4364b6d45a7c23ed7acd2`, `3627870852d551d954c59039de25c6c4b89048c0`, `26cf94ae33a85da82b05d7fc60e30a0307643ea6`, `c0e60ca39ee746abb5350fe4d6533de683d7467f` y `9a6ec572fc72dcb374e692d094b627b1960c8efc` quedan como registros históricos fechados. Actualización (familia de red, commit `3dbf574`): el pin pasó a `c448442…`; la nota de
+El pin vigente de la regla 14 **en aquel momento** era `6e85f44ec9115fe8ca31d69a6f59b6dc106665ac`
+(`git -C studio rev-parse HEAD:apkc-emulador` → `6e85f44…`, ejecutado y anotado), vigente tras integrar ApkShare; hoy es registro histórico y el vigente se da al final de este bloque; `b7854d6ad010518676e42f0090914c53eba89fda` queda como registro histórico fechado; `bc4946ad599be3a986b4364b6d45a7c23ed7acd2`, `3627870852d551d954c59039de25c6c4b89048c0`, `26cf94ae33a85da82b05d7fc60e30a0307643ea6`, `c0e60ca39ee746abb5350fe4d6533de683d7467f` y `9a6ec572fc72dcb374e692d094b627b1960c8efc` quedan como registros históricos fechados. Actualización (familia de red, commit `3dbf574`): el pin pasó a `c448442…`; la nota de
 §368 queda como registro histórico. Actualización (lote integrado, commit `1e1bb03`): el pin pasó a
 `6a207cd…`. Actualización (integración final, commit `688a7ad`): el pin pasó a `a83ebcd…`.
 Actualización (esquema de colores de Termux, commit `84a7b90`): el pin pasó a `bf7477e…`.
@@ -205,6 +208,9 @@ Actualización (integración final de -trimpath, Services y SplashScreen, fecha 
 Actualización (servicios sin `os`, fecha 2026-11-26): el pin pasó a `8156934eb63d6e709d8a7f233be78634b981d015`, vigilado con la guardia de arriba; `bc4946ad599be3a986b4364b6d45a7c23ed7acd2` queda como registro histórico fechado.
 Actualización (seis familias ausentes, fecha 2026-11-26): el pin pasó a `b7854d6ad010518676e42f0090914c53eba89fda`, hoy registro histórico; `8156934eb63d6e709d8a7f233be78634b981d015` queda como registro histórico fechado.
 Actualización (altura de la lista y texto de ApkShare, fecha 2026-11-26): el pin pasó a `6e85f44ec9115fe8ca31d69a6f59b6dc106665ac`, vigilado con la guardia de arriba; `b7854d6ad010518676e42f0090914c53eba89fda` queda como registro histórico fechado.
+**Pin vigente hoy**: `2bb7f77d4a8157b11eebac29b93077af1dbbf3f6` (`AGENTS.md`, regla 14), con el
+gitlink `HEAD:studio` `f485216457d69a799fb5c4b1c86a155275296382`. El `6e85f44…` de arriba y todos los
+que le preceden quedan como registro histórico fechado, no como estado vigente.
 El gitlink anidado de `studio` es el único sitio donde vive; el padre no guarda pin espejo. Los tres rangos empujados en §358 quedan como registro del
 push anterior. En esta sesión **no hay push**: cualquier push necesita autorización expresa, y el
 recuento de `ahead` lo da `git status -sb` al leer este fichero (antes del commit documental de
