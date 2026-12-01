@@ -27,9 +27,10 @@ que se mide cada fase; nada de lo que sigue se da por bueno sin su comando.
   actividad, layout, pantalla, nodos y el árbol con tipo, id, texto, tamaño declarado, `gravity`,
   `padding`, margen, peso y rectángulo (`modeloVista` en `apkc-emulador/preview.go:142`).
 - La colocación aplica reglas de `LinearLayout` (orientación, `gravity`, `layout_gravity`,
-  `layout_weight`, `weightSum`, `padding` y márgenes) y el apilado de `FrameLayout` y del resto de
-  `*Layout` (`tipoDeContenedor`, `apkc-emulador/preview.go:1170`). `RelativeLayout` se reconoce como
-  contenedor apilado, **no** se resuelve su álgebra de reglas.
+  `layout_weight`, `weightSum`, `padding` y márgenes), el apilado de `FrameLayout` y seis reglas de
+  posición de `RelativeLayout` (`layout_toLeftOf`, `layout_toRightOf`, `layout_above`,
+  `layout_below`, `layout_alignParentRight` y `layout_centerInParent`). Las demás reglas de
+  `RelativeLayout` y `ConstraintLayout` siguen fuera.
 - El ancho y el alto de una hoja son una estimación: alto de texto 24 dp, alto de botón 48 dp, 8 dp
   por carácter y 16 dp de relleno (`apkc-emulador/preview.go:43-50`). La pantalla del modelo es 360×640 dp a
   160 dpi.
@@ -40,8 +41,12 @@ que se mide cada fase; nada de lo que sigue se da por bueno sin su comando.
 
 ### 1.2 Ejecución Dalvik
 
-- Corre **`main` o `onCreate`** de la actividad lanzadora del manifiesto
-  (`ejecutaOnCreatePreparando`, `apkc-emulador/previewinterprete.go:521`), incluido el constructor `<init>`.
+- `dexDelApk` carga `classes.dex`, `classes2.dex`, … en orden numérico, rechaza descriptores de clase
+  duplicados y puede resolver llamadas entre esos DEX (§360 de `docs/evidencia.md`).
+- Corre el constructor y **`main` o `onCreate`** de la actividad lanzadora del manifiesto
+  (`ejecutaOnCreatePreparando`, `apkc-emulador/previewinterprete.go:2687`); además invoca callbacks
+  seleccionados del ciclo de vida al navegar o recrear actividades. No modela el ciclo de vida
+  completo de Android.
 - `--pulsar` entrega clics **en orden, dentro de la misma ejecución**, hasta 32
   (`pulsacionesMaximas`, `apkc-emulador/previewinterprete.go:47`). Un clic cuya vista no tiene oyente devuelve
   error con código 2. El estado que ve cada `onClick` incluye los clics anteriores, y repetir la
@@ -51,9 +56,6 @@ que se mide cada fase; nada de lo que sigue se da por bueno sin su comando.
   `setText`, `getText`, `append` (de `TextView` y de `StringBuilder`), `getString(id)`,
   `getId`, `setTag`/`getTag`, `setTitle`, `Log.*`, `print`/`println`, `String.valueOf`,
   `Integer.parseInt`, `charAt`, `length`, `isEmpty`, `equals`, `toString`.
-- Los métodos de `Activity` del ciclo de vida **solo se absorben como stubs** cuando el `invoke` los
-  resuelve contra `Landroid/app/Activity;` (`apkc-emulador/previewinterprete.go:1704`). Si la app **sobreescribe**
-  `onStart`, `onResume`, `finish`, etc., el intérprete **no los llama**: no hay ciclo de vida.
 - `startActivity`, `Intent(Context, Class)` y una pila de actividades existen desde E1 (§205). Una
   excepción de la segunda actividad no se propaga a la primera: su arranque se degrada a aviso y la
   primera reanuda; es una aproximación, no una ausencia.
@@ -78,28 +80,27 @@ que se mide cada fase; nada de lo que sigue se da por bueno sin su comando.
 - Tres secciones por superficie: Pulsar, Registro y Consola. La consola de la app sale de
   `print`/`println`/`Log.*`, en orden de emisión, sin reloj.
 
-### 1.4 Lo que hoy no existe y este plan ataca
+### 1.4 Límites vigentes
 
-| Falta | Consecuencia para el usuario |
+| Límite | Consecuencia para el usuario |
 | --- | --- |
-| `onStart`/`onResume`/`onPause`/`onStop`/`onDestroy` propios | Una app que pone texto o registra oyentes fuera de `onCreate` se ve incompleta |
-| `startActivity` entre actividades propias y `finish()` | No se puede recorrer una app de varias pantallas |
-| `ListView`/`RecyclerView` con adaptadores del proyecto | No se ve ninguna lista, que es la mitad de una app real |
-| `SharedPreferences`, `Bundle`/`savedInstanceState` | El estado no sobrevive a la rotación ni a cerrar la pantalla |
-| `visibility`, `textSize`, colores, estilos e imágenes propias | La pantalla se parece poco al diseño real |
-| `EditText`, `CheckBox`, `RadioButton`, `Switch` con estado | No se puede probar un formulario |
-| `Handler`/`postDelayed`/`AsyncTask` | No se ve una animación ni un contador temporizado |
+| Android Runtime y framework completos | Solo se ejecuta el intérprete y los stubs implementados; las APIs desconocidas dejan avisos o no producen el efecto real |
+| JNI y bibliotecas `.so` | Se inventarían en el inventario, pero su código y su pantalla no se ejecutan |
+| Compose/Kotlin general | Hay recorridos Compose medidos, no un runtime Kotlin/Compose completo |
+| Layouts Android completos | `RelativeLayout` cubre seis reglas; `ConstraintLayout`, temas del sistema, fuentes, animaciones y otras reglas siguen fuera |
+| APIs de sistema, Google y red | Permisos, servicios externos, cámara, ubicación, Play Services y llamadas de red no se simulan |
+| `.aab` como entrada de ejecución | El editor puede firmar un bundle existente; no lo construye ni lo convierte en APK instalable para `preview` |
 
 ## 2. Objetivo
 
-Que la vista previa ejecute **apps propias** (las que produce `apkc-studio`, un `classes.dex` sin
-`.so`, sin multidex y con las APIs de Google fuera) y muestre con fidelidad suficiente para juzgar
+Que la vista previa ejecute **apps propias** (las que produce `apkc-studio`, con las APIs de Google
+fuera) y muestre con fidelidad suficiente para juzgar
 **diseño, funcionalidad y funcionamiento**: recorrer sus pantallas, ver listas, escribir en campos,
 marcar casillas, conservar el estado al recrear la actividad y ver temporizadores deterministas.
 
-No es un emulador de Android ni corre APKs de Play Store. No sustituye a un aparato: sustituye la
-pregunta «¿cómo se verá y cómo se comportará mi app?» por una respuesta que se puede repetir en la
-pestaña, sin red y sin runtime ajeno.
+No es un emulador de Android ni ofrece compatibilidad general con APKs de Play Store. Algunos APKs
+reales tienen recorridos concretos medidos; eso no sustituye un aparato ni garantiza que la app
+funcione entera. La respuesta es un modelo reproducible de las rutas que el intérprete sí cubre.
 
 ## 3. Frontera explícita
 
@@ -109,7 +110,7 @@ Se **rechazan por nombre**, con aviso en `ejecucion.avisos` y sin inventar su ef
 - Permisos del sistema y APIs que dependen del usuario o del aparato: cámara, ubicación, contactos,
   SMS, telefonía, Bluetooth, sensores, notificaciones del sistema, `ContentProvider` externo.
 - Descargas, red (`HttpURLConnection`, sockets, `WebView`) y cualquier recurso fuera del APK.
-- `JNI`, bibliotecas `.so`, multidex y clases cuyo cuerpo no esté en el `classes.dex`.
+- `JNI`, bibliotecas `.so` y clases cuyo cuerpo no esté en los `classes*.dex` empaquetados.
 
 El comando que mide la frontera es el propio `apkc preview`: una app que llame a una de esas APIs
 debe seguir produciendo su modelo con el aviso correspondiente y código de salida 0, o rechazar el
