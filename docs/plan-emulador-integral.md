@@ -64,9 +64,10 @@ resultado esperado y el límite actual.
    bibliotecas presentes, llamada JNI intentada y causa de corte. `dexCargados` publica las
    entradas DEX parseadas en orden (§476); Studio muestra el inventario `.so` como no ejecutado
    (§477); `ejecucion.cortes` identifica los límites de pasos, tareas y pantallas (§478); y
-   `ejecucion.diagnosticos` publica destino y caller para el fallback de API sin stub (§479). Falta
-   categorizar aproximaciones y rechazos explícitos. `System.load*` publica nombre, actividad,
-   caller y estado no cargado; Registro lo cruza con nombres y ABI del inventario sin abrir la
+   `ejecucion.diagnosticos` publica destino y caller para el fallback de API sin stub (§479); los
+   rechazos que pasan por `rechaza` llevan categoría, código, destino y caller (§481). Falta
+   categorizar aproximaciones y revisar rechazos que no pasan por esa función. `System.load*`
+   publica nombre, actividad, caller y estado no cargado; Registro lo cruza con nombres y ABI del inventario sin abrir la
    biblioteca (§480). No ejecutar JNI ni hashear `.so` en esta fase.
 4. Separar el veredicto en `ejecutado`, `aproximado`, `ignorado con aviso` y `fallido`. Cada API
    desconocida debe aparecer en una lista ordenada y reproducible.
@@ -206,9 +207,8 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-Completar **F0** con categorías de aviso para aproximaciones y rechazos explícitos, y fijar fixtures
-y hashes repetibles para la matriz. `System.load*` ya conserva su contexto y se relaciona con
-rutas/ABI del APK sin carga nativa (§480); el fallback de API sin stub publica su contexto (§479),
-el inventario es visible (§477) y las salvaguardas informan la causa estructurada (§478). Después
-abordar **F2** para conservar una APK compañera en builds propios y medir la conversión de bundles
-ajenos.
+Completar **F0** tipando una familia de aproximaciones y revisar rechazos aún sin clasificar; después
+fijar fixtures y hashes repetibles para la matriz. Los rechazos cubiertos por `rechaza` ya publican
+su contexto (§481), y `System.load*` se relaciona con rutas/ABI del APK sin carga nativa (§480).
+Después abordar **F2** para conservar una APK compañera en builds propios y medir la conversión de
+bundles ajenos.

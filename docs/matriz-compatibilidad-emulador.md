@@ -49,10 +49,12 @@ El modelo también publica ruta, ABI y tamaño ZIP de `lib/<abi>/*.so`; Registro
 como “nativa no ejecutada” y aclara que el tamaño viene de metadatos ZIP. No lee ni ejecuta esas
 bibliotecas. `ejecucion.cortes` describe los límites de pasos, tareas y pantallas con conteos y el
 contexto que se alcanzó; `ejecucion.diagnosticos` tipa el fallback de API sin stub con firma destino,
-actividad y método caller, y Studio agrupa callers bajo el mismo aviso legacy. `System.load*`
-publica nombre, caller y estado no cargado; Registro relaciona el nombre `.so` con rutas y ABI del
-inventario, sin cargarlo (§480). `--sin-ejecutar` y APK sin DEX no publican la lista DEX. Las
-pruebas Chromium sintéticas y el build de la plantilla verifican estos contratos en §476-§480 de
+actividad y método caller, y Studio agrupa callers bajo el mismo aviso legacy. Los rechazos
+explícitos que pasan por `rechaza` también tienen categoría, código, destino y caller (§481); las
+aproximaciones aún usan avisos de texto libre. `System.load*` publica nombre, caller y estado no
+cargado; Registro relaciona el nombre `.so` con rutas y ABI del inventario, sin cargarlo (§480).
+`--sin-ejecutar` y APK sin DEX no publican la lista DEX. Las pruebas Chromium sintéticas y el build
+de la plantilla verifican estos contratos en §476-§481 de
 [`docs/evidencia.md`](evidencia.md).
 
 ## Huecos que siguen abiertos en F0
@@ -63,13 +65,15 @@ pruebas Chromium sintéticas y el build de la plantilla verifican estos contrato
    stdout/stderr, tiempo y código de salida. Las mediciones históricas tienen hashes de pin distintos.
 3. Registrar por separado: build, conversión/instalación, actividad inicial, pulsos, persistencia,
    avisos recortados, error y llamadas nativas. «Abrió» no cierra las columnas posteriores.
-4. En F0, completar categorías para aproximaciones y APIs rechazadas explícitamente. Los intentos de
-   `System.load*` ya conservan nombre, actividad y caller, y Registro los relaciona con rutas/ABI del
-   inventario sin abrir `.so` (§480). El fallback de API sin stub conserva destino y contexto (§479);
+4. En F0, completar categorías para aproximaciones y los rechazos explícitos que aún no pasan por
+   `rechaza`. Los rechazos cubiertos por esa función ya incluyen categoría, destino y caller (§481).
+   Los intentos de `System.load*` conservan nombre, actividad y caller, y Registro los relaciona con
+   rutas/ABI del inventario sin abrir `.so` (§480). El fallback de API sin stub conserva destino y
+   contexto (§479);
    los cortes están tipados para pasos, tareas y pantallas (§478), el inventario nativo se ve en
    Registro (§477) y los DEX se publican en orden (§476). No leer ni hashear `.so`.
 
 Hasta cerrar esos cuatro puntos, esta matriz es una **base de trabajo**, no una declaración de
-compatibilidad. La siguiente entrega de F0 clasificará aproximaciones/rechazos y fijará
-fixtures/hashes repetibles; después F2 añadirá la APK compañera del AAB propio y abordará
+compatibilidad. La siguiente entrega de F0 tipará una familia acotada de aproximaciones con pruebas,
+después fijará fixtures/hashes repetibles; F2 añadirá la APK compañera del AAB propio y abordará
 la conversión de AAB ajenos.

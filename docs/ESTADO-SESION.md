@@ -5,6 +5,18 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
  cita, en `docs/evidencia.md` y en `docs/evidencia/NN-*.md`; la tabla de fases vigente es `docs/plan.md`
  y el recap histórico, `docs/situacion.md`. Nada de aquí se da por verde por analogía (regla 11).
 
+## Actualización al 2026-12-01
+
+La iteración local más reciente tipa los rechazos explícitos que pasan por `rechaza` como
+`api-rechazada`/`fuera-del-subconjunto`; Registro muestra destino, actividad y caller. Evidencia
+§481: emulador `80fa08218c272bb2ac60beb7096ac3dc71a8f5fe`, Studio
+`b3ef018b5066fe88dafc1bd26062868cbcfd0554`; el padre actualiza su gitlink en esta misma iteración.
+Focal Go: `go test -count=1 -run
+'^(TestElInterpreteRechazaPorNombreLoQueNoEmula|TestAvisoTipadoConservaTextoYPublicaOrigen)$' .`
+→ `ok ... 0.005s`; `node prueba.js` → `prueba: todo en orden`; WASM construido y Chromium →
+`266 comprobaciones bien, 0 mal`. F0 sigue abierto para las aproximaciones y las fixtures/hashes
+de APKs reales; no se ejecutó el gate general ni se hizo push.
+
 ## 1. Repos, SHAs y estado
 
 Comandos ejecutados sobre `/home/leonisauro/Develop/Go/apkc-web` (padre) y sus submódulos:
