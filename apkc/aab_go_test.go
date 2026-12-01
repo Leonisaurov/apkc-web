@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -156,6 +157,117 @@ func TestElAABDelEnlazadorGoSeFirmaYVerifica(t *testing.T) {
 	}
 	verificaConJarsigner(t, firmado)
 	validaBundle(t, firmado)
+}
+
+func TestElAABGoPuedeCrearAPKCompaneraSinPisarAPKAnterior(t *testing.T) {
+	build := preparaEnlaceGo(t)
+	dir := filepath.Dir(build)
+	t.Chdir(dir)
+	keyPath := debugKeystore(t)
+
+	const marcadorAPKAnterior = "la apk anterior no se debe reemplazar"
+	if err := os.WriteFile(filepath.Join("build", "app.apk"), []byte(marcadorAPKAnterior), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	aab := filepath.Join("build", "app.aab")
+	if err := ensamblarAABDesdeGo("build", dexEntries("build", nil), aab); err != nil {
+		t.Fatalf("no se pudo ensamblar el AAB: %v", err)
+	}
+	key, cert, err := signingKey(keyPath, "android", "androiddebugkey")
+	if err != nil {
+		t.Fatal(err)
+	}
+	firmante, err := firmanteDe(key, cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resignBundleCon(aab, aab, firmante); err != nil {
+		t.Fatalf("no se pudo firmar el AAB: %v", err)
+	}
+	plan := packagePlan(false, nil, nil, nativeLibs{})
+	companera := filepath.Join("build", "app-companion.apk")
+	if _, _, _, err := packageWithGoTo(companera, plan, nil, nil, keyPath, "android", "androiddebugkey"); err != nil {
+		t.Fatalf("no se pudo crear la APK compañera: %v", err)
+	}
+
+	vAAB, err := verificarApk(aab)
+	if err != nil || !vAAB.bundle || !vAAB.v1 {
+		t.Fatalf("AAB firmado inválido: bundle=%v v1=%v error=%v", vAAB.bundle, vAAB.v1, err)
+	}
+	vAPK, err := verificarApk(companera)
+	if err != nil || !vAPK.v1 || !vAPK.v2 {
+		t.Fatalf("APK compañera inválida: v1=%v v2=%v error=%v", vAPK.v1, vAPK.v2, err)
+	}
+
+	contenidoAAB := entradaZipDePrueba(t, aab, "base/dex/classes.dex")
+	contenidoAPK := entradaZipDePrueba(t, companera, "classes.dex")
+	if !bytes.Equal(contenidoAAB, contenidoAPK) {
+		t.Fatal("AAB y APK compañera no contienen el mismo DEX")
+	}
+	manifiestoAXML, err := os.ReadFile(filepath.Join("build", "AndroidManifest.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifiestoAPK := entradaZipDePrueba(t, companera, "AndroidManifest.xml")
+	if !bytes.Equal(manifiestoAXML, manifiestoAPK) {
+		t.Fatal("la APK compañera no conserva el manifiesto compilado del plan Go")
+	}
+	arsc, err := os.ReadFile(filepath.Join("build", "resources.arsc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	arscAPK := entradaZipDePrueba(t, companera, "resources.arsc")
+	if !bytes.Equal(arsc, arscAPK) {
+		t.Fatal("la APK compañera no conserva la tabla de recursos compilada del plan Go")
+	}
+	rutasRes, err := ficherosDeArbol(filepath.Join("build", "res"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tablaAAB, err := tablaPBDeARSC(arsc, rutasRes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := entradaZipDePrueba(t, aab, "base/resources.pb"); !bytes.Equal(tablaAAB, got) {
+		t.Fatal("el AAB no deriva su ResourceTable del resources.arsc del mismo plan Go")
+	}
+	manifiestoProto, err := protoXmlDeAXML(manifiestoAXML, nombresDeArsc(arsc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := entradaZipDePrueba(t, aab, "base/manifest/AndroidManifest.xml"); !bytes.Equal(manifiestoProto, got) {
+		t.Fatal("el manifiesto protobuf del AAB no deriva del AXML del mismo plan Go")
+	}
+	anterior, err := os.ReadFile(filepath.Join("build", "app.apk"))
+	if err != nil || string(anterior) != marcadorAPKAnterior {
+		t.Fatalf("la APK estable fue modificada: contenido=%q error=%v", anterior, err)
+	}
+}
+
+func entradaZipDePrueba(t *testing.T, archivo, nombre string) []byte {
+	t.Helper()
+	zr, err := zip.OpenReader(archivo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	for _, entrada := range zr.File {
+		if entrada.Name != nombre {
+			continue
+		}
+		r, err := entrada.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		datos, err := io.ReadAll(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return datos
+	}
+	t.Fatalf("falta %s en %s", nombre, archivo)
+	return nil
 }
 
 // TestElAABNoRepiteElDexDeLosBuckets es la falsificación del defecto que midió el banco

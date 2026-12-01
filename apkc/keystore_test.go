@@ -488,7 +488,7 @@ func TestRSAKeyNamesTheAlgorithmItRefuses(t *testing.T) {
 func flagSignerDefault(t *testing.T) string {
 	t.Helper()
 	set := flag.NewFlagSet("build", flag.ContinueOnError)
-	f := registerBuildFlags(set, true)
+	f := registerBuildFlags(set, true, false)
 	if err := set.Parse(nil); err != nil {
 		t.Fatal(err)
 	}

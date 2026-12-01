@@ -455,7 +455,7 @@ func rishStream(pid, pkg string) string {
 // run builds the apk, installs it and follows the app output until it ends
 func run() {
 	runCmd := flag.NewFlagSet("run", flag.ExitOnError)
-	flags := registerBuildFlags(runCmd, false)
+	flags := registerBuildFlags(runCmd, false, false)
 	useRish := runCmd.Bool("rish", false, "install and follow the app through the Shizuku shell instead of adb")
 
 	runCmd.Parse(os.Args[2:])
@@ -511,7 +511,7 @@ func addRecursive(w *fsnotify.Watcher, root string) {
 
 func watch() {
 	watchCmd := flag.NewFlagSet("watch", flag.ExitOnError)
-	flags := registerBuildFlags(watchCmd, true)
+	flags := registerBuildFlags(watchCmd, true, false)
 	useRish := watchCmd.Bool("rish", false, "install and follow the app through the Shizuku shell instead of adb")
 	runEach := watchCmd.Bool("run", false, "install and follow the app after every rebuild")
 	watchCmd.Parse(os.Args[2:])

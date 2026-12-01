@@ -5,11 +5,41 @@ package main
 // mismos fuentes tiene que dar el mismo dex byte a byte.
 
 import (
+	"flag"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestAABCompanionFlagRequiresAABAndGoToolchain(t *testing.T) {
+	set := flag.NewFlagSet("build", flag.ContinueOnError)
+	flags := registerBuildFlags(set, true, true)
+	if err := set.Parse([]string{"--aab", "--aab-apk", "--linker=go", "--signer=go"}); err != nil {
+		t.Fatal(err)
+	}
+	if opts := flags.opts(); !opts.useAAB || !opts.aabAPK || opts.linker != linkerGo || opts.signer != signerGo {
+		t.Fatalf("las opciones no se conservaron: %+v", opts)
+	} else if err := validarAPKCompaneraAAB(opts); err != nil {
+		t.Fatalf("se rechazó la combinación medida: %v", err)
+	}
+
+	setWatch := flag.NewFlagSet("watch", flag.ContinueOnError)
+	registerBuildFlags(setWatch, true, false)
+	if setWatch.Lookup("aab-apk") != nil {
+		t.Fatal("watch no debe anunciar la opción de APK compañera")
+	}
+
+	for _, opts := range []buildOpts{
+		{aabAPK: true, linker: linkerGo, signer: signerGo},
+		{aabAPK: true, useAAB: true, linker: linkerGo, signer: signerJVM},
+		{aabAPK: true, useAAB: true, linker: "aapt2", signer: signerGo},
+	} {
+		if err := validarAPKCompaneraAAB(opts); err == nil {
+			t.Errorf("se aceptó combinación no soportada: %+v", opts)
+		}
+	}
+}
 
 func TestCompileEscribeLasClasesDelProyecto(t *testing.T) {
 	jar := jarDelSDK(t)

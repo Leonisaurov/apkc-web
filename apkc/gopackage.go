@@ -118,25 +118,39 @@ func resolveSigner(signer string, api int, keyPath string, useAAB bool) string {
 // over from the previous package unchanged, which is the number that shows whether the
 // reuse is doing its job.
 func packageWithGo(plan []bundleEntry, recorded map[string]string, keyPath, storePass, keyAlias string) (int, error) {
-	packed := filepath.Join("build", "app.apk")
-	previous, err := openPreviousPackage(packed)
+	reused, entries, digests, err := packageWithGoTo(filepath.Join("build", "app.apk"), plan,
+		recorded, DataTable.EntrySha256, keyPath, storePass, keyAlias)
 	if err != nil {
 		return 0, err
+	}
+	DataTable.BundleEntries = entries
+	DataTable.EntrySha256 = digests
+	return reused, nil
+}
+
+// packageWithGoTo writes a signed APK at packed without changing the output path or incremental
+// records of the normal app.apk build. AAB companions use their own previous package and digest
+// maps, so rebuilding one never overwrites the last standalone APK.
+func packageWithGoTo(packed string, plan []bundleEntry, recorded, recordedDigests map[string]string,
+	keyPath, storePass, keyAlias string) (int, map[string]string, map[string]string, error) {
+	previous, err := openPreviousPackage(packed)
+	if err != nil {
+		return 0, nil, nil, err
 	}
 	defer previous.Close()
 
 	signer, cert, err := signingKey(keyPath, storePass, keyAlias)
 	if err != nil {
-		return 0, err
+		return 0, nil, nil, err
 	}
 	f, err := firmanteDe(signer, cert)
 	if err != nil {
-		return 0, err
+		return 0, nil, nil, err
 	}
 
 	out, tmpPath, err := abrirTemporalDePaquete(packed)
 	if err != nil {
-		return 0, err
+		return 0, nil, nil, err
 	}
 	// el temporal se borra salvo que finishSignedPackage llegue a renombrarlo sobre packed
 	renombrado := false
@@ -157,23 +171,21 @@ func packageWithGo(plan []bundleEntry, recorded map[string]string, keyPath, stor
 		var e error
 		digestsV1, e = digestsSHA1DeArchivos(plan)
 		if e != nil {
-			return 0, e
+			return 0, nil, nil, e
 		}
 		defer func() { digestsV1 = nil }()
 	}
-	records, reused, digests, err := writePackageEntries(out, plan, reuse, previous, DataTable.EntrySha256, true)
+	records, reused, digests, err := writePackageEntries(out, plan, reuse, previous, recordedDigests, true)
 	if err != nil {
-		return 0, err
+		return 0, nil, nil, err
 	}
 	if err := finishSignedPackage(out, tmpPath, packed, records, plan, digests, f); err != nil {
-		return 0, err
+		return 0, nil, nil, err
 	}
 	renombrado = true
 	// the record of what the next build can copy over, kept here so the caller stores
 	// it only when the package really landed
-	DataTable.BundleEntries = entries
-	DataTable.EntrySha256 = digests
-	return reused, nil
+	return reused, entries, digests, nil
 }
 
 // finishSignedPackage closes a package whose data entries are already written: the

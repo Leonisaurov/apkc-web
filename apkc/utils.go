@@ -135,6 +135,11 @@ type Data struct {
 	// copied over from the previous package is never read again, so this is the only
 	// way to know its digest without inflating it.
 	EntrySha256 map[string]string `json:"entrySha256,omitempty"`
+	// AABCompanionEntries and AABCompanionEntrySha256 track the APK produced alongside an AAB.
+	// They stay separate from the last standalone APK and AAB metadata so incremental packaging can
+	// reuse only entries from the same companion artifact.
+	AABCompanionEntries     map[string]string `json:"aabCompanionEntries,omitempty"`
+	AABCompanionEntrySha256 map[string]string `json:"aabCompanionEntrySha256,omitempty"`
 	// ClassFields keeps the compile time constants each class presented, by
 	// "name:descriptor". javac copies those values into the bytes of whoever reads
 	// them, so a resource id that moved is a change for the sources that read that

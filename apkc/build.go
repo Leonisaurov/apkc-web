@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"errors"
 	"flag"
 	"io"
 	"io/fs"
@@ -48,6 +49,7 @@ const depsCacheKeep = 2 * depsBucketsMax
 // buildOpts are the options every build stage needs, shared by build, run and watch.
 type buildOpts struct {
 	useAAB      bool
+	aabAPK      bool
 	incremental bool
 	coreLibrary bool
 	keyStore    string
@@ -86,6 +88,7 @@ type buildOpts struct {
 // build ends up missing from one of the others.
 type buildFlags struct {
 	useAAB      *bool
+	aabAPK      *bool
 	incremental *bool
 	coreLibrary *bool
 	keyStore    *string
@@ -103,12 +106,15 @@ type buildFlags struct {
 	codename    *string
 }
 
-func registerBuildFlags(set *flag.FlagSet, withAAB bool) buildFlags {
+func registerBuildFlags(set *flag.FlagSet, withAAB, withAABAPK bool) buildFlags {
 	f := buildFlags{}
 	if withAAB {
 		// only the callers that can produce a bundle offer the switch: run, and
 		// watch --run, install an apk, and a bundle is not installable as is
 		f.useAAB = set.Bool("aab", false, "build an app bundle instead of an apk")
+	}
+	if withAABAPK {
+		f.aabAPK = set.Bool("aab-apk", false, "also build build/app-companion.apk from the same Go build plan")
 	}
 	f.incremental = set.Bool("inc", false, "use the incremental build system")
 	f.coreLibrary = set.Bool("core-library", false, "let d8 dex java.* classes (core library desugaring)")
@@ -152,12 +158,28 @@ func (f buildFlags) opts() buildOpts {
 	if f.useAAB != nil {
 		o.useAAB = *f.useAAB
 	}
+	if f.aabAPK != nil {
+		o.aabAPK = *f.aabAPK
+	}
 	return o
+}
+
+func validarAPKCompaneraAAB(o buildOpts) error {
+	if !o.aabAPK {
+		return nil
+	}
+	if !o.useAAB {
+		return errors.New("--aab-apk requiere --aab")
+	}
+	if o.linker != linkerGo || o.signer != signerGo {
+		return errors.New("--aab-apk requiere --linker=go y --signer=go para reutilizar el mismo plan de recursos y DEX")
+	}
+	return nil
 }
 
 func build() {
 	buildCmd := flag.NewFlagSet("build", flag.ExitOnError)
-	flags := registerBuildFlags(buildCmd, true)
+	flags := registerBuildFlags(buildCmd, true, true)
 
 	buildCmd.Parse(os.Args[2:])
 	_build(flags.opts())
@@ -210,6 +232,9 @@ func _build(o buildOpts) {
 	// who writes the apk is decided by the api level and the keystore in front of it,
 	// before any stage asks: --signer=auto means exactly that
 	o.signer = resolveSigner(o.signer, api, o.keyStore, o.useAAB)
+	if err := validarAPKCompaneraAAB(o); err != nil {
+		LogF("build", err.Error())
+	}
 
 	var typeChanged, resStale, classStale, manifestStale, apiChanged bool
 	firstRun := false
@@ -421,6 +446,25 @@ func _build(o buildOpts) {
 			requireKeystore(o.keyStore)
 			buildAAB(depDexes)
 			signAAB(o.keyStore, o.storePass, o.keyAlias, o.sigAlg)
+		}
+		if o.aabAPK {
+			companera := filepath.Join("build", "app-companion.apk")
+			if needBundle || !exists(companera) {
+				requireKeystore(o.keyStore)
+				plan := packagePlan(false, depDexes, auxDigests, libs)
+				reused, entries, digests, err := packageWithGoTo(companera, plan,
+					DataTable.AABCompanionEntries, DataTable.AABCompanionEntrySha256,
+					o.keyStore, o.storePass, o.keyAlias)
+				if err != nil {
+					LogF("build", "no se pudo empaquetar la APK compañera:", err)
+				}
+				DataTable.AABCompanionEntries = entries
+				DataTable.AABCompanionEntrySha256 = digests
+				LogI("build", companera, "firmada desde el mismo plan de recursos y DEX que app.aab")
+				if reused > 0 {
+					LogD("build", "copied", reused, "entries from the previous companion APK")
+				}
+			}
 		}
 	} else if o.signer == signerGo {
 		if needBundle || !apkOk {

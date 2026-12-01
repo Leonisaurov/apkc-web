@@ -114,9 +114,16 @@ keystore de release.
 
 ### F2. Convertir bundles en artefactos ejecutables
 
-1. Añadir a la compilación AAB propia una opción que conserve también el APK equivalente producido
-   por el mismo plan de recursos y DEX. Esto permite probar y previsualizar el mismo código que se
-   entrega en bundle.
+**Estado: en curso.** F2.1 ya ofrece una APK compañera opcional para el AAB propio. `--aab-apk`
+requiere `--linker=go --signer=go`; genera `build/app-companion.apk` desde el plan Go sin tocar
+`build/app.apk` ni sus registros incrementales. Studio ofrece la casilla al elegir AAB, verifica y
+descarga ambos artefactos, guarda la compañera como última APK y la abre en preview. La prueba Go
+comprueba que manifest y recursos del AAB derivan de las mismas entradas compiladas que incluye la
+compañera; Chromium comprueba DEX idéntico, firmas v1/v2, APK estable intacta y preview del código
+nuevo (§485). Esto no convierte un AAB arbitrario ni equivale a instalar el bundle en ART.
+
+1. **F2.1 completada:** preservar la APK compañera producida por el mismo plan de recursos y DEX,
+   aislar su estado incremental y ofrecerla a preview sin recompilar fuentes.
 2. Investigar conversión de AAB ajenos: universal APK y splits de ABI, densidad e idioma. Medir el
    formato protobuf, manifiestos, recursos, firma y reglas de `bundletool` antes de elegir entre una
    implementación Go propia y una dependencia incorporada localmente.
@@ -235,11 +242,9 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-El slice de ServiceLoader está implementado y medido en §484: cubre proveedores DEX, orden de
-inicialización, causas Java capturables, snapshot y hot swap. El fixture de F-Droid con SHA histórico
-existe en la evidencia, pero no está en este checkout: no se afirma que la app completa avance hasta
-repetir la corrida con ese APK. La siguiente entrega funcional es conservar una APK compañera en el
-mismo build de un AAB propio (F2.1), comparar firma, manifest, recursos y DEX, y ofrecer esa APK al
-preview sin recompilar fuentes. En paralelo, preparar el contrato mínimo de build/preview de F7 antes
+Los slices de ServiceLoader (§484) y APK compañera de AAB (§485) están implementados y medidos.
+El fixture de F-Droid con SHA histórico existe en la evidencia, pero no está en este checkout: no se
+afirma que la app completa avance hasta repetir la corrida con ese APK. El siguiente trabajo es
+investigar un AAB ajeno y sus splits (F2.2), y definir el contrato mínimo de build/preview de F7 antes
 de ampliar Kotlin y Compose. F0 permanece activo para conseguir corpus reproducible y revisar
 aproximaciones restantes; la corrida Chromium `264/3` continúa sin reproducirse (§482-§484).

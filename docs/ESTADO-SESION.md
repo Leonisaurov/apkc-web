@@ -1,4 +1,4 @@
-# ESTADO-SESION — traspaso para una sesión limpia (2026-11-24)
+# ESTADO-SESION — traspaso para una sesión limpia (2026-12-01)
 
 Este fichero no es una medición nueva: es el índice operativo de lo que ya está en disco y de lo que
  quedaba en marcha al cortar la sesión. Las cifras y los comandos de cada línea están en el `§` que se
@@ -7,25 +7,31 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-01
 
-### Entrega más reciente: §484
+### Entrega más reciente: §485
 
-Se cerró un slice de ServiceLoader: valida proveedores presentes en DEX, ejecuta su constructor,
-cachea instancias por loader y envuelve fallos de inicialización/constructor con causa Java. El parser
-conserva flags/interfaces y limita listas DEX; snapshots recuperan los metadatos y hot swap rechaza
-jerarquías que el delta no puede representar. Evidencia: `docs/evidencia/85-serviceloader-proveedores.md`.
-Emulador `4f787c280ebc6baf303e8e0b08f14c5c38182b16`; Studio `98d0f74e41a3b59a0e1f930a5b06d9fcc12b7fcf`;
-el gitlink anidado coincide con el SHA del emulador. El padre aún tiene el cambio local de gitlink y
-el commit de entrega se guarda después de actualizar este traspaso.
+F2.1 añade `--aab-apk` y una casilla en Studio para generar `build/app-companion.apk` desde el mismo
+plan Go que `app.aab`. La compañera tiene caché incremental separada y no pisa `build/app.apk`; Studio
+verifica y ofrece ambos paquetes, conserva la compañera como última APK y la abre en preview. Go
+confirma DEX igual y manifiesto/recursos derivados de las mismas entradas compiladas; Chromium pasó
+`269/0`. Evidencia: `docs/evidencia/86-aab-apk-companera.md`. Studio `a8783bb72b090bdb375ee12800e7a1e08817afa8`;
+el commit padre se guarda tras esta actualización del traspaso.
 
-La verificación de esta entrega pasó: Go focal `2.330s`; suite Go filtrada `182.046s` excluyendo
-seis pruebas con fixtures ausentes; WASM, `node prueba.js` y Chromium (`267/0`). La suite sin filtrar
-sigue bloqueada por el stub AOSP completo, el APK de F-Droid y el JSON histórico de evidencia; no se
-volvió a correr la APK real de F-Droid. El instalador `harness` ahora baja un codeload fijado por
-commit y SHA-256; instalación limpia, `zipcheck.py` sobre la APK de ejemplo y `doctor` pasaron.
-El borrador de onboarding quedó en revisión 5 y requiere revisión/publicación desde configuración;
-no se aplicó ni publicó. No hubo gate, publicación web ni push. F0 sigue abierto. Próxima pieza
-funcional: F2.1, guardar una APK compañera en el build propio de AAB; mantener preparado el contrato
-versionado build/preview de F7 antes de ampliar Kotlin/Compose.
+La verificación pasó: prueba Go focal, suite Go filtrada `193.725s` (seis casos con fixtures
+ausentes excluidos), WASM, `node prueba.js` y Chromium (`269 comprobaciones bien, 0 mal`, 644
+peticiones locales, cero WebSockets). La corrida sin filtrar sigue bloqueada por el stub AOSP
+completo, el APK real de F-Droid y el JSON histórico de evidencia. No se afirma compatibilidad
+general, conversión de AAB ajenos, instalación ART, Compose general ni ejecución JNI. El borrador de
+onboarding quedó en revisión 5 y requiere revisión/publicación desde configuración; no se aplicó ni
+publicó. No hubo gate, `e2e.sh`, publicación web ni push. F0 sigue abierto. Siguiente trabajo: medir
+la conversión de AAB ajenos y sus splits (F2.2), además de fijar el contrato versionado build/preview
+de F7 antes de ampliar Kotlin/Compose.
+
+### Entrega anterior: §484
+
+El slice de ServiceLoader valida proveedores DEX, ejecuta el constructor, conserva causas Java y
+protege inicialización, snapshots y hot swap. Evidencia:
+`docs/evidencia/85-serviceloader-proveedores.md`; emulador
+`4f787c280ebc6baf303e8e0b08f14c5c38182b16`, Studio `98d0f74e41a3b59a0e1f930a5b06d9fcc12b7fcf`.
 
 La iteración local tipa rechazos explícitos (`api-rechazada`) y aproximaciones de metadatos JVM y
 Lifecycle/SavedState (`api-aproximada`); Registro muestra firma, actividad y caller. Evidencia
@@ -215,15 +221,17 @@ anterior en este bloque es registro histórico fechado, no estado vigente.
   y `layout=''`/1 nodo respectivamente. C, B, D y E están hechos en capa Go/node (§359-§362), pero
   CDP, gate y publicación siguen sin ejecutar (regla 11).
 
-## 4. Frente en marcha ahora (2026-12-01): F0 del emulador
+## 4. Frente en marcha ahora (2026-12-01): F0, F2 y F7
 
 El frente activo es completar **F0**, sin afirmar que el emulador ya cubre cualquier APK. §476-§480
 añadieron inventario DEX, metadatos `.so`, causas estructuradas de corte, diagnósticos de API sin
 stub e intentos `System.load*` relacionados con nombres y ABI. El último cambio conserva callers,
 actividad y estado no cargado en Registro, instantáneas y sesiones vivas; pasó cinco tests Go focales,
-`node prueba.js`, build WASM y Chromium (`265 comprobaciones bien, 0 mal`). F0 sigue abierto por
-categorías de aproximación/rechazo y fixtures/hash repetibles. Luego siguen F2 (APK
-compañera/conversión AAB) y el trabajo de semántica Java/Dalvik medido con apps reales.
+`node prueba.js`, build WASM y Chromium (`265 comprobaciones bien, 0 mal`). F2.1 ya genera y
+previsualiza una APK compañera de AAB propio (§485). F0 sigue abierto por categorías de
+aproximación/rechazo y fixtures/hash repetibles. Las siguientes fronteras son la conversión de AAB
+ajenos/splits y el contrato build/preview de F7; Kotlin, Compose y la semántica Java/Dalvik siguen
+pendientes de medición con fixtures reales.
 
 El pin vigente de la regla 14 **en aquel momento** era `6e85f44ec9115fe8ca31d69a6f59b6dc106665ac`
 (`git -C studio rev-parse HEAD:apkc-emulador` → `6e85f44…`, ejecutado y anotado), vigente tras integrar ApkShare; hoy es registro histórico y el vigente se da al final de este bloque; `b7854d6ad010518676e42f0090914c53eba89fda` queda como registro histórico fechado; `bc4946ad599be3a986b4364b6d45a7c23ed7acd2`, `3627870852d551d954c59039de25c6c4b89048c0`, `26cf94ae33a85da82b05d7fc60e30a0307643ea6`, `c0e60ca39ee746abb5350fe4d6533de683d7467f` y `9a6ec572fc72dcb374e692d094b627b1960c8efc` quedan como registros históricos fechados. Actualización (familia de red, commit `3dbf574`): el pin pasó a `c448442…`; la nota de
