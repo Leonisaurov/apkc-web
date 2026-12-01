@@ -68,5 +68,7 @@ repetido en Firefox por un fallo de geckodriver en este equipo (§173).
 
 ## Fuera de este plan
 
-Kotlin, multidex, `.aab` con splits por densidad/idioma e interoperabilidad con Gradle siguen
-fuera con el motivo escrito en `docs/plan.md`. Meterlos cambiaría la ambición, no la mejoraría.
+Kotlin, multidex, conversión de `.aab` a APK con splits por densidad/idioma e interoperabilidad con
+Gradle siguen fuera de esta cola histórica, con el motivo escrito en `docs/plan.md`. La compilación
+del AAB simple ya existe en apkc y ahora está expuesta en Studio; su instalación y vista previa se
+priorizan en el nuevo [plan integral del emulador](plan-emulador-integral.md).

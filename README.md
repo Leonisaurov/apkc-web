@@ -8,9 +8,10 @@ del emulador se mantienen en el submódulo de Studio y se materializan antes de 
 
 ## Estado, en una línea
 
-El objetivo está cumplido: **https://apkc-studio.surge.sh/** abre en el navegador, crea un proyecto,
+La cadena de compilación web está operativa: **https://apkc-studio.surge.sh/** abre en el navegador, crea un proyecto,
 compila los recursos y el Java en Go, dexa, empaqueta, firma y verifica **dentro de la pestaña**, sin
-servidor, sin SDK en la máquina del visitante, sin red y sin un solo proceso. El sitio se construye
+servidor, sin SDK en la máquina del visitante, sin red y sin un solo proceso. Esto no significa que
+el emulador Android esté terminado ni que acepte cualquier proyecto. El sitio se construye
 con `sh tools/entorno.sh sitio` y se publica a mano con `cd sitio && surge . publish`. Medido sobre
 el host real: 9/9 comprobaciones, apk verificada por `apksigner` y cero peticiones fuera del origen
 ([docs/evidencia.md](docs/evidencia.md) §155).
@@ -38,8 +39,10 @@ casos; no incluye el runtime general de Kotlin/Compose. F-Droid y ApkShare tiene
 concretos medidos, pero eso no garantiza compatibilidad completa de esas apps. El emulador no
 ejecuta código JNI ni bibliotecas `.so`: solo puede inventariar esos archivos y avisar que la
 pantalla no se simulará. Termux, Godot, juegos nativos y APKs arbitrarias no se consideran
-compatibles como apps funcionales. El compilador puede firmar un `.aab` existente, pero no lo instala
-ni lo ejecuta como bundle. Para conocer lo medido y las fronteras vigentes, consulta
+compatibles como apps funcionales. Studio puede compilar, firmar, descargar y verificar AAB con el
+backend Go; aún no los convierte en APK instalables ni los ejecuta como bundles. La hoja de ruta
+activa está en [el plan integral del emulador](docs/plan-emulador-integral.md). Para conocer lo medido
+y las fronteras vigentes, consulta
 [el plan de emulación](docs/plan-emulacion.md),
 [la fase de Compose](docs/plan-fase-h-paridad-compose.md),
 [la evidencia](docs/evidencia.md) y [la guía del editor](studio/EDITOR.md).

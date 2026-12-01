@@ -121,17 +121,19 @@ En la pestaña **Compilar** del panel:
    tienes uno, pulsa **Crear clave de release**: se genera en la pestaña, se descarga y el diálogo
    exige confirmar que guardaste una copia fuera del navegador. La contraseña no se almacena.
 3. Elige el alias.
-4. Pulsa **Compilar debug** (clave de depuración generada en la pestaña) o **Compilar release**
+4. En **Formato de salida**, elige **APK instalable** o **Android App Bundle**.
+5. Pulsa **Compilar debug** (clave de depuración generada en la pestaña) o **Compilar release**
    (el keystore de arriba).
-5. Pulsa **Verificar el apk** para leer el veredicto de `apkc verify`.
-6. Descarga el apk (y el `.idsig` si se generó) con los enlaces del panel. La consola pinta la
+6. Pulsa **Verificar el APK** o **Verificar el AAB** para leer el veredicto de `apkc verify`.
+7. Descarga el artefacto con el enlace correspondiente del panel. El APK puede incluir un `.idsig`
+   si se generó la firma v4. Un AAB no es instalable directamente y todavía no se puede abrir en
+   el emulador; hace falta convertirlo a APK. La consola pinta la
    salida mientras compila, enlaza `ruta:línea` al fuente y **Detener** corta un comando atascado
    (el worker se reinicia; el build puede quedar a medias).
 
 En **Ajustes del proyecto** (dentro de Compilar) lees y guardas `minSdk`, `targetSdk`,
-`versionCode` y `versionName` en el propio `AndroidManifest.xml`. Un `.aab` no se puede construir
-aquí: `--compiler go` no escribe bundles; la sección **Firmar otra apk** sí firma uno que ya
-tengas.
+`versionCode` y `versionName` en el propio `AndroidManifest.xml`. La salida AAB se ensambla y firma
+con el backend Go; el modo APK conserva la vista previa y el intercambio en caliente.
 
 En **Firmar otra apk** puedes firmar una apk o un `.aab`, y crear un linaje de rotación
 v3.1. Todo ocurre en la pestaña: el fuente, el keystore y el `android.jar` no salen de OPFS.

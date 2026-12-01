@@ -89,7 +89,7 @@ que se mide cada fase; nada de lo que sigue se da por bueno sin su comando.
 | Compose/Kotlin general | Hay recorridos Compose medidos, no un runtime Kotlin/Compose completo |
 | Layouts Android completos | `RelativeLayout` cubre seis reglas; `ConstraintLayout`, temas del sistema, fuentes, animaciones y otras reglas siguen fuera |
 | APIs de sistema, Google y red | Permisos, servicios externos, cámara, ubicación, Play Services y llamadas de red no se simulan |
-| `.aab` como entrada de ejecución | El editor puede firmar un bundle existente; no lo construye ni lo convierte en APK instalable para `preview` |
+| `.aab` como entrada de ejecución | Studio puede construir, firmar y verificar un bundle; todavía no lo convierte en APK instalable para `preview` |
 
 ## 2. Objetivo
 

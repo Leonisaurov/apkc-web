@@ -1,0 +1,204 @@
+# Plan integral del emulador y la cadena Android
+
+**Estado: activo.** Este plan sustituye la idea de que el emulador ya terminó. La cadena de
+compilación web tiene capacidades medidas; la vista previa todavía es un intérprete parcial y no
+es ART. El objetivo es cerrar brechas con cambios pequeños, medidos y visibles en Studio. No se
+declara compatibilidad por el nombre de una app: cada recorrido debe probarse con su APK/AAB y
+quedar clasificado como completo, parcial o no soportado.
+
+Fecha de revisión: 2026-12-01.
+
+## Objetivo y contrato
+
+Mejorar en orden la compilación, la conversión de artefactos y la vista previa para proyectos Java,
+Kotlin y Compose, APK con bibliotecas nativas y AAB. El usuario debe poder ver qué se ejecutó, qué
+se aproximó y qué API impidió continuar. El resultado del emulador debe ser determinista y no debe
+presentar una pantalla aproximada como si fuera la pantalla real de Android.
+
+“Fiel al 100 % para cualquier app” no es un criterio que se pueda prometer con el intérprete actual:
+ART, Bionic, servicios del sistema, drivers, Google Play Services, aceleración gráfica y APIs de
+dispositivo no están dentro de él. La ruta de trabajo apunta a ampliar cobertura de forma sostenida,
+sin ocultar estas diferencias. Si una etapa exige un runtime externo, otra arquitectura o nuevas
+dependencias, primero debe mostrar su coste y su impacto en la ejecución local y sin red que ya
+ofrece Studio.
+
+## Línea base verificada por la auditoría
+
+- **Compilación web:** `apkc build --linker go --compiler go` compila fuentes Java, enlaza recursos,
+  empaqueta y firma APK en el navegador. El backend Go también ensambla y firma AAB; este plan
+  añade el selector de Studio para esa salida.
+- **Kotlin y Compose:** no hay una ruta general de compilación Kotlin/Compose en el modo Go de la
+  pestaña. `preview` tiene recorridos Compose medidos, pero no incorpora el runtime ni el renderer
+  general de Compose.
+- **Vista previa:** `apkc preview` lee manifiesto, recursos, layouts y DEX; carga `classes.dex`,
+  `classes2.dex`, etc., y ejecuta un subconjunto de Dalvik y de las APIs Android. Los layouts y
+  widgets se dibujan como un modelo de Studio, no como vistas Android.
+- **Bibliotecas nativas:** el enlazador conserva `.so` dentro del APK y el preview inventaría ABI,
+  ruta y tamaño; no carga ELF, JNI, Bionic ni ejecuta instrucciones nativas.
+- **AAB:** se puede construir, firmar y verificar. Aún no se genera un APK desde un AAB de entrada,
+  ni se instala, previsualiza o ejecuta el bundle.
+- **Arquitectura:** el materializador copia los ficheros `preview*.go` de
+  `studio/apkc-emulador/` al fork de `apkc/`; hoy dependen de tipos no exportados compartidos. El
+  editor visual XML y el renderer viven en Studio y el emulador Go.
+
+La evidencia existente y sus límites están en [la fase de emulación](plan-emulacion.md),
+[la fase Compose](plan-fase-h-paridad-compose.md), [el inventario](plan.md) y
+[la evidencia reproducible](evidencia.md). Este plan no convierte hipótesis en resultados.
+
+## Orden de implementación
+
+### F0. Matriz y diagnósticos de compatibilidad
+
+**Estado: siguiente, tras cerrar la salida AAB de Studio.** Antes de añadir stubs al azar, cada
+recorrido debe tener un APK fijado, un comando reproducible, el resultado esperado y el límite
+actual.
+
+1. Crear una matriz para Java/XML, Kotlin, Compose, navegación, recursos, APIs Android, permisos,
+   DEX multidex, ABIs y `.so`, AAB, instalación y ejecución.
+2. Añadir escenarios representativos: una app F-Droid pequeña, ApkShare, un explorador de archivos,
+   Termux, una app Compose propia, un juego Godot y una app JNI de prueba. Registrar por separado
+   compilación, instalación/conversión, primera pantalla, interacción, persistencia y errores.
+3. Hacer que el diagnóstico de preview identifique DEX cargados, actividad alcanzada, stub invocado,
+   ABI y bibliotecas presentes, llamada JNI intentada y causa de corte. No abrir ni hashear `.so` en
+   esta fase: la auditoría mostró que ese coste puede ser alto y no aporta ejecución.
+4. Separar el veredicto en `ejecutado`, `aproximado`, `ignorado con aviso` y `fallido`. Cada API
+   desconocida debe aparecer en una lista ordenada y reproducible.
+
+**Criterio de cierre:** matriz versionada con fixtures y hashes; cada celda tiene comando y estado;
+los avisos nuevos no alteran el resultado de los escenarios ya medidos. Pruebas enfocadas del
+preview y su serialización JSON.
+
+### F1. Salidas APK y AAB en Studio
+
+**Estado: cerrada el 2026-12-01.** El backend AAB ya existía, pero el editor solo ofrecía APK y
+siempre descargaba, verificaba y enviaba `build/app.apk` al emulador. Studio ahora deja elegir
+formato, construye/verifica/descarga el bundle y mantiene intacta la APK y la vista previa.
+
+1. Exponer selector APK/AAB, activar `--aab --signer go`, descargar la salida correcta y verificarla.
+2. Mantener APK como única entrada de vista previa y hot swap. El AAB no debe reemplazar la última
+   APK estable ni mostrarse con el enlace `.apk`.
+3. Completar prueba de Chromium que compruebe el ZIP del AAB, la firma v1, el enlace correcto, la
+   APK preservada y la ausencia de preview/hot swap.
+
+**Criterio de cierre:** build debug AAB dentro de Chromium, bundle con config, manifiesto, recursos
+y DEX; descarga `app.aab`; `apkc verify` confirma firma v1; no se ofrece APK/idsig obsoletos, no
+cambia la APK anterior ni se invoca `preview`/hot swap. La compilación APK mantiene sus
+comprobaciones, firma v4 y preview. Resultado: `studio/prueba-pestana.js`, 264 comprobaciones,
+0 fallos. Release comparte el mismo camino de `compilarCon` y conserva su keystore de release.
+
+### F2. Convertir bundles en artefactos ejecutables
+
+1. Añadir a la compilación AAB propia una opción que conserve también el APK equivalente producido
+   por el mismo plan de recursos y DEX. Esto permite probar y previsualizar el mismo código que se
+   entrega en bundle.
+2. Investigar conversión de AAB ajenos: universal APK y splits de ABI, densidad e idioma. Medir el
+   formato protobuf, manifiestos, recursos, firma y reglas de `bundletool` antes de elegir entre una
+   implementación Go propia y una dependencia incorporada localmente.
+3. Añadir una pantalla de selección del APK universal o del conjunto de splits, con errores
+   específicos para módulos dinámicos, ABI no disponible o recursos que el conversor no entiende.
+4. Permitir lanzar el APK producido con `preview`; no afirmar que se instaló en Android ni que
+   equivale a una instalación real.
+
+**Criterio de cierre:** AAB propio y al menos un AAB ajeno de referencia convierten a APK firmado y
+verificable; el APK representa el manifiesto, recursos y DEX seleccionados; casos de splits se
+comparan con `bundletool`. La decisión de dependencias conserva la restricción de ejecución local
+y sin red o documenta el cambio necesario.
+
+### F3. Kotlin y compilación Compose
+
+1. Inventariar exactamente qué acepta `apkc` hoy: fuentes `.kt`, bytecode Kotlin precompilado,
+   dependencias AndroidX, plugin Compose, kapt/KSP, desugaring y niveles de API. Distinguir el CLI
+   con JVM de la ruta Go/WASM de Studio.
+2. Elegir un compilador Kotlin distribuible y ejecutable sin red en navegador, o declarar una ruta
+   local separada. La evaluación debe incluir tamaño, licencia, actualización de Kotlin y Compose,
+   memoria, tiempo frío/caliente y capacidad para compilar dependencias reales.
+3. Implementar primero un proyecto Kotlin sin Compose y después `@Composable` con el plugin
+   compatible. No convertir silenciosamente `.kt` en DEX vacío ni ocultar errores del plugin.
+4. Mantener una compilación Kotlin mínima en cada escenario browser y nativo; validar con `d8`,
+   `apksigner` y ejecución en ART del dispositivo de referencia.
+
+**Criterio de cierre:** proyecto Kotlin sencillo y un proyecto Compose con navegación compilan en
+la pestaña desde fuentes; el DEX resultante coincide semánticamente con una compilación de
+referencia y el APK arranca en Android real. Si el compilador no cabe o su licencia no encaja, la
+fase produce una frontera concreta y una propuesta revisada antes de integrarlo.
+
+### F4. Motor de Compose y fidelidad visual
+
+1. Reemplazar casos especiales por lectura del árbol que produce Compose o por un modelo de
+   composición estable. Las reglas no pueden depender del nombre de la app o de textos de ejemplo.
+2. Implementar estado, recomposición, modificadores, medidas, alineación, filas/columnas, listas,
+   imágenes, tipografía, tema y eventos en etapas pequeñas.
+3. Conectar el modelo al editor visual XML existente sin mezclar sus datos: el preview debe indicar
+   si la pantalla viene de XML, de Compose o de una aproximación.
+4. Comparar capturas con una app Android real mediante `tools/metricas-visual.py`, con viewport,
+   densidad, fuente y tema fijados. Agregar resultados de interacción aparte del diff visual.
+
+**Criterio de cierre:** cada componente aprobado tiene fixture visual, interacción repetible y
+métrica; ningún componente no implementado se pinta como control funcional.
+
+### F5. Semántica Dalvik y APIs del framework
+
+1. Priorizar el corpus de F0: excepciones, reflexión, colecciones, strings, threads, callbacks,
+   ciclo de vida, widgets y acceso a recursos.
+2. Por cada familia, añadir una prueba DEX pequeña con oráculo ART y prueba de vista previa. Medir
+   opcode, excepción, retorno, cambio de UI y diagnóstico.
+3. Construir stubs de forma modular y versionada por API. No devolver cero en silencio: cada stub
+   declara si se emula, aproxima o rechaza.
+4. Tratar permisos, red, almacenamiento, cámara, ubicación y servicios como servicios configurables
+   con perfiles deterministas. Medir los riesgos de permitir I/O y conservar el modo sin red por
+   defecto.
+
+**Criterio de cierre:** cobertura y límites por API y versión; pruebas ART/preview para cada
+comportamiento; fallos con stack y método de DEX identificables.
+
+### F6. JNI, ELF y apps nativas
+
+1. Aceptar `.so` con estructura válida por ABI y reportar dependencias, símbolos de JNI y llamadas a
+   `System.loadLibrary` sin cargar el binario.
+2. Hacer un spike acotado con una biblioteca C propia que exporte `JNI_OnLoad` y un método JNI.
+   Comparar tres opciones: subset de JNI en Go, intérprete de CPU/ELF local y runtime Android real
+   externo. Medir licencias, arquitectura, seguridad, memoria y coste de mantener Bionic.
+3. Probar ARM64 primero, después x86_64; añadir ABI solo con hardware/fixtures y medición. Resolver
+   `dlopen`, relocaciones, TLS, señales, syscalls y dependencias transitivas antes de anunciar que
+   carga un `.so`.
+4. Usar Godot y un juego nativo como pruebas de estrés, no como la primera biblioteca JNI. Termux
+   requiere además shell, syscalls, pseudo terminal y filesystem; mantenerlo como perfil aparte.
+
+**Criterio de cierre:** app JNI mínima real llama a una función nativa y actualiza la pantalla; una
+app con dependencias ausentes informa el símbolo, ABI o syscall que falta. Godot/Termux solo pasan
+cuando sus pruebas funcionales completas y su salida visual lo demuestran. Un inventario de `.so`
+no cuenta como ejecución nativa.
+
+### F7. Arquitectura y rendimiento
+
+1. Definir un paquete público de preview con tipos de APK, manifiesto, recursos, árbol, eventos y
+   resultados de ejecución. Sustituir el acoplamiento por tipos no exportados entre Studio y el
+   emulador.
+2. Hacer que `tools/materializar-emulador.sh` genere un módulo/import estable o integrar el
+   emulador como dependencia del fork con un solo camino de build; retirar copias duplicadas solo
+   después de tener paridad nativa/WASM.
+3. Separar lector ZIP/APK, motor DEX, APIs Android, layout, Compose, renderer y transporte de UI.
+   Mantener el formato JSON versionado para que Studio no dependa de estructuras internas de Go.
+4. Añadir benchmarks de APK chico, APK multidex, APK con recursos grandes, `.so` grande y pantalla
+   Compose; registrar memoria, latencia y tamaño WASM. Optimizar solo cuellos medidos.
+
+**Criterio de cierre:** resultados idénticos para el corpus anterior, comandos nativo/WASM en verde,
+sin compilación de código duplicado y con una mejora medida en tamaño, memoria o latencia.
+
+## Reglas para cada cambio
+
+1. Una sola brecha por entrega, con prueba que falla antes y pasa después.
+2. Leer primero la evidencia existente y reutilizar fixtures; no volver a medir algo cerrado sin una
+   pregunta nueva.
+3. Ejecutar pruebas enfocadas durante el trabajo. Ejecutar la suite completa y el gate al cerrar
+   una fase, no como sustituto de pruebas locales.
+4. Registrar latencia/memoria para cambios de parser, ZIP, DEX y renderer. Evitar lecturas o hashes
+   completos de `.so` si no son necesarios.
+5. Actualizar la tabla de límites y la guía del editor junto con el código que cambia la capacidad.
+6. No publicar ni hacer push como parte de una entrega sin solicitud expresa.
+
+## Siguiente entrega
+
+Arrancar **F0**: la matriz será la base para escoger la primera mejora del intérprete, Compose y JNI
+sin inflar la cobertura por nombre de app. Después abordar **F2** para conservar una APK compañera
+en builds propios y medir la conversión de bundles ajenos.
