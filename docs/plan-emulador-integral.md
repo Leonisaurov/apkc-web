@@ -203,9 +203,10 @@ comportamiento; fallos con stack y método de DEX identificables.
 2. **Implementado en §493.** Leer `DT_NEEDED`, detectar `JNI_OnLoad` y enumerar símbolos `Java_*`
    en bibliotecas pequeñas, con límites por archivo/APK y prueba ZIP. La comparación con una `.so`
    propia coincide con `readelf` y `nm`; no afirma carga ni ejecución.
-3. Hacer un spike acotado con una biblioteca C propia que exporte `JNI_OnLoad` y un método JNI.
-   Comparar tres opciones: subset de JNI en Go, intérprete de CPU/ELF local y runtime Android real
-   externo. Medir licencias, arquitectura, seguridad, memoria y coste de mantener Bionic.
+3. **En curso (§494).** Un control C con `dlopen`/`dlsym` carga la `.so` propia y llama los dos
+   símbolos en Linux x86-64; confirma el comportamiento del ELF en el loader glibc del host. Siguen
+   pendientes la comparación de subset JNI en Go, intérprete CPU/ELF local y runtime Android externo,
+   además de medir memoria/coste y ejecutar el oráculo bajo Android real.
 4. Probar ARM64 primero, después x86_64; añadir ABI solo con hardware/fixtures y medición. Resolver
    `dlopen`, relocaciones, TLS, señales, syscalls y dependencias transitivas antes de anunciar que
    carga un `.so`.

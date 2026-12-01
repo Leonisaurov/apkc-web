@@ -7,7 +7,16 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-01
 
-### Entrega más reciente: §493
+### Entrega más reciente: §494
+
+El control de F6.3 cargó la `.so` de prueba con `dlopen`, encontró ambos símbolos mediante `dlsym`
+y ejecutó las funciones en el host: `JNI_OnLoad=0x00010006`, `ping(35)=42`. Esto verifica el ELF y
+su dependencia glibc en Linux x86-64 solamente; no ejecuta Android, ART, Bionic ni un `JNIEnv` real.
+Evidencia: `docs/evidencia/95-spike-dlopen-host.md`. F6.3 sigue en curso: falta comparar las tres
+arquitecturas de runtime y medir en Android; F6.4 requiere ARM64, pero el entorno no tiene
+`adb`/`emulator`, cross-compiler ni QEMU.
+
+### Entrega anterior: §493
 
 F6 inspecciona `DT_NEEDED`, presencia de `JNI_OnLoad` y símbolos `Java_*` de bibliotecas pequeñas.
 El tope es 1 MiB por archivo y 4 MiB acumulados por APK; nombres y listas también están acotados.
