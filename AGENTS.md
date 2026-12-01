@@ -130,11 +130,11 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 14. **El único emulador es el submódulo `studio/apkc-emulador` (§357).** El padre ya no guarda pin
     espejo: el gitlink anidado de `studio` apunta a
     `379d97f9d0f23cbc4ec6a7b2b3403f4513269f64` y el `HEAD` de `studio` es el
-    gitlink `HEAD:studio` del padre, `214425e11c043daf12f8683276965cbf5b3b4cb1`. Ejecuta la
+    gitlink `HEAD:studio` del padre, `aa63368b1807ece46fb91311819a0bf3f653369f`. Ejecuta la
     guardia al cerrar cada fase:
     `git -C studio rev-parse HEAD:apkc-emulador` debe dar
     `379d97f9d0f23cbc4ec6a7b2b3403f4513269f64` (y `git -C . rev-parse HEAD:studio`,
-    `214425e11c043daf12f8683276965cbf5b3b4cb1`); si no, es un fallo, no un aviso.
+    `aa63368b1807ece46fb91311819a0bf3f653369f`); si no, es un fallo, no un aviso.
     Actualización (getParentFile, fecha 2026-11-28): el pin pasó a
     `e65f98c7607390a7e1c1f0f89c6111d471023fa0`, hoy registro histórico fechado;
     `037948bb243577630003e1cefbaa90251f4d3e23` queda como registro histórico fechado.
