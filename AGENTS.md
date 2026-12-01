@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 459 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 460 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -130,12 +130,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
      no la prudencia de tokens.
 14. **El único emulador es el submódulo `studio/apkc-emulador` (§357).** El padre ya no guarda pin
     espejo: el gitlink anidado de `studio` apunta a
-    `30b177b086f064997c16fea2cea31e5261ff7e99` y el `HEAD` de `studio` es el
-    gitlink `HEAD:studio` del padre, `07de15553b21216c0bb6e5dbf930114ec45f8785`. Ejecuta la
+    `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9` y el `HEAD` de `studio` es el
+    gitlink `HEAD:studio` del padre, `eda345635abc76dde59d36a483017c264f8d7648`. Ejecuta la
     guardia al cerrar cada fase:
     `git -C studio rev-parse HEAD:apkc-emulador` debe dar
-    `30b177b086f064997c16fea2cea31e5261ff7e99` (y `git -C . rev-parse HEAD:studio`,
-    `07de15553b21216c0bb6e5dbf930114ec45f8785`); si no, es un fallo, no un aviso.
+    `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9` (y `git -C . rev-parse HEAD:studio`,
+    `eda345635abc76dde59d36a483017c264f8d7648`); si no, es un fallo, no un aviso.
     Actualización (getParentFile, fecha 2026-11-28): el pin pasó a
     `e65f98c7607390a7e1c1f0f89c6111d471023fa0`, hoy registro histórico fechado;
     `037948bb243577630003e1cefbaa90251f4d3e23` queda como registro histórico fechado.
@@ -210,6 +210,8 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     Actualización (§489, configuración del contrato preview v2, fecha 2026-12-01): el pin vigente pasó a
     `30b177b086f064997c16fea2cea31e5261ff7e99` y el gitlink `HEAD:studio` a
     `07de15553b21216c0bb6e5dbf930114ec45f8785`; los pins anteriores quedan como registros históricos.
+    Actualización (§490, owner simbólico en diagnósticos API, fecha 2026-12-01): el pin vigente pasó a
+    `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9` y el gitlink `HEAD:studio` a `eda345635abc76dde59d36a483017c264f8d7648`; los pins anteriores quedan como registros históricos.
     Subir el emulador exige actualizar ese gitlink en el **mismo commit**. La fuente canónica la
     resuelve `tools/materializar-emulador.sh` (argumento, `APKC_EMULADOR_DIR`,
     `studio/apkc-emulador`) sin cambiar el contrato de 35 ficheros ni su `cmp` byte a byte.

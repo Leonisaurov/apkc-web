@@ -52,7 +52,9 @@ como “nativa no ejecutada” y aclara que el tamaño viene de metadatos ZIP. N
 bibliotecas. `ejecucion.cortes` describe los límites de pasos, tareas y pantallas con conteos y el
 contexto que se alcanzó; `ejecucion.diagnosticos` tipa el fallback de API sin stub con firma destino,
 actividad y método caller, y Studio agrupa callers bajo el mismo aviso legacy. Los rechazos
-explícitos que pasan por `rechaza` también tienen categoría, código, destino y caller (§481).
+explícitos que pasan por `rechaza` también tienen categoría, código, destino y caller (§481). El
+origen de los avisos de API es el owner que declara el `method_id`, aunque el receptor sea una
+subclase (§490).
 `Throwable.getStackTrace`, `Class.getInterfaces` y `Class.getDeclaredMethods` ahora publican
 aproximaciones tipadas con firma y caller (§482); el resto de aproximaciones aún usa avisos libres.
 Los accesos modelados a `Lifecycle` y `SavedStateRegistry` también publican contexto tipado (§483).
