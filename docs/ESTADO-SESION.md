@@ -12,7 +12,8 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 F7 añade `contractVersion: 1` a todos los modelos de preview y los errores de sesión. Studio reconoce
 los modelos v1, mantiene el JSON histórico sin versión como v0 y rechaza versiones futuras que no
 conoce. La interfaz del modelo aún no separa build results ni fija API/configuración del dispositivo.
-Evidencia: `docs/evidencia/87-preview-contrato-versionado.md`.
+Evidencia: `docs/evidencia/87-preview-contrato-versionado.md`; emulador `9f87c0437564ca211e5668e96d847974e350dbe8`,
+Studio `45a2c3801d1af8f53857f43c2ef8a8d0bf7b551f`, con el gitlink anidado actualizado en ese commit.
 
 La verificación pasó: Go focal (`0.010s`), suite Go filtrada `182.121s` (seis casos con fixtures
 ausentes excluidos), WASM, `node prueba.js` y Chromium (`269 comprobaciones bien, 0 mal`, 623
@@ -256,9 +257,15 @@ Actualización (integración final de -trimpath, Services y SplashScreen, fecha 
 Actualización (servicios sin `os`, fecha 2026-11-26): el pin pasó a `8156934eb63d6e709d8a7f233be78634b981d015`, vigilado con la guardia de arriba; `bc4946ad599be3a986b4364b6d45a7c23ed7acd2` queda como registro histórico fechado.
 Actualización (seis familias ausentes, fecha 2026-11-26): el pin pasó a `b7854d6ad010518676e42f0090914c53eba89fda`, hoy registro histórico; `8156934eb63d6e709d8a7f233be78634b981d015` queda como registro histórico fechado.
 Actualización (altura de la lista y texto de ApkShare, fecha 2026-11-26): el pin pasó a `6e85f44ec9115fe8ca31d69a6f59b6dc106665ac`, vigilado con la guardia de arriba; `b7854d6ad010518676e42f0090914c53eba89fda` queda como registro histórico fechado.
-**Pin vigente al 2026-12-01**: `f2d366f3e851ddd208de1e9921add2e2439fcfd1` (`AGENTS.md`, regla 14),
-con el gitlink `HEAD:studio` `94dfab7f19c09057111bbf45e8b577fd56824e6a`. El pin anterior
-`a28d627b0d7ce47ce888bd55a7ef0fa2411eefc7` y el gitlink `bce502242c6d5ccf490c5d34ee0ef1ecc129c849`, el pin anterior `ffb1638b6c802fae9d363ffb536ff238aa9bfd1f` y el gitlink `41917a7d933e7c540258af8b4f2ee91b32001ee0`, y los gitlinks anteriores
+Actualización (§484, ServiceLoader): el pin pasó a `4f787c280ebc6baf303e8e0b08f14c5c38182b16`,
+con gitlink de Studio `98d0f74e41a3b59a0e1f930a5b06d9fcc12b7fcf`. Actualización (§486, contrato de
+preview v1): el pin pasó a `9f87c0437564ca211e5668e96d847974e350dbe8`, con gitlink de Studio
+`45a2c3801d1af8f53857f43c2ef8a8d0bf7b551f` y guardia `git -C studio rev-parse HEAD:apkc-emulador`
+→ el mismo SHA.
+**Pin vigente al 2026-12-01**: `9f87c0437564ca211e5668e96d847974e350dbe8` (`AGENTS.md`, regla 14),
+con el gitlink `HEAD:studio` `45a2c3801d1af8f53857f43c2ef8a8d0bf7b551f`. El pin anterior
+`f2d366f3e851ddd208de1e9921add2e2439fcfd1` y el gitlink `94dfab7f19c09057111bbf45e8b577fd56824e6a`,
+el pin anterior `a28d627b0d7ce47ce888bd55a7ef0fa2411eefc7` y el gitlink `bce502242c6d5ccf490c5d34ee0ef1ecc129c849`, el pin anterior `ffb1638b6c802fae9d363ffb536ff238aa9bfd1f` y el gitlink `41917a7d933e7c540258af8b4f2ee91b32001ee0`, y los gitlinks anteriores
 `3914ef110e559ff742e5684f6de69021bc463f38` y `1f8b7910a0d3c3e600f32bf7707bf6296e6690cc`, los pins `6c1e1acd6a9f98297da5a6dcb6b1b79ee117a0bc` y `379d97f9d0f23cbc4ec6a7b2b3403f4513269f64`, y el gitlink `aa63368b1807ece46fb91311819a0bf3f653369f`
 quedan como registro histórico fechado, no como estado vigente.
 El gitlink anidado de `studio` es el único sitio donde vive; el padre no guarda pin espejo. Los tres rangos empujados en §358 quedan como registro del
