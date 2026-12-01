@@ -50,8 +50,10 @@ como “nativa no ejecutada” y aclara que el tamaño viene de metadatos ZIP. N
 bibliotecas. `ejecucion.cortes` describe los límites de pasos, tareas y pantallas con conteos y el
 contexto que se alcanzó; `ejecucion.diagnosticos` tipa el fallback de API sin stub con firma destino,
 actividad y método caller, y Studio agrupa callers bajo el mismo aviso legacy. Los rechazos
-explícitos que pasan por `rechaza` también tienen categoría, código, destino y caller (§481); las
-aproximaciones aún usan avisos de texto libre. `System.load*` publica nombre, caller y estado no
+explícitos que pasan por `rechaza` también tienen categoría, código, destino y caller (§481).
+`Throwable.getStackTrace`, `Class.getInterfaces` y `Class.getDeclaredMethods` ahora publican
+aproximaciones tipadas con firma y caller (§482); el resto de aproximaciones aún usa avisos libres.
+`System.load*` publica nombre, caller y estado no
 cargado; Registro relaciona el nombre `.so` con rutas y ABI del inventario, sin cargarlo (§480).
 `--sin-ejecutar` y APK sin DEX no publican la lista DEX. Las pruebas Chromium sintéticas y el build
 de la plantilla verifican estos contratos en §476-§481 de
@@ -66,7 +68,8 @@ de la plantilla verifican estos contratos en §476-§481 de
 3. Registrar por separado: build, conversión/instalación, actividad inicial, pulsos, persistencia,
    avisos recortados, error y llamadas nativas. «Abrió» no cierra las columnas posteriores.
 4. En F0, completar categorías para aproximaciones y los rechazos explícitos que aún no pasan por
-   `rechaza`. Los rechazos cubiertos por esa función ya incluyen categoría, destino y caller (§481).
+   `rechaza`. La familia de metadatos JVM ya publica aproximaciones con categoría, código, destino y
+   caller (§482); los rechazos cubiertos por `rechaza` ya incluyen contexto (§481).
    Los intentos de `System.load*` conservan nombre, actividad y caller, y Registro los relaciona con
    rutas/ABI del inventario sin abrir `.so` (§480). El fallback de API sin stub conserva destino y
    contexto (§479);

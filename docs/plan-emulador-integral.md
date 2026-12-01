@@ -65,8 +65,10 @@ resultado esperado y el límite actual.
    entradas DEX parseadas en orden (§476); Studio muestra el inventario `.so` como no ejecutado
    (§477); `ejecucion.cortes` identifica los límites de pasos, tareas y pantallas (§478); y
    `ejecucion.diagnosticos` publica destino y caller para el fallback de API sin stub (§479); los
-   rechazos que pasan por `rechaza` llevan categoría, código, destino y caller (§481). Falta
-   categorizar aproximaciones y revisar rechazos que no pasan por esa función. `System.load*`
+   rechazos que pasan por `rechaza` llevan categoría, código, destino y caller (§481). Las
+   aproximaciones de metadatos JVM (`getStackTrace`, `getInterfaces`, `getDeclaredMethods`) también
+   llevan contexto tipado (§482); falta cubrir las demás aproximaciones y revisar rechazos que no
+   pasan por esa función. `System.load*`
    publica nombre, actividad, caller y estado no cargado; Registro lo cruza con nombres y ABI del inventario sin abrir la
    biblioteca (§480). No ejecutar JNI ni hashear `.so` en esta fase.
 4. Separar el veredicto en `ejecutado`, `aproximado`, `ignorado con aviso` y `fallido`. Cada API
@@ -207,8 +209,7 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-Completar **F0** tipando una familia de aproximaciones y revisar rechazos aún sin clasificar; después
-fijar fixtures y hashes repetibles para la matriz. Los rechazos cubiertos por `rechaza` ya publican
-su contexto (§481), y `System.load*` se relaciona con rutas/ABI del APK sin carga nativa (§480).
-Después abordar **F2** para conservar una APK compañera en builds propios y medir la conversión de
-bundles ajenos.
+Completar **F0** tipando aproximaciones del ciclo de vida y revisar rechazos aún sin clasificar;
+después fijar fixtures y hashes repetibles para la matriz. Los metadatos JVM tipados están medidos en
+§482; los rechazos cubiertos por `rechaza` en §481. Después abordar **F2** para conservar una APK
+compañera en builds propios y medir la conversión de bundles ajenos.

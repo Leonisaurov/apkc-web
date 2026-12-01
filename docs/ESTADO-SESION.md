@@ -7,15 +7,14 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-01
 
-La iteración local más reciente tipa los rechazos explícitos que pasan por `rechaza` como
-`api-rechazada`/`fuera-del-subconjunto`; Registro muestra destino, actividad y caller. Evidencia
-§481: emulador `80fa08218c272bb2ac60beb7096ac3dc71a8f5fe`, Studio
-`b3ef018b5066fe88dafc1bd26062868cbcfd0554`; el padre actualiza su gitlink en esta misma iteración.
-Focal Go: `go test -count=1 -run
-'^(TestElInterpreteRechazaPorNombreLoQueNoEmula|TestAvisoTipadoConservaTextoYPublicaOrigen)$' .`
-→ `ok ... 0.005s`; `node prueba.js` → `prueba: todo en orden`; WASM construido y Chromium →
-`266 comprobaciones bien, 0 mal`. F0 sigue abierto para las aproximaciones y las fixtures/hashes
-de APKs reales; no se ejecutó el gate general ni se hizo push.
+La iteración local tipa rechazos explícitos (`api-rechazada`) y tres aproximaciones de metadatos JVM
+(`api-aproximada`); Registro muestra firma, actividad y caller. Evidencia §481-§482: emulador
+`e90d15e81d2a41c0c61b122795ecff6f50d11611`, Studio `2b7d0d2fa211557fcaea85552c89361670ea3cb3`;
+el padre actualiza su gitlink en esta misma iteración. Go focal pasó (`0.005s`), `node prueba.js`
+terminó en orden, WASM construyó y Chromium pasó dos corridas de `267 comprobaciones bien, 0 mal`.
+Una corrida previa dio `264/3`, sin detalle conservado y sin reproducción posterior; se mantiene
+abierta como posible intermitencia del harness. F0 sigue abierto para las demás aproximaciones,
+rechazos y fixtures/hashes de APKs reales; no se ejecutó el gate general ni se hizo push.
 
 ## 1. Repos, SHAs y estado
 
