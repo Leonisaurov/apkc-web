@@ -202,8 +202,10 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-Completar **F0** con un reporte visible en Studio de avisos por categoría, bibliotecas/ABI
-inventariados y causa de corte junto a la actividad/método alcanzados. La lista ordenada de DEX ya
-está publicada (§476). En paralelo, fijar los artefactos de la matriz donde sea posible. Después
+Completar **F0** con un reporte visible en Studio de avisos por categoría y causa de corte junto a
+la actividad/método alcanzados. Registro ya muestra cada biblioteca `.so`, su ABI y tamaño con la
+nota “nativa no ejecutada” (§477); queda relacionar esa ficha con la llamada JNI intentada. La lista
+ordenada de DEX ya está publicada (§476). En paralelo, fijar los artefactos de la matriz donde sea
+posible. Después
 abordar **F2** para conservar una APK compañera en builds propios y medir la conversión de bundles
 ajenos.

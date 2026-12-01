@@ -45,8 +45,11 @@ El preview es un modelo propio, aproximado y determinista para las rutas impleme
 El preview publica `dexCargados` solo con los DEX que abrió y validó, en orden numérico. Studio
 muestra el total en el encabezado de Registro y las rutas (`classes.dex`, `classes2.dex`, …) como
 una línea de diagnóstico. Esto confirma carga y parseo; no afirma que cada método se haya ejecutado.
-`--sin-ejecutar` y APK sin DEX no publican la lista. La prueba Chromium sintética y el build de la
-plantilla verifican el contrato en §476 de [`docs/evidencia.md`](evidencia.md).
+El modelo también publica ruta, ABI y tamaño ZIP de `lib/<abi>/*.so`; Registro lo marca explícitamente
+como “nativa no ejecutada” y aclara que el tamaño viene de metadatos ZIP. No lee ni ejecuta esas
+bibliotecas. `--sin-ejecutar` y APK sin DEX no publican la lista DEX. La prueba Chromium sintética y
+el build de la plantilla verifican ambos contratos en §476-§477 de
+[`docs/evidencia.md`](evidencia.md).
 
 ## Huecos que siguen abiertos en F0
 
@@ -56,9 +59,10 @@ plantilla verifican el contrato en §476 de [`docs/evidencia.md`](evidencia.md).
    stdout/stderr, tiempo y código de salida. Las mediciones históricas tienen hashes de pin distintos.
 3. Registrar por separado: build, conversión/instalación, actividad inicial, pulsos, persistencia,
    avisos recortados, error y llamadas nativas. «Abrió» no cierra las columnas posteriores.
-4. En F0, ampliar el reporte para categorizar avisos, mostrar la causa de corte junto con actividad
-   y método alcanzados, y relacionar ABI/bibliotecas inventariadas con el aviso de JNI inerte. La
-   lista ordenada de DEX ya se publica y aparece en Registro (§476). No leer ni hashear `.so`.
+4. En F0, ampliar el reporte para categorizar avisos y mostrar la causa de corte junto con actividad
+   y método alcanzados. Registro ya muestra ruta, ABI y tamaño reportado por el ZIP, con la nota
+   “nativa no ejecutada” (§477); queda enlazar esa ficha con la llamada JNI intentada. La lista DEX
+   ya se publica en orden (§476). No leer ni hashear `.so`.
 
 Hasta cerrar esos cuatro puntos, esta matriz es una **base de trabajo**, no una declaración de
 compatibilidad. La siguiente entrega de F0 clasificará los avisos y mostrará el motivo de corte junto
