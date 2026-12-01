@@ -185,13 +185,13 @@ anterior en este bloque es registro histórico fechado, no estado vigente.
 
 ## 4. Frente en marcha ahora (2026-12-01): F0 del emulador
 
-El frente activo es completar **F0**, sin afirmar que el emulador ya cubre cualquier APK. §476-§479
-añadieron inventario DEX, metadatos `.so`, causas estructuradas de corte y diagnóstico de API sin
-stub. El último cambio mantiene el aviso legacy, muestra todos los callers, conserva cortes en
-sesiones/instantáneas y pasó diez tests Go focales, `node prueba.js` y Chromium (`265 comprobaciones
-bien, 0 mal`). F0 sigue abierto por categorías de aproximación/rechazo, relación entre `System.load*`
-y ABI, fixtures/hash de APKs y mediciones repetibles. Luego siguen F2 (APK compañera/conversión AAB)
-y el trabajo de semántica Java/Dalvik medido con apps reales.
+El frente activo es completar **F0**, sin afirmar que el emulador ya cubre cualquier APK. §476-§480
+añadieron inventario DEX, metadatos `.so`, causas estructuradas de corte, diagnósticos de API sin
+stub e intentos `System.load*` relacionados con nombres y ABI. El último cambio conserva callers,
+actividad y estado no cargado en Registro, instantáneas y sesiones vivas; pasó cinco tests Go focales,
+`node prueba.js`, build WASM y Chromium (`265 comprobaciones bien, 0 mal`). F0 sigue abierto por
+categorías de aproximación/rechazo y fixtures/hash repetibles. Luego siguen F2 (APK
+compañera/conversión AAB) y el trabajo de semántica Java/Dalvik medido con apps reales.
 
 El pin vigente de la regla 14 **en aquel momento** era `6e85f44ec9115fe8ca31d69a6f59b6dc106665ac`
 (`git -C studio rev-parse HEAD:apkc-emulador` → `6e85f44…`, ejecutado y anotado), vigente tras integrar ApkShare; hoy es registro histórico y el vigente se da al final de este bloque; `b7854d6ad010518676e42f0090914c53eba89fda` queda como registro histórico fechado; `bc4946ad599be3a986b4364b6d45a7c23ed7acd2`, `3627870852d551d954c59039de25c6c4b89048c0`, `26cf94ae33a85da82b05d7fc60e30a0307643ea6`, `c0e60ca39ee746abb5350fe4d6533de683d7467f` y `9a6ec572fc72dcb374e692d094b627b1960c8efc` quedan como registros históricos fechados. Actualización (familia de red, commit `3dbf574`): el pin pasó a `c448442…`; la nota de
@@ -210,9 +210,9 @@ Actualización (integración final de -trimpath, Services y SplashScreen, fecha 
 Actualización (servicios sin `os`, fecha 2026-11-26): el pin pasó a `8156934eb63d6e709d8a7f233be78634b981d015`, vigilado con la guardia de arriba; `bc4946ad599be3a986b4364b6d45a7c23ed7acd2` queda como registro histórico fechado.
 Actualización (seis familias ausentes, fecha 2026-11-26): el pin pasó a `b7854d6ad010518676e42f0090914c53eba89fda`, hoy registro histórico; `8156934eb63d6e709d8a7f233be78634b981d015` queda como registro histórico fechado.
 Actualización (altura de la lista y texto de ApkShare, fecha 2026-11-26): el pin pasó a `6e85f44ec9115fe8ca31d69a6f59b6dc106665ac`, vigilado con la guardia de arriba; `b7854d6ad010518676e42f0090914c53eba89fda` queda como registro histórico fechado.
-**Pin vigente al 2026-12-01**: `a28d627b0d7ce47ce888bd55a7ef0fa2411eefc7` (`AGENTS.md`, regla 14),
-con el gitlink `HEAD:studio` `bce502242c6d5ccf490c5d34ee0ef1ecc129c849`. El pin anterior
-`ffb1638b6c802fae9d363ffb536ff238aa9bfd1f` y el gitlink `41917a7d933e7c540258af8b4f2ee91b32001ee0`, y los gitlinks anteriores
+**Pin vigente al 2026-12-01**: `f2d366f3e851ddd208de1e9921add2e2439fcfd1` (`AGENTS.md`, regla 14),
+con el gitlink `HEAD:studio` `94dfab7f19c09057111bbf45e8b577fd56824e6a`. El pin anterior
+`a28d627b0d7ce47ce888bd55a7ef0fa2411eefc7` y el gitlink `bce502242c6d5ccf490c5d34ee0ef1ecc129c849`, el pin anterior `ffb1638b6c802fae9d363ffb536ff238aa9bfd1f` y el gitlink `41917a7d933e7c540258af8b4f2ee91b32001ee0`, y los gitlinks anteriores
 `3914ef110e559ff742e5684f6de69021bc463f38` y `1f8b7910a0d3c3e600f32bf7707bf6296e6690cc`, los pins `6c1e1acd6a9f98297da5a6dcb6b1b79ee117a0bc` y `379d97f9d0f23cbc4ec6a7b2b3403f4513269f64`, y el gitlink `aa63368b1807ece46fb91311819a0bf3f653369f`
 quedan como registro histórico fechado, no como estado vigente.
 El gitlink anidado de `studio` es el único sitio donde vive; el padre no guarda pin espejo. Los tres rangos empujados en §358 quedan como registro del
