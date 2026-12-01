@@ -212,14 +212,15 @@ no cuenta como ejecución nativa.
 
 ### F7. Arquitectura y rendimiento
 
-**Estado: en curso.** El primer corte del contrato de preview ya publica `contractVersion: 1`;
-Studio trata los modelos previos sin versión como v0 y rechaza versiones futuras desconocidas
-(§486). El contrato de resultado de build, configuración explícita del dispositivo, paquete público
-y retirada gradual del materializador siguen pendientes.
+**Estado: en curso.** El contrato de preview v2 publica configuración explícita del perfil visual
+fijo (360×640 dp, 160 dpi, locale y runtime del modelo) y `nivelApi: null`. Studio mantiene v0/v1,
+valida los campos obligatorios de v2 y rechaza versiones futuras (§489). No configura ni ejecuta una
+API Android real. El contrato de resultado de build, selección de perfiles reales, paquete público y
+retirada gradual del materializador siguen pendientes.
 
-1. Adelantar un contrato versionado mínimo para resultados de build y preview: formato, API,
-   configuración del dispositivo, árbol, eventos, diagnósticos y causa de corte. Studio no debe
-   inferir compatibilidad por ausencia de campos.
+1. Extender el contrato versionado a resultados de build y hacer seleccionable el perfil del preview:
+   API objetivo, densidad, pantalla, locale, árbol, eventos, diagnósticos y causa de corte. Studio no
+   debe inferir compatibilidad por ausencia de campos.
 2. Después definir un paquete público de preview con tipos de APK, manifiesto, recursos, árbol,
    eventos y resultados de ejecución. Sustituir el acoplamiento por tipos no exportados entre Studio
    y el emulador.

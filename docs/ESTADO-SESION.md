@@ -7,7 +7,20 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-01
 
-### Entrega más reciente: §488
+### Entrega más reciente: §489
+
+F7 sube el contrato de preview a v2 y publica perfil visual, pantalla 360×640 dp, 160 dpi, locale,
+runtime del modelo y `nivelApi: null`; Studio conserva v0/v1, valida v2 y rechaza versiones futuras.
+Evidencia: `docs/evidencia/90-preview-configuracion-v2.md`; emulador `30b177b086f064997c16fea2cea31e5261ff7e99`,
+Studio `07de15553b21216c0bb6e5dbf930114ec45f8785` y gitlink anidado alineado.
+
+Pasaron Go focal (`0.021s`), build WASM y `node prueba.js`. `node prueba-pestana.js` no arrancó por
+faltar `APK_EJEMPLO` y `KS_EJEMPLO`; no cuenta como pasada. No hay dispositivo Android en el entorno
+(`adb`/`emulator` no instalados), así que no hubo ART ni captura. Siguiente en F7: contrato de
+resultado de build y perfiles seleccionables; para F4 sigue pendiente comparar los slices XML con ART.
+F0, Compose general, Kotlin fuente, AAB ajeno y JNI siguen abiertos.
+
+### Entrega anterior: §488
 
 F4 agrega al lector de drawables el item sin `state_*` de un selector XML cuando contiene un
 `<shape><solid>`. Ese color llega al JSON como `fondo`; los items condicionados no se toman como
@@ -152,8 +165,8 @@ Actualización (LayoutParams de Termux, commit `acc7d44`): el pin pasó a
 sobre `0c01986` en `studio/apkc-emulador`, el gitlink de studio
 `b54a0b4342356657ecafbdf3d7e19293a332a6dc` y la guardia `git -C studio rev-parse HEAD:apkc-emulador`
 → `c54e551…`. La nota de las filas del gestor queda como registro histórico fechado.
-**Pin vigente hoy**: `dfcc4ef757b34c0dd2d920d66d53bda7698603e5`, con el gitlink `HEAD:studio`
-`35e63091a198dc7c1df8846d0eddadc7b685ad02`, según la guardia de la regla 14 (`AGENTS.md`). Todo lo
+**Pin vigente hoy**: `30b177b086f064997c16fea2cea31e5261ff7e99`, con el gitlink `HEAD:studio`
+`07de15553b21216c0bb6e5dbf930114ec45f8785`, según la guardia de la regla 14 (`AGENTS.md`). Todo lo
 anterior en este bloque es registro histórico fechado, no estado vigente.
 
 ## 2. Hecho y verificado (en su capa: node, Go y sitio empaquetado)
@@ -300,8 +313,12 @@ Actualización (§488, selector XML con shape incondicional): el pin pasó a
 `dfcc4ef757b34c0dd2d920d66d53bda7698603e5`, con gitlink de Studio
 `35e63091a198dc7c1df8846d0eddadc7b685ad02` y guardia
 `git -C studio rev-parse HEAD:apkc-emulador` → el mismo SHA.
-**Pin vigente al 2026-12-01**: `dfcc4ef757b34c0dd2d920d66d53bda7698603e5` (`AGENTS.md`, regla 14),
-con el gitlink `HEAD:studio` `35e63091a198dc7c1df8846d0eddadc7b685ad02`. El pin anterior
+Actualización (§489, contrato preview v2): el pin pasó a
+`30b177b086f064997c16fea2cea31e5261ff7e99`, con gitlink de Studio
+`07de15553b21216c0bb6e5dbf930114ec45f8785` y guardia
+`git -C studio rev-parse HEAD:apkc-emulador` → el mismo SHA.
+**Pin vigente al 2026-12-01**: `30b177b086f064997c16fea2cea31e5261ff7e99` (`AGENTS.md`, regla 14),
+con el gitlink `HEAD:studio` `07de15553b21216c0bb6e5dbf930114ec45f8785`. El pin anterior
 `f2d366f3e851ddd208de1e9921add2e2439fcfd1` y el gitlink `94dfab7f19c09057111bbf45e8b577fd56824e6a`,
 el pin anterior `a28d627b0d7ce47ce888bd55a7ef0fa2411eefc7` y el gitlink `bce502242c6d5ccf490c5d34ee0ef1ecc129c849`, el pin anterior `ffb1638b6c802fae9d363ffb536ff238aa9bfd1f` y el gitlink `41917a7d933e7c540258af8b4f2ee91b32001ee0`, y los gitlinks anteriores
 `3914ef110e559ff742e5684f6de69021bc463f38` y `1f8b7910a0d3c3e600f32bf7707bf6296e6690cc`, los pins `6c1e1acd6a9f98297da5a6dcb6b1b79ee117a0bc` y `379d97f9d0f23cbc4ec6a7b2b3403f4513269f64`, y el gitlink `aa63368b1807ece46fb91311819a0bf3f653369f`
