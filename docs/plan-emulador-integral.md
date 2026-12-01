@@ -63,8 +63,10 @@ resultado esperado y el límite actual.
 3. Hacer que el diagnóstico de preview identifique actividad alcanzada, stub invocado, ABI y
    bibliotecas presentes, llamada JNI intentada y causa de corte. `dexCargados` publica las
    entradas DEX parseadas en orden (§476); Studio muestra el inventario `.so` como no ejecutado
-   (§477); y `ejecucion.cortes` identifica los límites de pasos, tareas y pantallas (§478). No abrir
-   ni hashear `.so` en esta fase: la auditoría mostró que ese coste puede ser alto y no aporta
+   (§477); `ejecucion.cortes` identifica los límites de pasos, tareas y pantallas (§478); y
+   `ejecucion.diagnosticos` publica destino y caller para el fallback de API sin stub (§479). Falta
+   categorizar aproximaciones y rechazos explícitos y enlazar `System.load*` con el inventario. No
+   abrir ni hashear `.so` en esta fase: la auditoría mostró que ese coste puede ser alto y no aporta
    ejecución.
 4. Separar el veredicto en `ejecutado`, `aproximado`, `ignorado con aviso` y `fallido`. Cada API
    desconocida debe aparecer en una lista ordenada y reproducible.
@@ -204,9 +206,8 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-Completar **F0** con categorías de aviso basadas en origen y la relación entre el punto que intentó
-JNI y la biblioteca/ABI declarada. El inventario ya es visible (§477) y las salvaguardas ya informan
-la causa estructurada (§478). En paralelo, fijar los artefactos de la matriz donde sea posible.
-Después
-abordar **F2** para conservar una APK compañera en builds propios y medir la conversión de bundles
-ajenos.
+Completar **F0** con categorías de aviso para aproximaciones y rechazos explícitos, y relacionar el
+punto que intentó `System.load*` con la biblioteca/ABI declarada. El fallback de API sin stub ya
+publica su contexto (§479), el inventario es visible (§477) y las salvaguardas informan la causa
+estructurada (§478). En paralelo, fijar artefactos de la matriz donde sea posible. Después abordar
+**F2** para conservar una APK compañera en builds propios y medir la conversión de bundles ajenos.

@@ -48,9 +48,10 @@ una línea de diagnóstico. Esto confirma carga y parseo; no afirma que cada mé
 El modelo también publica ruta, ABI y tamaño ZIP de `lib/<abi>/*.so`; Registro lo marca explícitamente
 como “nativa no ejecutada” y aclara que el tamaño viene de metadatos ZIP. No lee ni ejecuta esas
 bibliotecas. `ejecucion.cortes` describe los límites de pasos, tareas y pantallas con conteos y el
-contexto que se alcanzó; Studio lo muestra como causa del corte. `--sin-ejecutar` y APK sin DEX no
-publican la lista DEX. Las pruebas Chromium sintéticas y el build de la plantilla verifican estos
-contratos en §476-§478 de
+contexto que se alcanzó; `ejecucion.diagnosticos` tipa el fallback de API sin stub con firma destino,
+actividad y método caller, y Studio agrupa callers bajo el mismo aviso legacy. `--sin-ejecutar` y APK
+sin DEX no publican la lista DEX. Las pruebas Chromium sintéticas y el build de la plantilla
+verifican estos contratos en §476-§479 de
 [`docs/evidencia.md`](evidencia.md).
 
 ## Huecos que siguen abiertos en F0
@@ -61,12 +62,13 @@ contratos en §476-§478 de
    stdout/stderr, tiempo y código de salida. Las mediciones históricas tienen hashes de pin distintos.
 3. Registrar por separado: build, conversión/instalación, actividad inicial, pulsos, persistencia,
    avisos recortados, error y llamadas nativas. «Abrió» no cierra las columnas posteriores.
-4. En F0, clasificar avisos por tipo y origen, y relacionar las bibliotecas/ABI inventariadas con el
-   punto del código que intentó una llamada JNI. La causa de corte ya es estructurada para pasos,
-   tareas y pantallas (§478); el inventario nativo se ve en Registro (§477) y los DEX se publican
-   en orden (§476). No leer ni hashear `.so`.
+4. En F0, completar categorías para aproximaciones y APIs rechazadas explícitamente, y relacionar
+   las bibliotecas/ABI inventariadas con el punto que intentó `System.load*`. El fallback de API sin
+   stub ya conserva destino, actividad y caller (§479); los cortes están tipados para pasos, tareas
+   y pantallas (§478), el inventario nativo se ve en Registro (§477) y los DEX se publican en orden
+   (§476). No leer ni hashear `.so`.
 
 Hasta cerrar esos cuatro puntos, esta matriz es una **base de trabajo**, no una declaración de
-compatibilidad. La siguiente entrega de F0 clasificará avisos por origen y enlazará intentos JNI con
-el inventario nativo; después F2 añadirá la APK compañera del AAB propio y abordará
+compatibilidad. La siguiente entrega de F0 clasificará aproximaciones/rechazos y enlazará intentos
+JNI con el inventario nativo; después F2 añadirá la APK compañera del AAB propio y abordará
 la conversión de AAB ajenos.
