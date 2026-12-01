@@ -1,0 +1,66 @@
+# Matriz de compatibilidad del emulador
+
+**Estado: línea base parcial de F0; no es una certificación de compatibilidad.** Actualizada el
+2026-12-01 para el árbol del proyecto actual. Separa construcción de artefactos de la vista previa:
+que un proyecto compile o que `apkc preview` devuelva JSON no significa que la app corra en Android.
+El preview es un modelo propio, aproximado y determinista para las rutas implementadas.
+
+## Cómo leer esta matriz
+
+- **Medido** significa que la referencia citada contiene un comando y una salida observada.
+- **Parcial** significa que se midieron componentes, pantallas o interacciones concretas, no la app
+  completa.
+- **No soportado** significa que existe un rechazo o una frontera explícita en el código o en la
+  medición.
+- **Pendiente** significa que no hay evidencia reproducible suficiente en el repositorio actual.
+- Una APK real completa no está guardada en Git. Donde el registro no fija SHA-256, la fila conserva
+  su valor como antecedente, pero no se considera fixture reproducible hasta recuperar el archivo y
+  registrar su hash.
+
+## Superficies técnicas
+
+| Superficie | Construcción / empaquetado | Vista previa / interacción | Estado actual y evidencia reproducible |
+| --- | --- | --- | --- |
+| Java con layouts XML | El camino Go compila Java, enlaza recursos y firma APK en navegador con `apkc build --linker go --compiler go`; el ejemplo de Studio tiene build completo medido (§44, §202). | El modelo lee manifiesto, recursos, XML y ejecuta una parte del DEX; layouts y API Android son aproximaciones. Se miden eventos concretos con `apkc preview <apk>` y `--pulsar` (§201-§213). | **Parcial, medido en fixtures propias.** No certifica cualquier app Java ni todas las APIs. Reproducción de producto: `cd studio && APKC=<binario> sh e2e.sh`; evidencia: [`docs/evidencia/04-clase-java-y-pagina.md`](evidencia/04-clase-java-y-pagina.md), [`docs/evidencia/10-fronteras-deuda.md`](evidencia/10-fronteras-deuda.md) §201-§203, [`docs/evidencia/11-emulador-check.md`](evidencia/11-emulador-check.md) §205-§213. |
+| Kotlin fuente | `--compiler go` detecta fuentes `.kt` y termina con `--compiler go no compila Kotlin`; implementación en `apkc/compilar.go:143-154`. | No hay una ruta general para generar DEX desde fuente Kotlin. El DEX precompilado puede alcanzar solo las APIs que el intérprete reconoce. | **No soportado como fuente en la ruta Go/WASM.** Reproducción mínima pendiente de fijar como fixture en F0: añadir un `.kt` a un proyecto y ejecutar `apkc build --linker go --compiler go`. |
+| Jetpack Compose | La ruta anterior tampoco compila Kotlin con plugin Compose ni resuelve el build de Gradle de una app Compose. | Hay un modelo propio y mediciones de componentes Compose ya compilados. En F-Droid se midieron cabecera, siete iconos y tres selecciones de navegación; no es el runtime de Compose ni cobertura de toda la app (§457). | **Parcial, medido en un recorrido.** El criterio de fase H se limita a esos componentes y captura. Comando de preview/pulsos y criterios: [`docs/plan-fase-h-paridad-compose.md`](plan-fase-h-paridad-compose.md) §457; frontera de la APK completa: [`docs/evidencia/15-apps-reales.md`](evidencia/15-apps-reales.md) §388-§396. |
+| AAB propio | Studio permite elegir AAB, construir, firmar v1, verificar y descargar `app.aab`; la prueba Chromium más reciente registra 264 comprobaciones y 0 fallos (F1, `studio/prueba-pestana.js`). | El AAB no entra al preview ni reemplaza la APK estable. | **Construcción propia: medido.** Conversión de un AAB de entrada a APK/splits: **pendiente**. Comandos de aceptación: `node prueba-pestana.js` desde `studio/` y `apkc verify build/app.aab`; ver [`docs/plan-emulador-integral.md`](plan-emulador-integral.md) F1-F2. |
+| DEX multidex | El compilador reparte y empaqueta varias clases DEX; AAB multidex también se midió con `bundletool` (§223, §228-§230). | El preview carga `classes.dex`, `classes2.dex`, etc. en orden numérico y resuelve llamadas entre DEX (§360); esto no equivale a ejecutar ART. | **Parcial, medido en fixtures.** Reproducción: `apkc preview <apk>` para preview; el banco de build y bundle está descrito en [`docs/evidencia/11-emulador-check.md`](evidencia/11-emulador-check.md) §223-§230. APKs de terceros y hashes: pendientes por fila. |
+| Framework Android y layouts | Recursos y referencias de framework se compilan contra el `android.jar` elegido. | El intérprete implementa un subconjunto de Dalvik y stubs; `LinearLayout`, `FrameLayout` y seis reglas de `RelativeLayout` están descritas. `ConstraintLayout`, ciclo de vida completo, servicios de sistema y otras APIs quedan fuera. | **Parcial, medido.** Los avisos y el primer error delimitan lo ejecutado; seis reglas no significan paridad Android. Fuente y comandos: [`docs/plan-emulacion.md`](plan-emulacion.md) §1; casos focales en [`docs/evidencia/11-emulador-check.md`](evidencia/11-emulador-check.md) §205-§213. |
+| `.so`, JNI y Bionic | El empaquetado puede conservar `lib/<abi>/*.so`; el lector reporta ABI, ruta y tamaño. | No carga ELF, no llama JNI y no ejecuta el código nativo. `System.loadLibrary` y `System.load*` quedan inertes con aviso; no se abren los bytes de `.so`. | **Inventario medido; ejecución no soportada.** Aserción focal: `go test -run TestInertesSinCargaNativaNiRedEnElCodigo`; cobertura y límite: `studio/apkc-emulador/previewstubsframework_test.go` y [`docs/evidencia/15-apps-reales.md`](evidencia/15-apps-reales.md) §394-§395, §473. |
+| Instalación/ejecución Android real | La salida es un APK firmado; AAB se valida como bundle. | El preview no instala ni arranca la APK bajo ART. Las ejecuciones en aparato citadas son oráculos externos puntuales, no una capacidad del canvas. | **Fuera de la ejecución del emulador web.** Comparación real vs preview requiere dispositivo y comandos `adb`; no se marca una APK como compatible por abrirla en el aparato. |
+
+## Apps objetivo
+
+| App / fixture registrada | Construcción | Vista previa e interacción medida | Clasificación y reproducción |
+| --- | --- | --- | --- |
+| F-Droid | No se midió su compilación desde fuentes en esta auditoría. | Se midieron componentes de la portada Compose y tres pulsaciones sobre navegación (§457). La APK completa corta en inicialización de logging: 1 nodo, `aproximado=true`, error `String.startsWith` sobre nulo (§393-§395). | **Parcial en componentes; app completa no funcional en preview.** `apkc preview <F-Droid.apk>`; el registro no fija SHA-256 de esta APK. Faltan fixture local, hash y reejecución contra el pin actual. |
+| Termux | No se midió un build desde fuentes en esta auditoría. | §377: `apkc preview <termux.apk>` produjo `activity_termux.xml`, 13 nodos y 25 avisos visibles más `avisos-recortados: 40`; cortó en `bindService() failed`. El inventario incluye bibliotecas nativas, pero el shell, PTY, servicios y binarios no se ejecutan. El APK de esa medición tiene SHA-256 `89416397b70f9ff67a0044e8abe6ef82487cd48fcf543e2d23e02688cc541cf0`. | **No funcional; frontera medida.** El comando literal y la salida constan en [`docs/evidencia/15-apps-reales.md`](evidencia/15-apps-reales.md) §377. Hace falta recuperar la APK y repetir sobre el pin actual antes de usarla como fixture de regresión. |
+| Leonisaurov/ApkShare | Compila con `--compiler go --linker go` en la medición de §310; eso valida el camino de build para esa revisión del proyecto, no la ejecución de la app. | En Chromium se midieron 6 nodos y el texto «Cargando paquetes», con el área de lista vacía (§396). La instalación/oráculo real posterior corrigió un `VerifyError`, pero existe divergencia entre las APK y la lista de paquetes (§397). | **Compilación medida; preview e interacción parciales.** Build: `apkc build --linker go --compiler go`; preview: `apkc preview <apk>`. El comando de §310 es nativo y en hospedador WASM, no prueba por sí solo una sesión de navegador. Recuperar revisión fuente, APK/hash y repetir build/browser/oráculo. |
+| Simple File Explorer, `com.martinmimigames.simplefileexplorer` 4.18 | No se midió el build desde fuentes. | Con ROM de prueba, permiso concedido y tres pulsaciones, se midieron 32 nodos, 3595 pasos y sin `ejecucion.error`; el modelo es aproximado y usa un filesystem sembrado, no el del aparato (§388, §395). | **Recorrido de navegación parcial medido.** Comando exacto: `apkc preview --rom studio/apkc-emulador/rom.json --permiso android.permission.READ_EXTERNAL_STORAGE --pulsar id/menu_quick_switch --pulsar id/drive_list:0 --pulsar id/list:4 <apk>`. El registro no fija SHA-256; recuperar fixture y repetir. |
+| Godot Libre Memory Game 1.2.0 | No se midió el build del juego desde fuentes. | APK real con 5.18 MB DEX y bibliotecas `arm64-v8a`/`armeabi-v7a` de 69.8/75.2 MB. La primera medición es solo el envoltorio Java; el juego no corre (§367). En la posterior, el preview llegó a 1 nodo y cortó en `Window.getDecorView` (§393-§395). SHA-256 de la APK inicial: `df04986688906d73ad7680b9e2ffe00773e2e27ae3132169885c273642331236`. | **No soportado como juego; límite JNI/Godot medido.** Comando de la línea base: `apkc preview <org.quentin_bettoum.librememorygame_9.apk>`; detalles y SHA: [`docs/evidencia/15-apps-reales.md`](evidencia/15-apps-reales.md) §367. Recuperar APK y repetir sobre pin actual. |
+
+## Primera entrega de diagnóstico (2026-12-01)
+
+El preview publica `dexCargados` solo con los DEX que abrió y validó, en orden numérico. Studio
+muestra el total en el encabezado de Registro y las rutas (`classes.dex`, `classes2.dex`, …) como
+una línea de diagnóstico. Esto confirma carga y parseo; no afirma que cada método se haya ejecutado.
+`--sin-ejecutar` y APK sin DEX no publican la lista. La prueba Chromium sintética y el build de la
+plantilla verifican el contrato en §476 de [`docs/evidencia.md`](evidencia.md).
+
+## Huecos que siguen abiertos en F0
+
+1. Guardar fixtures legales/reproducibles o un procedimiento de obtención, SHA-256 y versiones de
+   cada APK objetivo. Solo Godot y Termux tienen hash explícito en los registros citados.
+2. Repetir la matriz en el pin actual con comandos en un script por escenario y guardar JSON,
+   stdout/stderr, tiempo y código de salida. Las mediciones históricas tienen hashes de pin distintos.
+3. Registrar por separado: build, conversión/instalación, actividad inicial, pulsos, persistencia,
+   avisos recortados, error y llamadas nativas. «Abrió» no cierra las columnas posteriores.
+4. En F0, ampliar el reporte para categorizar avisos, mostrar la causa de corte junto con actividad
+   y método alcanzados, y relacionar ABI/bibliotecas inventariadas con el aviso de JNI inerte. La
+   lista ordenada de DEX ya se publica y aparece en Registro (§476). No leer ni hashear `.so`.
+
+Hasta cerrar esos cuatro puntos, esta matriz es una **base de trabajo**, no una declaración de
+compatibilidad. La siguiente entrega de F0 clasificará los avisos y mostrará el motivo de corte junto
+con las bibliotecas y ABI detectados; después F2 añadirá la APK compañera del AAB propio y abordará
+la conversión de AAB ajenos.

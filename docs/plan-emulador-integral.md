@@ -49,18 +49,21 @@ La evidencia existente y sus límites están en [la fase de emulación](plan-emu
 
 ### F0. Matriz y diagnósticos de compatibilidad
 
-**Estado: siguiente, tras cerrar la salida AAB de Studio.** Antes de añadir stubs al azar, cada
-recorrido debe tener un APK fijado, un comando reproducible, el resultado esperado y el límite
-actual.
+**Estado: en curso.** La primera [matriz](matriz-compatibilidad-emulador.md) fija resultados
+históricos, límites y comandos conocidos para las apps objetivo. Todavía faltan hashes/fixtures para
+la mayoría de APKs reales y una repetición contra el pin actual; por ello no se considera cerrada.
+Antes de añadir stubs al azar, cada recorrido debe tener un APK fijado, un comando reproducible, el
+resultado esperado y el límite actual.
 
 1. Crear una matriz para Java/XML, Kotlin, Compose, navegación, recursos, APIs Android, permisos,
    DEX multidex, ABIs y `.so`, AAB, instalación y ejecución.
 2. Añadir escenarios representativos: una app F-Droid pequeña, ApkShare, un explorador de archivos,
    Termux, una app Compose propia, un juego Godot y una app JNI de prueba. Registrar por separado
    compilación, instalación/conversión, primera pantalla, interacción, persistencia y errores.
-3. Hacer que el diagnóstico de preview identifique DEX cargados, actividad alcanzada, stub invocado,
-   ABI y bibliotecas presentes, llamada JNI intentada y causa de corte. No abrir ni hashear `.so` en
-   esta fase: la auditoría mostró que ese coste puede ser alto y no aporta ejecución.
+3. Hacer que el diagnóstico de preview identifique actividad alcanzada, stub invocado, ABI y
+   bibliotecas presentes, llamada JNI intentada y causa de corte. `dexCargados` ya publica las
+   entradas DEX parseadas en orden y Studio las muestra en Registro (§476). No abrir ni hashear
+   `.so` en esta fase: la auditoría mostró que ese coste puede ser alto y no aporta ejecución.
 4. Separar el veredicto en `ejecutado`, `aproximado`, `ignorado con aviso` y `fallido`. Cada API
    desconocida debe aparecer en una lista ordenada y reproducible.
 
@@ -199,6 +202,8 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-Arrancar **F0**: la matriz será la base para escoger la primera mejora del intérprete, Compose y JNI
-sin inflar la cobertura por nombre de app. Después abordar **F2** para conservar una APK compañera
-en builds propios y medir la conversión de bundles ajenos.
+Completar **F0** con un reporte visible en Studio de avisos por categoría, bibliotecas/ABI
+inventariados y causa de corte junto a la actividad/método alcanzados. La lista ordenada de DEX ya
+está publicada (§476). En paralelo, fijar los artefactos de la matriz donde sea posible. Después
+abordar **F2** para conservar una APK compañera en builds propios y medir la conversión de bundles
+ajenos.

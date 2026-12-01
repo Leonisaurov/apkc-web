@@ -208,9 +208,9 @@ Actualización (integración final de -trimpath, Services y SplashScreen, fecha 
 Actualización (servicios sin `os`, fecha 2026-11-26): el pin pasó a `8156934eb63d6e709d8a7f233be78634b981d015`, vigilado con la guardia de arriba; `bc4946ad599be3a986b4364b6d45a7c23ed7acd2` queda como registro histórico fechado.
 Actualización (seis familias ausentes, fecha 2026-11-26): el pin pasó a `b7854d6ad010518676e42f0090914c53eba89fda`, hoy registro histórico; `8156934eb63d6e709d8a7f233be78634b981d015` queda como registro histórico fechado.
 Actualización (altura de la lista y texto de ApkShare, fecha 2026-11-26): el pin pasó a `6e85f44ec9115fe8ca31d69a6f59b6dc106665ac`, vigilado con la guardia de arriba; `b7854d6ad010518676e42f0090914c53eba89fda` queda como registro histórico fechado.
-**Pin vigente al 2026-12-01**: `379d97f9d0f23cbc4ec6a7b2b3403f4513269f64` (`AGENTS.md`, regla 14),
-con el gitlink `HEAD:studio` `aa63368b1807ece46fb91311819a0bf3f653369f`. El pin anterior
-`2bb7f77d4a8157b11eebac29b93077af1dbbf3f6` y el gitlink `f485216457d69a799fb5c4b1c86a155275296382`
+**Pin vigente al 2026-12-01**: `6c1e1acd6a9f98297da5a6dcb6b1b79ee117a0bc` (`AGENTS.md`, regla 14),
+con el gitlink `HEAD:studio` `1f8b7910a0d3c3e600f32bf7707bf6296e6690cc`. El pin anterior
+`379d97f9d0f23cbc4ec6a7b2b3403f4513269f64` y el gitlink `aa63368b1807ece46fb91311819a0bf3f653369f`
 quedan como registro histórico fechado, no como estado vigente.
 El gitlink anidado de `studio` es el único sitio donde vive; el padre no guarda pin espejo. Los tres rangos empujados en §358 quedan como registro del
 push anterior. En esta sesión **no hay push**: cualquier push necesita autorización expresa, y el
