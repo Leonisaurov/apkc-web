@@ -7,7 +7,22 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-01
 
-### Entrega más reciente: §496
+### Entrega más reciente: §498
+
+Se convirtió como oráculo externo un fixture AAB público de `google/bundletool` 1.18.3. `bundletool`
+validó el bundle, creó una APK universal y extrajo splits para dos perfiles; apksigner verificó las
+trece APKs y los hashes de las `.so` ARM64/x86_64 coincidieron con el AAB. El lector Go ahora soporta
+varios paquetes ARSC, pools locales, `typeIdOffset` y `RES_TABLE_LIBRARY`; los previews nativo/WASM
+de la universal devolvieron el mismo modelo (un nodo, cinco `.so`). Esto no integra la importación
+directa de AAB ni ejecuta ART/JNI. Evidencia: `docs/evidencia/99-aab-externo-multipaq.md`.
+
+### Entrega anterior: §497
+
+La misma APK de §496 se leyó por el preview WASM a través del shim Node. El objeto `nativos` coincide
+con el preview nativo y el shim informó 91.38944 ms para la operación completa. Esto no ejecuta JNI,
+no usa Chromium y no prueba carga en ART/Bionic. Evidencia: `docs/evidencia/98-wasm-preview-apk-real-nativa.md`.
+
+### Entrega anterior: §496
 
 Se generó un APK temporal con `apkc build --linker go --compiler go --signer go`, dentro de él se
 empaquetó la `.so` C real y se verificaron firmas v1–v4. `apkc preview` publicó los metadatos

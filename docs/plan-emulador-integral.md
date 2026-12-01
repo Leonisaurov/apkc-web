@@ -127,20 +127,27 @@ comprueba que manifest y recursos del AAB derivan de las mismas entradas compila
 compañera; Chromium comprueba DEX idéntico, firmas v1/v2, APK estable intacta y preview del código
 nuevo (§485). Esto no convierte un AAB arbitrario ni equivale a instalar el bundle en ART.
 
+Como oráculo externo, §498 midió `bundletool` 1.18.3 sobre el AAB público de prueba
+`watch-face-from-tool.aab`: valida, produce una APK universal y selecciona splits base/runtime para
+perfiles ARM64/inglés/420 dpi y x86_64/español/160 dpi; se verificaron las trece APKs y los hashes
+de las bibliotecas seleccionadas. El preview Go/WASM ahora lee la APK universal con dos paquetes
+`resources.arsc`, pools locales de claves, `typeIdOffset` y `RES_TABLE_LIBRARY`. Esta medición usó
+bundletool fuera del producto; Studio aún no acepta ni convierte un AAB arbitrario directamente.
+
 1. **F2.1 completada:** preservar la APK compañera producida por el mismo plan de recursos y DEX,
    aislar su estado incremental y ofrecerla a preview sin recompilar fuentes.
-2. Investigar conversión de AAB ajenos: universal APK y splits de ABI, densidad e idioma. Medir el
-   formato protobuf, manifiestos, recursos, firma y reglas de `bundletool` antes de elegir entre una
-   implementación Go propia y una dependencia incorporada localmente.
+2. **Referencia externa medida (§498, no integrada):** conversión universal y selección de splits
+   con `bundletool`. Falta decidir e implementar la dependencia local o la ruta Go/WASM; no se debe
+   asumir que el JAR de Java puede ejecutarse en el navegador.
 3. Añadir una pantalla de selección del APK universal o del conjunto de splits, con errores
    específicos para módulos dinámicos, ABI no disponible o recursos que el conversor no entiende.
 4. Permitir lanzar el APK producido con `preview`; no afirmar que se instaló en Android ni que
    equivale a una instalación real.
 
-**Criterio de cierre:** AAB propio y al menos un AAB ajeno de referencia convierten a APK firmado y
+**Criterio de cierre:** Studio convierte un AAB propio y al menos un AAB externo a APK firmado y
 verificable; el APK representa el manifiesto, recursos y DEX seleccionados; casos de splits se
-comparan con `bundletool`. La decisión de dependencias conserva la restricción de ejecución local
-y sin red o documenta el cambio necesario.
+comparan con `bundletool`; el usuario puede elegir y enviar el resultado al preview. La decisión de
+dependencias conserva la restricción de ejecución local y sin red o documenta el cambio necesario.
 
 ### F3. Kotlin y compilación Compose
 
@@ -204,10 +211,11 @@ comportamiento; fallos con stack y método de DEX identificables.
    en bibliotecas pequeñas, con límites por archivo/APK y prueba ZIP. La comparación con una `.so`
    propia coincide con `readelf` y `nm`; build/verify/preview de APK con esa biblioteca se midió en
    §496. No afirma carga ni ejecución.
-3. **En curso (§494-§495).** Un control C con `dlopen`/`dlsym` carga la `.so` propia y llama los dos
+3. **En curso (§494-§497).** Un control C con `dlopen`/`dlsym` carga la `.so` propia y llama los dos
    símbolos en Linux x86-64; confirma el comportamiento del ELF en el loader glibc del host. El
    parser de metadatos cuesta 35.9–40.3 µs nativo y 132–240 µs en WASM para el fixture de 15 KB
-   (§495). Decisión provisional: mantener el intérprete actual seguro y sin ejecución nativa mientras
+   (§495); el preview WASM del APK real produjo el mismo inventario que el nativo en 91.39 ms para
+   la operación completa en el shim Node (§497). Decisión provisional: mantener el intérprete actual seguro y sin ejecución nativa mientras
    se comparan subset JNI, intérprete CPU/ELF y ART externo. Faltan costes de memoria de APK grandes,
    la comparación de los tres runtimes y el oráculo Android real; el intento de instalar ART local no
    avanzó y no había KVM, adb ni emulator en el host.

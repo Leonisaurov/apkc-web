@@ -34,6 +34,7 @@ const (
 	trozoPaquete        = uint16(0x0200)
 	trozoTipo           = uint16(0x0201)
 	trozoSpec           = uint16(0x0202)
+	trozoBiblioteca     = uint16(0x0203)
 )
 
 // pool es la tabla de cadenas, en los dos modos que se midieron: UTF-16 (flags 0) en el manifiesto,
@@ -364,14 +365,36 @@ type entradaRecurso struct {
 	ausente bool
 }
 
-// bloqueTipo es un ResTable_type: el id, su nombre, la configuracion (guardada como 64 bytes sin
+// bloqueTipo es un ResTable_type: el id, su nombre, la configuración (guardada como 64 bytes sin
 // interpretar, medidos en parrafo 24) y las entradas, con las offsets relativas a entriesStart.
 type bloqueTipo struct {
-	id       byte
-	nombre   string
-	config   []byte
-	entradas []entradaRecurso
-	tamaño   int
+	id            byte
+	idPaquete     uint32
+	nombrePaquete string
+	nombre        string
+	config        []byte
+	entradas      []entradaRecurso
+	tamaño        int
+}
+
+// paqueteRecursos conserva los pools locales a cada ResTable_package. En un bundle con módulos
+// fusionados, cada paquete puede volver a usar los mismos ids de tipo y los índices de sus claves
+// empiezan en cero; las claves se concatenan al modelo y paquete.clavesBase traduce esos índices.
+type paqueteRecursos struct {
+	id           uint32
+	nombre       string
+	tipoIdOffset uint32
+	nombresTipo  []string
+	claves       []string
+	clavesBase   int
+}
+
+// bibliotecaRecurso es la traducción que RES_TABLE_LIBRARY guarda entre un id de paquete
+// temporal y el nombre del paquete al que pertenecen las referencias del módulo.
+type bibliotecaRecurso struct {
+	idPaquetePropietario uint32
+	idPaquete            uint32
+	nombre               string
 }
 
 // tablaRecursos es el resources.arsc leido: pool global, paquete, sus dos tablas de nombres y los
@@ -384,6 +407,8 @@ type tablaRecursos struct {
 	nombrePaquete    string
 	nombresTipo      []string
 	claves           []string
+	paquetes         []paqueteRecursos
+	bibliotecas      []bibliotecaRecurso
 	bloques          []bloqueTipo
 	especificaciones int
 	tamaño           int
@@ -403,10 +428,12 @@ func leeTabla(b []byte) (*tablaRecursos, error) {
 	if size != len(b) {
 		return nil, fmt.Errorf("the table declares %d bytes and the file has %d", size, len(b))
 	}
-	if n := int(u32re(b, 8)); n != 1 {
-		return nil, fmt.Errorf("packageCount is %d; only the single-package form aapt2 writes here is read", n)
+	cuentaPaquetes := u32re(b, 8)
+	if cuentaPaquetes == 0 {
+		return nil, fmt.Errorf("the resource table declares zero packages")
 	}
 	tr := &tablaRecursos{tamaño: size}
+	idsPaquete := map[uint32]bool{}
 	off := 12
 	p, err := leePool(b, off)
 	if err != nil {
@@ -423,13 +450,32 @@ func leeTabla(b []byte) (*tablaRecursos, error) {
 		}
 		switch tipo {
 		case trozoPaquete:
-			if err := tr.leePaquete(b, off, hs, s); err != nil {
+			paquete, err := tr.leePaquete(b, off, hs, s)
+			if err != nil {
 				return tr, err
 			}
+			if uint32(len(tr.paquetes)) >= cuentaPaquetes {
+				return tr, fmt.Errorf("the table declares %d packages but contains more", cuentaPaquetes)
+			}
+			if idsPaquete[paquete.id] {
+				return tr, fmt.Errorf("resource package id %#x appears more than once", paquete.id)
+			}
+			idsPaquete[paquete.id] = true
+			if len(tr.claves) > int(^uint32(0)>>1)-len(paquete.claves) {
+				return tr, fmt.Errorf("the combined resource key pools exceed the supported index range")
+			}
+			paquete.clavesBase = len(tr.claves)
+			if len(tr.paquetes) == 0 {
+				tr.idPaquete = paquete.id
+				tr.nombrePaquete = paquete.nombre
+				tr.nombresTipo = append([]string(nil), paquete.nombresTipo...)
+			}
+			tr.claves = append(tr.claves, paquete.claves...)
+			tr.paquetes = append(tr.paquetes, paquete)
 			// el paquete es un contenedor: dentro llevan sus dos tablas de nombres, las
 			// especificaciones de tipo y los bloques de entradas. No recorrerlos dejaba la tabla
 			// leida con cero tipos, que es peor que un error: parece un fichero vacio valido.
-			if err := tr.leeInterior(b, off+hs, off+s); err != nil {
+			if err := tr.leeInterior(b, paquete, off+hs, off+s); err != nil {
 				return tr, err
 			}
 		default:
@@ -440,11 +486,14 @@ func leeTabla(b []byte) (*tablaRecursos, error) {
 	if off != size {
 		return tr, fmt.Errorf("the chunks stop at %d and the table says %d", off, size)
 	}
+	if uint32(len(tr.paquetes)) != cuentaPaquetes {
+		return tr, fmt.Errorf("the table declares %d packages but contains %d", cuentaPaquetes, len(tr.paquetes))
+	}
 	return tr, nil
 }
 
 // leeInterior anda los trozos que hay dentro del paquete.
-func (tr *tablaRecursos) leeInterior(b []byte, desde, hasta int) error {
+func (tr *tablaRecursos) leeInterior(b []byte, paquete paqueteRecursos, desde, hasta int) error {
 	off := desde
 	for off+8 <= hasta {
 		tipo := u16re(b, off)
@@ -458,13 +507,19 @@ func (tr *tablaRecursos) leeInterior(b []byte, desde, hasta int) error {
 		case trozoSpec:
 			tr.especificaciones++
 		case trozoTipo:
-			bl, err := tr.leeBloque(b, off, hs, s)
+			bl, err := tr.leeBloque(b, paquete, off, hs, s)
 			if err != nil {
 				return err
 			}
 			tr.bloques = append(tr.bloques, bl)
+		case trozoBiblioteca:
+			bibliotecas, err := leeBibliotecas(b, paquete.id, off, hs, s)
+			if err != nil {
+				return err
+			}
+			tr.bibliotecas = append(tr.bibliotecas, bibliotecas...)
 		default:
-			return fmt.Errorf("chunk %#04x at %d is not one of the four measured inside a package", tipo, off)
+			return fmt.Errorf("chunk %#04x at %d is not a supported resource package chunk", tipo, off)
 		}
 		off += s
 	}
@@ -474,40 +529,93 @@ func (tr *tablaRecursos) leeInterior(b []byte, desde, hasta int) error {
 	return nil
 }
 
-func (tr *tablaRecursos) leePaquete(b []byte, off, hs, s int) error {
-	if hs != 288 {
-		return fmt.Errorf("package header is %d bytes, the measured one is 288", hs)
+// leeBibliotecas lee RES_TABLE_LIBRARY: una cabecera de 12 bytes seguida de entradas fijas de 260
+// bytes (id de paquete u32 y nombre UTF-16 de 128 unidades). Se guarda el mapa aunque la vista
+// previa no ejecute módulos dinámicos, para no perder la relación que usa el paquete al resolver
+// referencias a recursos de otros módulos.
+func leeBibliotecas(b []byte, propietario uint32, off, hs, s int) ([]bibliotecaRecurso, error) {
+	const cabecera, tamañoEntrada = 12, 260
+	if hs != cabecera || s < hs {
+		return nil, fmt.Errorf("resource library chunk has header %d and size %d; expected a %d-byte header", hs, s, cabecera)
 	}
-	tr.idPaquete = u32re(b, off+8)
-	var sb strings.Builder
+	cuenta := u32re(b, off+8)
+	if int64(hs)+int64(cuenta)*tamañoEntrada != int64(s) {
+		return nil, fmt.Errorf("resource library chunk declares %d entries that do not fit its %d-byte size", cuenta, s)
+	}
+	out := make([]bibliotecaRecurso, 0, int(cuenta))
+	ids := map[uint32]bool{}
+	for i := uint32(0); i < cuenta; i++ {
+		p := off + hs + int(i)*tamañoEntrada
+		id := u32re(b, p)
+		if id == 0 || id > 0xff || ids[id] {
+			return nil, fmt.Errorf("resource library entry #%d has invalid or duplicate package id %#x", i, id)
+		}
+		ids[id] = true
+		unidades := make([]uint16, 0, 128)
+		for j := 0; j < 128; j++ {
+			c := u16re(b, p+4+2*j)
+			if c == 0 {
+				break
+			}
+			unidades = append(unidades, c)
+		}
+		nombre := string(utf16.Decode(unidades))
+		if nombre == "" {
+			return nil, fmt.Errorf("resource library entry #%d has an empty package name", i)
+		}
+		out = append(out, bibliotecaRecurso{idPaquetePropietario: propietario, idPaquete: id, nombre: nombre})
+	}
+	return out, nil
+}
+
+func (tr *tablaRecursos) leePaquete(b []byte, off, hs, s int) (paqueteRecursos, error) {
+	if hs != 288 {
+		return paqueteRecursos{}, fmt.Errorf("package header is %d bytes, the measured one is 288", hs)
+	}
+	p := paqueteRecursos{id: u32re(b, off+8), tipoIdOffset: u32re(b, off+284)}
+	if p.id == 0 || p.id > 0xff {
+		return paqueteRecursos{}, fmt.Errorf("resource package id %#x does not fit in the package byte of a resource id", p.id)
+	}
+	if p.tipoIdOffset > 0xfe {
+		return paqueteRecursos{}, fmt.Errorf("package %#x typeIdOffset %d leaves no resource type id", p.id, p.tipoIdOffset)
+	}
+	unidades := make([]uint16, 0, 128)
 	for i := 0; i < 128; i++ {
 		c := u16re(b, off+12+2*i)
 		if c == 0 {
 			break
 		}
-		sb.WriteRune(rune(c))
+		unidades = append(unidades, c)
 	}
-	tr.nombrePaquete = sb.String()
+	p.nombre = string(utf16.Decode(unidades))
+	if p.nombre == "" {
+		return paqueteRecursos{}, fmt.Errorf("resource package %#x has an empty name", p.id)
+	}
 	pT, err := leePool(b, off+int(u32re(b, off+268)))
 	if err != nil {
-		return fmt.Errorf("type names: %w", err)
+		return paqueteRecursos{}, fmt.Errorf("type names for package %#x: %w", p.id, err)
 	}
 	pK, err := leePool(b, off+int(u32re(b, off+276)))
 	if err != nil {
-		return fmt.Errorf("entry keys: %w", err)
+		return paqueteRecursos{}, fmt.Errorf("entry keys for package %#x: %w", p.id, err)
 	}
-	tr.nombresTipo, tr.claves = pT.cadenas, pK.cadenas
-	return nil
+	p.nombresTipo, p.claves = pT.cadenas, pK.cadenas
+	return p, nil
 }
 
-func (tr *tablaRecursos) leeBloque(b []byte, off, hs, s int) (bloqueTipo, error) {
+func (tr *tablaRecursos) leeBloque(b []byte, paquete paqueteRecursos, off, hs, s int) (bloqueTipo, error) {
 	n := int(u32re(b, off+12))
 	entriesStart := int(u32re(b, off+16))
-	bl := bloqueTipo{id: b[off+8], tamaño: s}
-	if int(bl.id)-1 >= len(tr.nombresTipo) {
-		return bl, fmt.Errorf("type id %d has no name among %d", bl.id, len(tr.nombresTipo))
+	tipoLocal := uint32(b[off+8])
+	if tipoLocal == 0 || int(tipoLocal) > len(paquete.nombresTipo) {
+		return bloqueTipo{}, fmt.Errorf("type id %d in package %q has no name among %d", tipoLocal, paquete.nombre, len(paquete.nombresTipo))
 	}
-	bl.nombre = tr.nombresTipo[int(bl.id)-1]
+	tipoGlobal := tipoLocal + paquete.tipoIdOffset
+	if tipoGlobal > 0xff {
+		return bloqueTipo{}, fmt.Errorf("type id %d with package offset %d exceeds the resource id type byte", tipoLocal, paquete.tipoIdOffset)
+	}
+	bl := bloqueTipo{id: byte(tipoGlobal), idPaquete: paquete.id, nombrePaquete: paquete.nombre,
+		nombre: paquete.nombresTipo[int(tipoLocal)-1], tamaño: s}
 	if hs < 20 {
 		return bl, fmt.Errorf("type header of %d bytes cannot hold the measured fields", hs)
 	}
@@ -528,10 +636,14 @@ func (tr *tablaRecursos) leeBloque(b []byte, off, hs, s int) (bloqueTipo, error)
 		if e+8 > off+s {
 			return bl, fmt.Errorf("entry #%d at %d runs past its type block", i, e)
 		}
+		claveLocal := u32re(b, e+4)
+		if claveLocal >= uint32(len(paquete.claves)) {
+			return bl, fmt.Errorf("entry #%d in package %q names key %d and there are %d keys", i, paquete.nombre, claveLocal, len(paquete.claves))
+		}
 		en := entradaRecurso{
 			tam:   int(u16re(b, e)),
 			flags: u16re(b, e+2),
-			clave: int32(u32re(b, e+4)),
+			clave: int32(paquete.clavesBase + int(claveLocal)),
 		}
 		// Medido en el fichero de aapt2: una entrada con valor simple declara 8 bytes y los flags
 		// 0x00 o 0x04; la del estilo declara 16 y flags 0x01. Que ese bit signifique "compleja" o
@@ -605,10 +717,14 @@ func (tr *tablaRecursos) clave(e entradaRecurso) string {
 // se queda con el primero que aparezca. Es la consulta que necesita la vista previa: un layout se
 // resuelve contra lo que un teléfono corriente cargaría.
 func (tr *tablaRecursos) bloqueDeTipo(tipo uint32) *bloqueTipo {
+	return tr.bloqueDeTipoEnPaquete(tr.idPaquete, tipo)
+}
+
+func (tr *tablaRecursos) bloqueDeTipoEnPaquete(idPaquete, tipo uint32) *bloqueTipo {
 	var primero *bloqueTipo
 	for i := range tr.bloques {
 		bl := &tr.bloques[i]
-		if uint32(bl.id) != tipo {
+		if bl.idPaquete != idPaquete || uint32(bl.id) != tipo {
 			continue
 		}
 		if esConfiguracionBase(bl.config) {
@@ -625,10 +741,8 @@ func (tr *tablaRecursos) bloqueDeTipo(tipo uint32) *bloqueTipo {
 // paquete tiene que ser el de esta tabla, el tipo el que ocupa el byte de en medio y la entrada el
 // índice bajo. Es la forma que un layout escribe en `android:id` para `@+id/total`.
 func (tr *tablaRecursos) entradaDeId(id uint32) (bloqueTipo, entradaRecurso, bool) {
-	if id>>24 != tr.idPaquete&0xff {
-		return bloqueTipo{}, entradaRecurso{}, false
-	}
-	bl := tr.bloqueDeTipo((id >> 16) & 0xff)
+	idPaquete := (id >> 24) & 0xff
+	bl := tr.bloqueDeTipoEnPaquete(idPaquete, (id>>16)&0xff)
 	if bl == nil {
 		return bloqueTipo{}, entradaRecurso{}, false
 	}
@@ -666,7 +780,11 @@ func dosLetras(b []byte) string {
 // ninguno con ese idioma, cae a la base y al primer bloque. No toca bloqueDeTipo: los ids, las rutas
 // y los drawables siguen resolviendose contra la configuracion base.
 func (tr *tablaRecursos) bloqueDeTipoParaValores(tipo uint32) *bloqueTipo {
-	base := tr.bloqueDeTipo(tipo)
+	return tr.bloqueDeTipoParaValoresEnPaquete(tr.idPaquete, tipo)
+}
+
+func (tr *tablaRecursos) bloqueDeTipoParaValoresEnPaquete(idPaquete, tipo uint32) *bloqueTipo {
+	base := tr.bloqueDeTipoEnPaquete(idPaquete, tipo)
 	if tr.locale == "" {
 		return base
 	}
@@ -677,7 +795,7 @@ func (tr *tablaRecursos) bloqueDeTipoParaValores(tipo uint32) *bloqueTipo {
 	var exacto, generico *bloqueTipo
 	for i := range tr.bloques {
 		bl := &tr.bloques[i]
-		if uint32(bl.id) != tipo || len(bl.config) < 12 {
+		if bl.idPaquete != idPaquete || uint32(bl.id) != tipo || len(bl.config) < 12 {
 			continue
 		}
 		if dosLetras(bl.config[8:10]) != idioma {
@@ -703,10 +821,8 @@ func (tr *tablaRecursos) bloqueDeTipoParaValores(tipo uint32) *bloqueTipo {
 // entradaDeIdLocalizada es la vuelta de entradaDeId para los valores: el mismo id, pero leyendo el
 // bloque que corresponde al idioma pedido en lugar de la configuracion base.
 func (tr *tablaRecursos) entradaDeIdLocalizada(id uint32) (bloqueTipo, entradaRecurso, bool) {
-	if id>>24 != tr.idPaquete&0xff {
-		return bloqueTipo{}, entradaRecurso{}, false
-	}
-	bl := tr.bloqueDeTipoParaValores((id >> 16) & 0xff)
+	idPaquete := (id >> 24) & 0xff
+	bl := tr.bloqueDeTipoParaValoresEnPaquete(idPaquete, (id>>16)&0xff)
 	if bl == nil {
 		return bloqueTipo{}, entradaRecurso{}, false
 	}
@@ -734,7 +850,7 @@ func (tr *tablaRecursos) nombreDeId(id uint32) (tipo, clave string, ok bool) {
 func (tr *tablaRecursos) idDeNombre(tipo, clave string) (uint32, bool) {
 	for i := range tr.bloques {
 		bl := &tr.bloques[i]
-		if bl.nombre != tipo || !esConfiguracionBase(bl.config) {
+		if bl.idPaquete != tr.idPaquete || bl.nombre != tipo || !esConfiguracionBase(bl.config) {
 			continue
 		}
 		for j := range bl.entradas {

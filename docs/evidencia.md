@@ -1,12 +1,13 @@
 # Evidencia
 
-Todo lo de aquí se midió en este teléfono (Termux/Android aarch64, Chromium y node 26 locales).
+Los registros históricos iniciales se midieron en este teléfono (Termux/Android aarch64, Chromium y
+node 26 locales); cada sección posterior identifica su entorno cuando difiere.
 Las mediciones del 2026-10-26 se hicieron contra `../apkc`; desde 2026-10-27 el código de la
 herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ../apkc` que aparecen
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§496` (466 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§498` (468 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -510,6 +511,8 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §494 | `dlopen`/`dlsym` en Linux x86-64 cargan la biblioteca de §493; las llamadas devuelven la versión JNI y 42. Control del host, no ART/Bionic; ARM64 y Android siguen pendientes | [95-spike-dlopen-host.md](evidencia/95-spike-dlopen-host.md) |
 | §495 | Benchmark de la `.so` real de 15 KB: 35.9–40.3 µs nativo, 132–240 µs WASM, 194 allocs y ~76 KB por análisis. Intento de instalar ART local detenido tras 9 min sin progreso ni paquetes | [96-benchmark-elf-native-wasm.md](evidencia/96-benchmark-elf-native-wasm.md) |
 | §496 | APK creado y firmado con la `.so` C real; `verify` confirma v1–v4, preview publica ABI/DT_NEEDED/JNI_OnLoad/Java_* y el SHA extraído coincide con el original. No se instaló ni ejecutó en ART | [97-apk-real-con-lib-nativa.md](evidencia/97-apk-real-con-lib-nativa.md) |
+| §497 | El mismo APK devuelve metadatos ELF idénticos en preview nativo y WASM por el shim Node; 91,39 ms para la operación completa. No se abrió Chromium ni se ejecutó bajo ART | [98-wasm-preview-apk-real-nativa.md](evidencia/98-wasm-preview-apk-real-nativa.md) |
+| §498 | AAB externo validado por bundletool; universal y splits firmados seleccionan ABI/locale/densidad. El preview Go/WASM acepta su ARSC multi-paquete y conserva la biblioteca ELF; sin importación directa de AAB ni ART | [99-aab-externo-multipaq.md](evidencia/99-aab-externo-multipaq.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
@@ -517,7 +520,7 @@ aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla si
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
 añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466`, `§467`, `§468`, `§469`, `§470`, `§471`, `§472`, `§473`, `§474`, `§475`, `§476`, `§477`, `§478`, `§479`, `§480`, `§481`, `§482`, `§483`, `§484`, `§485`, `§486`, `§487`, `§488`, `§489`, `§490` y `§491`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
-`§492` a `§496` también se incorporaron después y se sitúan junto al bloque de su fichero, no en orden numérico.
+`§492` a `§498` también se incorporaron después y se sitúan junto al bloque de su fichero, no en orden numérico.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad: **reserva vacía, no medición**), `§315-316` (incremental), `§321-325` (infra),
