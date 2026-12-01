@@ -211,6 +211,11 @@ no cuenta como ejecución nativa.
 
 ### F7. Arquitectura y rendimiento
 
+**Estado: en curso.** El primer corte del contrato de preview ya publica `contractVersion: 1`;
+Studio trata los modelos previos sin versión como v0 y rechaza versiones futuras desconocidas
+(§486). El contrato de resultado de build, configuración explícita del dispositivo, paquete público
+y retirada gradual del materializador siguen pendientes.
+
 1. Adelantar un contrato versionado mínimo para resultados de build y preview: formato, API,
    configuración del dispositivo, árbol, eventos, diagnósticos y causa de corte. Studio no debe
    inferir compatibilidad por ausencia de campos.
@@ -242,9 +247,10 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-Los slices de ServiceLoader (§484) y APK compañera de AAB (§485) están implementados y medidos.
+Los slices de ServiceLoader (§484), APK compañera de AAB (§485) y versión inicial del contrato de
+preview (§486) están implementados y medidos.
 El fixture de F-Droid con SHA histórico existe en la evidencia, pero no está en este checkout: no se
-afirma que la app completa avance hasta repetir la corrida con ese APK. El siguiente trabajo es
-investigar un AAB ajeno y sus splits (F2.2), y definir el contrato mínimo de build/preview de F7 antes
-de ampliar Kotlin y Compose. F0 permanece activo para conseguir corpus reproducible y revisar
+afirma que la app completa avance hasta repetir la corrida con ese APK. El siguiente trabajo de F7
+es versionar también el resultado de build y fijar el perfil del dispositivo; F2.2 investiga un AAB
+ajeno y sus splits antes de decidir cómo convertirlo. F0 permanece activo para conseguir corpus reproducible y revisar
 aproximaciones restantes; la corrida Chromium `264/3` continúa sin reproducirse (§482-§484).
