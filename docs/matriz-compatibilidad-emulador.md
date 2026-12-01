@@ -53,10 +53,11 @@ actividad y método caller, y Studio agrupa callers bajo el mismo aviso legacy. 
 explícitos que pasan por `rechaza` también tienen categoría, código, destino y caller (§481).
 `Throwable.getStackTrace`, `Class.getInterfaces` y `Class.getDeclaredMethods` ahora publican
 aproximaciones tipadas con firma y caller (§482); el resto de aproximaciones aún usa avisos libres.
+Los accesos modelados a `Lifecycle` y `SavedStateRegistry` también publican contexto tipado (§483).
 `System.load*` publica nombre, caller y estado no
 cargado; Registro relaciona el nombre `.so` con rutas y ABI del inventario, sin cargarlo (§480).
 `--sin-ejecutar` y APK sin DEX no publican la lista DEX. Las pruebas Chromium sintéticas y el build
-de la plantilla verifican estos contratos en §476-§481 de
+de la plantilla verifican estos contratos en §476-§483 de
 [`docs/evidencia.md`](evidencia.md).
 
 ## Huecos que siguen abiertos en F0
@@ -68,8 +69,9 @@ de la plantilla verifican estos contratos en §476-§481 de
 3. Registrar por separado: build, conversión/instalación, actividad inicial, pulsos, persistencia,
    avisos recortados, error y llamadas nativas. «Abrió» no cierra las columnas posteriores.
 4. En F0, completar categorías para aproximaciones y los rechazos explícitos que aún no pasan por
-   `rechaza`. La familia de metadatos JVM ya publica aproximaciones con categoría, código, destino y
-   caller (§482); los rechazos cubiertos por `rechaza` ya incluyen contexto (§481).
+   `rechaza`. Los metadatos JVM y los accesos modelados de Lifecycle/SavedState ya publican
+   aproximaciones con categoría, código, destino y caller (§482-§483); los rechazos cubiertos por
+   `rechaza` ya incluyen contexto (§481).
    Los intentos de `System.load*` conservan nombre, actividad y caller, y Registro los relaciona con
    rutas/ABI del inventario sin abrir `.so` (§480). El fallback de API sin stub conserva destino y
    contexto (§479);
