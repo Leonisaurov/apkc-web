@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 461 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 462 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -214,6 +214,9 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9` y el gitlink `HEAD:studio` a `eda345635abc76dde59d36a483017c264f8d7648`; los pins anteriores quedan como registros históricos.
     Actualización (§491, índice de diagnósticos por aviso, fecha 2026-12-01): el pin del emulador sigue en
     `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9` y el gitlink `HEAD:studio` pasó a `b2593aa975b2d799f891a8379105e57c93e050e5`; los pins anteriores quedan como registros históricos.
+    Actualización (§492, cabecera ELF comparada con ABI, fecha 2026-12-01): el pin del emulador pasó a
+    `8202ce261b4da3d5f6219962ddae11ab72f7232f` y el gitlink `HEAD:studio` a
+    `11d5920a4d25d4c0a6e625574d75989b9303b2c4`; ambos quedan como registros históricos.
     Subir el emulador exige actualizar ese gitlink en el **mismo commit**. La fuente canónica la
     resuelve `tools/materializar-emulador.sh` (argumento, `APKC_EMULADOR_DIR`,
     `studio/apkc-emulador`) sin cambiar el contrato de 35 ficheros ni su `cmp` byte a byte.

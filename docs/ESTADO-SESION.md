@@ -7,7 +7,23 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-01
 
-### Entrega más reciente: §491
+### Entrega más reciente: §492
+
+F6 agrega una inspección limitada de las cabeceras ELF que vienen en `lib/<abi>/*.so`: lee como
+máximo 64 bytes, comprueba clase, endian, máquina, versión, tamaño de cabecera y `ET_DYN`, y publica
+`compatible`, `mismatch`, `malformada` o `no_inspeccionada`. Registro distingue esos estados y aclara
+que coincidir con la ABI de la ruta no valida que Android pueda cargar la biblioteca. Evidencia:
+`docs/evidencia/93-cabecera-elf-abi.md`; emulador
+`8202ce261b4da3d5f6219962ddae11ab72f7232f`, Studio `11d5920a4d25d4c0a6e625574d75989b9303b2c4`.
+
+Pasaron la prueba Go focal (0.004 s), el build WASM y `node prueba.js`. La fixture incluye ZIP con
+CRC roto después del header y ELF32/ELF64 que cubren coincidencias, clase/endian/máquina/tipo
+discordantes, formato malformado y ABI desconocida. No se abrió una APK real ni se ejecutó JNI, ART,
+Chromium, la suite completa, el gate o `e2e.sh`. El siguiente paso F6 es inspeccionar de forma
+acotada dependencias y símbolos de una biblioteca propia; F0, Compose general, Kotlin fuente y AAB
+ajeno siguen abiertos.
+
+### Entrega anterior: §491
 
 F0: Studio deja de filtrar todos los diagnósticos y cortes por cada aviso. Un índice `Map` agrupa
 los diagnósticos por mensaje y conserva la categoría y callers distintos; un `Set` identifica avisos
@@ -351,8 +367,12 @@ Actualización (§490, origen API de diagnóstico): el pin pasó a
 Actualización (§491, índice de diagnósticos por aviso): el pin del emulador sigue en
 `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9`, con gitlink de Studio `b2593aa975b2d799f891a8379105e57c93e050e5` y guardia `git -C studio rev-parse HEAD:apkc-emulador`
 → el mismo SHA.
-**Pin vigente al 2026-12-01**: `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9` (`AGENTS.md`, regla 14),
-con el gitlink `HEAD:studio` `b2593aa975b2d799f891a8379105e57c93e050e5`. El pin anterior
+Actualización (§492, cabecera ELF comparada con ABI): el pin del emulador pasó a
+`8202ce261b4da3d5f6219962ddae11ab72f7232f`, con gitlink de Studio `11d5920a4d25d4c0a6e625574d75989b9303b2c4` y guardia `git -C studio rev-parse HEAD:apkc-emulador`
+→ el mismo SHA.
+**Pin vigente al 2026-12-01**: `8202ce261b4da3d5f6219962ddae11ab72f7232f` (`AGENTS.md`, regla 14),
+con el gitlink `HEAD:studio` `11d5920a4d25d4c0a6e625574d75989b9303b2c4`. El pin anterior
+`5ac7cb16432d0f0cd4368e9711a6a683fe07dee9` y el gitlink `b2593aa975b2d799f891a8379105e57c93e050e5`, el pin anterior
 `f2d366f3e851ddd208de1e9921add2e2439fcfd1` y el gitlink `94dfab7f19c09057111bbf45e8b577fd56824e6a`,
 el pin anterior `a28d627b0d7ce47ce888bd55a7ef0fa2411eefc7` y el gitlink `bce502242c6d5ccf490c5d34ee0ef1ecc129c849`, el pin anterior `ffb1638b6c802fae9d363ffb536ff238aa9bfd1f` y el gitlink `41917a7d933e7c540258af8b4f2ee91b32001ee0`, y los gitlinks anteriores
 `3914ef110e559ff742e5684f6de69021bc463f38` y `1f8b7910a0d3c3e600f32bf7707bf6296e6690cc`, los pins `6c1e1acd6a9f98297da5a6dcb6b1b79ee117a0bc` y `379d97f9d0f23cbc4ec6a7b2b3403f4513269f64`, y el gitlink `aa63368b1807ece46fb91311819a0bf3f653369f`

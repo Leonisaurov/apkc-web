@@ -29,7 +29,7 @@ El preview es un modelo propio, aproximado y determinista para las rutas impleme
 | DEX multidex | El compilador reparte y empaqueta varias clases DEX; AAB multidex también se midió con `bundletool` (§223, §228-§230). | El preview carga `classes.dex`, `classes2.dex`, etc. en orden numérico y resuelve llamadas entre DEX (§360); esto no equivale a ejecutar ART. | **Parcial, medido en fixtures.** Reproducción: `apkc preview <apk>` para preview; el banco de build y bundle está descrito en [`docs/evidencia/11-emulador-check.md`](evidencia/11-emulador-check.md) §223-§230. APKs de terceros y hashes: pendientes por fila. |
 | Contrato del preview | JSON versionado en v2. | Studio acepta los modelos históricos sin versión (v0), v1 y v2; v2 exige una configuración explícita de perfil fijo, pantalla 360×640 dp, 160 dpi, locale y runtime del modelo. `nivelApi` se declara `null`, no se simula ART (§489). | **Parcial, medido en Go/WASM/Node.** El perfil todavía no es seleccionable y no describe un aparato Android real. `prueba-pestana.js` requiere una APK de ejemplo y keystore no preparados en este entorno; no se ejecutó Chromium. |
 | Framework Android y layouts | Recursos y referencias de framework se compilan contra el `android.jar` elegido. | El intérprete implementa un subconjunto de Dalvik y stubs; `LinearLayout`, `FrameLayout` y siete reglas de `RelativeLayout` están descritas. Los drawables XML publican un `<shape>` de raíz o el `<shape>` de un item de selector sin `state_*`. `ConstraintLayout`, estados de selector, ciclo de vida completo, servicios de sistema y otras APIs quedan fuera. | **Parcial, medido en fixtures.** `layout_alignParentBottom` verifica padding y margen (§487); selector y JSON comprueban el fallback sin estado, no ART ni captura (§488). Fuente y límites: [`docs/plan-emulacion.md`](plan-emulacion.md) §1; casos históricos en [`docs/evidencia/11-emulador-check.md`](evidencia/11-emulador-check.md) §205-§213. |
-| `.so`, JNI y Bionic | El empaquetado puede conservar `lib/<abi>/*.so`; el lector reporta ABI, ruta y tamaño. | No carga ELF, no llama JNI y no ejecuta el código nativo. `System.loadLibrary` y `System.load*` quedan inertes con aviso; no se abren los bytes de `.so`. | **Inventario medido; ejecución no soportada.** Aserción focal: `go test -run TestInertesSinCargaNativaNiRedEnElCodigo`; cobertura y límite: `studio/apkc-emulador/previewstubsframework_test.go` y [`docs/evidencia/15-apps-reales.md`](evidencia/15-apps-reales.md) §394-§395, §473. |
+| `.so`, JNI y Bionic | El empaquetado puede conservar `lib/<abi>/*.so`; el lector reporta ruta, ABI, tamaño ZIP y resultado de inspeccionar hasta 64 bytes de cabecera ELF (`compatible`, `mismatch`, `malformada`, `no_inspeccionada`). | Compara clase, endian, máquina y `ET_DYN`; no carga ELF, no llama JNI ni ejecuta código nativo. `System.loadLibrary` y `System.load*` quedan inertes con aviso. “Compatible” solo describe la cabecera y el nombre ABI de la ruta; no valida dependencias, relocaciones, Bionic ni carga (§492). | **Inventario y cabecera medidos; ejecución no soportada.** Aserciones focales: `TestInventarioNativoInspeccionaCabecerasSinLeerCuerpo`, `TestAvisoNativosNoEjecutados` y `TestInertesSinCargaNativaNiRedEnElCodigo`; cobertura y límite: `studio/apkc-emulador/previewstubsframework_test.go` y [`docs/evidencia/15-apps-reales.md`](evidencia/15-apps-reales.md) §394-§395, §473. |
 | Instalación/ejecución Android real | La salida es un APK firmado; AAB se valida como bundle. | El preview no instala ni arranca la APK bajo ART. Las ejecuciones en aparato citadas son oráculos externos puntuales, no una capacidad del canvas. | **Fuera de la ejecución del emulador web.** Comparación real vs preview requiere dispositivo y comandos `adb`; no se marca una APK como compatible por abrirla en el aparato. |
 
 ## Apps objetivo
@@ -47,9 +47,11 @@ El preview es un modelo propio, aproximado y determinista para las rutas impleme
 El preview publica `dexCargados` solo con los DEX que abrió y validó, en orden numérico. Studio
 muestra el total en el encabezado de Registro y las rutas (`classes.dex`, `classes2.dex`, …) como
 una línea de diagnóstico. Esto confirma carga y parseo; no afirma que cada método se haya ejecutado.
-El modelo también publica ruta, ABI y tamaño ZIP de `lib/<abi>/*.so`; Registro lo marca explícitamente
-como “nativa no ejecutada” y aclara que el tamaño viene de metadatos ZIP. No lee ni ejecuta esas
-bibliotecas. `ejecucion.cortes` describe los límites de pasos, tareas y pantallas con conteos y el
+El modelo también publica ruta, ABI, tamaño ZIP e inspección de hasta 64 bytes de la cabecera ELF de
+`lib/<abi>/*.so`; Registro lo marca explícitamente como “nativa no ejecutada”. El estado `compatible`
+solo confirma que los campos básicos de esa cabecera coinciden con la ABI de la ruta; no valida carga
+ni lee el cuerpo completo o ejecuta esas bibliotecas (§492). `ejecucion.cortes` describe los límites
+de pasos, tareas y pantallas con conteos y el
 contexto que se alcanzó; `ejecucion.diagnosticos` tipa el fallback de API sin stub con firma destino,
 actividad y método caller, y Studio agrupa callers bajo el mismo aviso legacy mediante un índice lineal (§491). Los rechazos
 explícitos que pasan por `rechaza` también tienen categoría, código, destino y caller (§481). El
@@ -80,10 +82,11 @@ de la plantilla verifican estos contratos en §476-§484 de
    aproximaciones con categoría, código, destino y caller (§482-§484); los rechazos cubiertos por
    `rechaza` ya incluyen contexto (§481).
    Los intentos de `System.load*` conservan nombre, actividad y caller, y Registro los relaciona con
-   rutas/ABI del inventario sin abrir `.so` (§480). El fallback de API sin stub conserva destino y
+   rutas/ABI del inventario sin cargar ni ejecutar `.so` (§480, §492). El fallback de API sin stub conserva destino y
    contexto (§479);
    los cortes están tipados para pasos, tareas y pantallas (§478), el inventario nativo se ve en
-   Registro (§477) y los DEX se publican en orden (§476). No leer ni hashear `.so`.
+   Registro (§477) y los DEX se publican en orden (§476). La primera etapa ELF solo lee hasta 64 bytes
+   de cabecera (§492); no leer ni hashear el cuerpo de `.so`.
 
 Hasta cerrar esos cuatro puntos, esta matriz es una **base de trabajo**, no una declaración de
 compatibilidad. F0 sigue pendiente por aproximaciones, rechazos y fixtures/hashes repetibles; F2

@@ -34,7 +34,8 @@ ofrece Studio.
   `classes2.dex`, etc., y ejecuta un subconjunto de Dalvik y de las APIs Android. Los layouts y
   widgets se dibujan como un modelo de Studio, no como vistas Android.
 - **Bibliotecas nativas:** el enlazador conserva `.so` dentro del APK y el preview inventaría ABI,
-  ruta y tamaño; no carga ELF, JNI, Bionic ni ejecuta instrucciones nativas.
+  ruta y tamaño; ahora compara con la ABI la cabecera ELF de hasta 64 bytes (§492). No carga ELF,
+  JNI, Bionic ni ejecuta instrucciones nativas.
 - **AAB:** se puede construir, firmar y verificar. Aún no se genera un APK desde un AAB de entrada,
   ni se instala, previsualiza o ejecuta el bundle.
 - **Arquitectura:** el materializador copia los ficheros `preview*.go` de
@@ -86,8 +87,9 @@ resultado esperado y el límite actual.
    slice de ServiceLoader valida e instancia proveedores DEX con errores Java capturables, inicializa
    superclases/interfaces por orden y protege snapshots/hot swap (§484). Falta cubrir las demás
    aproximaciones y revisar rechazos que no pasan por esa función. `System.load*`
-   publica nombre, actividad, caller y estado no cargado; Registro lo cruza con nombres y ABI del inventario sin abrir la
-   biblioteca (§480). No ejecutar JNI ni hashear `.so` en esta fase.
+   publica nombre, actividad, caller y estado no cargado; Registro lo cruza con nombres y ABI del
+   inventario (§480), cuya cabecera puede inspeccionarse hasta 64 bytes (§492). No ejecutar JNI ni
+   hashear el cuerpo de `.so` en esta fase.
 4. Separar el veredicto en `ejecutado`, `aproximado`, `ignorado con aviso` y `fallido`. Cada API
    desconocida debe aparecer en una lista ordenada y reproducible.
 
@@ -193,9 +195,10 @@ comportamiento; fallos con stack y método de DEX identificables.
 
 ### F6. JNI, ELF y apps nativas
 
-1. Inspeccionar solo la cabecera ELF con una lectura limitada a 64 bytes. Comparar clase, endian y
-   máquina con el ABI declarado en la ruta; distinguir `compatible`, `mismatch`, `malformada` y
-   `no inspeccionada`. No concluir que la biblioteca se puede cargar.
+1. **Implementado en §492.** Inspeccionar solo la cabecera ELF con una lectura limitada a 64 bytes.
+   Comparar clase, endian y máquina con el ABI declarado en la ruta; distinguir `compatible`,
+   `mismatch`, `malformada` y `no_inspeccionada`. Se comprueba `ET_DYN`, pero eso tampoco demuestra
+   que la biblioteca se pueda cargar.
 2. En una segunda entrega, leer `DT_NEEDED`, `JNI_OnLoad` y símbolos `Java_*` de una `.so` pequeña
    propia, con límites de lectura y ZIP adversarial.
 3. Hacer un spike acotado con una biblioteca C propia que exporte `JNI_OnLoad` y un método JNI.
