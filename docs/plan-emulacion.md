@@ -231,8 +231,9 @@ si hay que mostrarla) y se verifica de la punta al gate: `go test -run …` → 
 - **Qué se emula.**
   - `android:visibility` (`visible`, `invisible`, `gone`) en la medición y en la pintura.
   - `textSize` en `sp` y `dp`/`px` con la densidad del modelo, y `textColor`/`textStyle`.
-  - `background` con color propio (`#rrggbb`, `@color/x` del proyecto) y `ImageView` con un PNG
-    propio del APK (`src`, `@drawable/x`), decodificado en Go (sin librerías).
+  - `background` con color propio (`#rrggbb`, `@color/x` del proyecto), `<shape><solid>` y el
+    `<shape>` sin `state_*` de un `<selector>` XML (§488). `ImageView` con un PNG propio del APK
+    (`src`, `@drawable/x`), decodificado en Go (sin librerías). Los estados del selector siguen fuera.
   - `gravity` fino: `center_vertical|end`, `top|start`, `center` en contenedores y en hojas, con la
     misma tabla de bits que ya usa la colocación.
   - Estilos propios (`style="@style/x"`) resueltos desde `resources.arsc` para las propiedades que
