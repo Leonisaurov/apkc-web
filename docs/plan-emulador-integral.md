@@ -88,8 +88,9 @@ resultado esperado y el límite actual.
    superclases/interfaces por orden y protege snapshots/hot swap (§484). Falta cubrir las demás
    aproximaciones y revisar rechazos que no pasan por esa función. `System.load*`
    publica nombre, actividad, caller y estado no cargado; Registro lo cruza con nombres y ABI del
-   inventario (§480), cuya cabecera puede inspeccionarse hasta 64 bytes (§492). No ejecutar JNI ni
-   hashear el cuerpo de `.so` en esta fase.
+   inventario (§480), cuya cabecera se inspecciona hasta 64 bytes (§492). F6 analiza además
+   metadatos dinámicos en bibliotecas pequeñas, con tope de 1 MiB por `.so` y 4 MiB por APK (§493);
+   no ejecuta JNI ni hashea las bibliotecas.
 4. Separar el veredicto en `ejecutado`, `aproximado`, `ignorado con aviso` y `fallido`. Cada API
    desconocida debe aparecer en una lista ordenada y reproducible.
 
@@ -199,8 +200,9 @@ comportamiento; fallos con stack y método de DEX identificables.
    Comparar clase, endian y máquina con el ABI declarado en la ruta; distinguir `compatible`,
    `mismatch`, `malformada` y `no_inspeccionada`. Se comprueba `ET_DYN`, pero eso tampoco demuestra
    que la biblioteca se pueda cargar.
-2. En una segunda entrega, leer `DT_NEEDED`, `JNI_OnLoad` y símbolos `Java_*` de una `.so` pequeña
-   propia, con límites de lectura y ZIP adversarial.
+2. **Implementado en §493.** Leer `DT_NEEDED`, detectar `JNI_OnLoad` y enumerar símbolos `Java_*`
+   en bibliotecas pequeñas, con límites por archivo/APK y prueba ZIP. La comparación con una `.so`
+   propia coincide con `readelf` y `nm`; no afirma carga ni ejecución.
 3. Hacer un spike acotado con una biblioteca C propia que exporte `JNI_OnLoad` y un método JNI.
    Comparar tres opciones: subset de JNI en Go, intérprete de CPU/ELF local y runtime Android real
    externo. Medir licencias, arquitectura, seguridad, memoria y coste de mantener Bionic.

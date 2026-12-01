@@ -7,7 +7,20 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-01
 
-### Entrega más reciente: §492
+### Entrega más reciente: §493
+
+F6 inspecciona `DT_NEEDED`, presencia de `JNI_OnLoad` y símbolos `Java_*` de bibliotecas pequeñas.
+El tope es 1 MiB por archivo y 4 MiB acumulados por APK; nombres y listas también están acotados.
+Una `.so` C de host dio `libc.so.6`, `JNI_OnLoad` y `Java_org_example_Native_ping`, coincidiendo
+con `readelf` y `nm`. Evidencia: `docs/evidencia/94-elf-dependencias-simbolos.md`; emulador
+`35cbd831267ae78637428b4438c9000d88969d8b`, Studio `6fdeebb4fdfa2d382ece5c8cb2e5195ee303e774`.
+
+Pasaron Go focal, prueba opcional con el ELF real (`0.004 s`), build WASM y `node prueba.js`. La
+biblioteca de oráculo usa glibc y no es una `.so` Android; el parser no carga ni ejecuta JNI. No se
+probaron APK reales, ART, Chromium, la suite completa, el gate ni `e2e.sh`. El siguiente paso de F6
+es evaluar opciones de ejecución JNI con una biblioteca mínima y medir su coste y límites.
+
+### Entrega anterior: §492
 
 F6 agrega una inspección limitada de las cabeceras ELF que vienen en `lib/<abi>/*.so`: lee como
 máximo 64 bytes, comprueba clase, endian, máquina, versión, tamaño de cabecera y `ET_DYN`, y publica
@@ -370,8 +383,12 @@ Actualización (§491, índice de diagnósticos por aviso): el pin del emulador 
 Actualización (§492, cabecera ELF comparada con ABI): el pin del emulador pasó a
 `8202ce261b4da3d5f6219962ddae11ab72f7232f`, con gitlink de Studio `11d5920a4d25d4c0a6e625574d75989b9303b2c4` y guardia `git -C studio rev-parse HEAD:apkc-emulador`
 → el mismo SHA.
-**Pin vigente al 2026-12-01**: `8202ce261b4da3d5f6219962ddae11ab72f7232f` (`AGENTS.md`, regla 14),
-con el gitlink `HEAD:studio` `11d5920a4d25d4c0a6e625574d75989b9303b2c4`. El pin anterior
+Actualización (§493, dependencias y símbolos ELF acotados): el pin pasó a
+`35cbd831267ae78637428b4438c9000d88969d8b`, con gitlink de Studio `6fdeebb4fdfa2d382ece5c8cb2e5195ee303e774` y guardia `git -C studio rev-parse HEAD:apkc-emulador`
+→ el mismo SHA.
+**Pin vigente al 2026-12-01**: `35cbd831267ae78637428b4438c9000d88969d8b` (`AGENTS.md`, regla 14),
+con el gitlink `HEAD:studio` `6fdeebb4fdfa2d382ece5c8cb2e5195ee303e774`. El pin anterior
+`8202ce261b4da3d5f6219962ddae11ab72f7232f` y el gitlink `11d5920a4d25d4c0a6e625574d75989b9303b2c4`, el pin anterior
 `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9` y el gitlink `b2593aa975b2d799f891a8379105e57c93e050e5`, el pin anterior
 `f2d366f3e851ddd208de1e9921add2e2439fcfd1` y el gitlink `94dfab7f19c09057111bbf45e8b577fd56824e6a`,
 el pin anterior `a28d627b0d7ce47ce888bd55a7ef0fa2411eefc7` y el gitlink `bce502242c6d5ccf490c5d34ee0ef1ecc129c849`, el pin anterior `ffb1638b6c802fae9d363ffb536ff238aa9bfd1f` y el gitlink `41917a7d933e7c540258af8b4f2ee91b32001ee0`, y los gitlinks anteriores
