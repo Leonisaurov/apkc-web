@@ -7,7 +7,16 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-01
 
-### Entrega más reciente: §495
+### Entrega más reciente: §496
+
+Se generó un APK temporal con `apkc build --linker go --compiler go --signer go`, dentro de él se
+empaquetó la `.so` C real y se verificaron firmas v1–v4. `apkc preview` publicó los metadatos
+esperados; el hash de la biblioteca extraída coincide con el binario. APK SHA-256
+`7ff82cf915dcd69751bab69f494071ae46a6ceae4c80bd2b4c7c71e403ce6ce6`. Evidencia:
+`docs/evidencia/97-apk-real-con-lib-nativa.md`. La biblioteca usa glibc de Linux, no Bionic, y no se
+instaló ni ejecutó bajo ART.
+
+### Entrega anterior: §495
 
 Medí el análisis de metadatos de la `.so` real de §493: 35.9–40.3 µs nativo y 132–240 µs en WASM,
 con 194 asignaciones y ~76 KB por corrida (§495). El test es optativo y usa

@@ -202,7 +202,8 @@ comportamiento; fallos con stack y método de DEX identificables.
    que la biblioteca se pueda cargar.
 2. **Implementado en §493.** Leer `DT_NEEDED`, detectar `JNI_OnLoad` y enumerar símbolos `Java_*`
    en bibliotecas pequeñas, con límites por archivo/APK y prueba ZIP. La comparación con una `.so`
-   propia coincide con `readelf` y `nm`; no afirma carga ni ejecución.
+   propia coincide con `readelf` y `nm`; build/verify/preview de APK con esa biblioteca se midió en
+   §496. No afirma carga ni ejecución.
 3. **En curso (§494-§495).** Un control C con `dlopen`/`dlsym` carga la `.so` propia y llama los dos
    símbolos en Linux x86-64; confirma el comportamiento del ELF en el loader glibc del host. El
    parser de metadatos cuesta 35.9–40.3 µs nativo y 132–240 µs en WASM para el fixture de 15 KB
