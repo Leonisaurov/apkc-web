@@ -203,10 +203,13 @@ comportamiento; fallos con stack y método de DEX identificables.
 2. **Implementado en §493.** Leer `DT_NEEDED`, detectar `JNI_OnLoad` y enumerar símbolos `Java_*`
    en bibliotecas pequeñas, con límites por archivo/APK y prueba ZIP. La comparación con una `.so`
    propia coincide con `readelf` y `nm`; no afirma carga ni ejecución.
-3. **En curso (§494).** Un control C con `dlopen`/`dlsym` carga la `.so` propia y llama los dos
-   símbolos en Linux x86-64; confirma el comportamiento del ELF en el loader glibc del host. Siguen
-   pendientes la comparación de subset JNI en Go, intérprete CPU/ELF local y runtime Android externo,
-   además de medir memoria/coste y ejecutar el oráculo bajo Android real.
+3. **En curso (§494-§495).** Un control C con `dlopen`/`dlsym` carga la `.so` propia y llama los dos
+   símbolos en Linux x86-64; confirma el comportamiento del ELF en el loader glibc del host. El
+   parser de metadatos cuesta 35.9–40.3 µs nativo y 132–240 µs en WASM para el fixture de 15 KB
+   (§495). Decisión provisional: mantener el intérprete actual seguro y sin ejecución nativa mientras
+   se comparan subset JNI, intérprete CPU/ELF y ART externo. Faltan costes de memoria de APK grandes,
+   la comparación de los tres runtimes y el oráculo Android real; el intento de instalar ART local no
+   avanzó y no había KVM, adb ni emulator en el host.
 4. Probar ARM64 primero, después x86_64; añadir ABI solo con hardware/fixtures y medición. Resolver
    `dlopen`, relocaciones, TLS, señales, syscalls y dependencias transitivas antes de anunciar que
    carga un `.so`.

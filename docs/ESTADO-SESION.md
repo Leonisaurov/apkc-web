@@ -7,7 +7,17 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-01
 
-### Entrega más reciente: §494
+### Entrega más reciente: §495
+
+Medí el análisis de metadatos de la `.so` real de §493: 35.9–40.3 µs nativo y 132–240 µs en WASM,
+con 194 asignaciones y ~76 KB por corrida (§495). El test es optativo y usa
+`APKC_ELF_FIXTURE=/tmp/apkc-elf-real/libfixture.so`. Intenté instalar emulator/platform-tools/imagen
+Android 34; el nuevo `android-cli` quedó nueve minutos sin progreso ni paquetes y se detuvo. No hay
+KVM, adb, emulator, cross-compiler ARM64 ni QEMU disponibles, así que ART queda pendiente.
+Evidencia: `docs/evidencia/96-benchmark-elf-native-wasm.md`; pin emulador
+`a7220d3f545726db9c9199c897bd82cf2180802f`, Studio `25183109dffc2cefb14018f01f3fe3ef1cfe0766`.
+
+### Entrega anterior: §494
 
 El control de F6.3 cargó la `.so` de prueba con `dlopen`, encontró ambos símbolos mediante `dlsym`
 y ejecutó las funciones en el host: `JNI_OnLoad=0x00010006`, `ping(35)=42`. Esto verifica el ELF y
@@ -395,8 +405,12 @@ Actualización (§492, cabecera ELF comparada con ABI): el pin del emulador pas�
 Actualización (§493, dependencias y símbolos ELF acotados): el pin pasó a
 `35cbd831267ae78637428b4438c9000d88969d8b`, con gitlink de Studio `6fdeebb4fdfa2d382ece5c8cb2e5195ee303e774` y guardia `git -C studio rev-parse HEAD:apkc-emulador`
 → el mismo SHA.
-**Pin vigente al 2026-12-01**: `35cbd831267ae78637428b4438c9000d88969d8b` (`AGENTS.md`, regla 14),
-con el gitlink `HEAD:studio` `6fdeebb4fdfa2d382ece5c8cb2e5195ee303e774`. El pin anterior
+Actualización (§495, benchmark del parser ELF): el pin pasó a
+`a7220d3f545726db9c9199c897bd82cf2180802f`, con gitlink de Studio `25183109dffc2cefb14018f01f3fe3ef1cfe0766` y guardia `git -C studio rev-parse HEAD:apkc-emulador`
+→ el mismo SHA.
+**Pin vigente al 2026-12-01**: `a7220d3f545726db9c9199c897bd82cf2180802f` (`AGENTS.md`, regla 14),
+con el gitlink `HEAD:studio` `25183109dffc2cefb14018f01f3fe3ef1cfe0766`. El pin anterior
+`35cbd831267ae78637428b4438c9000d88969d8b` y el gitlink `6fdeebb4fdfa2d382ece5c8cb2e5195ee303e774`, el pin anterior
 `8202ce261b4da3d5f6219962ddae11ab72f7232f` y el gitlink `11d5920a4d25d4c0a6e625574d75989b9303b2c4`, el pin anterior
 `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9` y el gitlink `b2593aa975b2d799f891a8379105e57c93e050e5`, el pin anterior
 `f2d366f3e851ddd208de1e9921add2e2439fcfd1` y el gitlink `94dfab7f19c09057111bbf45e8b577fd56824e6a`,

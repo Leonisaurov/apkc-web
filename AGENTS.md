@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 464 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 465 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -220,6 +220,9 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     Actualización (§493, dependencias y símbolos ELF acotados, fecha 2026-12-01): el pin del emulador pasó a
     `35cbd831267ae78637428b4438c9000d88969d8b` y el gitlink `HEAD:studio` a
     `6fdeebb4fdfa2d382ece5c8cb2e5195ee303e774`; ambos quedan como registros históricos.
+    Actualización (§495, benchmark del parser ELF nativo/WASM, fecha 2026-12-01): el pin del emulador pasó a
+    `a7220d3f545726db9c9199c897bd82cf2180802f` y el gitlink `HEAD:studio` a
+    `25183109dffc2cefb14018f01f3fe3ef1cfe0766`; ambos quedan como registros históricos.
     Subir el emulador exige actualizar ese gitlink en el **mismo commit**. La fuente canónica la
     resuelve `tools/materializar-emulador.sh` (argumento, `APKC_EMULADOR_DIR`,
     `studio/apkc-emulador`) sin cambiar el contrato de 35 ficheros ni su `cmp` byte a byte.
