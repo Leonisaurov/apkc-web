@@ -47,8 +47,10 @@ muestra el total en el encabezado de Registro y las rutas (`classes.dex`, `class
 una línea de diagnóstico. Esto confirma carga y parseo; no afirma que cada método se haya ejecutado.
 El modelo también publica ruta, ABI y tamaño ZIP de `lib/<abi>/*.so`; Registro lo marca explícitamente
 como “nativa no ejecutada” y aclara que el tamaño viene de metadatos ZIP. No lee ni ejecuta esas
-bibliotecas. `--sin-ejecutar` y APK sin DEX no publican la lista DEX. La prueba Chromium sintética y
-el build de la plantilla verifican ambos contratos en §476-§477 de
+bibliotecas. `ejecucion.cortes` describe los límites de pasos, tareas y pantallas con conteos y el
+contexto que se alcanzó; Studio lo muestra como causa del corte. `--sin-ejecutar` y APK sin DEX no
+publican la lista DEX. Las pruebas Chromium sintéticas y el build de la plantilla verifican estos
+contratos en §476-§478 de
 [`docs/evidencia.md`](evidencia.md).
 
 ## Huecos que siguen abiertos en F0
@@ -59,12 +61,12 @@ el build de la plantilla verifican ambos contratos en §476-§477 de
    stdout/stderr, tiempo y código de salida. Las mediciones históricas tienen hashes de pin distintos.
 3. Registrar por separado: build, conversión/instalación, actividad inicial, pulsos, persistencia,
    avisos recortados, error y llamadas nativas. «Abrió» no cierra las columnas posteriores.
-4. En F0, ampliar el reporte para categorizar avisos y mostrar la causa de corte junto con actividad
-   y método alcanzados. Registro ya muestra ruta, ABI y tamaño reportado por el ZIP, con la nota
-   “nativa no ejecutada” (§477); queda enlazar esa ficha con la llamada JNI intentada. La lista DEX
-   ya se publica en orden (§476). No leer ni hashear `.so`.
+4. En F0, clasificar avisos por tipo y origen, y relacionar las bibliotecas/ABI inventariadas con el
+   punto del código que intentó una llamada JNI. La causa de corte ya es estructurada para pasos,
+   tareas y pantallas (§478); el inventario nativo se ve en Registro (§477) y los DEX se publican
+   en orden (§476). No leer ni hashear `.so`.
 
 Hasta cerrar esos cuatro puntos, esta matriz es una **base de trabajo**, no una declaración de
-compatibilidad. La siguiente entrega de F0 clasificará los avisos y mostrará el motivo de corte junto
-con las bibliotecas y ABI detectados; después F2 añadirá la APK compañera del AAB propio y abordará
+compatibilidad. La siguiente entrega de F0 clasificará avisos por origen y enlazará intentos JNI con
+el inventario nativo; después F2 añadirá la APK compañera del AAB propio y abordará
 la conversión de AAB ajenos.

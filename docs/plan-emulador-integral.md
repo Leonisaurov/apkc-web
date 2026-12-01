@@ -61,9 +61,11 @@ resultado esperado y el límite actual.
    Termux, una app Compose propia, un juego Godot y una app JNI de prueba. Registrar por separado
    compilación, instalación/conversión, primera pantalla, interacción, persistencia y errores.
 3. Hacer que el diagnóstico de preview identifique actividad alcanzada, stub invocado, ABI y
-   bibliotecas presentes, llamada JNI intentada y causa de corte. `dexCargados` ya publica las
-   entradas DEX parseadas en orden y Studio las muestra en Registro (§476). No abrir ni hashear
-   `.so` en esta fase: la auditoría mostró que ese coste puede ser alto y no aporta ejecución.
+   bibliotecas presentes, llamada JNI intentada y causa de corte. `dexCargados` publica las
+   entradas DEX parseadas en orden (§476); Studio muestra el inventario `.so` como no ejecutado
+   (§477); y `ejecucion.cortes` identifica los límites de pasos, tareas y pantallas (§478). No abrir
+   ni hashear `.so` en esta fase: la auditoría mostró que ese coste puede ser alto y no aporta
+   ejecución.
 4. Separar el veredicto en `ejecutado`, `aproximado`, `ignorado con aviso` y `fallido`. Cada API
    desconocida debe aparecer en una lista ordenada y reproducible.
 
@@ -202,10 +204,9 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-Completar **F0** con un reporte visible en Studio de avisos por categoría y causa de corte junto a
-la actividad/método alcanzados. Registro ya muestra cada biblioteca `.so`, su ABI y tamaño con la
-nota “nativa no ejecutada” (§477); queda relacionar esa ficha con la llamada JNI intentada. La lista
-ordenada de DEX ya está publicada (§476). En paralelo, fijar los artefactos de la matriz donde sea
-posible. Después
+Completar **F0** con categorías de aviso basadas en origen y la relación entre el punto que intentó
+JNI y la biblioteca/ABI declarada. El inventario ya es visible (§477) y las salvaguardas ya informan
+la causa estructurada (§478). En paralelo, fijar los artefactos de la matriz donde sea posible.
+Después
 abordar **F2** para conservar una APK compañera en builds propios y medir la conversión de bundles
 ajenos.
