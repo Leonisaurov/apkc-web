@@ -241,8 +241,25 @@ case "$tarea" in
     ;;
   harness)
     if [ ! -f "$APKC_HARNESS/zipcheck.py" ]; then
-      printf 'clonando apkc-harness en %s\n' "$APKC_HARNESS" >&2
-      git clone --depth 1 https://github.com/Leonisaurov/apkc-harness.git "$APKC_HARNESS" >&2
+      APKC_HARNESS_COMMIT=d4793e9a7b4644a9abd4a5e10ba00bcc56e96c43
+      APKC_HARNESS_SHA256=c5e56118976e70a4689988e9a64540b4b480d16b8b853b8eed6e1630bd077023
+      APKC_HARNESS_URL=https://codeload.github.com/Leonisaurov/apkc-harness/tar.gz/$APKC_HARNESS_COMMIT
+      if [ -d "$APKC_HARNESS" ] && [ -n "$(find "$APKC_HARNESS" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+        printf 'APKC_HARNESS ya existe y no contiene zipcheck.py; no se sobrescribe: %s\n' "$APKC_HARNESS" >&2
+        exit 2
+      fi
+      APKC_HARNESS_TMP=$(mktemp -d "$TMP/apkc-harness.XXXXXX")
+      trap 'rm -rf "$APKC_HARNESS_TMP"' 0
+      printf 'descargando apkc-harness %s en archivo temporal\n' "$APKC_HARNESS_COMMIT" >&2
+      curl -fsSL --retry 2 "$APKC_HARNESS_URL" -o "$APKC_HARNESS_TMP/archive.tar.gz"
+      printf '%s  %s\n' "$APKC_HARNESS_SHA256" "$APKC_HARNESS_TMP/archive.tar.gz" | sha256sum -c -
+      mkdir -p "$APKC_HARNESS_TMP/src"
+      tar -xzf "$APKC_HARNESS_TMP/archive.tar.gz" --strip-components=1 -C "$APKC_HARNESS_TMP/src"
+      [ -f "$APKC_HARNESS_TMP/src/zipcheck.py" ] || { printf 'el archivo de apkc-harness no contiene zipcheck.py\n' >&2; exit 2; }
+      mkdir -p "$APKC_HARNESS"
+      cp -R "$APKC_HARNESS_TMP/src/." "$APKC_HARNESS/"
+      trap - 0
+      rm -rf "$APKC_HARNESS_TMP"
     fi
     printf '%s\n' "$APKC_HARNESS/zipcheck.py"
     ;;
@@ -359,7 +376,7 @@ Corredor de pruebas de apkc-web. Elige una tarea; el entorno ya está fijado.
   sh tools/correr.sh gate              página de punta a punta: SOLO si el usuario lo pide
   sh tools/correr.sh banco             los cinco caminos de ejecución
   sh tools/correr.sh jar [api]         ruta del android.jar local
-  sh tools/correr.sh harness           clona el oráculo de zip si falta
+  sh tools/correr.sh harness           descarga el oráculo de zip fijado y verificado si falta
   sh tools/correr.sh sitio             empaqueta el sitio estático
   sh tools/correr.sh publicar          empaqueta, publica y verifica sobre el host
   sh tools/correr.sh env               exports del entorno resuelto (eval "$(... env)")

@@ -7,6 +7,26 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-01
 
+### Entrega más reciente: §484
+
+Se cerró un slice de ServiceLoader: valida proveedores presentes en DEX, ejecuta su constructor,
+cachea instancias por loader y envuelve fallos de inicialización/constructor con causa Java. El parser
+conserva flags/interfaces y limita listas DEX; snapshots recuperan los metadatos y hot swap rechaza
+jerarquías que el delta no puede representar. Evidencia: `docs/evidencia/85-serviceloader-proveedores.md`.
+Emulador `4f787c280ebc6baf303e8e0b08f14c5c38182b16`; Studio `98d0f74e41a3b59a0e1f930a5b06d9fcc12b7fcf`;
+el gitlink anidado coincide con el SHA del emulador. El padre aún tiene el cambio local de gitlink y
+el commit de entrega se guarda después de actualizar este traspaso.
+
+La verificación de esta entrega pasó: Go focal `2.330s`; suite Go filtrada `182.046s` excluyendo
+seis pruebas con fixtures ausentes; WASM, `node prueba.js` y Chromium (`267/0`). La suite sin filtrar
+sigue bloqueada por el stub AOSP completo, el APK de F-Droid y el JSON histórico de evidencia; no se
+volvió a correr la APK real de F-Droid. El instalador `harness` ahora baja un codeload fijado por
+commit y SHA-256; instalación limpia, `zipcheck.py` sobre la APK de ejemplo y `doctor` pasaron.
+El borrador de onboarding quedó en revisión 5 y requiere revisión/publicación desde configuración;
+no se aplicó ni publicó. No hubo gate, publicación web ni push. F0 sigue abierto. Próxima pieza
+funcional: F2.1, guardar una APK compañera en el build propio de AAB; mantener preparado el contrato
+versionado build/preview de F7 antes de ampliar Kotlin/Compose.
+
 La iteración local tipa rechazos explícitos (`api-rechazada`) y aproximaciones de metadatos JVM y
 Lifecycle/SavedState (`api-aproximada`); Registro muestra firma, actividad y caller. Evidencia
 §481-§483: emulador `93f2588c5ae0064be6dce8246d5201980b4d4f27`, Studio

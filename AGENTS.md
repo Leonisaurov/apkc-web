@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 453 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 454 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -17,7 +17,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 | `docs/matriz-compatibilidad-emulador.md` | línea base parcial de F0 para Java/XML, Kotlin, Compose, AAB, `.so` y las apps objetivo; los estados remiten a mediciones y comandos | actualizar en cada cambio de cobertura; distinguir build, preview y ejecución real; no cerrar F0 sin fixtures/hashes o límites explícitos |
 | `docs/plan-incremental-web.md` y `docs/plan-android-jar-propio.md` | lo **decidido y aún abierto**: un incremental propio para el modo web (I1-I5; mide por qué el `--inc` no sirve en la pestaña) y un `android.jar` redistribuible desde fuentes de AOSP (`tools/androidjar/`: J2-J4 hechas con run real; J5 hecha en local, pendiente en el sitio publicado; el jar **no** se usa aún en la página para compilar) | leerlos antes de tocar tiempos de compilación o el empaquetado del jar |
 | `apps.md` | informe de ejecutar apps Android desde Termux/chroot: qué falla, por qué y el `am` con `BOOTCLASSPATH` | leerlo y reproducir sus comandos |
-| `tools/entorno.sh` | el entorno del repo y del corredor en un solo sitio (`HOME`, `PREFIX`, `ANDROID_HOME`, `PATH`, envoltorio de `tcr` con guardia de 300 MiB y `LD_LIBRARY_PATH` de chromium); tareas `test`, `wasm`, `wisp`, `wisp-externo`, `gate`, `banco`, `jar`, `harness`, `sitio`, `publicar`, `doctor`, `corredor` y `tareas` | `sh tools/correr.sh corredor` y `sh tools/correr.sh tareas` |
+| `tools/entorno.sh` | el entorno del repo y del corredor en un solo sitio (`HOME`, `PREFIX`, `ANDROID_HOME`, `PATH`, envoltorio de `tcr` con guardia de 300 MiB y `LD_LIBRARY_PATH` de chromium); `harness` instala desde un archivo codeload fijado y verificado; tareas `test`, `wasm`, `wisp`, `wisp-externo`, `gate`, `banco`, `jar`, `harness`, `sitio`, `publicar`, `doctor`, `corredor` y `tareas` | `sh tools/correr.sh corredor` y `sh tools/correr.sh tareas` |
 | `tools/correr.sh` | único punto de entrada para elegir tarea: `sh tools/correr.sh <tarea>` o `sh tools/correr.sh -- <mando>`; el gate **solo se corre si el usuario lo pide** | `sh tools/correr.sh tareas` (sin correr nada) |
 | `tools/gate-local.sh` | alias de compatibilidad con mandos guardados; equivale a `sh tools/correr.sh gate` | `sh tools/gate-local.sh` (cuando se pida el gate) |
 | `tools/sdk34.sh` | SDK espejo con solo `build-tools/34.0.0` y `android-34`: `apkc` elige la build-tools más alta y sin esto un escritorio con 36.0.0 pediría android-36 | `sh tools/sdk34.sh "$TMP/apkc-sdk34"` |

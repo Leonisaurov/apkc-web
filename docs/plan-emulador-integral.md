@@ -25,8 +25,8 @@ ofrece Studio.
 ## Línea base verificada por la auditoría
 
 - **Compilación web:** `apkc build --linker go --compiler go` compila fuentes Java, enlaza recursos,
-  empaqueta y firma APK en el navegador. El backend Go también ensambla y firma AAB; este plan
-  añade el selector de Studio para esa salida.
+  empaqueta y firma APK en el navegador. El backend Go también ensambla y firma AAB; Studio ya
+  ofrece el selector y verifica/descarga `app.aab` (F1, cerrada).
 - **Kotlin y Compose:** no hay una ruta general de compilación Kotlin/Compose en el modo Go de la
   pestaña. `preview` tiene recorridos Compose medidos, pero no incorpora el runtime ni el renderer
   general de Compose.
@@ -44,6 +44,19 @@ ofrece Studio.
 La evidencia existente y sus límites están en [la fase de emulación](plan-emulacion.md),
 [la fase Compose](plan-fase-h-paridad-compose.md), [el inventario](plan.md) y
 [la evidencia reproducible](evidencia.md). Este plan no convierte hipótesis en resultados.
+
+## Dependencias de trabajo
+
+F0 sigue reuniendo fixtures, hashes y diagnósticos, pero no bloquea cada avance de build: la APK
+compañera de un AAB propio (F2.1) y la prueba de viabilidad de Kotlin (F3.1) pueden avanzar con sus
+propias fixtures mientras F0 conserva una base mínima de regresión. Cada entrega sigue siendo un
+cambio pequeño, con su resultado medido y sus límites escritos.
+
+Antes de ampliar más formatos y motores, adelantar el primer corte arquitectónico de F7: acordar un
+resultado de build que distinga APK/AAB y un sobre de preview versionado que Studio pueda consumir
+sin depender de tipos privados de Go. Esto fija la frontera entre el emulador, el editor y cada
+toolchain; la separación en paquetes y la retirada del materializador quedan para después de medir
+paridad nativa y WASM.
 
 ## Orden de implementación
 
@@ -67,8 +80,10 @@ resultado esperado y el límite actual.
    `ejecucion.diagnosticos` publica destino y caller para el fallback de API sin stub (§479); los
    rechazos que pasan por `rechaza` llevan categoría, código, destino y caller (§481). Las
    aproximaciones de metadatos JVM (`getStackTrace`, `getInterfaces`, `getDeclaredMethods`) llevan
-   contexto tipado (§482), al igual que los accesos modelados de Lifecycle/SavedState (§483); falta
-   cubrir las demás aproximaciones y revisar rechazos que no pasan por esa función. `System.load*`
+   contexto tipado (§482), al igual que los accesos modelados de Lifecycle/SavedState (§483); el
+   slice de ServiceLoader valida e instancia proveedores DEX con errores Java capturables, inicializa
+   superclases/interfaces por orden y protege snapshots/hot swap (§484). Falta cubrir las demás
+   aproximaciones y revisar rechazos que no pasan por esa función. `System.load*`
    publica nombre, actividad, caller y estado no cargado; Registro lo cruza con nombres y ABI del inventario sin abrir la
    biblioteca (§480). No ejecutar JNI ni hashear `.so` en esta fase.
 4. Separar el veredicto en `ejecutado`, `aproximado`, `ignorado con aviso` y `fallido`. Cada API
@@ -93,8 +108,9 @@ formato, construye/verifica/descarga el bundle y mantiene intacta la APK y la vi
 **Criterio de cierre:** build debug AAB dentro de Chromium, bundle con config, manifiesto, recursos
 y DEX; descarga `app.aab`; `apkc verify` confirma firma v1; no se ofrece APK/idsig obsoletos, no
 cambia la APK anterior ni se invoca `preview`/hot swap. La compilación APK mantiene sus
-comprobaciones, firma v4 y preview. Resultado: `studio/prueba-pestana.js`, 264 comprobaciones,
-0 fallos. Release comparte el mismo camino de `compilarCon` y conserva su keystore de release.
+comprobaciones, firma v4 y preview. Resultado más reciente: `studio/prueba-pestana.js`, 267
+comprobaciones, 0 fallos (§484). Release comparte el mismo camino de `compilarCon` y conserva su
+keystore de release.
 
 ### F2. Convertir bundles en artefactos ejecutables
 
@@ -142,6 +158,10 @@ fase produce una frontera concreta y una propuesta revisada antes de integrarlo.
    si la pantalla viene de XML, de Compose o de una aproximación.
 4. Comparar capturas con una app Android real mediante `tools/metricas-visual.py`, con viewport,
    densidad, fuente y tema fijados. Agregar resultados de interacción aparte del diff visual.
+5. Mantener una línea XML separada del renderer Compose. Corregir reglas de `RelativeLayout` una por
+   una (siguiente candidata: `layout_alignParentBottom`) y resolver drawables XML por estado
+   medible (siguiente candidata: selector con `<shape>` predeterminado), cada uno con salida JSON y
+   captura Android real. Los vectores y los estados pulsado/seleccionado siguen siendo tareas aparte.
 
 **Criterio de cierre:** cada componente aprobado tiene fixture visual, interacción repetible y
 métrica; ningún componente no implementado se pinta como control funcional.
@@ -163,15 +183,18 @@ comportamiento; fallos con stack y método de DEX identificables.
 
 ### F6. JNI, ELF y apps nativas
 
-1. Aceptar `.so` con estructura válida por ABI y reportar dependencias, símbolos de JNI y llamadas a
-   `System.loadLibrary` sin cargar el binario.
-2. Hacer un spike acotado con una biblioteca C propia que exporte `JNI_OnLoad` y un método JNI.
+1. Inspeccionar solo la cabecera ELF con una lectura limitada a 64 bytes. Comparar clase, endian y
+   máquina con el ABI declarado en la ruta; distinguir `compatible`, `mismatch`, `malformada` y
+   `no inspeccionada`. No concluir que la biblioteca se puede cargar.
+2. En una segunda entrega, leer `DT_NEEDED`, `JNI_OnLoad` y símbolos `Java_*` de una `.so` pequeña
+   propia, con límites de lectura y ZIP adversarial.
+3. Hacer un spike acotado con una biblioteca C propia que exporte `JNI_OnLoad` y un método JNI.
    Comparar tres opciones: subset de JNI en Go, intérprete de CPU/ELF local y runtime Android real
    externo. Medir licencias, arquitectura, seguridad, memoria y coste de mantener Bionic.
-3. Probar ARM64 primero, después x86_64; añadir ABI solo con hardware/fixtures y medición. Resolver
+4. Probar ARM64 primero, después x86_64; añadir ABI solo con hardware/fixtures y medición. Resolver
    `dlopen`, relocaciones, TLS, señales, syscalls y dependencias transitivas antes de anunciar que
    carga un `.so`.
-4. Usar Godot y un juego nativo como pruebas de estrés, no como la primera biblioteca JNI. Termux
+5. Usar Godot y un juego nativo como pruebas de estrés, no como la primera biblioteca JNI. Termux
    requiere además shell, syscalls, pseudo terminal y filesystem; mantenerlo como perfil aparte.
 
 **Criterio de cierre:** app JNI mínima real llama a una función nativa y actualiza la pantalla; una
@@ -181,15 +204,18 @@ no cuenta como ejecución nativa.
 
 ### F7. Arquitectura y rendimiento
 
-1. Definir un paquete público de preview con tipos de APK, manifiesto, recursos, árbol, eventos y
-   resultados de ejecución. Sustituir el acoplamiento por tipos no exportados entre Studio y el
-   emulador.
-2. Hacer que `tools/materializar-emulador.sh` genere un módulo/import estable o integrar el
+1. Adelantar un contrato versionado mínimo para resultados de build y preview: formato, API,
+   configuración del dispositivo, árbol, eventos, diagnósticos y causa de corte. Studio no debe
+   inferir compatibilidad por ausencia de campos.
+2. Después definir un paquete público de preview con tipos de APK, manifiesto, recursos, árbol,
+   eventos y resultados de ejecución. Sustituir el acoplamiento por tipos no exportados entre Studio
+   y el emulador.
+3. Hacer que `tools/materializar-emulador.sh` genere un módulo/import estable o integrar el
    emulador como dependencia del fork con un solo camino de build; retirar copias duplicadas solo
    después de tener paridad nativa/WASM.
-3. Separar lector ZIP/APK, motor DEX, APIs Android, layout, Compose, renderer y transporte de UI.
+4. Separar lector ZIP/APK, motor DEX, APIs Android, layout, Compose, renderer y transporte de UI.
    Mantener el formato JSON versionado para que Studio no dependa de estructuras internas de Go.
-4. Añadir benchmarks de APK chico, APK multidex, APK con recursos grandes, `.so` grande y pantalla
+5. Añadir benchmarks de APK chico, APK multidex, APK con recursos grandes, `.so` grande y pantalla
    Compose; registrar memoria, latencia y tamaño WASM. Optimizar solo cuellos medidos.
 
 **Criterio de cierre:** resultados idénticos para el corpus anterior, comandos nativo/WASM en verde,
@@ -209,8 +235,11 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-Completar **F0** tipando otras aproximaciones de framework/runtime, revisar rechazos aún sin
-clasificar y rastrear la corrida Chromium `264/3` no reproducida (§482); después fijar fixtures y
-hashes repetibles para la matriz. Lifecycle/SavedState está medido en §483; los metadatos JVM en
-§482 y los rechazos cubiertos por `rechaza` en §481. Después abordar **F2** para conservar una APK
-compañera en builds propios y medir la conversión de bundles ajenos.
+El slice de ServiceLoader está implementado y medido en §484: cubre proveedores DEX, orden de
+inicialización, causas Java capturables, snapshot y hot swap. El fixture de F-Droid con SHA histórico
+existe en la evidencia, pero no está en este checkout: no se afirma que la app completa avance hasta
+repetir la corrida con ese APK. La siguiente entrega funcional es conservar una APK compañera en el
+mismo build de un AAB propio (F2.1), comparar firma, manifest, recursos y DEX, y ofrecer esa APK al
+preview sin recompilar fuentes. En paralelo, preparar el contrato mínimo de build/preview de F7 antes
+de ampliar Kotlin y Compose. F0 permanece activo para conseguir corpus reproducible y revisar
+aproximaciones restantes; la corrida Chromium `264/3` continúa sin reproducirse (§482-§484).

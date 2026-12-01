@@ -33,6 +33,7 @@ const (
 	dexTypeSize      = 4
 	dexProtoSize     = 12
 	dexClassDefSize  = 32
+	maxDexTypeList   = 1 << 16
 	dexMagicPrefix   = "dex\n"
 	dexChecksumAt    = 8  // adler32 over everything after it
 	dexSignatureAt   = 12 // sha-1 over everything after it
@@ -98,11 +99,12 @@ type dexMethod struct {
 }
 
 type dexClass struct {
-	name     string
-	super    string
-	access   uint32
-	directs  int
-	virtuals int
+	name       string
+	super      string
+	access     uint32
+	interfaces []string
+	directs    int
+	virtuals   int
 
 	// where this class's own data starts, so the reader of class_data_item can be pointed at
 	// it without the caller recomputing the offset of the entry
@@ -412,6 +414,36 @@ func (d *dexFile) stringAt(i uint32) (string, error) {
 	return d.strings[i], nil
 }
 
+// typeList resolves the shared DEX type_list shape used by proto parameters and implemented
+// interfaces. The section is four-byte aligned and each member is a ushort type_id.
+func (d *dexFile) typeList(off uint32, section string) ([]string, error) {
+	if off == 0 {
+		return nil, nil
+	}
+	if off&3 != 0 {
+		return nil, fmt.Errorf("%s type_list offset %d is not four-byte aligned", section, off)
+	}
+	if err := rangoDex(d.raw, off, 4, section+" type_list"); err != nil {
+		return nil, err
+	}
+	count := dexLittleEndian.Uint32(d.raw[off:])
+	if count > maxDexTypeList {
+		return nil, fmt.Errorf("%s type_list count %d exceeds the DEX limit", section, count)
+	}
+	if err := rangoDex(d.raw, off, 4+uint64(count)*2, section+" type_list"); err != nil {
+		return nil, err
+	}
+	tipos := make([]string, 0, count)
+	for i := uint32(0); i < count; i++ {
+		idx := uint32(binary.LittleEndian.Uint16(d.raw[off+4+i*2:]))
+		if err := indiceDex(idx, len(d.types), section+" type"); err != nil {
+			return nil, err
+		}
+		tipos = append(tipos, d.types[idx])
+	}
+	return tipos, nil
+}
+
 func (d *dexFile) resolveTypes() error {
 	n, off := d.tableOff["type_ids"][0], d.tableOff["type_ids"][1]
 	if err := rangoDex(d.raw, off, uint64(n)*dexTypeSize, "type_ids"); err != nil {
@@ -446,21 +478,11 @@ func (d *dexFile) resolveTypes() error {
 		}
 		p := dexProto{shorty: shorty, returnType: d.types[retIdx]}
 		if paramsOff != 0 {
-			// type_item es un ushort por parametro, packed: avanzar de a 4 leia el
-			// doble de lejos y devolvia descriptores que no existian
-			if err := rangoDex(d.raw, paramsOff, 4, "proto_ids params"); err != nil {
-				return fmt.Errorf("proto_ids #%d: %w", i, err)
-			}
-			count := dexLittleEndian.Uint32(d.raw[paramsOff:])
-			if err := rangoDex(d.raw, paramsOff, 4+uint64(count)*2, "proto_ids params"); err != nil {
-				return fmt.Errorf("proto_ids #%d: %w", i, err)
-			}
-			for k := uint32(0); k < count; k++ {
-				tidx := uint32(binary.LittleEndian.Uint16(d.raw[paramsOff+4+k*2:]))
-				if err := indiceDex(tidx, len(d.types), "proto_ids param type"); err != nil {
-					return fmt.Errorf("proto_ids #%d: %w", i, err)
-				}
-				p.params = append(p.params, d.types[tidx])
+			// type_item es un ushort por parámetro. La misma forma type_list aparece en
+			// class_defs.interfaces_off.
+			p.params, err = d.typeList(paramsOff, fmt.Sprintf("proto_ids #%d params", i))
+			if err != nil {
+				return err
 			}
 		}
 		d.protos = append(d.protos, p)
@@ -532,6 +554,7 @@ func (d *dexFile) resolveClasses() error {
 		cidx := dexLittleEndian.Uint32(d.raw[base:])
 		access := dexLittleEndian.Uint32(d.raw[base+4:])
 		super := dexLittleEndian.Uint32(d.raw[base+8:])
+		interfacesOff := dexLittleEndian.Uint32(d.raw[base+12:])
 		classDataOff := dexLittleEndian.Uint32(d.raw[base+24:])
 		staticValuesOff := dexLittleEndian.Uint32(d.raw[base+28:])
 		if err := indiceDex(cidx, len(d.types), "class_defs class"); err != nil {
@@ -542,6 +565,11 @@ func (d *dexFile) resolveClasses() error {
 		}
 		c := dexClass{name: d.types[cidx], super: d.types[super], access: access, dataOff: classDataOff,
 			staticValuesOff: staticValuesOff}
+		interfaces, err := d.typeList(interfacesOff, fmt.Sprintf("class_defs #%d interfaces", i))
+		if err != nil {
+			return err
+		}
+		c.interfaces = interfaces
 		if classDataOff != 0 {
 			// class_data_item: sizes first as uleb128 (static fields, instance fields,
 			// direct methods, virtual methods); only the two method counts are needed here
@@ -564,6 +592,30 @@ func (d *dexFile) resolveClasses() error {
 			c.directs, c.virtuals = int(directs), int(virtuals)
 		}
 		d.classes = append(d.classes, c)
+	}
+	return d.validateClassInterfaces()
+}
+
+// validateClassInterfaces checks class_def interface lists after all definitions are available.
+// External interfaces need not be present in this DEX, but every descriptor must name a class and
+// any local definition must carry ACC_INTERFACE.
+func (d *dexFile) validateClassInterfaces() error {
+	if d == nil {
+		return nil
+	}
+	definidas := make(map[string]dexClass, len(d.classes))
+	for _, clase := range d.classes {
+		definidas[clase.name] = clase
+	}
+	for _, clase := range d.classes {
+		for _, descriptor := range clase.interfaces {
+			if len(descriptor) < 3 || descriptor[0] != 'L' || descriptor[len(descriptor)-1] != ';' {
+				return fmt.Errorf("class_defs %s: interface descriptor %q is not a class", clase.name, descriptor)
+			}
+			if declarada, existe := definidas[descriptor]; existe && declarada.access&0x0200 == 0 {
+				return fmt.Errorf("class_defs %s: %q is defined locally without ACC_INTERFACE", clase.name, descriptor)
+			}
+		}
 	}
 	return nil
 }

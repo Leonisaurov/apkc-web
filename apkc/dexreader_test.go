@@ -8,6 +8,7 @@ package main
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"strings"
 	"testing"
 )
@@ -236,5 +237,39 @@ func TestDecodeMUTF8SpellsTheTwoThingsUTF8DoesNot(t *testing.T) {
 	}
 	if _, err := decodeMUTF8([]byte{0xE2, 0x82}); err == nil {
 		t.Error("a truncated three byte form was accepted")
+	}
+}
+
+func TestDexTypeListRejectsCountThatCannotFitItsIndexSpace(t *testing.T) {
+	raw := make([]byte, 8)
+	binary.LittleEndian.PutUint32(raw[4:], maxDexTypeList+1)
+	d := &dexFile{raw: raw}
+	if _, err := d.typeList(4, "test"); err == nil || !strings.Contains(err.Error(), "exceeds the DEX limit") {
+		t.Fatalf("type_list grande recibió err=%v; se esperaba rechazo antes de reservar memoria", err)
+	}
+}
+
+func TestDexInterfacesRequireClassDescriptorsAndLocalInterfaceFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		interfaz string
+		flags    uint32
+	}{
+		{name: "descriptor primitivo", interfaz: "I"},
+		{name: "clase local", interfaz: "Ltest/NoEsInterfaz;", flags: 0x0001},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &dexFile{classes: []dexClass{
+				{name: "Ltest/Holder;", interfaces: []string{tc.interfaz}, access: 0x0001},
+				{name: "Ltest/NoEsInterfaz;", access: tc.flags},
+			}}
+			if err := d.validateClassInterfaces(); err == nil {
+				t.Fatal("el lector aceptó una declaración que no nombra una interfaz")
+			}
+		})
+	}
+	valido := &dexFile{classes: []dexClass{{name: "Ltest/Holder;", interfaces: []string{"Landroid/view/View$OnClickListener;"}}}}
+	if err := valido.validateClassInterfaces(); err != nil {
+		t.Errorf("una interfaz externa bien formada no debe requerir estar en este DEX: %v", err)
 	}
 }
