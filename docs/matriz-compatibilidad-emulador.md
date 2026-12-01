@@ -51,7 +51,7 @@ El modelo también publica ruta, ABI y tamaño ZIP de `lib/<abi>/*.so`; Registro
 como “nativa no ejecutada” y aclara que el tamaño viene de metadatos ZIP. No lee ni ejecuta esas
 bibliotecas. `ejecucion.cortes` describe los límites de pasos, tareas y pantallas con conteos y el
 contexto que se alcanzó; `ejecucion.diagnosticos` tipa el fallback de API sin stub con firma destino,
-actividad y método caller, y Studio agrupa callers bajo el mismo aviso legacy. Los rechazos
+actividad y método caller, y Studio agrupa callers bajo el mismo aviso legacy mediante un índice lineal (§491). Los rechazos
 explícitos que pasan por `rechaza` también tienen categoría, código, destino y caller (§481). El
 origen de los avisos de API es el owner que declara el `method_id`, aunque el receptor sea una
 subclase (§490).

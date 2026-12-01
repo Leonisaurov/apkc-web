@@ -7,7 +7,20 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-01
 
-### Entrega más reciente: §490
+### Entrega más reciente: §491
+
+F0: Studio deja de filtrar todos los diagnósticos y cortes por cada aviso. Un índice `Map` agrupa
+los diagnósticos por mensaje y conserva la categoría y callers distintos; un `Set` identifica avisos
+de corte. El coste esperado del pintado pasa de recorridos aviso×diagnósticos/cortes a pasadas
+lineales sobre las listas y búsquedas por clave. Evidencia:
+`docs/evidencia/92-index-diagnosticos-panel.md`; emulador `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9`, Studio `b2593aa975b2d799f891a8379105e57c93e050e5`.
+
+`node prueba.js` pasa con el control de categoría, dos callers y duplicado de contexto, más un lote
+sintético de 24.576 diagnósticos. No se ejecutó Chromium ni una sesión Android real; no se corrieron
+gate, `e2e.sh` ni publicación. F0 sigue abierto por fixtures reales; F3 Kotlin/Compose, F2.2 AAB
+ajenos y F6 JNI siguen pendientes.
+
+### Entrega anterior: §490
 
 F0 corrige la atribución de avisos API: el origen ahora es el owner del `method_id` DEX aunque el
 stub se encuentre al recorrer la jerarquía del receptor. La falsación con una llamada heredada de
@@ -181,7 +194,7 @@ sobre `0c01986` en `studio/apkc-emulador`, el gitlink de studio
 `b54a0b4342356657ecafbdf3d7e19293a332a6dc` y la guardia `git -C studio rev-parse HEAD:apkc-emulador`
 → `c54e551…`. La nota de las filas del gestor queda como registro histórico fechado.
 **Pin vigente hoy**: `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9`, con el gitlink `HEAD:studio`
-`eda345635abc76dde59d36a483017c264f8d7648`, según la guardia de la regla 14 (`AGENTS.md`). Todo lo
+`b2593aa975b2d799f891a8379105e57c93e050e5`, según la guardia de la regla 14 (`AGENTS.md`). Todo lo
 anterior en este bloque es registro histórico fechado, no estado vigente.
 
 ## 2. Hecho y verificado (en su capa: node, Go y sitio empaquetado)
@@ -335,8 +348,11 @@ Actualización (§489, contrato preview v2): el pin pasó a
 Actualización (§490, origen API de diagnóstico): el pin pasó a
 `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9`, con gitlink de Studio
 `eda345635abc76dde59d36a483017c264f8d7648` y guardia `git -C studio rev-parse HEAD:apkc-emulador` → el mismo SHA.
+Actualización (§491, índice de diagnósticos por aviso): el pin del emulador sigue en
+`5ac7cb16432d0f0cd4368e9711a6a683fe07dee9`, con gitlink de Studio `b2593aa975b2d799f891a8379105e57c93e050e5` y guardia `git -C studio rev-parse HEAD:apkc-emulador`
+→ el mismo SHA.
 **Pin vigente al 2026-12-01**: `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9` (`AGENTS.md`, regla 14),
-con el gitlink `HEAD:studio` `eda345635abc76dde59d36a483017c264f8d7648`. El pin anterior
+con el gitlink `HEAD:studio` `b2593aa975b2d799f891a8379105e57c93e050e5`. El pin anterior
 `f2d366f3e851ddd208de1e9921add2e2439fcfd1` y el gitlink `94dfab7f19c09057111bbf45e8b577fd56824e6a`,
 el pin anterior `a28d627b0d7ce47ce888bd55a7ef0fa2411eefc7` y el gitlink `bce502242c6d5ccf490c5d34ee0ef1ecc129c849`, el pin anterior `ffb1638b6c802fae9d363ffb536ff238aa9bfd1f` y el gitlink `41917a7d933e7c540258af8b4f2ee91b32001ee0`, y los gitlinks anteriores
 `3914ef110e559ff742e5684f6de69021bc463f38` y `1f8b7910a0d3c3e600f32bf7707bf6296e6690cc`, los pins `6c1e1acd6a9f98297da5a6dcb6b1b79ee117a0bc` y `379d97f9d0f23cbc4ec6a7b2b3403f4513269f64`, y el gitlink `aa63368b1807ece46fb91311819a0bf3f653369f`

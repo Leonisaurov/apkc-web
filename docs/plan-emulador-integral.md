@@ -78,8 +78,9 @@ resultado esperado y el límite actual.
    entradas DEX parseadas en orden (§476); Studio muestra el inventario `.so` como no ejecutado
    (§477); `ejecucion.cortes` identifica los límites de pasos, tareas y pantallas (§478); y
    `ejecucion.diagnosticos` publica destino y caller para el fallback de API sin stub (§479); los
-   avisos atribuyen el origen a la clase declarada en el `method_id`, no al receptor (§490); los
-   rechazos que pasan por `rechaza` llevan categoría, código, destino y caller (§481). Las
+   avisos atribuyen el origen a la clase declarada en el `method_id`, no al receptor (§490), y
+   Studio agrupa sus callers por mensaje en tiempo lineal (§491); los rechazos que pasan por
+   `rechaza` llevan categoría, código, destino y caller (§481). Las
    aproximaciones de metadatos JVM (`getStackTrace`, `getInterfaces`, `getDeclaredMethods`) llevan
    contexto tipado (§482), al igual que los accesos modelados de Lifecycle/SavedState (§483); el
    slice de ServiceLoader valida e instancia proveedores DEX con errores Java capturables, inicializa
