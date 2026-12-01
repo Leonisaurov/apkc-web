@@ -1,10 +1,10 @@
 # apkc-web
 
-La ambición de **compilar una app Android desde el navegador, del lado del cliente, con apkc**.
-Este repo es documentación y un experimento que ya funciona; **no es código que cambie
-[`../apkc`](../apkc)**. Nada de aquí debe tocar apkc sin que antes un spike diga que el camino
-existe, y esa es la razón de separarlo: lo que se mide aquí no puede interferir con la herramienta
-que funciona hoy.
+Este repositorio reúne **apkc**, su editor web apkc-studio y la vista previa de aplicaciones Android.
+Incluye el fork de la herramienta de compilación en [`apkc/`](apkc/), el editor visual en
+[`studio/`](studio/) y el intérprete que alimenta su emulador en
+[`studio/apkc-emulador/`](studio/apkc-emulador/). El código de `apkc/` se versiona aquí; las fuentes
+del emulador se mantienen en el submódulo de Studio y se materializan antes de compilar.
 
 ## Estado, en una línea
 
@@ -26,6 +26,24 @@ El oráculo final no es el propio editor: el apk que sale de chromium se instala
 teléfono real (§55 y §136), el gate completo pasa también en un runner Linux (§152) y en este
 escritorio (§154), y `apksigner`, `zipalign`, `aapt2 dump`, `javap`, `d8` y ART verifican las salidas.
 
+## Emulador y editor visual XML
+
+Studio incluye un editor visual de layouts XML y una vista previa que ejecuta un modelo de la app.
+`apkc preview` lee el manifiesto, los recursos y el dex, e interpreta una parte de las instrucciones
+y APIs de Android. Esto permite recorrer y depurar ciertos proyectos; **no equivale a ejecutar la
+app en Android Runtime (ART)**.
+
+La compatibilidad depende de lo que cada app use. El soporte de Compose es parcial y medido por
+casos; no incluye el runtime general de Kotlin/Compose. F-Droid y ApkShare tienen recorridos
+concretos medidos, pero eso no garantiza compatibilidad completa de esas apps. El emulador no
+ejecuta código JNI ni bibliotecas `.so`: solo puede inventariar esos archivos y avisar que la
+pantalla no se simulará. Termux, Godot, juegos nativos y APKs arbitrarias no se consideran
+compatibles como apps funcionales. El compilador puede firmar un `.aab` existente, pero no lo instala
+ni lo ejecuta como bundle. Para conocer lo medido y las fronteras vigentes, consulta
+[el plan de emulación](docs/plan-emulacion.md),
+[la fase de Compose](docs/plan-fase-h-paridad-compose.md),
+[la evidencia](docs/evidencia.md) y [la guía del editor](studio/EDITOR.md).
+
 ## Repositorios
 
 - [`apkc-web`](https://github.com/Leonisaurov/apkc-web): este repo. El fork de apkc, el banco, la
@@ -33,6 +51,9 @@ escritorio (§154), y `apksigner`, `zipalign`, `aapt2 dump`, `javap`, `d8` y ART
 - [`apkc-studio`](https://github.com/Leonisaurov/apkc-studio): el editor web, montado aquí como
   **submódulo** en [`studio/`](studio/). Sus cambios se commitean allí y el puntero se actualiza en
   este repo.
+- [`apkc-emulador`](https://github.com/Leonisaurov/apkc-emulador): intérprete Go, montado como
+  **submódulo anidado** en [`studio/apkc-emulador/`](studio/apkc-emulador/). Sus cambios se
+  commitean allí; el puntero de Studio y luego el de este repo se actualizan en cadena.
 
 ```sh
 git clone --recurse-submodules https://github.com/Leonisaurov/apkc-web.git
@@ -52,7 +73,8 @@ git clone --recurse-submodules https://github.com/Leonisaurov/apkc-web.git
 | [docs/situacion.md](docs/situacion.md) | el recap de lo medido, bullet por bullet: dice qué dejó de estar abierto, pero el original es el `§` de evidencia que cada bullet cita |
 | [docs/bloqueos.md](docs/bloqueos.md) | las cuatro herramientas externas, qué existe hoy y qué costaría sustituir cada una |
 | [shim/navegador-sim.js](shim/navegador-sim.js) | el hospedador de forma-navegador (un `fs` en memoria con la API de Node) que hace correr `apkc.wasm` sin Node |
-| [studio/](studio/) | apkc-studio: genera proyectos de apkc, traduce su salida real y mide dónde se atasca quien lo usa |
+| [studio/](studio/) | apkc-studio: editor, diseñador XML, vista previa de layouts y emulador de alcance parcial |
+| [studio/apkc-emulador/](studio/apkc-emulador/) | intérprete Go que procesa la vista previa de APKs; no contiene Android Runtime ni ejecuta `.so` |
 
 ## Reglas del repo
 
