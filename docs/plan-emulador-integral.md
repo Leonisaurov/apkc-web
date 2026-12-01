@@ -165,10 +165,11 @@ fase produce una frontera concreta y una propuesta revisada antes de integrarlo.
    si la pantalla viene de XML, de Compose o de una aproximación.
 4. Comparar capturas con una app Android real mediante `tools/metricas-visual.py`, con viewport,
    densidad, fuente y tema fijados. Agregar resultados de interacción aparte del diff visual.
-5. Mantener una línea XML separada del renderer Compose. Corregir reglas de `RelativeLayout` una por
-   una (siguiente candidata: `layout_alignParentBottom`) y resolver drawables XML por estado
-   medible (siguiente candidata: selector con `<shape>` predeterminado), cada uno con salida JSON y
-   captura Android real. Los vectores y los estados pulsado/seleccionado siguen siendo tareas aparte.
+5. Mantener una línea XML separada del renderer Compose. `layout_alignParentBottom` ya se calcula
+   restando padding del padre y margen del hijo; el fixture sintético fija su rectángulo (§487), pero
+   todavía falta compararlo con ART y una captura Android real. La siguiente candidata es resolver
+   drawables XML por estado medible (selector con `<shape>` predeterminado), con salida JSON y captura
+   Android real. Los vectores y los estados pulsado/seleccionado siguen siendo tareas aparte.
 
 **Criterio de cierre:** cada componente aprobado tiene fixture visual, interacción repetible y
 métrica; ningún componente no implementado se pinta como control funcional.
@@ -247,10 +248,12 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-Los slices de ServiceLoader (§484), APK compañera de AAB (§485) y versión inicial del contrato de
-preview (§486) están implementados y medidos.
+Los slices de ServiceLoader (§484), APK compañera de AAB (§485), versión inicial del contrato de
+preview (§486) y `layout_alignParentBottom` en fixture sintético (§487) están implementados y medidos.
 El fixture de F-Droid con SHA histórico existe en la evidencia, pero no está en este checkout: no se
-afirma que la app completa avance hasta repetir la corrida con ese APK. El siguiente trabajo de F7
-es versionar también el resultado de build y fijar el perfil del dispositivo; F2.2 investiga un AAB
-ajeno y sus splits antes de decidir cómo convertirlo. F0 permanece activo para conseguir corpus reproducible y revisar
-aproximaciones restantes; la corrida Chromium `264/3` continúa sin reproducirse (§482-§484).
+afirma que la app completa avance hasta repetir la corrida con ese APK. El siguiente slice visual de
+F4 es un selector XML con `<shape>` predeterminado, todavía pendiente de salida JSON y captura de
+Android real. F7 sigue con el contrato de resultado de build y el perfil del dispositivo; F2.2
+investiga un AAB ajeno y sus splits antes de decidir cómo convertirlo. F0 permanece activo para
+conseguir corpus reproducible y revisar aproximaciones restantes; la corrida Chromium `264/3`
+continúa sin reproducirse (§482-§484).

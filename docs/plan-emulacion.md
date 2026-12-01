@@ -27,10 +27,11 @@ que se mide cada fase; nada de lo que sigue se da por bueno sin su comando.
   actividad, layout, pantalla, nodos y el árbol con tipo, id, texto, tamaño declarado, `gravity`,
   `padding`, margen, peso y rectángulo (`modeloVista` en `apkc-emulador/preview.go:142`).
 - La colocación aplica reglas de `LinearLayout` (orientación, `gravity`, `layout_gravity`,
-  `layout_weight`, `weightSum`, `padding` y márgenes), el apilado de `FrameLayout` y seis reglas de
+  `layout_weight`, `weightSum`, `padding` y márgenes), el apilado de `FrameLayout` y siete reglas de
   posición de `RelativeLayout` (`layout_toLeftOf`, `layout_toRightOf`, `layout_above`,
-  `layout_below`, `layout_alignParentRight` y `layout_centerInParent`). Las demás reglas de
-  `RelativeLayout` y `ConstraintLayout` siguen fuera.
+  `layout_below`, `layout_alignParentRight`, `layout_alignParentBottom` y `layout_centerInParent`).
+  La regla inferior tiene fixture geométrico sintético (§487); las demás reglas de `RelativeLayout`
+  y `ConstraintLayout` siguen fuera.
 - El ancho y el alto de una hoja son una estimación: alto de texto 24 dp, alto de botón 48 dp, 8 dp
   por carácter y 16 dp de relleno (`apkc-emulador/preview.go:43-50`). La pantalla del modelo es 360×640 dp a
   160 dpi.
@@ -87,7 +88,7 @@ que se mide cada fase; nada de lo que sigue se da por bueno sin su comando.
 | Android Runtime y framework completos | Solo se ejecuta el intérprete y los stubs implementados; las APIs desconocidas dejan avisos o no producen el efecto real |
 | JNI y bibliotecas `.so` | Se inventarían en el inventario, pero su código y su pantalla no se ejecutan |
 | Compose/Kotlin general | Hay recorridos Compose medidos, no un runtime Kotlin/Compose completo |
-| Layouts Android completos | `RelativeLayout` cubre seis reglas; `ConstraintLayout`, temas del sistema, fuentes, animaciones y otras reglas siguen fuera |
+| Layouts Android completos | `RelativeLayout` cubre siete reglas; `ConstraintLayout`, temas del sistema, fuentes, animaciones y otras reglas siguen fuera |
 | APIs de sistema, Google y red | Permisos, servicios externos, cámara, ubicación, Play Services y llamadas de red no se simulan |
 | `.aab` como entrada de ejecución | Studio puede construir, firmar y verificar un bundle; todavía no lo convierte en APK instalable para `preview` |
 

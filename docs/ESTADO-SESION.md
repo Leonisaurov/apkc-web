@@ -7,7 +7,22 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-01
 
-### Entrega más reciente: §486
+### Entrega más reciente: §487
+
+F4 añade la regla `RelativeLayout android:layout_alignParentBottom`: coloca el borde del hijo
+descontando el padding inferior del padre y el margen inferior del hijo. El fixture sintético espera
+`{X: 8, Y: 607, Ancho: 40, Alto: 20}` para un padre 360×640 con padding 8 y margen 5. Evidencia:
+`docs/evidencia/88-relative-align-parent-bottom.md`; emulador
+`529d4f2916c80b5f25763af326ee162492993cf6`, Studio `4a0ae1d2373410a5254e60ff8a5940c3254dd330`,
+con el gitlink anidado alineado.
+
+Pasaron los tests geométricos focales (`0.007s`) y el build WASM; no se comparó con ART ni se generó
+captura real, así que la regla no se da por visualmente equivalente a Android. No se corrieron la
+suite completa, Chromium, gate, `e2e.sh`, publicación web ni push. Siguiente en F4: selector XML con
+`<shape>` predeterminado, con oráculo Android pendiente; F7 conserva pendiente versionar resultados
+de build y perfil del dispositivo, y F2.2 investigar AAB ajeno y splits. F0 sigue abierto.
+
+### Entrega anterior: §486
 
 F7 añade `contractVersion: 1` a todos los modelos de preview y los errores de sesión. Studio reconoce
 los modelos v1, mantiene el JSON histórico sin versión como v0 y rechaza versiones futuras que no
@@ -121,8 +136,8 @@ Actualización (LayoutParams de Termux, commit `acc7d44`): el pin pasó a
 sobre `0c01986` en `studio/apkc-emulador`, el gitlink de studio
 `b54a0b4342356657ecafbdf3d7e19293a332a6dc` y la guardia `git -C studio rev-parse HEAD:apkc-emulador`
 → `c54e551…`. La nota de las filas del gestor queda como registro histórico fechado.
-**Pin vigente hoy**: `2bb7f77d4a8157b11eebac29b93077af1dbbf3f6`, con el gitlink `HEAD:studio`
-`f485216457d69a799fb5c4b1c86a155275296382`, según la guardia de la regla 14 (`AGENTS.md`). Todo lo
+**Pin vigente hoy**: `529d4f2916c80b5f25763af326ee162492993cf6`, con el gitlink `HEAD:studio`
+`4a0ae1d2373410a5254e60ff8a5940c3254dd330`, según la guardia de la regla 14 (`AGENTS.md`). Todo lo
 anterior en este bloque es registro histórico fechado, no estado vigente.
 
 ## 2. Hecho y verificado (en su capa: node, Go y sitio empaquetado)
@@ -262,8 +277,11 @@ con gitlink de Studio `98d0f74e41a3b59a0e1f930a5b06d9fcc12b7fcf`. Actualización
 preview v1): el pin pasó a `9f87c0437564ca211e5668e96d847974e350dbe8`, con gitlink de Studio
 `45a2c3801d1af8f53857f43c2ef8a8d0bf7b551f` y guardia `git -C studio rev-parse HEAD:apkc-emulador`
 → el mismo SHA.
-**Pin vigente al 2026-12-01**: `9f87c0437564ca211e5668e96d847974e350dbe8` (`AGENTS.md`, regla 14),
-con el gitlink `HEAD:studio` `45a2c3801d1af8f53857f43c2ef8a8d0bf7b551f`. El pin anterior
+Actualización (§487, `layout_alignParentBottom`): el pin pasó a `529d4f2916c80b5f25763af326ee162492993cf6`,
+con gitlink de Studio `4a0ae1d2373410a5254e60ff8a5940c3254dd330` y guardia
+`git -C studio rev-parse HEAD:apkc-emulador` → el mismo SHA.
+**Pin vigente al 2026-12-01**: `529d4f2916c80b5f25763af326ee162492993cf6` (`AGENTS.md`, regla 14),
+con el gitlink `HEAD:studio` `4a0ae1d2373410a5254e60ff8a5940c3254dd330`. El pin anterior
 `f2d366f3e851ddd208de1e9921add2e2439fcfd1` y el gitlink `94dfab7f19c09057111bbf45e8b577fd56824e6a`,
 el pin anterior `a28d627b0d7ce47ce888bd55a7ef0fa2411eefc7` y el gitlink `bce502242c6d5ccf490c5d34ee0ef1ecc129c849`, el pin anterior `ffb1638b6c802fae9d363ffb536ff238aa9bfd1f` y el gitlink `41917a7d933e7c540258af8b4f2ee91b32001ee0`, y los gitlinks anteriores
 `3914ef110e559ff742e5684f6de69021bc463f38` y `1f8b7910a0d3c3e600f32bf7707bf6296e6690cc`, los pins `6c1e1acd6a9f98297da5a6dcb6b1b79ee117a0bc` y `379d97f9d0f23cbc4ec6a7b2b3403f4513269f64`, y el gitlink `aa63368b1807ece46fb91311819a0bf3f653369f`
