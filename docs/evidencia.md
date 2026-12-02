@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§500` (471 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§501` (472 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -515,6 +515,8 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §498 | AAB externo validado por bundletool; universal y splits firmados seleccionan ABI/locale/densidad. El preview Go/WASM acepta su ARSC multi-paquete y conserva la biblioteca ELF; sin importación directa de AAB ni ART | [99-aab-externo-multipaq.md](evidencia/99-aab-externo-multipaq.md) |
 | §499 | Un APK Compose real publica título y ocho filas `LazyColumn`; el botón incrementa `rememberSaveable`, y Navigation abre `details/7` con `itemId=7`, `Detalle 7` y `Volver`. Cuatro pruebas focales y builds nativo/WASM pasan; sin ART ni layout pixel-perfect | [100-compose-navigation-lazycolumn-apk-real.md](evidencia/100-compose-navigation-lazycolumn-apk-real.md) |
 | §500 | Se restaura `pcActual` al salir de un método para mantener estable el callsite de `LazyColumn`; el compilador reconoce `@interface` y anotaciones abreviadas, y el intérprete devuelve `rank() default 2`; el APK real sigue la navegación con `Detalle 7` y `Volver` | [101-compose-callsite-anotaciones.md](evidencia/101-compose-callsite-anotaciones.md) |
+| §501 | `Class.getSuperclass` y `getInterfaces` consultan `class_def` del DEX, incluidas interfaces y arrays; el APK real conserva las dos navegaciones y elimina ambos avisos de reflexión | [102-class-hierarchy-from-dex.md](evidencia/102-class-hierarchy-from-dex.md) |
+| §502 | `Class.isAssignableFrom`, `Map.putAll`, lifecycle con `FragmentManager` sintético y utilidades `Float`/`Double`; la misma APK Compose termina con cero diagnósticos de API sin soporte | [103-compose-runtime-apis.md](evidencia/103-compose-runtime-apis.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
@@ -522,7 +524,7 @@ aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla si
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
 añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466`, `§467`, `§468`, `§469`, `§470`, `§471`, `§472`, `§473`, `§474`, `§475`, `§476`, `§477`, `§478`, `§479`, `§480`, `§481`, `§482`, `§483`, `§484`, `§485`, `§486`, `§487`, `§488`, `§489`, `§490` y `§491`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
-`§492` a `§500` también se incorporaron después y se sitúan junto al bloque de su fichero, no en orden numérico.
+`§492` a `§501` también se incorporaron después y se sitúan junto al bloque de su fichero, no en orden numérico.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad: **reserva vacía, no medición**), `§315-316` (incremental), `§321-325` (infra),
@@ -1166,4 +1168,6 @@ del APK Compose `fe55cf2d…` tuvo `error=null`, 231.295 pasos, dos pulsaciones,
 `Detalle 7` y `Volver`; conserva `aproximado=true`, cuatro `.so` solo inventariadas y avisos de API.
 Build WASM y `node prueba.js` terminaron bien. No se ejecutó Chromium/ART. La suite sin exclusiones
 sigue bloqueada por `APK_FDROID`, `APKC_STUB_JAR` y el `preview-post.json` que espera
-`os.UserHomeDir()`; no se cuenta como verde. `docs/evidencia.md` tiene 471 filas de índice.
+`os.UserHomeDir()`; no se cuenta como verde. `docs/evidencia.md` tiene 473 filas de índice.
+
+**§502 medido**: el 2026-12-01, se amplió la reflexión sobre la jerarquía completa disponible en los DEX (`Class.isAssignableFrom`, incluidas interfaces, arrays y primitivas); `Map.putAll` copia las entradas conocidas sin compartir el respaldo y conserva el `NullPointerException` para null; AndroidX recibe un `FragmentManager` sintético con el `ReportFragment` inerte que ya cubre el ciclo de vida del modelo; y `Float`/`Double` implementan comparación Java, predicados NaN/infinito y conversión de bits raw/canonical. La prueba focal de estas rutas pasó, igual que el build WASM. La APK Compose de navegación (`fe55cf2d…`) acabó sin diagnósticos `api-no-soportada`, con dos pulsaciones, 179.856 pasos, `Detalle 7` y `Volver`, cuatro DEX y cuatro `.so` inventariadas. Conserva `aproximado=true` y 26 avisos, cinco aproximaciones tipadas, sin ejecución ART ni JNI. Salida JSON SHA-256 `8c69d7d591cb726986b2c2e8fc6d8c069e4ed1a9b007a389d3915f52fd9106bf`. La suite amplia con las seis pruebas que requieren `APKC_STUB_JAR`, `APK_FDROID` o `preview-post.json` omitidos terminó `ok github.com/ajinasokan/apkc 128.401s`; sin esos artefactos la corrida completa no se afirma verde.

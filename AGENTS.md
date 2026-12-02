@@ -235,6 +235,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     el pin vigente del emulador es `e2514943123fd9de635d6b4891e58987511b9bee` y el gitlink
     `HEAD:studio` es `d8d605bf0dfd1c237087748bbe7c2929b3e2b904`; `cc8283d01d0e81f193bae77ad4ff84954b17c0c2`
     y `058872e029f646db281bd71e788b1484807241fc` quedan como registros históricos.
+    Actualización (§501-§502, jerarquía de reflexión, mapas, Lifecycle y aritmética de coma flotante,
+    fecha 2026-12-01): el pin vigente del emulador es `fcd55d866b921ae74a2933b7c165641cd0fadb23` y
+    el gitlink `HEAD:studio` es `4d1201c2e3e32e2b059b6b20e3904f031f4ac3a6`; los pines de §500
+    quedan como registros históricos. APK Compose real: dos pulsaciones y árbol esperado, cero API
+    sin soporte, 26 avisos restantes y `aproximado=true`; la suite Go pasó con seis fixtures externos
+    omitidos y el build WASM terminó bien. Evidencia `docs/evidencia/103-compose-runtime-apis.md`.
     Subir el emulador exige actualizar ese gitlink en el **mismo commit**. La fuente canónica la
     resuelve `tools/materializar-emulador.sh` (argumento, `APKC_EMULADOR_DIR`,
     `studio/apkc-emulador`) sin cambiar el contrato de 43 ficheros ni su `cmp` byte a byte.

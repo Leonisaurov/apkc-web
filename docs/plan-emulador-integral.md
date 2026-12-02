@@ -90,7 +90,10 @@ resultado esperado y el límite actual.
    publica nombre, actividad, caller y estado no cargado; Registro lo cruza con nombres y ABI del
    inventario (§480), cuya cabecera se inspecciona hasta 64 bytes (§492). F6 analiza además
    metadatos dinámicos en bibliotecas pequeñas, con tope de 1 MiB por `.so` y 4 MiB por APK (§493);
-   no ejecuta JNI ni hashea las bibliotecas.
+   no ejecuta JNI ni hashea las bibliotecas. En el APK Compose fijado, `Class.isAssignableFrom`,
+   `Map.putAll`, el acceso de Lifecycle al `FragmentManager` y las conversiones `Float`/`Double` ya
+   no producen diagnóstico `api-no-soportada` (§502); aún hay 26 avisos y la ejecución permanece
+   aproximada, así que F0 no se cierra.
 4. Separar el veredicto en `ejecutado`, `aproximado`, `ignorado con aviso` y `fallido`. Cada API
    desconocida debe aparecer en una lista ordenada y reproducible.
 
@@ -278,3 +281,5 @@ ART y comparar ambos slices; después, ampliar estados de selector y formas. F7 
 de resultado de build y el perfil del dispositivo; F2.2 investiga un AAB ajeno y sus splits antes de
 decidir cómo convertirlo. F0 permanece activo para conseguir corpus reproducible y revisar
 aproximaciones restantes; la corrida Chromium `264/3` continúa sin reproducirse (§482-§484).
+La medición Compose de §502 amplía esas pruebas con una APK compilada real, pero no sustituye las
+fixtures de F-Droid, Termux, ApkShare, explorador, Godot y JNI que faltan para cerrar F0.
