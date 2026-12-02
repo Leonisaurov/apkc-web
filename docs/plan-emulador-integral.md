@@ -295,9 +295,9 @@ ART y comparar ambos slices; después, ampliar estados de selector y formas. F7 
 de resultado de build y el perfil del dispositivo; F2.2 investiga un AAB ajeno y sus splits antes de
 decidir cómo convertirlo. F0 permanece activo para conseguir corpus reproducible y revisar
 aproximaciones restantes; la corrida Chromium `264/3` continúa sin reproducirse (§482-§484).
-Las mediciones Compose, Google On Demand y Watch de §502-§505 amplían esas pruebas con APKs
-reales. §505 corrige los Atomic field updaters usados por coroutines, pero no altera el error de
-doble finalización de Watch; ese bloqueo sigue abierto. Estas corridas no sustituyen las fixtures
+Las mediciones Compose, Google On Demand y Watch de §502-§506 amplían esas pruebas con APKs
+reales. §505 corrige los Atomic field updaters usados por coroutines y §506 el retorno de aceptación
+de `Handler.post`; ninguno altera el error de doble finalización de Watch, que sigue abierto. Estas corridas no sustituyen las fixtures
 de F-Droid, Termux, ApkShare, explorador, Godot y JNI que faltan para cerrar F0. La APK universal
 On Demand está fijada por SHA; su AAB fuente no está en este entorno y el recorrido no cubre
 instalación de dynamic features.
