@@ -103,8 +103,11 @@ resultado esperado y el límite actual.
    valores tipados si falta `raw`. El `Rect` sintético
    lanza NPE correcto para `set(null)`. `onCreate` publica 18 nodos y 12
    listeners, pero conserva 18 diagnósticos y 25 avisos; pulsar «Install all now» no produce
-   transición visible ni demuestra instalación de dynamic features. La APK watch sigue cortando en
-   un campo Fragment nulo, y las `.so` de Compose/watch solo están inventariadas. F0 sigue abierto.
+   transición visible ni demuestra instalación de dynamic features. §504 añade soporte acotado
+   para COWSet, errores de coroutines, Looper/Runtime, colecciones, reflexión de Kotlin y
+   `String.replace`; la APK watch supera el campo Fragment nulo, pero ahora falla por doble
+   finalización de un `Job` durante `onCreate`. Las `.so` de Compose/watch solo están
+   inventariadas y no se ejecutan. F0 sigue abierto.
 4. Separar el veredicto en `ejecutado`, `aproximado`, `ignorado con aviso` y `fallido`. Cada API
    desconocida debe aparecer en una lista ordenada y reproducible.
 
@@ -292,7 +295,7 @@ ART y comparar ambos slices; después, ampliar estados de selector y formas. F7 
 de resultado de build y el perfil del dispositivo; F2.2 investiga un AAB ajeno y sus splits antes de
 decidir cómo convertirlo. F0 permanece activo para conseguir corpus reproducible y revisar
 aproximaciones restantes; la corrida Chromium `264/3` continúa sin reproducirse (§482-§484).
-Las mediciones Compose y Google On Demand de §502-§503 amplían esas pruebas con APKs reales, pero
+Las mediciones Compose, Google On Demand y Watch de §502-§504 amplían esas pruebas con APKs reales, pero
 no sustituyen las fixtures de F-Droid, Termux, ApkShare, explorador, Godot y JNI que faltan para
 cerrar F0. La APK universal On Demand está fijada por SHA; su AAB fuente no está en este entorno y
 el recorrido no cubre instalación de dynamic features.
