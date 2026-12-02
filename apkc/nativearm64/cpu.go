@@ -1,0 +1,1197 @@
+package nativearm64
+
+import (
+	"encoding/binary"
+	"fmt"
+	"math"
+
+	"github.com/ajinasokan/apkc/internal/arm64asm"
+)
+
+// Memory is a small, bounded guest address space. Mappings are byte slices owned by the caller;
+// it never exposes guest pointers to the host process.
+type Memory struct{ regions []memoryRegion }
+
+type memoryRegion struct {
+	base uint64
+	data []byte
+}
+
+func NewMemory() *Memory { return &Memory{} }
+
+func (m *Memory) Map(base uint64, data []byte) error {
+	if len(data) == 0 {
+		return fmt.Errorf("cannot map an empty guest region")
+	}
+	end := base + uint64(len(data))
+	if end < base {
+		return fmt.Errorf("guest mapping overflows address space")
+	}
+	for _, r := range m.regions {
+		re := r.base + uint64(len(r.data))
+		if base < re && r.base < end {
+			return fmt.Errorf("guest mapping [%#x,%#x) overlaps [%#x,%#x)", base, end, r.base, re)
+		}
+	}
+	m.regions = append(m.regions, memoryRegion{base: base, data: data})
+	return nil
+}
+
+func (m *Memory) region(addr uint64, size int) (*memoryRegion, int, error) {
+	if size < 0 {
+		return nil, 0, fmt.Errorf("negative guest memory size")
+	}
+	for i := range m.regions {
+		r := &m.regions[i]
+		if addr < r.base {
+			continue
+		}
+		off := addr - r.base
+		if off <= uint64(len(r.data)) && uint64(size) <= uint64(len(r.data))-off {
+			return r, int(off), nil
+		}
+	}
+	return nil, 0, fmt.Errorf("unmapped guest address range %#x+%d", addr, size)
+}
+
+func (m *Memory) Read(addr uint64, dst []byte) error {
+	r, off, err := m.region(addr, len(dst))
+	if err != nil {
+		return err
+	}
+	copy(dst, r.data[off:off+len(dst)])
+	return nil
+}
+
+func (m *Memory) Write(addr uint64, src []byte) error {
+	r, off, err := m.region(addr, len(src))
+	if err != nil {
+		return err
+	}
+	copy(r.data[off:off+len(src)], src)
+	return nil
+}
+
+func (m *Memory) ReadUint(addr uint64, size int) (uint64, error) {
+	var buf [8]byte
+	if size < 1 || size > 8 {
+		return 0, fmt.Errorf("unsupported guest integer width %d", size)
+	}
+	if err := m.Read(addr, buf[:size]); err != nil {
+		return 0, err
+	}
+	switch size {
+	case 1:
+		return uint64(buf[0]), nil
+	case 2:
+		return uint64(binary.LittleEndian.Uint16(buf[:2])), nil
+	case 4:
+		return uint64(binary.LittleEndian.Uint32(buf[:4])), nil
+	default:
+		return binary.LittleEndian.Uint64(buf[:8]), nil
+	}
+}
+
+func (m *Memory) WriteUint(addr uint64, size int, v uint64) error {
+	var buf [8]byte
+	switch size {
+	case 1:
+		buf[0] = byte(v)
+	case 2:
+		binary.LittleEndian.PutUint16(buf[:2], uint16(v))
+	case 4:
+		binary.LittleEndian.PutUint32(buf[:4], uint32(v))
+	case 8:
+		binary.LittleEndian.PutUint64(buf[:8], v)
+	default:
+		return fmt.Errorf("unsupported guest integer width %d", size)
+	}
+	return m.Write(addr, buf[:size])
+}
+
+// Vector is the low-to-high byte representation of an ARM SIMD register.
+type Vector [16]byte
+
+// ImportFunc emulates one explicitly approved guest import such as a Bionic or JNI function.
+// The callback may update general-purpose and vector registers and guest memory.
+type ImportFunc func(*CPU) error
+
+type decodedInstruction struct {
+	word uint32
+	op   string
+}
+
+const instructionDecodeCacheLimit = 32 * 1024
+
+// CPU is a bounded AArch64 interpreter intended to execute Android guest code in Go, including in
+// Go's js/wasm target. It deliberately implements an explicit instruction subset and stops with
+// the offending PC/opcode for everything else.
+type CPU struct {
+	Memory         *Memory
+	X              [31]uint64
+	V              [32]Vector
+	SP             uint64
+	PC             uint64
+	TLS            uint64
+	N, Z, C, VFlag bool
+	Imports        map[uint64]ImportFunc
+	Steps          uint64
+	MaxSteps       uint64
+	decoded        map[uint64]decodedInstruction
+}
+
+func NewCPU(memory *Memory) *CPU {
+	return &CPU{Memory: memory, Imports: make(map[uint64]ImportFunc), MaxSteps: 2_000_000,
+		decoded: make(map[uint64]decodedInstruction)}
+}
+
+// Call invokes guest code using the AAPCS64 integer argument registers and a caller-owned stack.
+// fpArgs supplies the first scalar float arguments in s0-s7. Return is in x0.
+func (c *CPU) Call(entry, stop, stackTop uint64, args []uint64, fpArgs []float32) (uint64, error) {
+	value, _, err := c.call(entry, stop, stackTop, args, fpArgs)
+	return value, err
+}
+
+// CallFloat32 invokes guest code and returns the scalar result from s0. Integer arguments still
+// use x0-x7 and float arguments use s0-s7 according to AAPCS64.
+func (c *CPU) CallFloat32(entry, stop, stackTop uint64, args []uint64, fpArgs []float32) (float32, error) {
+	_, value, err := c.call(entry, stop, stackTop, args, fpArgs)
+	return value, err
+}
+
+func (c *CPU) call(entry, stop, stackTop uint64, args []uint64, fpArgs []float32) (uint64, float32, error) {
+	if c.Memory == nil {
+		return 0, 0, fmt.Errorf("AArch64 CPU has no guest memory")
+	}
+	if len(args) > 8 || len(fpArgs) > 8 {
+		return 0, 0, fmt.Errorf("too many AAPCS64 register arguments")
+	}
+	for i := range c.X {
+		c.X[i] = 0
+	}
+	for i := range c.V {
+		c.V[i] = Vector{}
+	}
+	c.N, c.Z, c.C, c.VFlag = false, false, false, false
+	for i, v := range args {
+		c.X[i] = v
+	}
+	for i, v := range fpArgs {
+		binary.LittleEndian.PutUint32(c.V[i][:4], math.Float32bits(v))
+	}
+	c.SP, c.PC, c.X[30], c.Steps = stackTop, entry, stop, 0
+	for c.Steps < c.MaxSteps {
+		if c.PC == stop {
+			return c.X[0], math.Float32frombits(binary.LittleEndian.Uint32(c.V[0][:4])), nil
+		}
+		if fn := c.Imports[c.PC]; fn != nil {
+			if err := fn(c); err != nil {
+				return 0, 0, fmt.Errorf("guest import at %#x: %w", c.PC, err)
+			}
+			c.PC = c.X[30]
+			continue
+		}
+		if err := c.step(); err != nil {
+			return 0, 0, err
+		}
+		c.Steps++
+	}
+	return 0, 0, fmt.Errorf("AArch64 instruction limit %d reached at PC=%#x", c.MaxSteps, c.PC)
+}
+
+func (c *CPU) step() error {
+	var b [4]byte
+	if err := c.Memory.Read(c.PC, b[:]); err != nil {
+		return fmt.Errorf("fetch at %#x: %w", c.PC, err)
+	}
+	w := binary.LittleEndian.Uint32(b[:])
+	pc := c.PC
+	op := ""
+	if cached, ok := c.decoded[pc]; ok && cached.word == w {
+		op = cached.op
+	} else {
+		inst, decErr := arm64asm.Decode(b[:])
+		if decErr != nil {
+			return fmt.Errorf("unsupported AArch64 instruction %#08x at %#x: %w", w, pc, decErr)
+		}
+		op = inst.Op.String()
+		if len(c.decoded) < instructionDecodeCacheLimit {
+			if c.decoded == nil {
+				c.decoded = make(map[uint64]decodedInstruction)
+			}
+			c.decoded[pc] = decodedInstruction{word: w, op: op}
+		}
+	}
+	c.PC += 4
+	if handled, err := c.exec(w, op, pc); handled || err != nil {
+		if err != nil {
+			return fmt.Errorf("%s %#08x at %#x: %w", op, w, pc, err)
+		}
+		return nil
+	}
+	return fmt.Errorf("unsupported AArch64 instruction %s %#08x at %#x", op, w, pc)
+}
+
+func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
+	rd, rn, rm := int(w&31), int((w>>5)&31), int((w>>16)&31)
+	width := 64
+	if w>>31 == 0 {
+		width = 32
+	}
+	mask := uint64(math.MaxUint64)
+	if width == 32 {
+		mask = math.MaxUint32
+	}
+	readX := func(r int) uint64 {
+		if r == 31 {
+			return 0
+		}
+		return c.X[r]
+	}
+	readBase := func(r int) uint64 {
+		if r == 31 {
+			return c.SP
+		}
+		return c.X[r]
+	}
+	write := func(r int, v uint64, bits int) {
+		if r == 31 {
+			return
+		}
+		if bits == 32 {
+			v = uint64(uint32(v))
+		}
+		c.X[r] = v
+	}
+	writeSP := func(r int, v uint64, bits int) {
+		if r == 31 {
+			if bits == 32 {
+				c.SP = uint64(uint32(v))
+			} else {
+				c.SP = v
+			}
+			return
+		}
+		write(r, v, bits)
+	}
+	readV := func(r int, n int) uint64 {
+		switch n {
+		case 4:
+			return uint64(binary.LittleEndian.Uint32(c.V[r][:4]))
+		case 8:
+			return binary.LittleEndian.Uint64(c.V[r][:8])
+		default:
+			return 0
+		}
+	}
+	writeV := func(r, n int, v uint64) {
+		for i := range c.V[r] {
+			c.V[r][i] = 0
+		}
+		switch n {
+		case 4:
+			binary.LittleEndian.PutUint32(c.V[r][:4], uint32(v))
+		case 8:
+			binary.LittleEndian.PutUint64(c.V[r][:8], v)
+		}
+	}
+
+	// PC-relative control flow and address formation.
+	if w&0x7c000000 == 0x14000000 { // B / BL
+		if w&(1<<31) != 0 {
+			c.X[30] = pc + 4
+		}
+		c.PC = uint64(int64(pc) + (signExtend(uint64(w&0x03ffffff), 26) << 2))
+		return true, nil
+	}
+	if w&0xff000010 == 0x54000000 { // B.cond
+		if c.condition(uint8(w & 15)) {
+			c.PC = uint64(int64(pc) + (signExtend(uint64((w>>5)&0x7ffff), 19) << 2))
+		}
+		return true, nil
+	}
+	if w&0x7e000000 == 0x34000000 { // CBZ / CBNZ
+		v := readX(rd)
+		if width == 32 {
+			v = uint64(uint32(v))
+		}
+		nz := w&(1<<24) != 0
+		if (v == 0) != nz {
+			c.PC = uint64(int64(pc) + (signExtend(uint64((w>>5)&0x7ffff), 19) << 2))
+		}
+		return true, nil
+	}
+	if w&0xfffffc1f == 0xd65f0000 { // RET
+		reg := int((w >> 5) & 31)
+		c.PC = readX(reg)
+		return true, nil
+	}
+	if w&0xfffffc1f == 0xd63f0000 || w&0xfffffc1f == 0xd61f0000 { // BLR / BR
+		target := readX(rn)
+		if w&0xfffffc1f == 0xd63f0000 {
+			c.X[30] = pc + 4
+		}
+		c.PC = target
+		return true, nil
+	}
+	if w&0x9f000000 == 0x90000000 { // ADRP
+		imm := (uint64((w>>5)&0x7ffff) << 2) | uint64((w>>29)&3)
+		c.X[rd] = uint64(int64(pc&^0xfff) + (signExtend(imm, 21) << 12))
+		return true, nil
+	}
+	if w&0x9f000000 == 0x10000000 { // ADR
+		imm := (uint64((w>>5)&0x7ffff) << 2) | uint64((w>>29)&3)
+		c.X[rd] = uint64(int64(pc) + signExtend(imm, 21))
+		return true, nil
+	}
+
+	// Integer arithmetic, compares, logical operations and bitfield aliases.
+	if w&0x1f000000 == 0x11000000 { // ADD/SUB immediate
+		imm := uint64((w >> 10) & 0xfff)
+		if w&(1<<22) != 0 {
+			imm <<= 12
+		}
+		a := readBase(rn)
+		sub, flags := w&(1<<30) != 0, w&(1<<29) != 0
+		var result uint64
+		if sub {
+			result = a - imm
+		} else {
+			result = a + imm
+		}
+		if flags {
+			c.setAddSubFlags(a, imm, result, sub, width)
+		}
+		if flags {
+			write(rd, result, width)
+		} else {
+			writeSP(rd, result, width)
+		}
+		return true, nil
+	}
+	if w&0x1f200000 == 0x0b200000 { // ADD/SUB extended register
+		a := readBase(rn)
+		b := readX(rm)
+		option := (w >> 13) & 7
+		switch option {
+		case 0:
+			b = uint64(uint8(b))
+		case 1:
+			b = uint64(uint16(b))
+		case 2:
+			b = uint64(uint32(b))
+		case 3:
+		case 4:
+			b = uint64(int64(int8(b)))
+		case 5:
+			b = uint64(int64(int16(b)))
+		case 6:
+			b = uint64(int64(int32(b)))
+		case 7:
+			b = uint64(int64(b))
+		}
+		b <<= (w >> 10) & 7
+		sub, flags := w&(1<<30) != 0, w&(1<<29) != 0
+		var result uint64
+		if sub {
+			result = a - b
+		} else {
+			result = a + b
+		}
+		if flags {
+			c.setAddSubFlags(a, b, result, sub, width)
+		}
+		if flags {
+			write(rd, result, width)
+		} else {
+			writeSP(rd, result, width)
+		}
+		return true, nil
+	}
+	if w&0x1f200000 == 0x0b000000 { // ADD/SUB shifted register
+		a, b := readX(rn), readX(rm)
+		if width == 32 {
+			a, b = uint64(uint32(a)), uint64(uint32(b))
+		}
+		shift, amount := (w>>22)&3, uint((w>>10)&63)
+		if width == 32 && amount >= 32 {
+			return true, fmt.Errorf("invalid W-register shift %d", amount)
+		}
+		switch shift {
+		case 0:
+			b <<= amount
+		case 1:
+			b >>= amount
+		case 2:
+			b = uint64(int64(int32(b)) >> amount)
+			if width == 64 {
+				b = uint64(int64(b) >> amount)
+			}
+		default:
+			return true, fmt.Errorf("unsupported ROR arithmetic shift")
+		}
+		sub, flags := w&(1<<30) != 0, w&(1<<29) != 0
+		var result uint64
+		if sub {
+			result = a - b
+		} else {
+			result = a + b
+		}
+		if flags {
+			c.setAddSubFlags(a, b, result, sub, width)
+		}
+		write(rd, result, width)
+		return true, nil
+	}
+	if w&0x1f800000 == 0x12000000 { // logical immediate
+		imm, ok := decodeBitmask(w, width)
+		if !ok {
+			return true, fmt.Errorf("invalid logical immediate")
+		}
+		a := readX(rn) & mask
+		opc := (w >> 29) & 3
+		result := uint64(0)
+		switch opc {
+		case 0:
+			result = a & imm
+		case 1:
+			result = a | imm
+		case 2:
+			result = a ^ imm
+		case 3:
+			result = a & imm
+			c.setLogicalFlags(result, width)
+		}
+		write(rd, result, width)
+		return true, nil
+	}
+	if w&0x1f800000 == 0x13000000 { // SBFM/BFM/UBFM (including BFI and LSL aliases)
+		immr, imms := int((w>>16)&63), int((w>>10)&63)
+		n := width
+		a := readX(rn) & mask
+		opc := (w >> 29) & 3
+		var result uint64
+		if opc == 1 { // BFM; common alias BFI
+			lsb := (n - immr) % n
+			fieldWidth := imms + 1
+			if imms >= immr {
+				fieldWidth = imms - immr + 1
+				lsb = 0
+			}
+			fieldMask := bitRangeMask(fieldWidth) << lsb
+			result = (readX(rd) &^ fieldMask) | ((a << lsb) & fieldMask)
+		} else {
+			rot := rotateRight(a, uint(immr), n)
+			if imms >= immr {
+				result = rot & bitRangeMask(imms-immr+1)
+			} else {
+				lsb := (n - immr) % n
+				result = (a << lsb) & (bitRangeMask(imms+1) << lsb)
+			}
+			if opc == 0 { // sign-extend the selected field
+				bits := imms + 1
+				if imms < immr {
+					bits = imms + 1
+				}
+				if bits < n && result&(uint64(1)<<(bits-1)) != 0 {
+					result |= ^bitRangeMask(bits)
+				}
+			}
+		}
+		write(rd, result, width)
+		return true, nil
+	}
+	if w&0x1f800000 == 0x12800000 { // MOVN/MOVZ/MOVK
+		imm := uint64((w>>5)&0xffff) << (((w >> 21) & 3) * 16)
+		opc := (w >> 29) & 3
+		old := readX(rd) & mask
+		switch opc {
+		case 0:
+			write(rd, ^imm, width)
+		case 2:
+			write(rd, imm, width)
+		case 3:
+			write(rd, (old&^(uint64(0xffff)<<(((w>>21)&3)*16)))|imm, width)
+		default:
+			return true, fmt.Errorf("unsupported wide move opcode")
+		}
+		return true, nil
+	}
+	if w&0x1f000000 == 0x0a000000 { // logical shifted register (MOV/MVN aliases)
+		a, b := readX(rn), readX(rm)
+		shift, amount := (w>>22)&3, uint((w>>10)&63)
+		switch shift {
+		case 0:
+			b <<= amount
+		case 1:
+			b >>= amount
+		case 2:
+			if width == 32 {
+				b = uint64(int64(int32(b)) >> amount)
+			} else {
+				b = uint64(int64(b) >> amount)
+			}
+		case 3:
+			b = rotateRight(b, amount, width)
+		}
+		if w&(1<<21) != 0 { // ORN/ MVN
+			b = ^b
+		}
+		opc := (w >> 29) & 3
+		var result uint64
+		switch opc {
+		case 0:
+			result = a & b
+		case 1:
+			result = a | b
+		case 2:
+			result = a ^ b
+		case 3:
+			result = (^a) & b
+			c.setLogicalFlags(result, width)
+		}
+		write(rd, result, width)
+		return true, nil
+	}
+	if w&0xffffffe0 == 0xd53bd040 { // MRS TPIDR_EL0
+		c.X[rd] = c.TLS
+		return true, nil
+	}
+	if op == "LSL" || op == "LSR" || op == "ASR" || op == "ROR" {
+		value := readX(rn)
+		amount := uint(readX(rm) & uint64(width-1))
+		if width == 32 {
+			value = uint64(uint32(value))
+		}
+		switch op {
+		case "LSL":
+			value <<= amount
+		case "LSR":
+			value >>= amount
+		case "ASR":
+			if width == 32 {
+				value = uint64(int64(int32(value)) >> amount)
+			} else {
+				value = uint64(int64(value) >> amount)
+			}
+		case "ROR":
+			value = rotateRight(value, amount, width)
+		}
+		write(rd, value, width)
+		return true, nil
+	}
+	if w&0x7f200000 == 0x6b000000 && w&(1<<29) != 0 { // SUBS alias CMP shifted register
+		a, b := readX(rn), readX(rm)
+		result := a - b
+		c.setAddSubFlags(a, b, result, true, width)
+		return true, nil
+	}
+	if op == "CCMP" { // conditional compare, immediate form used in compiler-generated range checks
+		cond := uint8((w >> 12) & 15)
+		if c.condition(cond) {
+			a, b := readX(rn), uint64((w>>16)&31)
+			c.setAddSubFlags(a, b, a-b, true, width)
+		} else {
+			nzcv := uint8(w & 15)
+			c.N = nzcv&8 != 0
+			c.Z = nzcv&4 != 0
+			c.C = nzcv&2 != 0
+			c.VFlag = nzcv&1 != 0
+		}
+		return true, nil
+	}
+
+	// Loads, stores, and register pairs, including the scalar and vector forms in Android JNI code.
+	if w&0x3a000000 == 0x28000000 {
+		if err := c.execPair(w, readBase, write); err != nil {
+			return true, err
+		}
+		return true, nil
+	}
+	if w&0x3b000000 == 0x39000000 {
+		if err := c.execUnsignedMem(w, readBase, write, writeSP, writeV); err != nil {
+			return true, err
+		}
+		return true, nil
+	}
+	if w&0x3b200000 == 0x38000000 {
+		if err := c.execUnscaledMem(w, readBase, write, writeSP, writeV); err != nil {
+			return true, err
+		}
+		return true, nil
+	}
+
+	// Scalar floating point and the small vector subset emitted for this native fixture.
+	if handled, err := c.execFP(w, op, rd, rn, rm, width, readX, readV, write, writeV); handled {
+		return true, err
+	}
+	return false, nil
+}
+
+func (c *CPU) execPair(w uint32, readBase func(int) uint64, write func(int, uint64, int)) error {
+	vector := w&(1<<26) != 0
+	load := w&(1<<22) != 0
+	mode := (w >> 23) & 3
+	rt1, rt2 := int(w&31), int((w>>10)&31)
+	rn := int((w >> 5) & 31)
+	elem := 4
+	if vector {
+		switch (w >> 30) & 3 {
+		case 0:
+			elem = 4
+		case 1:
+			elem = 8
+		case 2:
+			elem = 16
+		default:
+			return fmt.Errorf("invalid SIMD pair width")
+		}
+	} else if w&(1<<31) != 0 {
+		elem = 8
+	}
+	off := signExtend(uint64((w>>15)&0x7f), 7) * int64(elem)
+	base := readBase(rn)
+	addr := base
+	if mode == 3 || mode == 2 {
+		addr = uint64(int64(base) + off)
+	} else if mode == 0 {
+		return fmt.Errorf("unsupported non-temporal pair operation")
+	}
+	if err := c.pairOne(addr, rt1, elem, load, vector, write); err != nil {
+		return err
+	}
+	if err := c.pairOne(addr+uint64(elem), rt2, elem, load, vector, write); err != nil {
+		return err
+	}
+	if mode == 1 || mode == 3 {
+		if rn == 31 {
+			c.SP = uint64(int64(base) + off)
+		} else {
+			c.X[rn] = uint64(int64(base) + off)
+		}
+	}
+	return nil
+}
+
+func (c *CPU) pairOne(addr uint64, r, elem int, load, vector bool, write func(int, uint64, int)) error {
+	if vector {
+		if load {
+			if err := c.Memory.Read(addr, c.V[r][:elem]); err != nil {
+				return err
+			}
+			for i := elem; i < 16; i++ {
+				c.V[r][i] = 0
+			}
+		} else if err := c.Memory.Write(addr, c.V[r][:elem]); err != nil {
+			return err
+		}
+		return nil
+	}
+	if !load {
+		var v uint64
+		if r != 31 {
+			v = c.X[r]
+		}
+		return c.Memory.WriteUint(addr, elem, v)
+	}
+	v, err := c.Memory.ReadUint(addr, elem)
+	if err != nil {
+		return err
+	}
+	write(r, v, elem*8)
+	return nil
+}
+
+func (c *CPU) execUnsignedMem(w uint32, readBase func(int) uint64, write func(int, uint64, int), writeSP func(int, uint64, int), writeV func(int, int, uint64)) error {
+	vector := w&(1<<26) != 0
+	opc := (w >> 22) & 3
+	load := opc != 0
+	size := int((w >> 30) & 3)
+	elem := 1 << size
+	if vector {
+		load = w&(1<<22) != 0
+		elem = vectorElementSize(w)
+	}
+	rt, rn := int(w&31), int((w>>5)&31)
+	addr := readBase(rn) + uint64((w>>10)&0xfff)*uint64(elem)
+	if vector {
+		if elem != 4 && elem != 8 && elem != 16 {
+			return fmt.Errorf("unsupported SIMD scalar memory width %d", elem)
+		}
+		if load {
+			if err := c.Memory.Read(addr, c.V[rt][:elem]); err != nil {
+				return err
+			}
+			for i := elem; i < len(c.V[rt]); i++ {
+				c.V[rt][i] = 0
+			}
+			return nil
+		}
+		return c.Memory.Write(addr, c.V[rt][:elem])
+	}
+	if elem > 8 {
+		return fmt.Errorf("unsupported integer memory width %d", elem)
+	}
+	v, e := c.Memory.ReadUint(addr, elem)
+	if e != nil {
+		return e
+	}
+	if load {
+		bits := 0
+		if vector {
+			bits = elem * 8
+			if bits > 64 {
+				return fmt.Errorf("unsupported SIMD integer load width %d", bits)
+			}
+		} else {
+			v, bits, e = extendIntegerLoad(v, elem, opc)
+			if e != nil {
+				return e
+			}
+		}
+		write(rt, v, bits)
+		return nil
+	}
+	var src uint64
+	if rt != 31 {
+		src = c.X[rt]
+	}
+	return c.Memory.WriteUint(addr, elem, src)
+}
+
+func (c *CPU) execUnscaledMem(w uint32, readBase func(int) uint64, write func(int, uint64, int), writeSP func(int, uint64, int), writeV func(int, int, uint64)) error {
+	vector := w&(1<<26) != 0
+	opc := (w >> 22) & 3
+	load := opc != 0
+	size := int((w >> 30) & 3)
+	elem := 1 << size
+	if vector {
+		load = w&(1<<22) != 0
+		elem = vectorElementSize(w)
+	}
+	mode := (w >> 10) & 3
+	rt, rn := int(w&31), int((w>>5)&31)
+	base := readBase(rn)
+	off := signExtend(uint64((w>>12)&0x1ff), 9)
+	addr := base
+	if mode == 0 || mode == 3 {
+		addr = uint64(int64(base) + off)
+	} else if mode == 1 { /* post-index */
+	} else if mode == 2 {
+		return fmt.Errorf("register-offset memory operation not implemented")
+	}
+	if vector {
+		if elem != 4 && elem != 8 && elem != 16 {
+			return fmt.Errorf("unsupported SIMD memory width %d", elem)
+		}
+		if load {
+			if err := c.Memory.Read(addr, c.V[rt][:elem]); err != nil {
+				return err
+			}
+			for i := elem; i < 16; i++ {
+				c.V[rt][i] = 0
+			}
+		} else if err := c.Memory.Write(addr, c.V[rt][:elem]); err != nil {
+			return err
+		}
+	} else {
+		if elem > 8 {
+			return fmt.Errorf("unsupported integer memory width %d", elem)
+		}
+		v, err := c.Memory.ReadUint(addr, elem)
+		if err != nil {
+			return err
+		}
+		if load {
+			bits := 0
+			if vector {
+				bits = elem * 8
+				if bits > 64 {
+					return fmt.Errorf("unsupported SIMD integer load width %d", bits)
+				}
+			} else {
+				v, bits, err = extendIntegerLoad(v, elem, opc)
+				if err != nil {
+					return err
+				}
+			}
+			write(rt, v, bits)
+		} else {
+			var src uint64
+			if rt != 31 {
+				src = c.X[rt]
+			}
+			if err := c.Memory.WriteUint(addr, elem, src); err != nil {
+				return err
+			}
+		}
+	}
+	if mode == 1 || mode == 3 {
+		writeSP(rn, uint64(int64(base)+off), 64)
+	}
+	return nil
+}
+
+func extendIntegerLoad(value uint64, elem int, opc uint32) (uint64, int, error) {
+	switch opc {
+	case 1: // LDRB/H, LDR W/X
+		bits := elem * 8
+		if bits < 32 {
+			bits = 32
+		}
+		return value, bits, nil
+	case 2: // LDRSB/H X, LDRSW X
+		if elem != 1 && elem != 2 && elem != 4 {
+			return 0, 0, fmt.Errorf("invalid sign-extending load width %d", elem)
+		}
+		return uint64(signExtend(value, uint(elem*8))), 64, nil
+	case 3: // LDRSB/H W
+		if elem != 1 && elem != 2 {
+			return 0, 0, fmt.Errorf("invalid W sign-extending load width %d", elem)
+		}
+		return uint64(uint32(signExtend(value, uint(elem*8)))), 32, nil
+	default:
+		return 0, 0, fmt.Errorf("invalid integer load opcode %d", opc)
+	}
+}
+
+func (c *CPU) vectorScalar(r, n int) uint64 {
+	if n == 4 {
+		return uint64(binary.LittleEndian.Uint32(c.V[r][:4]))
+	}
+	return binary.LittleEndian.Uint64(c.V[r][:8])
+}
+
+func vectorElementSize(w uint32) int {
+	switch (w >> 30) & 3 {
+	case 0:
+		if (w>>22)&3 >= 2 {
+			return 16
+		}
+		return 4
+	case 1:
+		return 8
+	case 2:
+		return 4
+	case 3:
+		return 8
+	default:
+		return 0
+	}
+}
+func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int) uint64, readV func(int, int) uint64, write func(int, uint64, int), writeV func(int, int, uint64)) (bool, error) {
+	fpBytes := 4
+	if w&(1<<22) != 0 {
+		fpBytes = 8
+	}
+	if fpBytes == 8 {
+		if op == "FADD" || op == "FSUB" || op == "FMUL" || op == "FDIV" {
+			a, b := math.Float64frombits(readV(rn, 8)), math.Float64frombits(readV(rm, 8))
+			var v float64
+			switch op {
+			case "FADD":
+				v = a + b
+			case "FSUB":
+				v = a - b
+			case "FMUL":
+				v = a * b
+			case "FDIV":
+				v = a / b
+			}
+			writeV(rd, 8, math.Float64bits(v))
+			return true, nil
+		}
+		if op == "FMADD" || op == "FMSUB" || op == "FNMADD" || op == "FNMSUB" {
+			acc := math.Float64frombits(readV(int((w>>10)&31), 8))
+			addend := acc
+			if op == "FMSUB" || op == "FNMSUB" {
+				addend = -addend
+			}
+			v := math.FMA(math.Float64frombits(readV(rn, 8)), math.Float64frombits(readV(rm, 8)), addend)
+			if op == "FNMADD" || op == "FNMSUB" {
+				v = -v
+			}
+			writeV(rd, 8, math.Float64bits(v))
+			return true, nil
+		}
+		if op == "FSQRT" {
+			writeV(rd, 8, math.Float64bits(math.Sqrt(math.Float64frombits(readV(rn, 8)))))
+			return true, nil
+		}
+		if op == "FCMP" || op == "FCMPE" {
+			a, b := math.Float64frombits(readV(rn, 8)), float64(0)
+			if w&(1<<3) == 0 {
+				b = math.Float64frombits(readV(rm, 8))
+			}
+			c.N, c.Z, c.C, c.VFlag = false, false, false, false
+			switch {
+			case math.IsNaN(a) || math.IsNaN(b):
+				c.C = true
+				c.VFlag = true
+			case a < b:
+				c.N = true
+			case a == b:
+				c.Z = true
+				c.C = true
+			case a > b:
+				c.C = true
+			}
+			return true, nil
+		}
+	}
+	if op == "FADD" || op == "FSUB" || op == "FMUL" || op == "FDIV" {
+		a := math.Float32frombits(uint32(readV(rn, 4)))
+		b := math.Float32frombits(uint32(readV(rm, 4)))
+		var v float32
+		switch op {
+		case "FADD":
+			v = a + b
+		case "FSUB":
+			v = a - b
+		case "FMUL":
+			v = a * b
+		case "FDIV":
+			v = a / b
+		}
+		writeV(rd, 4, uint64(math.Float32bits(v)))
+		return true, nil
+	}
+	if op == "FMADD" || op == "FMSUB" || op == "FNMADD" || op == "FNMSUB" {
+		ra := int((w >> 10) & 31)
+		a := math.Float32frombits(uint32(readV(rn, 4)))
+		b := math.Float32frombits(uint32(readV(rm, 4)))
+		acc := math.Float32frombits(uint32(readV(ra, 4)))
+		addend := float64(acc)
+		if op == "FMSUB" || op == "FNMSUB" {
+			addend = -addend
+		}
+		v := float32(math.FMA(float64(a), float64(b), addend))
+		if op == "FNMADD" || op == "FNMSUB" {
+			v = -v
+		}
+		writeV(rd, 4, uint64(math.Float32bits(v)))
+		return true, nil
+	}
+	if op == "FSQRT" {
+		a := math.Float32frombits(uint32(readV(rn, 4)))
+		writeV(rd, 4, uint64(math.Float32bits(float32(math.Sqrt(float64(a))))))
+		return true, nil
+	}
+	if op == "FCMP" || op == "FCMPE" {
+		a := math.Float32frombits(uint32(readV(rn, 4)))
+		b := float32(0)
+		if w&(1<<3) == 0 {
+			b = math.Float32frombits(uint32(readV(rm, 4)))
+		}
+		c.N = false
+		c.Z = false
+		c.C = false
+		c.VFlag = false
+		switch {
+		case math.IsNaN(float64(a)) || math.IsNaN(float64(b)):
+			c.C = true
+			c.VFlag = true
+		case a < b:
+			c.N = true
+		case a == b:
+			c.Z = true
+			c.C = true
+		case a > b:
+			c.C = true
+		}
+		return true, nil
+	}
+	if op == "FMOV" {
+		if w&0x9f00fc00 == 0x0f00f400 { // AdvSIMD FMOV immediate, repeated float32 lane.
+			imm := (((w >> 16) & 7) << 5) | ((w >> 5) & 31)
+			bits := expandFPImmediate(imm)
+			c.V[rd] = Vector{}
+			lanes := 2
+			if w&(1<<30) != 0 {
+				lanes = 4
+			}
+			for lane := 0; lane < lanes; lane++ {
+				binary.LittleEndian.PutUint32(c.V[rd][lane*4:], bits)
+			}
+			return true, nil
+		}
+		if w&0xffe01fe0 == 0x1e201000 || w&0xffe01fe0 == 0x1e601000 { // FMOV scalar, immediate
+			imm := uint32((w >> 13) & 0xff)
+			if fpBytes == 8 {
+				writeV(rd, 8, expandFPImmediate64(imm))
+			} else {
+				writeV(rd, 4, uint64(expandFPImmediate(imm)))
+			}
+			return true, nil
+		}
+		// FMOV can transfer scalar bits between FP and integer registers or copy scalar FP values.
+		if w&0xfffffc00 == 0x1e204000 || w&0xfffffc00 == 0x1e604000 {
+			writeV(rd, fpBytes, readV(rn, fpBytes))
+			return true, nil
+		}
+		if w&0xfffffc00 == 0x1e260000 || w&0xfffffc00 == 0x9e660000 {
+			write(rd, readV(rn, fpBytes), fpBytes*8)
+			return true, nil
+		}
+		if w&0xfffffc00 == 0x1e270000 || w&0xfffffc00 == 0x9e670000 {
+			writeV(rd, fpBytes, readX(rn))
+			return true, nil
+		}
+		return true, fmt.Errorf("unsupported FMOV encoding")
+	}
+	if op == "MOVI" { // zero/vector constants, including the all-zero vector used by this library
+		if w&0x00ffffff == 0x0000e400 {
+			c.V[rd] = Vector{}
+			return true, nil
+		}
+		return true, fmt.Errorf("unsupported MOVI encoding")
+	}
+	if op == "EXT" {
+		imm := int((w >> 11) & 15)
+		var out Vector
+		src := [32]byte{}
+		copy(src[:16], c.V[rn][:])
+		copy(src[16:], c.V[rm][:])
+		copy(out[:], src[imm:imm+16])
+		c.V[rd] = out
+		return true, nil
+	}
+	if op == "MRS" {
+		return false, nil
+	}
+	return false, nil
+}
+
+func expandFPImmediate(imm uint32) uint32 {
+	b := (imm >> 6) & 1
+	exp := ((^b & 1) << 5) | (b * 0x1f)
+	return ((imm >> 7) << 31) | (exp << 25) | ((imm & 0x3f) << 19)
+}
+
+func expandFPImmediate64(imm uint32) uint64 {
+	b := (imm >> 6) & 1
+	exp := ((^b & 1) << 8) | (b * 0xff)
+	return (uint64((imm>>7)&1) << 63) | (uint64(exp) << 54) | (uint64(imm&0x3f) << 48)
+}
+
+func signExtend(v uint64, bits uint) int64 { shift := 64 - bits; return int64(v<<shift) >> shift }
+func bitRangeMask(bits int) uint64 {
+	if bits <= 0 {
+		return 0
+	}
+	if bits >= 64 {
+		return math.MaxUint64
+	}
+	return (uint64(1) << bits) - 1
+}
+func rotateRight(v uint64, amount uint, width int) uint64 {
+	if width == 32 {
+		v = uint64(uint32(v))
+		amount %= 32
+		return uint64(bitsRotateRight32(uint32(v), amount))
+	}
+	amount %= 64
+	if amount == 0 {
+		return v
+	}
+	return (v >> amount) | (v << (64 - amount))
+}
+func bitsRotateRight32(v uint32, amount uint) uint32 {
+	if amount == 0 {
+		return v
+	}
+	return (v >> amount) | (v << (32 - amount))
+}
+
+func decodeBitmask(w uint32, width int) (uint64, bool) {
+	n := (w >> 22) & 1
+	immr := (w >> 16) & 0x3f
+	imms := (w >> 10) & 0x3f
+	combined := (n << 6) | (^imms & 0x3f)
+	len := 31 - bitsLeadingZeros32(combined)
+	if len < 1 {
+		return 0, false
+	}
+	levels := (uint32(1) << len) - 1
+	s := imms & levels
+	r := immr & levels
+	if s == levels {
+		return 0, false
+	}
+	esize := 1 << len
+	if esize > width {
+		return 0, false
+	}
+	ones := bitRangeMask(int(s + 1))
+	elem := rotateRight(ones, uint(r), esize)
+	var out uint64
+	for i := 0; i < width; i += esize {
+		out |= elem << i
+	}
+	if width == 32 {
+		out = uint64(uint32(out))
+	}
+	return out, true
+}
+
+func bitsLeadingZeros32(v uint32) int {
+	if v == 0 {
+		return 32
+	}
+	n := 0
+	for v&0x80000000 == 0 {
+		n++
+		v <<= 1
+	}
+	return n
+}
+
+func (c *CPU) setLogicalFlags(v uint64, width int) {
+	if width == 32 {
+		v = uint64(uint32(v))
+	}
+	c.N = (v >> (width - 1)) != 0
+	c.Z = v == 0
+	c.C = false
+	c.VFlag = false
+}
+func (c *CPU) setAddSubFlags(a, b, result uint64, sub bool, width int) {
+	if width == 32 {
+		a, b, result = uint64(uint32(a)), uint64(uint32(b)), uint64(uint32(result))
+	}
+	c.N = (result >> (width - 1)) != 0
+	c.Z = result == 0
+	if sub {
+		c.C = a >= b
+		c.VFlag = ((a ^ b) & (a ^ result) & (uint64(1) << (width - 1))) != 0
+	} else {
+		c.C = result < a
+		c.VFlag = ((^(a ^ b)) & (a ^ result) & (uint64(1) << (width - 1))) != 0
+	}
+}
+
+func (c *CPU) condition(cond uint8) bool {
+	var ok bool
+	switch cond >> 1 {
+	case 0:
+		ok = c.Z
+	case 1:
+		ok = c.C
+	case 2:
+		ok = c.N
+	case 3:
+		ok = c.VFlag
+	case 4:
+		ok = c.C && !c.Z
+	case 5:
+		ok = c.N == c.VFlag
+	case 6:
+		ok = c.N == c.VFlag && !c.Z
+	case 7:
+		ok = true
+	}
+	if cond&1 != 0 && cond != 15 {
+		ok = !ok
+	}
+	return ok
+}

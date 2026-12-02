@@ -32,6 +32,7 @@ const (
 	accStatic    = 0x0008
 	accFinal     = 0x0010
 	accSuper     = 0x0020
+	accNative    = 0x0100
 	// accVarargs lo escribe javac en el method_info de un metodo con `...`: medido con javac 17
 	// (`--release 8`), `static void var(int... xs)` sale con 0x0088 (§194).
 	accVarargs = 0x0080

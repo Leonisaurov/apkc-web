@@ -438,6 +438,8 @@ type jmetodo struct {
 	// abstracto: el metodo no tiene cuerpo; en una interface es implicito y en una clase viene del
 	// modificador `abstract` (parrafo 92).
 	abstracto bool
+	// nativo: `native` se emite con ACC_NATIVE y sin atributo Code; el cuerpo lo resuelve JNI en ART.
+	nativo bool
 	// deprecado: @Deprecated deja un atributo Deprecated y un RuntimeVisibleAnnotations (§170).
 	deprecado bool
 	// lanza: las clases del atributo Exceptions de un `throws A, B` (parrafo 92).
@@ -1223,7 +1225,7 @@ nombre:
 
 // miembroDeClase lee un campo, un metodo o una clase anidada.
 func (a *analizadorJava) miembroDeClase(c *jclas, linea int) (interface{}, error) {
-	esEstatico, esFinal, esPublico, esAbstracta := false, false, false, false
+	esEstatico, esFinal, esPublico, esAbstracta, esNativo := false, false, false, false, false
 	esPrivado, esProtegido := false, false
 	esDeprecado := false
 	anots := []anotacionJ{}
@@ -1237,6 +1239,8 @@ func (a *analizadorJava) miembroDeClase(c *jclas, linea int) (interface{}, error
 			esPublico = true
 		case a.es('k', "abstract"):
 			esAbstracta = true
+		case a.es('k', "native"):
+			esNativo = true
 		case a.es('k', "private"):
 			esPrivado = true
 		case a.es('k', "protected"):
@@ -1253,6 +1257,9 @@ func (a *analizadorJava) miembroDeClase(c *jclas, linea int) (interface{}, error
 			}
 			continue
 		case a.es('k', "class"), a.es('k', "interface"):
+			if esNativo {
+				return nil, fmt.Errorf("linea %d: el modificador `native` solo se permite en métodos", linea)
+			}
 			if esAbstracta {
 				return nil, fmt.Errorf("linea %d: una clase anidada abstracta no esta medida", linea)
 			}
@@ -1290,6 +1297,13 @@ cuerpo:
 		if esAbstracta || c.esInterface {
 			m.abstracto = true
 		}
+		m.nativo = esNativo
+		if m.nativo && (m.abstracto || len(m.cuerpo) > 0 || m.defecto != nil) {
+			return m, fmt.Errorf("linea %d: un metodo native debe ser concreto y terminar en `;`", linea)
+		}
+		if m.nativo && m.nombre == "<init>" {
+			return m, fmt.Errorf("linea %d: un constructor no puede ser `native`", linea)
+		}
 		if c.esInterface {
 			// en una interface los metodos son public abstract aunque el fuente no lo diga
 			m.esPublico = true
@@ -1324,6 +1338,9 @@ cuerpo:
 			return leerMetodo(tipo, &generico)
 		}
 		return leerMetodo(tipo, nil)
+	}
+	if esNativo {
+		return nil, fmt.Errorf("linea %d: el modificador `native` solo se permite en métodos", linea)
 	}
 	nombre := a.avanzar().valor
 	campo := jcampo{nombre: nombre, tipo: tipo, esEstatico: esEstatico, esFinal: esFinal, esPublico: esPublico,

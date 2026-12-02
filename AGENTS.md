@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 474 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 482 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -243,7 +243,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     omitidos y el build WASM terminó bien. Evidencia `docs/evidencia/103-compose-runtime-apis.md`.
     Subir el emulador exige actualizar ese gitlink en el **mismo commit**. La fuente canónica la
     resuelve `tools/materializar-emulador.sh` (argumento, `APKC_EMULADOR_DIR`,
-    `studio/apkc-emulador`) sin cambiar el contrato de 43 ficheros ni su `cmp` byte a byte.
+    `studio/apkc-emulador`) sin cambiar el contrato de 44 ficheros ni su `cmp` byte a byte.
     Actualización (§503, valores DEX/AppCompat y AttributeSet AXML, fecha 2026-12-01): el pin vigente
     del emulador es `ea57ccc5538e68b9e1e2e1b68777677cf5adc15b` y el gitlink `HEAD:studio` es
     `2f3b3fad7f0cc6776b29a3954e6d4b501854f7f8`; `fcd55d866b921ae74a2933b7c165641cd0fadb23` y

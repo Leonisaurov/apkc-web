@@ -9883,6 +9883,9 @@ func (e *emisor) flagsDeMetodo(m jmetodo) int {
 	if m.esFinal {
 		acc |= accFinal
 	}
+	if m.nativo {
+		acc |= accNative
+	}
 	if m.varargs {
 		// javac 17 marca el method_info de un `T... xs` con ACC_VARARGS (§194); el dex conserva el
 		// bit, asi que sin esto el method_info no coincide byte a byte.
@@ -9994,11 +9997,13 @@ func (e *emisor) metodoDeClassFile(m jmetodo) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m.abstracto {
-		// un metodo sin Code: `public abstract` en una clase abstracta o en una interface. Medido
-		// en el parrafo 92: flags 0x0401 y solo el atributo Exceptions cuando hay `throws`.
+	if m.abstracto || m.nativo {
+		// un metodo sin Code: `public abstract` en una clase abstracta/interface o `native` con
+		// ACC_NATIVE. Para abstract se midieron flags 0x0401 y solo Exceptions cuando hay `throws`.
 		acc := e.flagsDeMetodo(m)
-		acc |= accAbstract
+		if m.abstracto {
+			acc |= accAbstract
+		}
 		if e.c.esInterface {
 			acc |= accPublic
 		}
@@ -10425,6 +10430,9 @@ func (ctx *contextoJava) retornoHeredado(interno string, m *jmetodo, desc string
 // metodo que delega mas `ACC_BRIDGE` y `ACC_SYNTHETIC` (0x1041 para un `public`), y la unica fila de
 // la LineNumberTable es la de la declaracion de la clase, que es lo que javac pone en un sintetico.
 func (e *emisor) puenteCovariante(nombre, desc, delegado string, acc int) ([]byte, error) {
+	// El puente sí tiene bytecode aunque delegue en un método native. ACC_NATIVE prohíbe el
+	// atributo Code, así que solo el método estrecho conserva ese flag.
+	acc &^= accNative
 	e.preparaMetodo(desc, false)
 	e.reserva("", "L")
 	_, _, params := splitDescriptor(desc)

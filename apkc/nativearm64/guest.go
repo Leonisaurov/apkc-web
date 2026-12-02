@@ -1,0 +1,634 @@
+package nativearm64
+
+import (
+	"bytes"
+	"debug/elf"
+	"encoding/binary"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+)
+
+const (
+	probeStubBase              = uint64(0x20000000)
+	probeStop                  = uint64(0x21000000)
+	probeVM                    = uint64(0x22000000)
+	probeJNIEnv                = uint64(0x22001000)
+	probeVMTable               = uint64(0x22002000)
+	probeJNITable              = uint64(0x22003000)
+	probeRefs                  = uint64(0x22010000)
+	probeStack                 = uint64(0x23000000)
+	probeHeap                  = uint64(0x24000000)
+	probeTLS                   = uint64(0x25000000)
+	probeHeapSize              = uint64(1 << 20)
+	maxGuestImageMemory uint64 = 128 << 20
+)
+
+// NativeMethod is a function registered by JNI_OnLoad through RegisterNatives.
+type NativeMethod struct {
+	Class, Name, Signature string
+	Entry                  uint64
+}
+
+// Guest is a bounded Go-only ARM64 process with a small JNI/Bionic host surface. It is an execution
+// layer for native DSO work; callers still need to adapt their Java object model to JNI handles.
+type Guest struct {
+	image        *Image
+	imageBytes   uint64
+	loaded       map[string]*Image
+	loadErrors   map[string]error
+	loadVersions map[string]uint32
+	nextBase     uint64
+	memory       *Memory
+	cpu          *CPU
+	stubs        map[string]uint64
+	classes      map[uint64]string
+	classRefs    map[string]uint64
+	arrays       map[uint64][]float32
+	arrayData    map[uint64]uint64
+	registered   []NativeMethod
+	nextRef      uint64
+	freeRefs     []uint64
+	heapNext     uint64
+	heapLimit    uint64
+	freeHeap     []heapBlock
+	heapAllocs   map[uint64]uint64
+	api          int
+}
+
+type heapBlock struct{ base, size uint64 }
+
+// NewGuest creates a fresh process with a deterministic API level, stack, TLS, heap, and JNI tables.
+func NewGuest(api int) (*Guest, error) {
+	r := &Guest{
+		stubs:   map[string]uint64{},
+		classes: map[uint64]string{}, classRefs: map[string]uint64{},
+		arrays: map[uint64][]float32{}, arrayData: map[uint64]uint64{},
+		loaded: map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{}, nextRef: probeRefs,
+		heapNext: probeHeap, heapLimit: probeHeap + probeHeapSize, heapAllocs: map[uint64]uint64{}, nextBase: imageBase, api: api,
+	}
+	r.memory = NewMemory()
+	for _, mapSpec := range []struct {
+		base uint64
+		size int
+	}{
+		{probeStubBase, 1 << 20}, {probeStop, 4096}, {probeVM, 1 << 18},
+		{probeStack, 1 << 20}, {probeHeap, int(probeHeapSize)}, {probeTLS, 4096},
+	} {
+		if err := r.memory.Map(mapSpec.base, make([]byte, mapSpec.size)); err != nil {
+			return nil, err
+		}
+	}
+	r.cpu = NewCPU(r.memory)
+	r.cpu.TLS = probeTLS
+	if err := r.installJNITables(); err != nil {
+		return nil, err
+	}
+	if err := r.memory.WriteUint(probeTLS+0x28, 8, 0x7a11c0ffee55aa33); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *Guest) stub(name string) uint64 {
+	if addr := r.stubs[name]; addr != 0 {
+		return addr
+	}
+	addr := probeStubBase + uint64(len(r.stubs))*4
+	r.stubs[name] = addr
+	if r.cpu != nil {
+		r.registerImport(name, addr)
+	}
+	return addr
+}
+
+// LoadELF maps an ELF shared object without calling its constructors or JNI_OnLoad.
+func (r *Guest) LoadELF(data []byte) (*Image, error) {
+	img, err := LoadAt(data, r.nextBase, func(name string) (uint64, bool) {
+		if !supportedGuestImport(name) {
+			return 0, false
+		}
+		return r.stub(name), true
+	})
+	if err != nil {
+		return nil, err
+	}
+	if uint64(len(img.Memory)) > maxGuestImageMemory-r.imageBytes {
+		return nil, fmt.Errorf("guest ELF memory budget exceeded: requested %d bytes, %d remain",
+			len(img.Memory), maxGuestImageMemory-r.imageBytes)
+	}
+	if err := r.memory.Map(img.Base+img.MinVAddr, img.Memory); err != nil {
+		return nil, err
+	}
+	r.image = img
+	r.imageBytes += uint64(len(img.Memory))
+	r.nextBase = alignUp(img.Base+img.MaxVAddr+0x10000, pageSize)
+	return img, nil
+}
+
+func supportedGuestImport(name string) bool {
+	switch name {
+	case "JavaVM.GetEnv", "JNIEnv.GetVersion", "JNIEnv.FindClass", "JNIEnv.DeleteLocalRef",
+		"JNIEnv.GetFieldID", "JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength",
+		"JNIEnv.GetFloatArrayElements", "JNIEnv.GetPrimitiveArrayCritical",
+		"JNIEnv.ReleaseFloatArrayElements", "JNIEnv.ReleasePrimitiveArrayCritical",
+		"JNIEnv.GetFloatArrayRegion", "JNIEnv.SetFloatArrayRegion",
+		"__system_property_get", "atoi", "malloc", "free", "__cxa_atexit",
+		"__cxa_finalize", "__stack_chk_fail":
+		return true
+	default:
+		return false
+	}
+}
+
+// LoadLibrary maps one DSO, runs its constructors, then calls JNI_OnLoad when present. Repeated
+// loads of the same library name return the already loaded image and version.
+func (r *Guest) LoadLibrary(name string, data []byte) (*Image, uint32, error) {
+	if img := r.loaded[name]; img != nil {
+		return img, r.loadVersions[name], nil
+	}
+	if err := r.loadErrors[name]; err != nil {
+		return nil, 0, err
+	}
+	registeredBefore := len(r.registered)
+	failed := func(err error) (*Image, uint32, error) {
+		if len(r.registered) > registeredBefore {
+			r.registered = r.registered[:registeredBefore]
+		}
+		r.loadErrors[name] = err
+		return nil, 0, err
+	}
+	img, err := r.LoadELF(data)
+	if err != nil {
+		return failed(err)
+	}
+	if err := r.runInitArray(data, img); err != nil {
+		return failed(err)
+	}
+	version := uint32(0)
+	if entry := img.Symbols["JNI_OnLoad"]; entry != 0 {
+		v, err := r.Call(entry, []uint64{probeVM, 0}, nil)
+		if err != nil {
+			return failed(err)
+		}
+		version = uint32(v)
+		if err := validaVersionJNI(version); err != nil {
+			return failed(fmt.Errorf("JNI_OnLoad de %s: %w", name, err))
+		}
+	}
+	r.loaded[name], r.loadVersions[name] = img, version
+	return img, version, nil
+}
+
+func validaVersionJNI(version uint32) error {
+	switch version {
+	case 0x00010001, 0x00010002, 0x00010004, 0x00010006, 0x00010008:
+		return nil
+	default:
+		return fmt.Errorf("devolvió una versión JNI no compatible %#08x", version)
+	}
+}
+
+func (r *Guest) runInitArray(data []byte, img *Image) error {
+	f, err := elf.NewFile(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	if init, err := f.DynValue(elf.DT_INIT); err == nil && len(init) > 0 && init[0] != 0 {
+		if _, err := r.Call(img.Base+init[0], nil, nil); err != nil {
+			return fmt.Errorf("DT_INIT at %#x: %w", img.Base+init[0], err)
+		}
+	}
+	arrayAddr, arraySize := uint64(0), uint64(0)
+	if addr, err := f.DynValue(elf.DT_INIT_ARRAY); err == nil && len(addr) > 0 {
+		arrayAddr = img.Base + addr[0]
+		if size, err := f.DynValue(elf.DT_INIT_ARRAYSZ); err == nil && len(size) > 0 {
+			arraySize = size[0]
+		}
+	}
+	if arrayAddr == 0 {
+		for _, section := range f.Sections {
+			if section.Name == ".init_array" {
+				arrayAddr, arraySize = img.Base+section.Addr, section.Size
+				break
+			}
+		}
+	}
+	if arraySize > maxImageSpan {
+		return fmt.Errorf("init array size %d exceeds limit", arraySize)
+	}
+	for offset := uint64(0); offset+8 <= arraySize; offset += 8 {
+		entry, err := r.memory.ReadUint(arrayAddr+offset, 8)
+		if err != nil {
+			return err
+		}
+		if entry != 0 && entry != math.MaxUint64 {
+			if _, err := r.Call(entry, nil, nil); err != nil {
+				return fmt.Errorf(".init_array at %#x: %w", entry, err)
+			}
+		}
+	}
+	return nil
+}
+
+func (r *Guest) installJNITables() error {
+	vmGetEnv := r.stub("JavaVM.GetEnv")
+	if err := r.memory.WriteUint(probeVMTable+6*8, 8, vmGetEnv); err != nil {
+		return err
+	}
+	if err := r.memory.WriteUint(probeVM, 8, probeVMTable); err != nil {
+		return err
+	}
+	known := map[int]string{
+		4: "JNIEnv.GetVersion", 6: "JNIEnv.FindClass", 23: "JNIEnv.DeleteLocalRef",
+		94: "JNIEnv.GetFieldID", 171: "JNIEnv.GetArrayLength", 189: "JNIEnv.GetFloatArrayElements",
+		197: "JNIEnv.ReleaseFloatArrayElements", 205: "JNIEnv.GetFloatArrayRegion",
+		213: "JNIEnv.SetFloatArrayRegion", 215: "JNIEnv.RegisterNatives",
+		222: "JNIEnv.GetPrimitiveArrayCritical", 223: "JNIEnv.ReleasePrimitiveArrayCritical",
+	}
+	for i := 0; i < 233; i++ {
+		name := known[i]
+		if name == "" {
+			name = fmt.Sprintf("JNIEnv.slot%d", i)
+		}
+		if err := r.memory.WriteUint(probeJNITable+uint64(i*8), 8, r.stub(name)); err != nil {
+			return err
+		}
+	}
+	if err := r.memory.WriteUint(probeJNIEnv, 8, probeJNITable); err != nil {
+		return err
+	}
+	for name, addr := range r.stubs {
+		r.registerImport(name, addr)
+	}
+	return nil
+}
+
+func (r *Guest) registerImport(name string, addr uint64) {
+	if r.cpu == nil {
+		return
+	}
+	r.cpu.Imports[addr] = func(c *CPU) error { return r.callImport(c, name) }
+}
+
+func (r *Guest) callImport(c *CPU, name string) error {
+	x0, x1, x2, x3, x4 := c.X[0], c.X[1], c.X[2], c.X[3], c.X[4]
+	switch name {
+	case "JavaVM.GetEnv":
+		if err := c.Memory.WriteUint(x1, 8, probeJNIEnv); err != nil {
+			return err
+		}
+		c.X[0] = 0
+	case "JNIEnv.GetVersion":
+		c.X[0] = 0x00010006
+	case "JNIEnv.FindClass":
+		class, err := readCString(c.Memory, x1)
+		if err != nil {
+			return err
+		}
+		ref := r.classRefs[class]
+		if ref == 0 {
+			ref = r.nextRef
+			r.nextRef += 8
+			r.classRefs[class], r.classes[ref] = ref, class
+		}
+		c.X[0] = ref
+	case "JNIEnv.DeleteLocalRef", "__cxa_finalize":
+		// These calls carry no state needed by the supported native fixture.
+	case "free":
+		if x0 != 0 {
+			r.release(x0)
+		}
+	case "JNIEnv.GetFieldID":
+		c.X[0] = 0x22020000
+	case "JNIEnv.RegisterNatives":
+		class := r.classes[x1]
+		count := int(x3)
+		if count < 0 || count > 4096 {
+			return fmt.Errorf("invalid RegisterNatives count %d", count)
+		}
+		for i := 0; i < count; i++ {
+			row := x2 + uint64(i*24)
+			namePtr, err := c.Memory.ReadUint(row, 8)
+			if err != nil {
+				return err
+			}
+			sigPtr, err := c.Memory.ReadUint(row+8, 8)
+			if err != nil {
+				return err
+			}
+			entry, err := c.Memory.ReadUint(row+16, 8)
+			if err != nil {
+				return err
+			}
+			method, err := readCString(c.Memory, namePtr)
+			if err != nil {
+				return err
+			}
+			sig, err := readCString(c.Memory, sigPtr)
+			if err != nil {
+				return err
+			}
+			r.registered = append(r.registered, NativeMethod{Class: class, Name: method, Signature: sig, Entry: entry})
+		}
+		c.X[0] = 0
+	case "JNIEnv.GetArrayLength":
+		c.X[0] = uint64(len(r.arrays[x1]))
+	case "JNIEnv.GetFloatArrayElements", "JNIEnv.GetPrimitiveArrayCritical":
+		values, ok := r.arrays[x1]
+		if !ok {
+			c.X[0] = 0
+			return nil
+		}
+		ptr := r.arrayData[x1]
+		if ptr == 0 {
+			allocated, err := r.allocate(uint64(len(values)*4 + 16))
+			if err != nil {
+				return err
+			}
+			ptr = allocated
+			r.arrayData[x1] = ptr
+		}
+		if err := r.writeFloatArray(ptr, values); err != nil {
+			return err
+		}
+		if x2 != 0 {
+			if err := c.Memory.WriteUint(x2, 1, 1); err != nil {
+				return err
+			}
+		}
+		c.X[0] = ptr
+	case "JNIEnv.ReleaseFloatArrayElements", "JNIEnv.ReleasePrimitiveArrayCritical":
+		if values, ok := r.arrays[x1]; ok && x3 != 2 {
+			ptr := r.arrayData[x1]
+			if ptr == 0 {
+				return fmt.Errorf("release without GetFloatArrayElements")
+			}
+			updated, err := r.readFloatArray(ptr, len(values))
+			if err != nil {
+				return err
+			}
+			copy(values, updated)
+		}
+	case "JNIEnv.GetFloatArrayRegion", "JNIEnv.SetFloatArrayRegion":
+		values, ok := r.arrays[x1]
+		start, count := int(x2), int(x3)
+		if !ok || start < 0 || count < 0 || start+count > len(values) {
+			return fmt.Errorf("float array region out of bounds: start=%d length=%d", start, count)
+		}
+		if name == "JNIEnv.GetFloatArrayRegion" {
+			return r.writeFloatArray(x4, values[start:start+count])
+		}
+		updated, err := r.readFloatArray(x4, count)
+		if err != nil {
+			return err
+		}
+		copy(values[start:start+count], updated)
+	case "__system_property_get":
+		key, err := readCString(c.Memory, x0)
+		if err != nil {
+			return err
+		}
+		value := ""
+		if strings.Contains(strings.ToLower(key), "sdk") {
+			value = strconv.Itoa(r.api)
+		}
+		if err := writeCString(c.Memory, x1, value); err != nil {
+			return err
+		}
+		c.X[0] = uint64(len(value))
+	case "atoi":
+		value, err := readCString(c.Memory, x0)
+		if err != nil {
+			return err
+		}
+		n, _ := strconv.Atoi(strings.TrimSpace(value))
+		c.X[0] = uint64(uint32(n))
+	case "malloc":
+		size := x0
+		if size < 16 {
+			size = 16
+		}
+		ptr, err := r.allocate(size)
+		if err != nil {
+			return err
+		}
+		c.X[0] = ptr
+	case "__cxa_atexit":
+		c.X[0] = 0
+	case "__stack_chk_fail":
+		return fmt.Errorf("guest stack protector rejected the call")
+	default:
+		if strings.HasPrefix(name, "JNIEnv.slot") {
+			return fmt.Errorf("unimplemented JNI function %s", name)
+		}
+		return fmt.Errorf("unimplemented guest import %q", name)
+	}
+	return nil
+}
+
+func (r *Guest) allocate(size uint64) (uint64, error) {
+	if size > math.MaxUint64-15 {
+		return 0, fmt.Errorf("guest heap allocation size overflows: %d", size)
+	}
+	size = (size + 15) &^ 15
+	for i, block := range r.freeHeap {
+		if block.size < size {
+			continue
+		}
+		ptr := block.base
+		if block.size == size {
+			r.freeHeap = append(r.freeHeap[:i], r.freeHeap[i+1:]...)
+		} else {
+			r.freeHeap[i].base += size
+			r.freeHeap[i].size -= size
+		}
+		r.heapAllocs[ptr] = size
+		return ptr, nil
+	}
+	if r.heapNext > math.MaxUint64-15 {
+		return 0, fmt.Errorf("guest heap pointer overflows")
+	}
+	ptr := (r.heapNext + 15) &^ 15
+	if ptr > r.heapLimit || size > r.heapLimit-ptr {
+		return 0, fmt.Errorf("guest heap exhausted: requested %d bytes, %d remain", size, r.heapLimit-minU64(ptr, r.heapLimit))
+	}
+	r.heapNext = ptr + size
+	r.heapAllocs[ptr] = size
+	return ptr, nil
+}
+
+func (r *Guest) release(ptr uint64) {
+	size := r.heapAllocs[ptr]
+	if size == 0 {
+		return
+	}
+	delete(r.heapAllocs, ptr)
+	r.freeHeap = append(r.freeHeap, heapBlock{base: ptr, size: size})
+	r.coalesceFreeHeap()
+}
+
+// DeleteFloatArray ends a JNI local reference and returns any pinned element buffer to the
+// bounded guest heap. The next local array can reuse both its opaque handle and buffer.
+func (r *Guest) DeleteFloatArray(ref uint64) {
+	_, ok := r.arrays[ref]
+	if !ok {
+		return
+	}
+	delete(r.arrays, ref)
+	if ptr := r.arrayData[ref]; ptr != 0 {
+		r.release(ptr)
+		delete(r.arrayData, ref)
+	}
+	r.freeRefs = append(r.freeRefs, ref)
+}
+
+func (r *Guest) coalesceFreeHeap() {
+	for i := 1; i < len(r.freeHeap); i++ {
+		for j := i; j > 0 && r.freeHeap[j].base < r.freeHeap[j-1].base; j-- {
+			r.freeHeap[j], r.freeHeap[j-1] = r.freeHeap[j-1], r.freeHeap[j]
+		}
+	}
+	merged := r.freeHeap[:0]
+	for _, block := range r.freeHeap {
+		if n := len(merged); n != 0 && merged[n-1].base+merged[n-1].size == block.base {
+			merged[n-1].size += block.size
+		} else {
+			merged = append(merged, block)
+		}
+	}
+	r.freeHeap = merged
+}
+
+func minU64(a, b uint64) uint64 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func (r *Guest) writeFloatArray(addr uint64, values []float32) error {
+	data := make([]byte, len(values)*4)
+	for i, value := range values {
+		binary.LittleEndian.PutUint32(data[i*4:], math.Float32bits(value))
+	}
+	return r.memory.Write(addr, data)
+}
+
+func (r *Guest) readFloatArray(addr uint64, count int) ([]float32, error) {
+	data := make([]byte, count*4)
+	if err := r.memory.Read(addr, data); err != nil {
+		return nil, err
+	}
+	values := make([]float32, count)
+	for i := range values {
+		values[i] = math.Float32frombits(binary.LittleEndian.Uint32(data[i*4:]))
+	}
+	return values, nil
+}
+
+func readCString(m *Memory, addr uint64) (string, error) {
+	data := make([]byte, 0, 128)
+	for i := 0; i < 4096; i++ {
+		v, err := m.ReadUint(addr+uint64(i), 1)
+		if err != nil {
+			return "", err
+		}
+		if v == 0 {
+			return string(data), nil
+		}
+		data = append(data, byte(v))
+	}
+	return "", fmt.Errorf("unterminated guest string at %#x", addr)
+}
+
+func writeCString(m *Memory, addr uint64, s string) error { return m.Write(addr, append([]byte(s), 0)) }
+
+func (r *Guest) newFloatArray(values []float32) uint64 {
+	var ref uint64
+	if len(r.freeRefs) != 0 {
+		ref = r.freeRefs[len(r.freeRefs)-1]
+		r.freeRefs = r.freeRefs[:len(r.freeRefs)-1]
+	} else {
+		ref = r.nextRef
+		r.nextRef += 0x100
+	}
+	r.arrays[ref] = append([]float32(nil), values...)
+	return ref
+}
+
+func (r *Guest) call(entry uint64, args []uint64, floats []float32) (uint64, error) {
+	v, err := r.cpu.Call(entry, probeStop, probeStack+0x100000-0x100, args, floats)
+	if err != nil {
+		return 0, fmt.Errorf("%w (pc=%#x x0=%#x sp=%#x)", err, r.cpu.PC, r.cpu.X[0], r.cpu.SP)
+	}
+	return v, nil
+}
+
+func (r *Guest) callFloat32(entry uint64, args []uint64, floats []float32) (float32, error) {
+	v, err := r.cpu.CallFloat32(entry, probeStop, probeStack+0x100000-0x100, args, floats)
+	if err != nil {
+		return 0, fmt.Errorf("%w (pc=%#x x0=%#x sp=%#x)", err, r.cpu.PC, r.cpu.X[0], r.cpu.SP)
+	}
+	return v, nil
+}
+
+// Call executes an ELF entry using AAPCS64 integer and scalar-float argument registers.
+func (r *Guest) Call(entry uint64, args []uint64, floats []float32) (uint64, error) {
+	return r.call(entry, args, floats)
+}
+
+// CallFloat32 invokes guest code that returns its scalar result in s0.
+func (r *Guest) CallFloat32(entry uint64, args []uint64, floats []float32) (float32, error) {
+	return r.callFloat32(entry, args, floats)
+}
+
+// Image returns the most recently loaded ELF image.
+func (r *Guest) Image() *Image { return r.image }
+
+// RegisteredMethods returns a copy of the methods recorded by JNI RegisterNatives.
+func (r *Guest) RegisteredMethods() []NativeMethod {
+	return append([]NativeMethod(nil), r.registered...)
+}
+
+// RegisteredMethod looks up one exact RegisterNatives tuple.
+func (r *Guest) RegisteredMethod(class, name, signature string) (NativeMethod, bool) {
+	for _, method := range r.registered {
+		if method.Class == class && method.Name == name && method.Signature == signature {
+			return method, true
+		}
+	}
+	return NativeMethod{}, false
+}
+
+// ClassRef returns the JNI class handle recorded by FindClass, or zero when the class was not found.
+func (r *Guest) ClassRef(name string) uint64 { return r.classRefs[name] }
+
+// NewFloatArray creates a guest JNI float-array handle for a host-provided value slice.
+func (r *Guest) NewFloatArray(values []float32) uint64 { return r.newFloatArray(values) }
+
+// FloatArray returns a copy of a guest float array, or nil if the handle is not a float array.
+func (r *Guest) FloatArray(ref uint64) []float32 { return append([]float32(nil), r.arrays[ref]...) }
+
+// SetFloatArray updates an existing guest float-array handle and its pinned guest-memory copy.
+func (r *Guest) SetFloatArray(ref uint64, values []float32) error {
+	if _, ok := r.arrays[ref]; !ok {
+		return fmt.Errorf("unknown guest float-array reference %#x", ref)
+	}
+	copyValues := append([]float32(nil), values...)
+	r.arrays[ref] = copyValues
+	if ptr := r.arrayData[ref]; ptr != 0 {
+		return r.writeFloatArray(ptr, copyValues)
+	}
+	return nil
+}
+
+// JavaVMHandle is the guest pointer passed to JNI_OnLoad.
+func (r *Guest) JavaVMHandle() uint64 { return probeVM }
+
+// JNIEnvHandle is the guest pointer supplied to registered native methods.
+func (r *Guest) JNIEnvHandle() uint64 { return probeJNIEnv }
+
+// InstructionCount reports how many guest instructions the most recent Call executed.
+func (r *Guest) InstructionCount() uint64 { return r.cpu.Steps }

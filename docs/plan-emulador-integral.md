@@ -6,7 +6,7 @@ es ART. El objetivo es cerrar brechas con cambios pequeños, medidos y visibles 
 declara compatibilidad por el nombre de una app: cada recorrido debe probarse con su APK/AAB y
 quedar clasificado como completo, parcial o no soportado.
 
-Fecha de revisión: 2026-12-01.
+Fecha de revisión: 2026-12-02.
 
 ## Objetivo y contrato
 
@@ -14,6 +14,17 @@ Mejorar en orden la compilación, la conversión de artefactos y la vista previa
 Kotlin y Compose, APK con bibliotecas nativas y AAB. El usuario debe poder ver qué se ejecutó, qué
 se aproximó y qué API impidió continuar. El resultado del emulador debe ser determinista y no debe
 presentar una pantalla aproximada como si fuera la pantalla real de Android.
+
+**Restricción de implementación y entrega:** el motor del emulador, sus APIs Android modeladas, el
+intérprete DEX, la CPU/ABI invitada, JNI, ELF, el renderer de preview y las herramientas de
+conversión deben implementarse en Go. La entrega de Studio corre ese código como Go/WASM en el
+navegador; JavaScript queda como UI y puente de navegador, no como runtime de APK ni como sustituto
+del guest nativo. El modo nativo sirve para CLI, oráculos y comparación de rendimiento, pero no
+define una segunda implementación. No se incorporará un runtime externo de Java, Android, ARM o
+Compose como atajo del producto. Cada avance del core debe conservar pruebas Go nativas y
+`GOOS=js GOARCH=wasm CGO_ENABLED=0`, y medir tamaño comprimido/sin comprimir, memoria y latencia
+cuando afecte al camino caliente. Las fixtures externas se pueden usar como oráculo de resultados,
+no como dependencia de ejecución del producto.
 
 “Fiel al 100 % para cualquier app” no es un criterio que se pueda prometer con el intérprete actual:
 ART, Bionic, servicios del sistema, drivers, Google Play Services, aceleración gráfica y APIs de
@@ -33,9 +44,12 @@ ofrece Studio.
 - **Vista previa:** `apkc preview` lee manifiesto, recursos, layouts y DEX; carga `classes.dex`,
   `classes2.dex`, etc., y ejecuta un subconjunto de Dalvik y de las APIs Android. Los layouts y
   widgets se dibujan como un modelo de Studio, no como vistas Android.
-- **Bibliotecas nativas:** el enlazador conserva `.so` dentro del APK y el preview inventaría ABI,
-  ruta y tamaño; ahora compara con la ABI la cabecera ELF de hasta 64 bytes (§492). No carga ELF,
-  JNI, Bionic ni ejecuta instrucciones nativas.
+- **Bibliotecas nativas:** el preview abre bajo demanda bibliotecas ARM64, mapea una ELF ET_DYN con
+  secciones dinámicas presentes y relocaciones AArch64 acotadas, ejecuta constructores y `JNI_OnLoad`
+  y despacha un subconjunto de `ACC_NATIVE` JNI desde DEX (§509). La ruta medida usa una DSO
+  AndroidX real y corre en Go/WASM bajo Node; no es ART ni una implementación general de Bionic.
+  DSO sin section headers, relocaciones Android empaquetadas, imports ajenos a la lista Go, objetos
+  JNI, otros ABI y cargas de apps reales completas siguen pendientes.
 - **AAB:** se puede construir, firmar y verificar. Aún no se genera un APK desde un AAB de entrada,
   ni se instala, previsualiza o ejecuta el bundle.
 - **Arquitectura:** el materializador copia los ficheros `preview*.go` de
@@ -87,10 +101,12 @@ resultado esperado y el límite actual.
    slice de ServiceLoader valida e instancia proveedores DEX con errores Java capturables, inicializa
    superclases/interfaces por orden y protege snapshots/hot swap (§484). Falta cubrir las demás
    aproximaciones y revisar rechazos que no pasan por esa función. `System.load*`
-   publica nombre, actividad, caller y estado no cargado; Registro lo cruza con nombres y ABI del
+   publica nombre, actividad, caller y estado (`cargada`, `no_encontrada`, `rechazada` o `fallida`);
+   Registro lo cruza con nombres y ABI del
    inventario (§480), cuya cabecera se inspecciona hasta 64 bytes (§492). F6 analiza además
    metadatos dinámicos en bibliotecas pequeñas, con tope de 1 MiB por `.so` y 4 MiB por APK (§493);
-   no ejecuta JNI ni hashea las bibliotecas. En el APK Compose fijado, `Class.isAssignableFrom`,
+   F6 puede cargar bajo demanda ARM64 y ejecutar el subconjunto medido; no hashea las bibliotecas.
+   En el APK Compose fijado, `Class.isAssignableFrom`,
    `Map.putAll`, el acceso de Lifecycle al `FragmentManager` y las conversiones `Float`/`Double` ya
    no producen diagnóstico `api-no-soportada` (§502); aún hay 26 avisos y la ejecución permanece
    aproximada, así que F0 no se cierra.
@@ -228,19 +244,35 @@ comportamiento; fallos con stack y método de DEX identificables.
    en bibliotecas pequeñas, con límites por archivo/APK y prueba ZIP. La comparación con una `.so`
    propia coincide con `readelf` y `nm`; build/verify/preview de APK con esa biblioteca se midió en
    §496. No afirma carga ni ejecución.
-3. **En curso (§494-§497).** Un control C con `dlopen`/`dlsym` carga la `.so` propia y llama los dos
-   símbolos en Linux x86-64; confirma el comportamiento del ELF en el loader glibc del host. El
-   parser de metadatos cuesta 35.9–40.3 µs nativo y 132–240 µs en WASM para el fixture de 15 KB
-   (§495); el preview WASM del APK real produjo el mismo inventario que el nativo en 91.39 ms para
-   la operación completa en el shim Node (§497). Decisión provisional: mantener el intérprete actual seguro y sin ejecución nativa mientras
-   se comparan subset JNI, intérprete CPU/ELF y ART externo. Faltan costes de memoria de APK grandes,
-   la comparación de los tres runtimes y el oráculo Android real; el intento de instalar ART local no
-   avanzó y no había KVM, adb ni emulator en el host.
-4. Probar ARM64 primero, después x86_64; añadir ABI solo con hardware/fixtures y medición. Resolver
-   `dlopen`, relocaciones, TLS, señales, syscalls y dependencias transitivas antes de anunciar que
-   carga un `.so`.
-5. Usar Godot y un juego nativo como pruebas de estrés, no como la primera biblioteca JNI. Termux
-   requiere además shell, syscalls, pseudo terminal y filesystem; mantenerlo como perfil aparte.
+3. **Control de host (§494-§497).** Un harness C usa `dlopen`/`dlsym` con una `.so` x86-64 ligada a
+   glibc; no prueba Android. El parser de metadatos cuesta 35.9–40.3 µs nativo y 132–240 µs en
+   WASM (§495); el preview WASM del APK real produjo el mismo inventario que el nativo en 91.39 ms
+   con shim Node (§497).
+4. **Oráculo externo (§507).** Unicorn ejecuta la `.so` Android ARM64 real de Compose y fija el
+   golden de `JNI_OnLoad`, los ocho registros y una conversión JNI de arrays. Python/Unicorn se usa
+   solo para descubrir y comparar ABI; no forma parte del runtime.
+5. **CPU Go y WASM probados (§508).** `nativearm64.LoadAt` mapea la ELF y aplica las relocaciones;
+   el CPU ARM64 Go ejecuta la misma ruta de `JNI_OnLoad` y `internalConicToQuadratics`, con el mismo
+   golden en Go nativo y bajo Go/WASM/Node. Esta etapa cubre un subconjunto trazado de instrucciones,
+   imports y JNI.
+6. **Integración inicial al preview (§509).** El lector abre de forma perezosa `lib/arm64-v8a/*.so`
+   desde la APK; `System.loadLibrary` crea el proceso invitado Go, ejecuta constructores y
+   `JNI_OnLoad`; el compilador Go emite declaraciones Java `native` como `ACC_NATIVE` sin `Code`, y
+   Dalvik despacha los métodos `RegisterNatives`. Un método de fixture ejecuta una conversión real
+   de arrays `float[]` y devuelve el resultado al mismo DEX, tanto en nativo como en WASM/Node.
+   También se corrige la inicialización en cero de arrays primitivos de `new-array`. §510 añade
+   límites de memoria, validaciones ELF/JNI y errores estables. §511 ejecuta esa misma ruta desde una
+   APK fixture con la DSO AndroidX real dentro del worker Go/WASM de Chromium: native y Chromium
+   capturan `2` y `1.6`. Esto prueba la ruta del navegador para este fixture, no un APK Compose
+   completo ni una ABI nativa general.
+7. **Siguiente implementación:** ampliar handles JNI para objetos, strings, dobles y arrays;
+   agregar símbolos JNI por nombre cuando no haya `JNI_OnLoad`; resolver dependencias transitivas,
+   section headers ausentes, APS2/RELR, relocaciones, Bionic y TLS; mejorar `System.load` y selección
+   de ABI. La ruta vigente es un subconjunto ARM64 con límites explícitos, no compatibilidad general.
+8. Resolver señales, syscalls, memoria y concurrencia por hitos explícitos. Probar x86_64 después de
+   ARM64; Godot y un juego son pruebas de estrés. Termux requiere además shell, pseudo terminal y
+   filesystem. El host no tiene ART, adb, emulator ni KVM.
+
 
 **Criterio de cierre:** app JNI mínima real llama a una función nativa y actualiza la pantalla; una
 app con dependencias ausentes informa el símbolo, ABI o syscall que falta. Godot/Termux solo pasan
@@ -295,9 +327,10 @@ ART y comparar ambos slices; después, ampliar estados de selector y formas. F7 
 de resultado de build y el perfil del dispositivo; F2.2 investiga un AAB ajeno y sus splits antes de
 decidir cómo convertirlo. F0 permanece activo para conseguir corpus reproducible y revisar
 aproximaciones restantes; la corrida Chromium `264/3` continúa sin reproducirse (§482-§484).
-Las mediciones Compose, Google On Demand y Watch de §502-§506 amplían esas pruebas con APKs
+Las mediciones Compose, Google On Demand y Watch de §502-§508 amplían esas pruebas con APKs
 reales. §505 corrige los Atomic field updaters usados por coroutines y §506 el retorno de aceptación
-de `Handler.post`; ninguno altera el error de doble finalización de Watch, que sigue abierto. Estas corridas no sustituyen las fixtures
+de `Handler.post`; §507 fija la referencia Unicorn y §508 ejecuta la misma ruta con CPU Go/WASM aislado,
+sin conectarlo aún al preview; ninguno altera el error de doble finalización de Watch, que sigue abierto. Estas corridas no sustituyen las fixtures
 de F-Droid, Termux, ApkShare, explorador, Godot y JNI que faltan para cerrar F0. La APK universal
 On Demand está fijada por SHA; su AAB fuente no está en este entorno y el recorrido no cubre
 instalación de dynamic features.
