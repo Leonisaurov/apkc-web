@@ -231,6 +231,10 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     emulador es `cc8283d01d0e81f193bae77ad4ff84954b17c0c2` y el gitlink `HEAD:studio` es
     `058872e029f646db281bd71e788b1484807241fc`; los pines previos de §499 quedan como registros
     históricos.
+    Actualización (§500, callsite de LazyColumn y defaults de anotación Java, fecha 2026-12-01):
+    el pin vigente del emulador es `e2514943123fd9de635d6b4891e58987511b9bee` y el gitlink
+    `HEAD:studio` es `d8d605bf0dfd1c237087748bbe7c2929b3e2b904`; `cc8283d01d0e81f193bae77ad4ff84954b17c0c2`
+    y `058872e029f646db281bd71e788b1484807241fc` quedan como registros históricos.
     Subir el emulador exige actualizar ese gitlink en el **mismo commit**. La fuente canónica la
     resuelve `tools/materializar-emulador.sh` (argumento, `APKC_EMULADOR_DIR`,
     `studio/apkc-emulador`) sin cambiar el contrato de 43 ficheros ni su `cmp` byte a byte.

@@ -38,10 +38,11 @@ const (
 	// accBridge marca el puente sintetico del retorno covariante: medido con javac 17 sobre
 	// `AppAdapter.getItem`, sus flags son `ACC_PUBLIC | ACC_BRIDGE | ACC_SYNTHETIC` (0x1041) y sin el
 	// bit el dex no coincide con el de javac.
-	accBridge    = 0x0040
-	accSynthetic = 0x1000
-	accInterface = 0x0200
-	accAbstract  = 0x0400
+	accBridge     = 0x0040
+	accSynthetic  = 0x1000
+	accInterface  = 0x0200
+	accAbstract   = 0x0400
+	accAnnotation = 0x2000
 )
 
 // classFull is one compiled class, read for dexing.

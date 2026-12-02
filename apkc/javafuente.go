@@ -446,7 +446,9 @@ type jmetodo struct {
 	// (`int[]`), que es lo que javac describe en el method_info, y la firma lleva ACC_VARARGS (§194).
 	varargs     bool
 	anotaciones []anotacionJ
-	linea       int
+	// defecto lleva el element_value de `default` en un elemento de un `@interface`.
+	defecto *anotValorJ
+	linea   int
 	// lineaFin es la llave que cierra el cuerpo: javac anota ahi el `return` implicito de un metodo void,
 	// medido en el parrafo 40 (line 16 en la plantilla, que es donde esta el `}` de onCreate).
 	lineaFin int
@@ -469,6 +471,7 @@ type jclas struct {
 	interior       []*jclas
 	abstracta      bool
 	esInterface    bool
+	esAnotacion    bool
 	final          bool
 	esPublica      bool
 	esPrivada      bool
@@ -965,7 +968,7 @@ func parsearJava(fuente string) (*archivoJava, error) {
 		// una anotación delante de una clase de primer nivel también es modificador: se lee aquí y se
 		// entrega a la clase, igual que las lee miembroDeClase para los miembros.
 		anots := []anotacionJ{}
-		for a.es('p', "@") {
+		for a.es('p', "@") && !(a.mira(1).kind == 'k' && a.mira(1).valor == "interface") {
 			an, err := a.anotacion()
 			if err != nil {
 				return nil, err
@@ -1084,6 +1087,14 @@ func (a *analizadorJava) clase(exteriores *jclas) (*jclas, error) {
 			c.esInterface = true
 			c.abstracta = true
 			a.avanzar()
+			goto nombre
+		case a.es('p', "@") && a.mira(1).kind == 'k' && a.mira(1).valor == "interface":
+			// Un tipo de anotación es una interface que implementa Annotation y lleva ACC_ANNOTATION.
+			// Sus elementos son métodos abstractos; el default opcional se conserva en AnnotationDefault.
+			a.avanzar()
+			a.avanzar()
+			c.esInterface, c.abstracta, c.esAnotacion = true, true, true
+			c.implementa = append(c.implementa, "java.lang.annotation.Annotation")
 			goto nombre
 		case a.es('p', "@"):
 			an, err := a.anotacion()
@@ -1401,6 +1412,9 @@ func (a *analizadorJava) metodo(c *jclas, retorno string, retornoGenerico *tipoA
 	if err := a.comerSimbolo(")"); err != nil {
 		return m, err
 	}
+	if a.claseActual != nil && a.claseActual.esAnotacion && len(m.params) != 0 {
+		return m, fmt.Errorf("linea %d: un elemento de anotación no puede tener parámetros", linea)
+	}
 	m.locales = map[string]string{}
 	for _, p := range m.params {
 		m.locales[p.nombre] = p.tipo
@@ -1423,6 +1437,21 @@ func (a *analizadorJava) metodo(c *jclas, retorno string, retornoGenerico *tipoA
 	}
 	if a.es('p', ";") { // un metodo abstracto o de interface: sin cuerpo
 		a.avanzar()
+		return m, nil
+	}
+	if a.es('k', "default") {
+		if a.claseActual == nil || !a.claseActual.esAnotacion {
+			return m, fmt.Errorf("linea %d: `default` solo se permite en elementos de un tipo de anotación", linea)
+		}
+		a.avanzar()
+		valor, err := a.anotValor()
+		if err != nil {
+			return m, err
+		}
+		m.defecto = &valor
+		if err := a.comerSimbolo(";"); err != nil {
+			return m, err
+		}
 		return m, nil
 	}
 	// el metodo se apunta antes del cuerpo: una anonima que aparezca dentro necesita saber donde nacio para
@@ -1464,23 +1493,36 @@ func (a *analizadorJava) anotacion() (anotacionJ, error) {
 	if a.es('p', "(") {
 		a.avanzar()
 		if !a.es('p', ")") {
-			for {
-				if a.actual().kind != 'i' {
-					return an, fmt.Errorf("linea %d: se esperaba el nombre de un elemento de la anotación @%s", a.actual().donde.linea, an.nombre)
-				}
-				nombreElem := a.avanzar().valor
-				if err := a.comerSimbolo("="); err != nil {
-					return an, err
-				}
+			// Java permite el atajo `@Retention(RetentionPolicy.RUNTIME)`: equivale a
+			// `@Retention(value = RetentionPolicy.RUNTIME)`.
+			if !(a.actual().kind == 'i' && a.mira(1).valor == "=") {
 				valor, err := a.anotValor()
 				if err != nil {
 					return an, err
 				}
-				an.elementos = append(an.elementos, anotElemJ{nombre: nombreElem, valor: valor})
-				if !a.es('p', ",") {
-					break
+				an.elementos = append(an.elementos, anotElemJ{nombre: "value", valor: valor})
+				if !a.es('p', ")") {
+					return an, fmt.Errorf("linea %d: un elemento único de anotación no puede mezclarse con pares nombrados", a.actual().donde.linea)
 				}
-				a.avanzar()
+			} else {
+				for {
+					if a.actual().kind != 'i' {
+						return an, fmt.Errorf("linea %d: se esperaba el nombre de un elemento de la anotación @%s", a.actual().donde.linea, an.nombre)
+					}
+					nombreElem := a.avanzar().valor
+					if err := a.comerSimbolo("="); err != nil {
+						return an, err
+					}
+					valor, err := a.anotValor()
+					if err != nil {
+						return an, err
+					}
+					an.elementos = append(an.elementos, anotElemJ{nombre: nombreElem, valor: valor})
+					if !a.es('p', ",") {
+						break
+					}
+					a.avanzar()
+				}
 			}
 		}
 		if err := a.comerSimbolo(")"); err != nil {

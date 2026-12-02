@@ -248,6 +248,8 @@ func TestParsearRechazaLoQueNoSeEmite(t *testing.T) {
 		{"class A { private int x; }", "un campo private", ""},
 		{"class A { protected int x; }", "un campo protected", ""},
 		{"class A { private void a() {} }", "un metodo private", ""},
+		{"class A { @Mark(value = 1,) void a() {} }", "una anotación con coma final", "se esperaba el nombre de un elemento"},
+		{"@interface A { int value(int x); }", "un elemento de anotación con parámetros", "un elemento de anotación no puede tener parámetros"},
 		{"class A { interface I {} }", "una interface escrita a mano", "interface"},
 		{"class A { }", "un fuente sin metodos no es rechazo", ""},
 	}

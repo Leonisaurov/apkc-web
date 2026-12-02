@@ -9035,6 +9035,9 @@ func (ctx *contextoJava) emmitirClase(c *jclas) ([]byte, error) {
 		if c.esPublica {
 			access |= accPublic
 		}
+		if c.esAnotacion {
+			access |= accAnnotation
+		}
 	} else {
 		if c.esPublica {
 			access |= accPublic
@@ -10008,6 +10011,14 @@ func (e *emisor) metodoDeClassFile(m jmetodo) ([]byte, error) {
 			}
 			attrs = b
 			conte = 1
+		}
+		if m.defecto != nil {
+			valor, err := e.valorDeAnotacion(*m.defecto)
+			if err != nil {
+				return nil, fmt.Errorf("linea %d: valor por defecto del elemento de anotación: %w", m.linea, err)
+			}
+			attrs = append(attrs, attrInfo(e.pool, "AnnotationDefault", valor)...)
+			conte++
 		}
 		if len(m.anotaciones) > 0 {
 			b, err := e.anotacionesAttr(m.anotaciones)

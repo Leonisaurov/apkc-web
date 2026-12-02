@@ -32,6 +32,10 @@ const maxDexAnnotationElements = 1 << 16
 // classAnnotation returns a direct class annotation. Method, field and parameter annotations have
 // their own directory entries and are deliberately left for a separate reflection surface.
 func (d *dexFile) classAnnotation(classDescriptor, annotationDescriptor string) (dexRuntimeAnnotation, bool, error) {
+	return d.classAnnotationWithVisibility(classDescriptor, annotationDescriptor, visibilidadRuntime)
+}
+
+func (d *dexFile) classAnnotationWithVisibility(classDescriptor, annotationDescriptor string, wantedVisibility byte) (dexRuntimeAnnotation, bool, error) {
 	if d == nil {
 		return dexRuntimeAnnotation{}, false, nil
 	}
@@ -75,11 +79,24 @@ func (d *dexFile) classAnnotation(classDescriptor, annotationDescriptor string) 
 		if err != nil {
 			return dexRuntimeAnnotation{}, false, fmt.Errorf("annotation_item #%d: %w", i, err)
 		}
-		if visibility == visibilidadRuntime && annotation.typeOf == annotationDescriptor {
+		if visibility == wantedVisibility && annotation.typeOf == annotationDescriptor {
 			return dexRuntimeAnnotation{visibility: visibility, dexEncodedAnnotation: annotation}, true, nil
 		}
 	}
 	return dexRuntimeAnnotation{}, false, nil
+}
+
+func (d *dexFile) annotationElementDefault(annotationDescriptor, elementName string) (dexEncodedValue, bool, error) {
+	annotation, found, err := d.classAnnotationWithVisibility(annotationDescriptor, anotacionAnnotationDefault, visibilidadSistema)
+	if err != nil || !found {
+		return dexEncodedValue{}, found, err
+	}
+	wrapped, found := annotation.elements[elementoValue]
+	if !found || wrapped.kind != valueAnnotation || wrapped.annotation == nil || wrapped.annotation.typeOf != annotationDescriptor {
+		return dexEncodedValue{}, false, fmt.Errorf("AnnotationDefault de %s no contiene la anotación anidada esperada", annotationDescriptor)
+	}
+	value, found := wrapped.annotation.elements[elementName]
+	return value, found, nil
 }
 
 func (m *maquinaDalvik) classRuntimeAnnotation(classDescriptor, annotationDescriptor string) (dexRuntimeAnnotation, bool, error) {
@@ -93,6 +110,22 @@ func (m *maquinaDalvik) classRuntimeAnnotation(classDescriptor, annotationDescri
 		}
 	}
 	return dexRuntimeAnnotation{}, false, nil
+}
+
+func (m *maquinaDalvik) classRuntimeAnnotationElementDefault(annotationDescriptor, elementName string) (any, bool, error) {
+	if m == nil || m.prog == nil {
+		return nil, false, nil
+	}
+	for _, d := range dexesDelPrograma(m.prog) {
+		value, found, err := d.annotationElementDefault(annotationDescriptor, elementName)
+		if err != nil || found {
+			if err != nil {
+				return nil, false, err
+			}
+			return m.valorDeAnotacion(value), true, nil
+		}
+	}
+	return nil, false, nil
 }
 
 func (m *maquinaDalvik) objetoDeAnotacion(annotation dexRuntimeAnnotation) *objetoDalvik {

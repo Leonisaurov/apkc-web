@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§499` (470 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§500` (471 entradas en el índice), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -514,6 +514,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §497 | El mismo APK devuelve metadatos ELF idénticos en preview nativo y WASM por el shim Node; 91,39 ms para la operación completa. No se abrió Chromium ni se ejecutó bajo ART | [98-wasm-preview-apk-real-nativa.md](evidencia/98-wasm-preview-apk-real-nativa.md) |
 | §498 | AAB externo validado por bundletool; universal y splits firmados seleccionan ABI/locale/densidad. El preview Go/WASM acepta su ARSC multi-paquete y conserva la biblioteca ELF; sin importación directa de AAB ni ART | [99-aab-externo-multipaq.md](evidencia/99-aab-externo-multipaq.md) |
 | §499 | Un APK Compose real publica título y ocho filas `LazyColumn`; el botón incrementa `rememberSaveable`, y Navigation abre `details/7` con `itemId=7`, `Detalle 7` y `Volver`. Cuatro pruebas focales y builds nativo/WASM pasan; sin ART ni layout pixel-perfect | [100-compose-navigation-lazycolumn-apk-real.md](evidencia/100-compose-navigation-lazycolumn-apk-real.md) |
+| §500 | Se restaura `pcActual` al salir de un método para mantener estable el callsite de `LazyColumn`; el compilador reconoce `@interface` y anotaciones abreviadas, y el intérprete devuelve `rank() default 2`; el APK real sigue la navegación con `Detalle 7` y `Volver` | [101-compose-callsite-anotaciones.md](evidencia/101-compose-callsite-anotaciones.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
@@ -521,7 +522,7 @@ aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla si
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
 añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466`, `§467`, `§468`, `§469`, `§470`, `§471`, `§472`, `§473`, `§474`, `§475`, `§476`, `§477`, `§478`, `§479`, `§480`, `§481`, `§482`, `§483`, `§484`, `§485`, `§486`, `§487`, `§488`, `§489`, `§490` y `§491`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
-`§492` a `§499` también se incorporaron después y se sitúan junto al bloque de su fichero, no en orden numérico.
+`§492` a `§500` también se incorporaron después y se sitúan junto al bloque de su fichero, no en orden numérico.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad: **reserva vacía, no medición**), `§315-316` (incremental), `§321-325` (infra),
@@ -1157,3 +1158,12 @@ push; sin inventar contenido.
 números de línea del fichero antiguo de 14.501 líneas: hoy el equivalente es buscar `§1` (88 tests) y
 `§8` (98 tests) en `docs/evidencia/01-hospedador-y-pestaña.md`, y `§16` (105 tests) en
 `docs/evidencia/02-dexer-y-formato.md`. Las tres mediciones siguen en esos `§`, sin cambiar una palabra.
+
+**§500 medido**: el 2026-12-01, Go 1.24.0, Temurin JDK 17.0.21.1 y SDK 34, el test focal del
+callsite LazyColumn, parser Java y valores por omisión de anotaciones pasó; la suite `go test ./...`
+con seis pruebas externas excluidas terminó `ok github.com/ajinasokan/apkc 120.821s`. La salida CLI
+del APK Compose `fe55cf2d…` tuvo `error=null`, 231.295 pasos, dos pulsaciones, cuatro DEX cargados,
+`Detalle 7` y `Volver`; conserva `aproximado=true`, cuatro `.so` solo inventariadas y avisos de API.
+Build WASM y `node prueba.js` terminaron bien. No se ejecutó Chromium/ART. La suite sin exclusiones
+sigue bloqueada por `APK_FDROID`, `APKC_STUB_JAR` y el `preview-post.json` que espera
+`os.UserHomeDir()`; no se cuenta como verde. `docs/evidencia.md` tiene 471 filas de índice.
