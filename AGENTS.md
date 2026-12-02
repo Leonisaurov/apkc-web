@@ -130,12 +130,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
      no la prudencia de tokens.
 14. **El único emulador es el submódulo `studio/apkc-emulador` (§357).** El padre ya no guarda pin
     espejo: el gitlink anidado de `studio` apunta a
-    `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9` y el `HEAD` de `studio` es el
-    gitlink `HEAD:studio` del padre, `b2593aa975b2d799f891a8379105e57c93e050e5`. Ejecuta la
+    `74b563587679748917eb785d4169c98d7c83498c` y el `HEAD` de `studio` es el gitlink `HEAD:studio` del padre,
+    `7f2113cdbabbe360d73501f33c620ac99171451e`. Ejecuta la
     guardia al cerrar cada fase:
     `git -C studio rev-parse HEAD:apkc-emulador` debe dar
-    `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9` (y `git -C . rev-parse HEAD:studio`,
-    `b2593aa975b2d799f891a8379105e57c93e050e5`); si no, es un fallo, no un aviso.
+    `74b563587679748917eb785d4169c98d7c83498c` (y `git -C . rev-parse HEAD:studio`,
+    `7f2113cdbabbe360d73501f33c620ac99171451e`); si no, es un fallo, no un aviso.
     Actualización (getParentFile, fecha 2026-11-28): el pin pasó a
     `e65f98c7607390a7e1c1f0f89c6111d471023fa0`, hoy registro histórico fechado;
     `037948bb243577630003e1cefbaa90251f4d3e23` queda como registro histórico fechado.
@@ -223,6 +223,10 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     Actualización (§495, benchmark del parser ELF nativo/WASM, fecha 2026-12-01): el pin del emulador pasó a
     `a7220d3f545726db9c9199c897bd82cf2180802f` y el gitlink `HEAD:studio` a
     `25183109dffc2cefb14018f01f3fe3ef1cfe0766`; ambos quedan como registros históricos.
+    Actualización (§499, Compose real y cobertura DEX/runtime, fecha 2026-12-01): el pin vigente del
+    emulador es `74b563587679748917eb785d4169c98d7c83498c` y el gitlink `HEAD:studio` es
+    `7f2113cdbabbe360d73501f33c620ac99171451e`; `a7220d3f545726db9c9199c897bd82cf2180802f`
+    y `25183109dffc2cefb14018f01f3fe3ef1cfe0766` quedan como registros históricos.
     Subir el emulador exige actualizar ese gitlink en el **mismo commit**. La fuente canónica la
     resuelve `tools/materializar-emulador.sh` (argumento, `APKC_EMULADOR_DIR`,
     `studio/apkc-emulador`) sin cambiar el contrato de 35 ficheros ni su `cmp` byte a byte.

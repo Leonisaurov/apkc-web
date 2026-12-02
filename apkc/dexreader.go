@@ -108,7 +108,8 @@ type dexClass struct {
 
 	// where this class's own data starts, so the reader of class_data_item can be pointed at
 	// it without the caller recomputing the offset of the entry
-	dataOff uint32
+	dataOff        uint32
+	annotationsOff uint32
 
 	// the encoded_array_item with the constants of the static fields. Measured on d8's file:
 	// the R constants live HERE (2465, 2471, 2477), not inline in the encoded_field
@@ -500,11 +501,10 @@ func (d *dexFile) resolveMembers() error {
 		base := foff + i*dexFieldIDSize
 		cls := uint32(binary.LittleEndian.Uint16(d.raw[base:]))
 		typ := uint32(binary.LittleEndian.Uint16(d.raw[base+2:]))
-		// name_idx es un ushort: los dos bytes que siguen son relleno, y el item mide 8 no 6. Leer
-		// el u32 pasaba con d8 porque su relleno es cero; con nuestro propio fichero, donde el
-		// relleno lo escribe quien sea, el u32 se llevaba los bytes de delante y el indice salia
-		// de rango. Medido: 524 + 4*8 = 556, que es exactamente donde esta method_ids.
-		name := uint32(binary.LittleEndian.Uint16(d.raw[base+4:]))
+		// field_id_item declara name_idx como uint32. Truncarlo a ushort solo funciona mientras
+		// el DEX tenga menos de 65.536 cadenas; APK Compose con muchas bibliotecas superan ese
+		// umbral y el nombre acaba apuntando a otra cadena del pool.
+		name := binary.LittleEndian.Uint32(d.raw[base+4:])
 		s, err := d.stringAt(name)
 		if err != nil {
 			return fmt.Errorf("field_ids #%d: %w", i, err)
@@ -527,7 +527,9 @@ func (d *dexFile) resolveMembers() error {
 		base := moff + i*dexMethodIDSize
 		cls := uint32(binary.LittleEndian.Uint16(d.raw[base:]))
 		proto := uint32(binary.LittleEndian.Uint16(d.raw[base+2:]))
-		name := uint32(binary.LittleEndian.Uint16(d.raw[base+4:])) // igual que field_ids: u16 y dos de relleno
+		// method_id_item, igual que field_id_item, guarda name_idx como uint32. Compose y otras
+		// apps grandes pueden tener más de 65.535 cadenas aunque method_ids siga limitado a 65.535.
+		name := binary.LittleEndian.Uint32(d.raw[base+4:])
 		s, err := d.stringAt(name)
 		if err != nil {
 			return fmt.Errorf("method_ids #%d: %w", i, err)
@@ -555,6 +557,7 @@ func (d *dexFile) resolveClasses() error {
 		access := dexLittleEndian.Uint32(d.raw[base+4:])
 		super := dexLittleEndian.Uint32(d.raw[base+8:])
 		interfacesOff := dexLittleEndian.Uint32(d.raw[base+12:])
+		annotationsOff := dexLittleEndian.Uint32(d.raw[base+20:])
 		classDataOff := dexLittleEndian.Uint32(d.raw[base+24:])
 		staticValuesOff := dexLittleEndian.Uint32(d.raw[base+28:])
 		if err := indiceDex(cidx, len(d.types), "class_defs class"); err != nil {
@@ -564,7 +567,7 @@ func (d *dexFile) resolveClasses() error {
 			return fmt.Errorf("class_defs #%d: %w", i, err)
 		}
 		c := dexClass{name: d.types[cidx], super: d.types[super], access: access, dataOff: classDataOff,
-			staticValuesOff: staticValuesOff}
+			annotationsOff: annotationsOff, staticValuesOff: staticValuesOff}
 		interfaces, err := d.typeList(interfacesOff, fmt.Sprintf("class_defs #%d interfaces", i))
 		if err != nil {
 			return err
