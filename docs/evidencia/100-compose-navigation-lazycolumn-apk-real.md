@@ -24,18 +24,29 @@ Resultado inicial: `error` vacío, 175.012 pasos y 19 nodos de texto. El árbol 
 
 ## Interacción medida
 
-La prueba opcional de integración lee el APK real sin `android.jar`, ejecuta `onCreate`, valida el árbol y pulsa el `idRef` del botón. El callback incrementa el `rememberSaveable`; el preview vuelve a ejecutar las ranuras guardadas de `Scaffold` y publica `Pulsos: 1`. La corrida del binario recién construido terminó con `error` vacío, 196.553 pasos, 19 textos y `pulsaciones=["0xfd000001"]`.
+La prueba de integración lee el APK real sin `android.jar`, ejecuta `onCreate`, valida el árbol y envía dos pulsaciones. El botón incrementa `rememberSaveable` de 0 a 1. Luego se invoca el callback real de Navigation Compose: el `NavController` agrega la entrada `details/{itemId}`, el argumento `itemId` llega como entero `7`, y el contenido del destino publicado por `ComposeNavigator` emite `Detalle 7` y `Volver`.
 
 ```sh
+sh tools/materializar-emulador.sh
+cd apkc
 APKC_COMPOSE_APK=/tmp/apkc-onboarding/compose/navigation-fixture.apk \
-  /tmp/apkc-onboarding/go-toolchain/go/bin/go test \
-  -run '^TestComposeNavigationFixtureReal$' -v .
+  GOCACHE=/workspace/.cache/go-build GOMODCACHE=/workspace/.cache/go-mod \
+  /tmp/apkc-onboarding/go-toolchain/go/bin/go test -count=1 -run \
+  '^(TestComposeNavigationFixtureReal|TestBundleConstructorInitializesAndCopiesValues|TestRegexPatternQuoteEscapaLiteralJava|TestUriDecodeDesescapaArgumentoDeRuta)$' -v .
+GOCACHE=/workspace/.cache/go-build GOMODCACHE=/workspace/.cache/go-mod \
+  /tmp/apkc-onboarding/go-toolchain/go/bin/go build \
+  -o /tmp/apkc-onboarding/apkc-compose-nav-final .
+/tmp/apkc-onboarding/apkc-compose-nav-final preview \
+  --pulsar 0xfd000001 --pulsar 0xfd000002 \
+  /tmp/apkc-onboarding/compose/navigation-fixture.apk
+GOOS=js GOARCH=wasm CGO_ENABLED=0 \
+  GOCACHE=/workspace/.cache/go-build GOMODCACHE=/workspace/.cache/go-mod \
+  /tmp/apkc-onboarding/go-toolchain/go/bin/go build \
+  -o /tmp/apkc-onboarding/apkc-compose-nav-final.wasm .
 ```
 
-Resultado observado: `--- PASS: TestComposeNavigationFixtureReal` y `ok github.com/ajinasokan/apkc 0.572s`. Las pruebas sintéticas que usan `dexDeFuentes` se omiten cuando falta `android.jar`; no cuentan como pases. `go test ./...` se intentó y no terminó verde: faltan `APKC_ANDROID_JAR`/`android.jar` y JDK 17 para las pruebas de compilación Java; una prueba del emisor también produjo un panic al inicializar classpath sin el SDK. La suite completa debe repetirse con esas dependencias.
-
-`--pulsar 0xfd000002` registra el pulso, pero conserva `Pulsos: 0` y la pantalla Home. El modelo no publica un `idRef` para los textos de fila, así que esta ejecución no demuestra que `NavController` haya cambiado el destino ni que una fila sea interactiva en Studio.
+Resultado observado: las cuatro pruebas focales pasan. El binario nativo procesa las dos pulsaciones y devuelve `error: null`, 231.295 pasos y `pulsaciones=["0xfd000001","0xfd000002"]`; el árbol final tiene `Detalle 7` y `Volver`. Los builds nativo y WASM terminan con código cero. La lista inicial todavía limita el contenido a ocho callbacks de fila por callsite. `go test ./...` se volvió a ejecutar; sigue sin terminar verde porque este entorno no tiene `APKC_ANDROID_JAR`/`android.jar`, JDK 17 ni `android-stub-34-full.jar`, no incluye las fixtures `APK_FDROID` requeridas por dos pruebas y varios tests escriben bajo `/home/agent/.cache/apkc-web`, que aquí es de solo lectura. Se corrigió el helper de una prueba para que la falta de SDK no convierta los siguientes casos en un panic secundario; la corrida posterior termina con fallos por esos requisitos, sin aquel panic.
 
 ## Límites que siguen abiertos
 
-Esto demuestra que el DEX de esta APK entrega contenido Compose al modelo y que el estado local del botón se actualiza; no demuestra paridad Android completa. No se ejecutan ART ni las cuatro bibliotecas nativas que declara el APK. El preview no calcula medidas/colocación de Compose, recorte por viewport, scroll, animaciones, invalidación de snapshots ni recomposición general de Navigation; las ocho filas son un límite de trabajo, no una medida del espacio visible real. No se obtuvo captura Android de referencia ni comparación visual de píxeles. El APK es una fixture concreta, no evidencia de compatibilidad universal con apps Compose.
+Esto demuestra que el DEX de esta APK entrega contenido Compose al modelo, actualiza estado local y entra en el destino y argumentos reales que Navigation publicó en el DEX. La transición se presenta de forma síncrona: no se ejecutan ART ni las cuatro bibliotecas nativas que declara el APK, y no hay recolector de `StateFlow`, scheduler del `Recomposer` ni animación. El preview no calcula medidas/colocación de Compose, recorte por viewport, scroll, invalidación general de snapshots ni recomposición general de Navigation; las ocho filas son un límite de trabajo, no una medida del espacio visible real. No se obtuvo captura Android de referencia ni comparación visual de píxeles. El APK es una fixture concreta, no evidencia de compatibilidad universal con apps Compose.

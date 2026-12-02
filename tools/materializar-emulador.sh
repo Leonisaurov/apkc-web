@@ -4,7 +4,7 @@
 # El intérprete vive en el único submódulo apkc-emulador/, cuyo gitlink posee studio/ (el
 # padre no guarda pin espejo). Los campos que cruza con el núcleo no están exportados
 # (tabla.global.cadenas, d.clases, it.insns…), así que meterlo como paquete exigiría
-# reescribir más de diez mil líneas. En su lugar este script copia los 35 ficheros `preview*.go`
+# reescribir más de diez mil líneas. En su lugar este script copia los ficheros `preview*.go`
 # a apkc/ justo antes de cada compilación y comprueba con `cmp` que la copia es byte a byte igual.
 # apkc/preview*.go está en .gitignore: el único sitio editable es el submódulo.
 #
@@ -29,12 +29,12 @@ if [ ! -d "$SUBMODULO" ]; then
 fi
 mkdir -p "$DESTINO"
 
-# El número está fijado a propósito: 10 de producción y 32 tests, incluidos los fixtures de
+# El número está fijado a propósito: 10 de producción y 33 tests, incluidos los fixtures de
 # Compose, URI, regex y propietarios de vista. Si falta uno o aparece otro, esto falla en vez de
 # compilar a ciegas.
 set -- "$SUBMODULO"/preview*.go
-if [ "$#" -ne 42 ]; then
-  printf 'emulador: esperados 42 ficheros preview*.go en %s, encontrados %s\n' "$SUBMODULO" "$#" >&2
+if [ "$#" -ne 43 ]; then
+  printf 'emulador: esperados 43 ficheros preview*.go en %s, encontrados %s\n' "$SUBMODULO" "$#" >&2
   exit 2
 fi
 

@@ -85,8 +85,12 @@ var (
 
 func emisorSondaExpresion(t *testing.T) *emisor {
 	t.Helper()
+	// Resuelve el requisito antes de entrar en sync.Once: si t.Fatalf termina la primera prueba
+	// desde dentro de Do, Once queda marcado como ejecutado aunque la sonda no se haya creado.
+	// Las pruebas siguientes recibirían entonces buscSonda=nil y fallarían con un panic secundario.
+	rutaSDK := jarDelSDKExigido(t)
 	buscSondaUnaVez.Do(func() {
-		buscSonda, buscSondaErr = abrirClasspath([]string{jarDelSDKExigido(t)})
+		buscSonda, buscSondaErr = abrirClasspath([]string{rutaSDK})
 	})
 	if buscSondaErr != nil {
 		t.Fatalf("abriendo el android.jar para la sonda: %v", buscSondaErr)

@@ -130,12 +130,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
      no la prudencia de tokens.
 14. **El único emulador es el submódulo `studio/apkc-emulador` (§357).** El padre ya no guarda pin
     espejo: el gitlink anidado de `studio` apunta a
-    `74b563587679748917eb785d4169c98d7c83498c` y el `HEAD` de `studio` es el gitlink `HEAD:studio` del padre,
-    `7f2113cdbabbe360d73501f33c620ac99171451e`. Ejecuta la
+    `cc8283d01d0e81f193bae77ad4ff84954b17c0c2` y el `HEAD` de `studio` es el gitlink `HEAD:studio` del padre,
+    `058872e029f646db281bd71e788b1484807241fc`. Ejecuta la
     guardia al cerrar cada fase:
     `git -C studio rev-parse HEAD:apkc-emulador` debe dar
-    `74b563587679748917eb785d4169c98d7c83498c` (y `git -C . rev-parse HEAD:studio`,
-    `7f2113cdbabbe360d73501f33c620ac99171451e`); si no, es un fallo, no un aviso.
+    `cc8283d01d0e81f193bae77ad4ff84954b17c0c2` (y `git -C . rev-parse HEAD:studio`,
+    `058872e029f646db281bd71e788b1484807241fc`); si no, es un fallo, no un aviso.
     Actualización (getParentFile, fecha 2026-11-28): el pin pasó a
     `e65f98c7607390a7e1c1f0f89c6111d471023fa0`, hoy registro histórico fechado;
     `037948bb243577630003e1cefbaa90251f4d3e23` queda como registro histórico fechado.
@@ -227,9 +227,13 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     emulador es `74b563587679748917eb785d4169c98d7c83498c` y el gitlink `HEAD:studio` es
     `7f2113cdbabbe360d73501f33c620ac99171451e`; `a7220d3f545726db9c9199c897bd82cf2180802f`
     y `25183109dffc2cefb14018f01f3fe3ef1cfe0766` quedan como registros históricos.
+    Actualización (§499, navegación Compose con APK real, fecha 2026-12-01): el pin vigente del
+    emulador es `cc8283d01d0e81f193bae77ad4ff84954b17c0c2` y el gitlink `HEAD:studio` es
+    `058872e029f646db281bd71e788b1484807241fc`; los pines previos de §499 quedan como registros
+    históricos.
     Subir el emulador exige actualizar ese gitlink en el **mismo commit**. La fuente canónica la
     resuelve `tools/materializar-emulador.sh` (argumento, `APKC_EMULADOR_DIR`,
-    `studio/apkc-emulador`) sin cambiar el contrato de 35 ficheros ni su `cmp` byte a byte.
+    `studio/apkc-emulador`) sin cambiar el contrato de 43 ficheros ni su `cmp` byte a byte.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
