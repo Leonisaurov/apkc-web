@@ -64,6 +64,39 @@ func TestValoresEstaticosRealesNewPipe(t *testing.T) {
 	}
 }
 
+// AppCompat's MODE_NIGHT_UNSPECIFIED is VALUE_INT -100 encoded in one byte (`0x9c`).
+// Keep that width so the interpreter can sign-extend it instead of seeing decimal 156.
+func TestValorEnteroEstaticoConservaAnchoCodificado(t *testing.T) {
+	raw := []byte{0x01, 0x04, 0x9c}
+	valores, err := (&dexFile{raw: raw}).valoresEstaticos(0)
+	if err != nil {
+		t.Fatalf("valoresEstaticos: %v", err)
+	}
+	if len(valores) != 1 || valores[0].valueType != valueInt ||
+		valores[0].value != 0x9c || valores[0].valueWidth != 1 {
+		t.Fatalf("valor = %+v, want VALUE_INT payload 0x9c with width 1", valores)
+	}
+	if got := valorCodificado(valores[0].valueType, valores[0].value, valores[0].valueWidth); got != int32(-100) {
+		t.Fatalf("decoded value = %v, want -100", got)
+	}
+}
+
+func TestValorBooleanoEstaticoLeeValueArg(t *testing.T) {
+	valores, err := (&dexFile{raw: []byte{0x01, 0x3f}}).valoresEstaticos(0)
+	if err != nil {
+		t.Fatalf("valoresEstaticos: %v", err)
+	}
+	if len(valores) != 1 || valores[0].valueType != valueBool || valores[0].value != 1 {
+		t.Fatalf("valor = %+v, want VALUE_BOOLEAN=true from value_arg=1", valores)
+	}
+	if got := valorCodificado(valores[0].valueType, valores[0].value, valores[0].valueWidth); got != true {
+		t.Fatalf("decoded value = %v, want true", got)
+	}
+	if _, err := (&dexFile{raw: []byte{0x01, 0x5f}}).valoresEstaticos(0); err == nil {
+		t.Fatal("VALUE_BOOLEAN value_arg=2 was accepted")
+	}
+}
+
 // Un array anidado se recorre de golpe: sin saltar sus dos valores, el lector confundiría el
 // VALUE_STRING que viene detrás con el contenido del array.
 func TestValoresEstaticosRealesArrayAnidado(t *testing.T) {

@@ -94,6 +94,17 @@ resultado esperado y el límite actual.
    `Map.putAll`, el acceso de Lifecycle al `FragmentManager` y las conversiones `Float`/`Double` ya
    no producen diagnóstico `api-no-soportada` (§502); aún hay 26 avisos y la ejecución permanece
    aproximada, así que F0 no se cierra.
+   La regresión contra la APK universal On Demand de Google corrigió enteros DEX compactos con
+   signo, `VALUE_BOOLEAN.value_arg` y herencia de estilos ARSC entre paquetes (§503). AppCompat
+   conserva el tema del manifiesto y alias (incluida la herencia al target si falta override), y
+   `TypedArray` resuelve valores directos/`style` del AXML, estilo explícito y defaults; el
+   `AttributeSet` ofrece getters comunes boolean, int, resource y string por nombre o índice, además
+   de `getStyleAttribute`; respeta tipos/defaults y las excepciones de índice inválido/`TYPE_NULL`, y convierte los
+   valores tipados si falta `raw`. El `Rect` sintético
+   lanza NPE correcto para `set(null)`. `onCreate` publica 18 nodos y 12
+   listeners, pero conserva 18 diagnósticos y 25 avisos; pulsar «Install all now» no produce
+   transición visible ni demuestra instalación de dynamic features. La APK watch sigue cortando en
+   un campo Fragment nulo, y las `.so` de Compose/watch solo están inventariadas. F0 sigue abierto.
 4. Separar el veredicto en `ejecutado`, `aproximado`, `ignorado con aviso` y `fallido`. Cada API
    desconocida debe aparecer en una lista ordenada y reproducible.
 
@@ -281,5 +292,7 @@ ART y comparar ambos slices; después, ampliar estados de selector y formas. F7 
 de resultado de build y el perfil del dispositivo; F2.2 investiga un AAB ajeno y sus splits antes de
 decidir cómo convertirlo. F0 permanece activo para conseguir corpus reproducible y revisar
 aproximaciones restantes; la corrida Chromium `264/3` continúa sin reproducirse (§482-§484).
-La medición Compose de §502 amplía esas pruebas con una APK compilada real, pero no sustituye las
-fixtures de F-Droid, Termux, ApkShare, explorador, Godot y JNI que faltan para cerrar F0.
+Las mediciones Compose y Google On Demand de §502-§503 amplían esas pruebas con APKs reales, pero
+no sustituyen las fixtures de F-Droid, Termux, ApkShare, explorador, Godot y JNI que faltan para
+cerrar F0. La APK universal On Demand está fijada por SHA; su AAB fuente no está en este entorno y
+el recorrido no cubre instalación de dynamic features.

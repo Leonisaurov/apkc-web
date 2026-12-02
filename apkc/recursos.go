@@ -410,6 +410,7 @@ type tablaRecursos struct {
 	paquetes         []paqueteRecursos
 	bibliotecas      []bibliotecaRecurso
 	bloques          []bloqueTipo
+	temaManifiesto   uint32
 	especificaciones int
 	tamaño           int
 	locale           string

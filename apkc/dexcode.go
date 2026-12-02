@@ -236,8 +236,9 @@ type encodedField struct {
 	// la constante de un campo estatico no vive aqui: viaja en el encoded_array_item que anuncia
 	// class_defs.static_values_off (medido en §22). El par (valueType, value) lo llena
 	// valoresEstaticos, no el recorrido del class_data.
-	valueType byte
-	value     uint64
+	valueType  byte
+	value      uint64
+	valueWidth byte
 }
 
 type encodedMethod struct {
@@ -372,6 +373,7 @@ func (d *dexFile) methodsDeCadaClase() (map[string]classData, error) {
 			for i := range cd.staticFields {
 				cd.staticFields[i].valueType = valores[i].valueType
 				cd.staticFields[i].value = valores[i].value
+				cd.staticFields[i].valueWidth = valores[i].valueWidth
 			}
 		}
 		out[c.name] = cd
@@ -471,6 +473,15 @@ func (d *dexFile) leeValorEstatico(at uint32) (encodedField, uint32, error) {
 		if ancho < 0 {
 			return f, at, fmt.Errorf("type %#x is not read by this fork yet", f.valueType)
 		}
+		if f.valueType == valueBool {
+			// VALUE_BOOLEAN lleva su único bit en value_arg; no hay bytes de payload.
+			// Los valores 2..7 son inválidos según encoded_value.
+			arg := vf >> 5
+			if arg > 1 {
+				return f, at, fmt.Errorf("VALUE_BOOLEAN has invalid value_arg %d", arg)
+			}
+			f.value = uint64(arg)
+		}
 		if int(at)+ancho > len(d.raw) {
 			return f, at, fmt.Errorf("claims %d bytes past the end of the file", ancho)
 		}
@@ -478,6 +489,7 @@ func (d *dexFile) leeValorEstatico(at uint32) (encodedField, uint32, error) {
 			f.value |= uint64(d.raw[at]) << (8 * k) // little endian, truncado como el formato
 			at++
 		}
+		f.valueWidth = byte(ancho)
 	}
 	return f, at, nil
 }
