@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -25,36 +26,49 @@ const (
 	maxGuestImageMemory uint64 = 128 << 20
 )
 
-// NativeMethod is a function registered by JNI_OnLoad through RegisterNatives.
+// NativeMethod is a native function resolved through RegisterNatives or a Java_* ELF export.
 type NativeMethod struct {
 	Class, Name, Signature string
 	Entry                  uint64
+	Symbol, Library        string
+}
+
+type loadedNativeSymbol struct {
+	Entry   uint64
+	Library string
+}
+
+type nativeMethodKey struct {
+	Class, Name, Signature    string
+	FirstSymbol, SecondSymbol string
 }
 
 // Guest is a bounded Go-only ARM64 process with a small JNI/Bionic host surface. It is an execution
 // layer for native DSO work; callers still need to adapt their Java object model to JNI handles.
 type Guest struct {
-	image        *Image
-	imageBytes   uint64
-	loaded       map[string]*Image
-	loadErrors   map[string]error
-	loadVersions map[string]uint32
-	nextBase     uint64
-	memory       *Memory
-	cpu          *CPU
-	stubs        map[string]uint64
-	classes      map[uint64]string
-	classRefs    map[string]uint64
-	arrays       map[uint64][]float32
-	arrayData    map[uint64]uint64
-	registered   []NativeMethod
-	nextRef      uint64
-	freeRefs     []uint64
-	heapNext     uint64
-	heapLimit    uint64
-	freeHeap     []heapBlock
-	heapAllocs   map[uint64]uint64
-	api          int
+	image             *Image
+	imageBytes        uint64
+	loaded            map[string]*Image
+	loadErrors        map[string]error
+	loadVersions      map[string]uint32
+	nativeSymbols     map[string][]loadedNativeSymbol
+	nativeMethodCache map[nativeMethodKey]NativeMethod
+	nextBase          uint64
+	memory            *Memory
+	cpu               *CPU
+	stubs             map[string]uint64
+	classes           map[uint64]string
+	classRefs         map[string]uint64
+	arrays            map[uint64][]float32
+	arrayData         map[uint64]uint64
+	registered        []NativeMethod
+	nextRef           uint64
+	freeRefs          []uint64
+	heapNext          uint64
+	heapLimit         uint64
+	freeHeap          []heapBlock
+	heapAllocs        map[uint64]uint64
+	api               int
 }
 
 type heapBlock struct{ base, size uint64 }
@@ -65,7 +79,9 @@ func NewGuest(api int) (*Guest, error) {
 		stubs:   map[string]uint64{},
 		classes: map[uint64]string{}, classRefs: map[string]uint64{},
 		arrays: map[uint64][]float32{}, arrayData: map[uint64]uint64{},
-		loaded: map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{}, nextRef: probeRefs,
+		loaded: map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{},
+		nativeSymbols: map[string][]loadedNativeSymbol{}, nativeMethodCache: map[nativeMethodKey]NativeMethod{},
+		nextRef:  probeRefs,
 		heapNext: probeHeap, heapLimit: probeHeap + probeHeapSize, heapAllocs: map[uint64]uint64{}, nextBase: imageBase, api: api,
 	}
 	r.memory = NewMemory()
@@ -167,7 +183,7 @@ func (r *Guest) LoadLibrary(name string, data []byte) (*Image, uint32, error) {
 		return failed(err)
 	}
 	version := uint32(0)
-	if entry := img.Symbols["JNI_OnLoad"]; entry != 0 {
+	if entry := img.ExportedSymbols["JNI_OnLoad"]; entry != 0 {
 		v, err := r.Call(entry, []uint64{probeVM, 0}, nil)
 		if err != nil {
 			return failed(err)
@@ -178,7 +194,25 @@ func (r *Guest) LoadLibrary(name string, data []byte) (*Image, uint32, error) {
 		}
 	}
 	r.loaded[name], r.loadVersions[name] = img, version
+	r.indexNativeSymbols(name, img)
 	return img, version, nil
+}
+
+func (r *Guest) indexNativeSymbols(library string, image *Image) {
+	if image == nil {
+		return
+	}
+	// A later DSO may add a collision or a better long JNI name. Drop prior resolutions before
+	// publishing this image's symbols; successful lookups are constant-time between loads.
+	r.nativeMethodCache = map[nativeMethodKey]NativeMethod{}
+	for symbol, entry := range image.ExportedSymbols {
+		if entry == 0 || !strings.HasPrefix(symbol, "Java_") {
+			continue
+		}
+		owners := append(r.nativeSymbols[symbol], loadedNativeSymbol{Entry: entry, Library: library})
+		sort.Slice(owners, func(i, j int) bool { return owners[i].Library < owners[j].Library })
+		r.nativeSymbols[symbol] = owners
+	}
 }
 
 func validaVersionJNI(version uint32) error {
@@ -287,13 +321,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		if err != nil {
 			return err
 		}
-		ref := r.classRefs[class]
-		if ref == 0 {
-			ref = r.nextRef
-			r.nextRef += 8
-			r.classRefs[class], r.classes[ref] = ref, class
-		}
-		c.X[0] = ref
+		c.X[0] = r.EnsureClassRef(class)
 	case "JNIEnv.DeleteLocalRef", "__cxa_finalize":
 		// These calls carry no state needed by the supported native fixture.
 	case "free":
@@ -602,8 +630,63 @@ func (r *Guest) RegisteredMethod(class, name, signature string) (NativeMethod, b
 	return NativeMethod{}, false
 }
 
+// ResolveJavaNativeMethod prefers an exact RegisterNatives entry, then searches indexed JNI
+// symbols in candidate order. More than one DSO exporting the selected name is rejected because
+// this guest does not yet model Android class-loader namespaces.
+func (r *Guest) ResolveJavaNativeMethod(class, name, signature string, candidates []string) (NativeMethod, bool, error) {
+	if method, ok := r.RegisteredMethod(class, name, signature); ok {
+		return method, true, nil
+	}
+	key := nativeMethodKey{Class: class, Name: name, Signature: signature}
+	if len(candidates) > 0 {
+		key.FirstSymbol = candidates[0]
+	}
+	if len(candidates) > 1 {
+		key.SecondSymbol = candidates[1]
+	}
+	cacheable := len(candidates) <= 2
+	if method, ok := r.nativeMethodCache[key]; cacheable && ok {
+		return method, true, nil
+	}
+	for _, symbol := range candidates {
+		if symbol == "" {
+			continue
+		}
+		owners := r.nativeSymbols[symbol]
+		if len(owners) > 1 {
+			libraries := make([]string, len(owners))
+			for i := range owners {
+				libraries[i] = owners[i].Library
+			}
+			return NativeMethod{}, false, fmt.Errorf("JNI symbol %q is ambiguous across loaded DSOs: %s",
+				symbol, strings.Join(libraries, ", "))
+		}
+		if len(owners) == 1 {
+			method := NativeMethod{Class: class, Name: name, Signature: signature,
+				Entry: owners[0].Entry, Symbol: symbol, Library: owners[0].Library}
+			if cacheable {
+				r.nativeMethodCache[key] = method
+			}
+			return method, true, nil
+		}
+	}
+	return NativeMethod{}, false, nil
+}
+
 // ClassRef returns the JNI class handle recorded by FindClass, or zero when the class was not found.
 func (r *Guest) ClassRef(name string) uint64 { return r.classRefs[name] }
+
+// EnsureClassRef returns the existing JNI class handle or creates one for a class resolved by the
+// DEX runtime. JNI symbol lookup does not require the DSO to call FindClass from JNI_OnLoad first.
+func (r *Guest) EnsureClassRef(name string) uint64 {
+	if ref := r.classRefs[name]; ref != 0 {
+		return ref
+	}
+	ref := r.nextRef
+	r.nextRef += 8
+	r.classRefs[name], r.classes[ref] = ref, name
+	return ref
+}
 
 // NewFloatArray creates a guest JNI float-array handle for a host-provided value slice.
 func (r *Guest) NewFloatArray(values []float32) uint64 { return r.newFloatArray(values) }

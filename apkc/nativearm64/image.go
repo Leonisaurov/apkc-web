@@ -32,19 +32,22 @@ type Relocations struct {
 
 // Image is a relocated ELF shared object in guest address space.
 type Image struct {
-	Base        uint64
-	MinVAddr    uint64
-	MaxVAddr    uint64
-	Memory      []byte
-	Symbols     map[string]uint64
-	Imports     []string
-	Relocations Relocations
+	Base            uint64
+	MinVAddr        uint64
+	MaxVAddr        uint64
+	Memory          []byte
+	Symbols         map[string]uint64
+	ExportedSymbols map[string]uint64
+	Imports         []string
+	Relocations     Relocations
 }
 
 type dynSymbol struct {
-	name  string
-	value uint64
-	shndx uint16
+	name       string
+	value      uint64
+	shndx      uint16
+	info       byte
+	visibility elf.SymVis
 }
 
 const shnAbs = 0xfff1
@@ -101,7 +104,7 @@ func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
 	}
 	img := &Image{
 		Base: base, MinVAddr: low, MaxVAddr: high,
-		Memory: make([]byte, high-low), Symbols: map[string]uint64{},
+		Memory: make([]byte, high-low), Symbols: map[string]uint64{}, ExportedSymbols: map[string]uint64{},
 	}
 	for _, p := range f.Progs {
 		if p.Type != elf.PT_LOAD {
@@ -142,7 +145,17 @@ func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
 		if sym.name == "" || sym.shndx == 0 {
 			continue
 		}
-		img.Symbols[sym.name] = symbolAddress(img.Base, sym)
+		address := symbolAddress(img.Base, sym)
+		img.Symbols[sym.name] = address
+		if !sym.isExportedFunction() {
+			continue
+		}
+		// A strong definition wins over a weak alias if a DSO carries both in .dynsym.
+		if previous, exists := img.ExportedSymbols[sym.name]; !exists || sym.binding() == elf.STB_GLOBAL {
+			img.ExportedSymbols[sym.name] = address
+		} else if previous == 0 {
+			img.ExportedSymbols[sym.name] = address
+		}
 	}
 
 	for _, sec := range f.Sections {
@@ -244,9 +257,22 @@ func readDynSymbols(symsec, strsec *elf.Section) ([]dynSymbol, error) {
 			return nil, fmt.Errorf("dynsym %d has invalid name offset %d", i, nameOff)
 		}
 		name := cString(strings[nameOff:])
-		out[i] = dynSymbol{name: name, value: value, shndx: shndx}
+		out[i] = dynSymbol{name: name, value: value, shndx: shndx, info: row[4], visibility: elf.SymVis(row[5] & 0x3)}
 	}
 	return out, nil
+}
+
+func (s dynSymbol) binding() elf.SymBind { return elf.SymBind(s.info >> 4) }
+
+func (s dynSymbol) isExportedFunction() bool {
+	if s.binding() != elf.STB_GLOBAL && s.binding() != elf.STB_WEAK {
+		return false
+	}
+	if s.visibility != elf.STV_DEFAULT && s.visibility != elf.STV_PROTECTED {
+		return false
+	}
+	typ := elf.SymType(s.info & 0x0f)
+	return typ == elf.STT_FUNC || typ == elf.STT_NOTYPE
 }
 
 func cString(b []byte) string {

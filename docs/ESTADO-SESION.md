@@ -1,11 +1,33 @@
-# ESTADO-SESION — traspaso para una sesión limpia (2026-12-01)
+# ESTADO-SESION — traspaso para una sesión limpia (2026-12-02)
 
 Este fichero no es una medición nueva: es el índice operativo de lo que ya está en disco y de lo que
  quedaba en marcha al cortar la sesión. Las cifras y los comandos de cada línea están en el `§` que se
  cita, en `docs/evidencia.md` y en `docs/evidencia/NN-*.md`; la tabla de fases vigente es `docs/plan.md`
  y el recap histórico, `docs/situacion.md`. Nada de aquí se da por verde por analogía (regla 11).
 
-## Actualización al 2026-12-01
+## Actualización al 2026-12-02
+
+### Entrega más reciente: §512
+
+El guest ARM64 resuelve métodos JNI exportados como `Java_*` cuando la DSO no llama a
+`JNI_OnLoad`/`RegisterNatives`. El lookup respeta overloads, prioridad de registros explícitos,
+colisiones entre DSOs y caché invalidada al cargar otra biblioteca. La APK fixture llama al símbolo
+estático ARM64 que devuelve `42`. Pruebas focales Go nativo y Go/WASM pasaron; Chromium ejecutó la
+APK en el worker WASM aislado con `270 comprobaciones bien, 0 mal`, `println: 42` y cero peticiones
+fuera del origen. El WASM mide 19.515.595 bytes; el benchmark de lookup cacheado da 53.71 ns/op,
+cero asignaciones. Pines de `codex/emulador-audit`: `apkc-emulador`
+`3e7d8bec05b3aff6ed17dd6ec15d812e7564bedd`, Studio
+`b50ea166ea055745f6a1455b078b342e88720a21`. Evidencia:
+`docs/evidencia/113-jni-exported-symbol-fallback.md`.
+
+La suite amplia de Go sigue sin ser completamente reproducible en este entorno por seis fixtures
+externos ausentes (stub de Android 34, APK de F-Droid y `preview-post.json`); el paquete
+`nativearm64` completo y las pruebas focales pasan. Esto no demuestra compatibilidad general de
+`.so`: objetos JNI, llamadas de instancia, dependencias Bionic/transitivas, Termux, Godot y juegos
+siguen abiertos. Siguiente corte: handles opacos de `jobject` e identidad para permitir la primera
+llamada nativa de instancia; después, dependencias transitivas entre DSO.
+
+## Actualizaciones anteriores al 2026-12-01
 
 ### Entrega más reciente: §498
 

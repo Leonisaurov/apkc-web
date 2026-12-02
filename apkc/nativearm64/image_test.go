@@ -50,6 +50,9 @@ func TestLoadRealAndroidXARM64Image(t *testing.T) {
 	if got := image.Symbols["JNI_OnLoad"]; got != image.Base+0x16c8 {
 		t.Errorf("JNI_OnLoad=%#x, want %#x", got, image.Base+0x16c8)
 	}
+	if got := image.ExportedSymbols["JNI_OnLoad"]; got != image.Base+0x16c8 {
+		t.Errorf("exported JNI_OnLoad=%#x, want %#x", got, image.Base+0x16c8)
+	}
 	second, err := LoadAt(data, 0x12000000, func(name string) (uint64, bool) {
 		addr, ok := wantedImports[name]
 		return addr, ok
@@ -59,6 +62,26 @@ func TestLoadRealAndroidXARM64Image(t *testing.T) {
 	}
 	if got, want := second.Symbols["JNI_OnLoad"], uint64(0x120016c8); got != want {
 		t.Errorf("JNI_OnLoad at a second guest base=%#x, want %#x", got, want)
+	}
+}
+
+func TestOnlyVisibleGlobalFunctionsAreJNIExports(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		sym  dynSymbol
+		want bool
+	}{
+		{name: "global default function", sym: dynSymbol{info: byte(elf.STB_GLOBAL)<<4 | byte(elf.STT_FUNC), visibility: elf.STV_DEFAULT}, want: true},
+		{name: "weak protected function", sym: dynSymbol{info: byte(elf.STB_WEAK)<<4 | byte(elf.STT_FUNC), visibility: elf.STV_PROTECTED}, want: true},
+		{name: "local function", sym: dynSymbol{info: byte(elf.STB_LOCAL)<<4 | byte(elf.STT_FUNC), visibility: elf.STV_DEFAULT}},
+		{name: "hidden function", sym: dynSymbol{info: byte(elf.STB_GLOBAL)<<4 | byte(elf.STT_FUNC), visibility: elf.STV_HIDDEN}},
+		{name: "object data", sym: dynSymbol{info: byte(elf.STB_GLOBAL)<<4 | byte(elf.STT_OBJECT), visibility: elf.STV_DEFAULT}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := test.sym.isExportedFunction(); got != test.want {
+				t.Fatalf("isExportedFunction()=%v, want %v", got, test.want)
+			}
+		})
 	}
 }
 

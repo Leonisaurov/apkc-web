@@ -46,8 +46,10 @@ ofrece Studio.
   widgets se dibujan como un modelo de Studio, no como vistas Android.
 - **Bibliotecas nativas:** el preview abre bajo demanda bibliotecas ARM64, mapea una ELF ET_DYN con
   secciones dinámicas presentes y relocaciones AArch64 acotadas, ejecuta constructores y `JNI_OnLoad`
-  y despacha un subconjunto de `ACC_NATIVE` JNI desde DEX (§509). La ruta medida usa una DSO
-  AndroidX real y corre en Go/WASM bajo Node; no es ART ni una implementación general de Bionic.
+  o resuelve símbolos JNI exportados `Java_*` si no existe registro (§512), y despacha un subconjunto
+  estático de `ACC_NATIVE` desde DEX. Las rutas medidas usan una DSO AndroidX real y un ELF fixture
+  ARM64 sin `JNI_OnLoad`, en Go/WASM bajo Node y Chromium; no es ART ni una implementación general
+  de Bionic.
   DSO sin section headers, relocaciones Android empaquetadas, imports ajenos a la lista Go, objetos
   JNI, otros ABI y cargas de apps reales completas siguen pendientes.
 - **AAB:** se puede construir, firmar y verificar. Aún no se genera un APK desde un AAB de entrada,
@@ -263,12 +265,14 @@ comportamiento; fallos con stack y método de DEX identificables.
    También se corrige la inicialización en cero de arrays primitivos de `new-array`. §510 añade
    límites de memoria, validaciones ELF/JNI y errores estables. §511 ejecuta esa misma ruta desde una
    APK fixture con la DSO AndroidX real dentro del worker Go/WASM de Chromium: native y Chromium
-   capturan `2` y `1.6`. Esto prueba la ruta del navegador para este fixture, no un APK Compose
-   completo ni una ABI nativa general.
+   capturan `2` y `1.6`. §512 agrega resolución JNI por símbolo para una APK fixture cuyo ELF ARM64
+   no contiene `JNI_OnLoad`: el DEX compila `ACC_NATIVE`, `Java_*` devuelve `42` en Go nativo y en el
+   worker de Chromium; la prueba también corre con Go/WASM/Node. El fixture es sintético, no un APK
+   Compose completo ni una ABI nativa general.
 7. **Siguiente implementación:** ampliar handles JNI para objetos, strings, dobles y arrays;
-   agregar símbolos JNI por nombre cuando no haya `JNI_OnLoad`; resolver dependencias transitivas,
-   section headers ausentes, APS2/RELR, relocaciones, Bionic y TLS; mejorar `System.load` y selección
-   de ABI. La ruta vigente es un subconjunto ARM64 con límites explícitos, no compatibilidad general.
+   resolver dependencias transitivas, section headers ausentes, APS2/RELR, relocaciones, Bionic y
+   TLS; mejorar `System.load` y selección de ABI. La ruta vigente es un subconjunto ARM64 con límites
+   explícitos, no compatibilidad general.
 8. Resolver señales, syscalls, memoria y concurrencia por hitos explícitos. Probar x86_64 después de
    ARM64; Godot y un juego son pruebas de estrés. Termux requiere además shell, pseudo terminal y
    filesystem. El host no tiene ART, adb, emulator ni KVM.
