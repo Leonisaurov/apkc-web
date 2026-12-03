@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ const (
 	probeTLS                   = uint64(0x25000000)
 	probeHeapSize              = uint64(1 << 20)
 	maxGuestImageMemory uint64 = 128 << 20
+	maxGuestLocalRefs          = 4096
 )
 
 // NativeMethod is a native function resolved through RegisterNatives or a Java_* ELF export.
@@ -36,6 +38,11 @@ type NativeMethod struct {
 type loadedNativeSymbol struct {
 	Entry   uint64
 	Library string
+}
+
+type guestObjectRef struct {
+	identity any
+	class    string
 }
 
 type nativeMethodKey struct {
@@ -59,6 +66,12 @@ type Guest struct {
 	stubs             map[string]uint64
 	classes           map[uint64]string
 	classRefs         map[string]uint64
+	objectRefs        map[uint64]guestObjectRef
+	deletedArrayRefs  map[uint64]bool
+	arrayRoots        map[uint64]uint64
+	localRefFrames    [][]uint64
+	localRefPositions map[uint64]localRefPosition
+	localRefLive      map[uint64]bool
 	arrays            map[uint64][]float32
 	arrayData         map[uint64]uint64
 	registered        []NativeMethod
@@ -73,11 +86,16 @@ type Guest struct {
 
 type heapBlock struct{ base, size uint64 }
 
+type localRefPosition struct{ frame, index int }
+
 // NewGuest creates a fresh process with a deterministic API level, stack, TLS, heap, and JNI tables.
 func NewGuest(api int) (*Guest, error) {
 	r := &Guest{
 		stubs:   map[string]uint64{},
-		classes: map[uint64]string{}, classRefs: map[string]uint64{},
+		classes: map[uint64]string{}, classRefs: map[string]uint64{}, objectRefs: map[uint64]guestObjectRef{},
+		deletedArrayRefs: map[uint64]bool{},
+		arrayRoots:       map[uint64]uint64{}, localRefFrames: [][]uint64{{}},
+		localRefPositions: map[uint64]localRefPosition{}, localRefLive: map[uint64]bool{},
 		arrays: map[uint64][]float32{}, arrayData: map[uint64]uint64{},
 		loaded: map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{},
 		nativeSymbols: map[string][]loadedNativeSymbol{}, nativeMethodCache: map[nativeMethodKey]NativeMethod{},
@@ -145,7 +163,8 @@ func (r *Guest) LoadELF(data []byte) (*Image, error) {
 
 func supportedGuestImport(name string) bool {
 	switch name {
-	case "JavaVM.GetEnv", "JNIEnv.GetVersion", "JNIEnv.FindClass", "JNIEnv.DeleteLocalRef",
+	case "JavaVM.GetEnv", "JNIEnv.GetVersion", "JNIEnv.FindClass", "JNIEnv.IsSameObject",
+		"JNIEnv.NewLocalRef", "JNIEnv.GetObjectClass", "JNIEnv.DeleteLocalRef",
 		"JNIEnv.GetFieldID", "JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength",
 		"JNIEnv.GetFloatArrayElements", "JNIEnv.GetPrimitiveArrayCritical",
 		"JNIEnv.ReleaseFloatArrayElements", "JNIEnv.ReleasePrimitiveArrayCritical",
@@ -276,6 +295,7 @@ func (r *Guest) installJNITables() error {
 	}
 	known := map[int]string{
 		4: "JNIEnv.GetVersion", 6: "JNIEnv.FindClass", 23: "JNIEnv.DeleteLocalRef",
+		24: "JNIEnv.IsSameObject", 25: "JNIEnv.NewLocalRef", 31: "JNIEnv.GetObjectClass",
 		94: "JNIEnv.GetFieldID", 171: "JNIEnv.GetArrayLength", 189: "JNIEnv.GetFloatArrayElements",
 		197: "JNIEnv.ReleaseFloatArrayElements", 205: "JNIEnv.GetFloatArrayRegion",
 		213: "JNIEnv.SetFloatArrayRegion", 215: "JNIEnv.RegisterNatives",
@@ -322,8 +342,27 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = r.EnsureClassRef(class)
-	case "JNIEnv.DeleteLocalRef", "__cxa_finalize":
-		// These calls carry no state needed by the supported native fixture.
+	case "JNIEnv.IsSameObject":
+		if r.IsSameObject(x1, x2) {
+			c.X[0] = 1
+		} else {
+			c.X[0] = 0
+		}
+	case "JNIEnv.NewLocalRef":
+		ref, err := r.NewLocalRef(x1)
+		if err != nil {
+			return err
+		}
+		c.X[0] = ref
+	case "JNIEnv.GetObjectClass":
+		ref, err := r.GetObjectClass(x1)
+		if err != nil {
+			return err
+		}
+		c.X[0] = ref
+	case "JNIEnv.DeleteLocalRef":
+		r.DeleteLocalRef(x1)
+	case "__cxa_finalize":
 	case "free":
 		if x0 != 0 {
 			r.release(x0)
@@ -362,21 +401,40 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		c.X[0] = 0
 	case "JNIEnv.GetArrayLength":
-		c.X[0] = uint64(len(r.arrays[x1]))
-	case "JNIEnv.GetFloatArrayElements", "JNIEnv.GetPrimitiveArrayCritical":
+		if r.deletedArrayRefs[x1] {
+			return fmt.Errorf("JNI GetArrayLength used a deleted local array reference %#x", x1)
+		}
 		values, ok := r.arrays[x1]
 		if !ok {
+			if object, known := r.objectRefs[x1]; known {
+				return fmt.Errorf("JNI GetArrayLength currently supports only float[], got %s", object.class)
+			}
+			return fmt.Errorf("JNI GetArrayLength received unknown array reference %#x", x1)
+		}
+		c.X[0] = uint64(len(values))
+	case "JNIEnv.GetFloatArrayElements", "JNIEnv.GetPrimitiveArrayCritical":
+		if r.deletedArrayRefs[x1] {
+			return fmt.Errorf("JNI GetFloatArrayElements used a deleted local array reference %#x", x1)
+		}
+		values, ok := r.arrays[x1]
+		if !ok {
+			if object, known := r.objectRefs[x1]; known && object.class != "[F" {
+				return fmt.Errorf("JNI GetFloatArrayElements expects float[], got %s", object.class)
+			}
+			if x1 != 0 {
+				return fmt.Errorf("JNI GetFloatArrayElements received unknown array reference %#x", x1)
+			}
 			c.X[0] = 0
 			return nil
 		}
-		ptr := r.arrayData[x1]
+		ptr := r.arrayData[r.arrayRoots[x1]]
 		if ptr == 0 {
 			allocated, err := r.allocate(uint64(len(values)*4 + 16))
 			if err != nil {
 				return err
 			}
 			ptr = allocated
-			r.arrayData[x1] = ptr
+			r.arrayData[r.arrayRoots[x1]] = ptr
 		}
 		if err := r.writeFloatArray(ptr, values); err != nil {
 			return err
@@ -388,8 +446,15 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		c.X[0] = ptr
 	case "JNIEnv.ReleaseFloatArrayElements", "JNIEnv.ReleasePrimitiveArrayCritical":
-		if values, ok := r.arrays[x1]; ok && x3 != 2 {
-			ptr := r.arrayData[x1]
+		if r.deletedArrayRefs[x1] {
+			return fmt.Errorf("JNI ReleaseFloatArrayElements used a deleted local array reference %#x", x1)
+		}
+		values, ok := r.arrays[x1]
+		if !ok && x1 != 0 {
+			return fmt.Errorf("JNI ReleaseFloatArrayElements received unknown array reference %#x", x1)
+		}
+		if ok && x3 != 2 {
+			ptr := r.arrayData[r.arrayRoots[x1]]
 			if ptr == 0 {
 				return fmt.Errorf("release without GetFloatArrayElements")
 			}
@@ -400,6 +465,9 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			copy(values, updated)
 		}
 	case "JNIEnv.GetFloatArrayRegion", "JNIEnv.SetFloatArrayRegion":
+		if r.deletedArrayRefs[x1] {
+			return fmt.Errorf("JNI float array region used a deleted local reference %#x", x1)
+		}
 		values, ok := r.arrays[x1]
 		start, count := int(x2), int(x3)
 		if !ok || start < 0 || count < 0 || start+count > len(values) {
@@ -500,15 +568,30 @@ func (r *Guest) release(ptr uint64) {
 // DeleteFloatArray ends a JNI local reference and returns any pinned element buffer to the
 // bounded guest heap. The next local array can reuse both its opaque handle and buffer.
 func (r *Guest) DeleteFloatArray(ref uint64) {
+	if root := r.arrayRoots[ref]; root != 0 && root != ref {
+		r.DeleteLocalRef(ref)
+		return
+	}
 	_, ok := r.arrays[ref]
 	if !ok {
 		return
 	}
-	delete(r.arrays, ref)
 	if ptr := r.arrayData[ref]; ptr != 0 {
 		r.release(ptr)
 		delete(r.arrayData, ref)
 	}
+	for alias, root := range r.arrayRoots {
+		if root == ref {
+			delete(r.arrays, alias)
+			delete(r.objectRefs, alias)
+			delete(r.arrayRoots, alias)
+			delete(r.arrayData, alias)
+		}
+	}
+	delete(r.arrays, ref)
+	delete(r.objectRefs, ref)
+	delete(r.deletedArrayRefs, ref)
+	delete(r.arrayRoots, ref)
 	r.freeRefs = append(r.freeRefs, ref)
 }
 
@@ -583,6 +666,9 @@ func (r *Guest) newFloatArray(values []float32) uint64 {
 		r.nextRef += 0x100
 	}
 	r.arrays[ref] = append([]float32(nil), values...)
+	r.arrayRoots[ref] = ref
+	delete(r.deletedArrayRefs, ref)
+	r.objectRefs[ref] = guestObjectRef{identity: ref, class: "[F"}
 	return ref
 }
 
@@ -688,6 +774,224 @@ func (r *Guest) EnsureClassRef(name string) uint64 {
 	return ref
 }
 
+// BeginLocalRefFrame marks the start of one native call's local JNI references.
+func (r *Guest) BeginLocalRefFrame() int {
+	mark := len(r.localRefFrames)
+	r.localRefFrames = append(r.localRefFrames, nil)
+	return mark
+}
+
+// EndLocalRefFrame invalidates references created since mark without reusing their handle values.
+func (r *Guest) EndLocalRefFrame(mark int) {
+	if mark < 1 || mark >= len(r.localRefFrames) {
+		return
+	}
+	for frame := len(r.localRefFrames) - 1; frame >= mark; frame-- {
+		refs := append([]uint64(nil), r.localRefFrames[frame]...)
+		for i := len(refs) - 1; i >= 0; i-- {
+			r.DeleteLocalRef(refs[i])
+		}
+	}
+	r.localRefFrames = r.localRefFrames[:mark]
+}
+
+// NewObjectRef creates a bounded local jobject for one host object identity. Host values must be
+// non-nil pointers; this keeps identity comparisons safe and prevents equal scalar values from
+// masquerading as the same Java object.
+func (r *Guest) NewObjectRef(identity any, class string) (uint64, error) {
+	if identity == nil {
+		return 0, nil
+	}
+	typeOf := reflect.TypeOf(identity)
+	value := reflect.ValueOf(identity)
+	if typeOf == nil || typeOf.Kind() != reflect.Pointer || value.IsNil() {
+		return 0, fmt.Errorf("JNI object identity must be a non-nil host pointer, got %T", identity)
+	}
+	if class == "" {
+		return 0, fmt.Errorf("JNI object reference has no runtime class")
+	}
+	ref, err := r.newLocalRefID()
+	if err != nil {
+		return 0, err
+	}
+	r.objectRefs[ref] = guestObjectRef{identity: identity, class: class}
+	return ref, nil
+}
+
+// BindObjectRef attaches the host object identity to an existing JNI float-array reference so
+// IsSameObject, GetObjectClass, and object-return marshaling use the same Java array identity.
+func (r *Guest) BindObjectRef(ref uint64, identity any, class string) error {
+	if _, ok := r.arrays[ref]; !ok {
+		return fmt.Errorf("unknown guest JNI array reference %#x", ref)
+	}
+	typeOf := reflect.TypeOf(identity)
+	value := reflect.ValueOf(identity)
+	if typeOf == nil || typeOf.Kind() != reflect.Pointer || value.IsNil() {
+		return fmt.Errorf("JNI array identity must be a non-nil host pointer, got %T", identity)
+	}
+	if class == "" {
+		return fmt.Errorf("JNI array reference has no runtime class")
+	}
+	r.objectRefs[ref] = guestObjectRef{identity: identity, class: class}
+	return nil
+}
+
+// ObjectRef resolves a live JNI object handle to its original host identity.
+func (r *Guest) ObjectRef(ref uint64) (any, bool) {
+	object, ok := r.objectRefs[ref]
+	if !ok {
+		return nil, false
+	}
+	if _, isArray := r.arrays[ref]; isArray && object.identity == ref {
+		return nil, false
+	}
+	if _, isArray := r.arrays[ref]; isArray {
+		root := r.arrayRoots[ref]
+		if identity, ok := object.identity.(uint64); ok && identity == root {
+			return nil, false
+		}
+	}
+	return object.identity, true
+}
+
+// IsSameObject compares the underlying Java identity rather than the opaque local handle.
+func (r *Guest) IsSameObject(first, second uint64) bool {
+	if first == 0 || second == 0 {
+		return first == second
+	}
+	firstObject, firstIsObject := r.objectRefs[first]
+	secondObject, secondIsObject := r.objectRefs[second]
+	if firstIsObject || secondIsObject {
+		if !firstIsObject || !secondIsObject {
+			return false
+		}
+		return sameGuestIdentity(firstObject.identity, secondObject.identity)
+	}
+	firstClass, firstIsClass := r.classes[first]
+	secondClass, secondIsClass := r.classes[second]
+	return firstIsClass && secondIsClass && firstClass == secondClass
+}
+
+// NewLocalRef creates another local handle to a live object or class reference.
+func (r *Guest) NewLocalRef(ref uint64) (uint64, error) {
+	if ref == 0 {
+		return 0, nil
+	}
+	if r.deletedArrayRefs[ref] {
+		return 0, fmt.Errorf("JNI NewLocalRef received deleted array reference %#x", ref)
+	}
+	if values, isArray := r.arrays[ref]; isArray {
+		local, err := r.newLocalRefID()
+		if err != nil {
+			return 0, err
+		}
+		root := r.arrayRoots[ref]
+		if root == 0 {
+			root = ref
+			r.arrayRoots[ref] = root
+		}
+		r.arrays[local] = values
+		r.arrayRoots[local] = root
+		if object, ok := r.objectRefs[ref]; ok {
+			r.objectRefs[local] = object
+		} else {
+			r.objectRefs[local] = guestObjectRef{identity: ref, class: "[F"}
+		}
+		return local, nil
+	}
+	if object, ok := r.objectRefs[ref]; ok {
+		local, err := r.newLocalRefID()
+		if err != nil {
+			return 0, err
+		}
+		r.objectRefs[local] = object
+		return local, nil
+	}
+	if class, ok := r.classes[ref]; ok {
+		local, err := r.newLocalRefID()
+		if err != nil {
+			return 0, err
+		}
+		r.classes[local] = class
+		return local, nil
+	}
+	return 0, fmt.Errorf("JNI NewLocalRef received unknown reference %#x", ref)
+}
+
+// GetObjectClass returns the class handle for a live object. A jclass is itself an instance of
+// java.lang.Class and therefore maps to the stable Class class handle.
+func (r *Guest) GetObjectClass(ref uint64) (uint64, error) {
+	if ref == 0 {
+		return 0, fmt.Errorf("JNI GetObjectClass received null")
+	}
+	if object, ok := r.objectRefs[ref]; ok {
+		return r.EnsureClassRef(object.class), nil
+	}
+	if _, ok := r.classes[ref]; ok {
+		return r.EnsureClassRef("java/lang/Class"), nil
+	}
+	return 0, fmt.Errorf("JNI GetObjectClass received unknown reference %#x", ref)
+}
+
+// DeleteLocalRef invalidates a local object/class handle; interned jclass handles stay alive.
+func (r *Guest) DeleteLocalRef(ref uint64) {
+	if ref == 0 {
+		return
+	}
+	_, wasLocal := r.localRefLive[ref]
+	delete(r.localRefLive, ref)
+	if position, ok := r.localRefPositions[ref]; ok {
+		refs := r.localRefFrames[position.frame]
+		last := len(refs) - 1
+		if position.index != last {
+			moved := refs[last]
+			refs[position.index] = moved
+			r.localRefPositions[moved] = localRefPosition{frame: position.frame, index: position.index}
+		}
+		r.localRefFrames[position.frame] = refs[:last]
+		delete(r.localRefPositions, ref)
+	}
+	if _, isArray := r.arrays[ref]; isArray {
+		delete(r.objectRefs, ref)
+		if wasLocal {
+			delete(r.arrays, ref)
+			delete(r.arrayRoots, ref)
+			delete(r.arrayData, ref)
+		} else {
+			r.deletedArrayRefs[ref] = true
+		}
+		return
+	}
+	delete(r.objectRefs, ref)
+	if class, ok := r.classes[ref]; ok && r.classRefs[class] != ref {
+		delete(r.classes, ref)
+	}
+}
+
+func (r *Guest) newLocalRefID() (uint64, error) {
+	if len(r.localRefLive) >= maxGuestLocalRefs {
+		return 0, fmt.Errorf("JNI local reference limit exceeded (%d)", maxGuestLocalRefs)
+	}
+	if r.nextRef > ^uint64(0)-0x100 {
+		return 0, fmt.Errorf("JNI reference handle space exhausted")
+	}
+	ref := r.nextRef
+	r.nextRef += 0x100
+	if len(r.localRefFrames) == 0 {
+		r.localRefFrames = [][]uint64{{}}
+	}
+	frame := len(r.localRefFrames) - 1
+	r.localRefPositions[ref] = localRefPosition{frame: frame, index: len(r.localRefFrames[frame])}
+	r.localRefFrames[frame] = append(r.localRefFrames[frame], ref)
+	r.localRefLive[ref] = true
+	return ref, nil
+}
+
+func sameGuestIdentity(first, second any) bool {
+	typeOf := reflect.TypeOf(first)
+	return typeOf != nil && typeOf == reflect.TypeOf(second) && typeOf.Comparable() && first == second
+}
+
 // NewFloatArray creates a guest JNI float-array handle for a host-provided value slice.
 func (r *Guest) NewFloatArray(values []float32) uint64 { return r.newFloatArray(values) }
 
@@ -700,8 +1004,16 @@ func (r *Guest) SetFloatArray(ref uint64, values []float32) error {
 		return fmt.Errorf("unknown guest float-array reference %#x", ref)
 	}
 	copyValues := append([]float32(nil), values...)
-	r.arrays[ref] = copyValues
-	if ptr := r.arrayData[ref]; ptr != 0 {
+	root := r.arrayRoots[ref]
+	if root == 0 {
+		root = ref
+	}
+	for alias, aliasRoot := range r.arrayRoots {
+		if aliasRoot == root {
+			r.arrays[alias] = copyValues
+		}
+	}
+	if ptr := r.arrayData[root]; ptr != 0 {
 		return r.writeFloatArray(ptr, copyValues)
 	}
 	return nil
