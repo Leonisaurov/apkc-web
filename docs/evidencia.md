@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§517` (487 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§518` (488 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -532,6 +532,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §515 | La DSO ARM64 real Glide WebP ejecuta constructores y `JNI_OnLoad`, registra diez natives en un APK fixture y carga desde el worker Go/WASM de Chromium | [116-glide-webp-jni-real.md](evidencia/116-glide-webp-jni-real.md) |
 | §516 | Glide WebP ARM64 real decodifica un `byte[]` en una Bitmap RGBA real; Go nativo y Go/WASM/Node producen los cuatro píxeles esperados | [117-glide-webp-real-decode.md](evidencia/117-glide-webp-real-decode.md) |
 | §517 | La Bitmap WebP real llega por `setImageBitmap` al `ImageView` del preview; Go/WASM y Chromium publican sus píxeles | [118-glide-bitmap-imageview-preview.md](evidencia/118-glide-bitmap-imageview-preview.md) |
+| §518 | JNI crea, mide y expone strings UTF-16/modified-UTF-8; una APK con `.so` ARM64 consulta `GetStringUTFLength` en Chromium/WASM | [119-jni-string-apis-go-wasm.md](evidencia/119-jni-string-apis-go-wasm.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
@@ -1167,8 +1168,8 @@ alternativa de §466 es admitir la paridad del chrome estático (título 0,9493,
 inferior 0,8881) y declarar la lista como frontera. Vía siguiente no ejecutada:
 alimentar el carrusel desde un índice F-Droid real dentro del modelo, sin
 conexión, con medición nueva; no reintentar anclajes de texto. Recuento
-verificado: 445 entradas / 446 filas con cabecera
-(`grep -c '^| §' docs/evidencia.md` → 446). Sin gate, `e2e.sh`, publicación ni
+vigente al actualizar §518: 488 entradas / 489 filas con cabecera
+(`grep -c '^| §' docs/evidencia.md` → 489). Sin gate, `e2e.sh`, publicación ni
 push; sin inventar contenido.
 
 **Nota sobre el comando del preámbulo.** `sed -n '47p;217p;444,445p' docs/evidencia.md` (:33) cita

@@ -79,6 +79,108 @@ func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime.EndLocalRefFrame(newMark)
 }
 
+func TestGuestJNIStringFunctionsRoundTripModifiedUTF8AndUTF16(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const text = "A\x00é😀"
+	ref, err := runtime.NewStringRef(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, ok := runtime.ObjectRef(ref)
+	if !ok || identity.(*GuestString).String() != text {
+		t.Fatalf("string identity=%T %#v", identity, identity)
+	}
+
+	call := func(name string, args ...uint64) uint64 {
+		t.Helper()
+		result, callErr := runtime.Call(runtime.stub(name), args, nil)
+		if callErr != nil {
+			t.Fatalf("%s: %v", name, callErr)
+		}
+		return result
+	}
+	args := []uint64{runtime.JNIEnvHandle(), ref}
+	if got := call("JNIEnv.GetStringLength", args...); got != 5 {
+		t.Fatalf("UTF-16 length=%d, want 5", got)
+	}
+	const modified = "\x41\xc0\x80\xc3\xa9\xed\xa0\xbd\xed\xb8\x80\x00"
+	if got := call("JNIEnv.GetStringUTFLength", args...); got != uint64(len(modified)-1) {
+		t.Fatalf("modified UTF-8 length=%d, want %d", got, len(modified)-1)
+	}
+	isCopy, err := runtime.allocate(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	utf8Pointer := call("JNIEnv.GetStringUTFChars", runtime.JNIEnvHandle(), ref, isCopy)
+	if utf8Pointer == 0 {
+		t.Fatal("GetStringUTFChars returned null")
+	}
+	utf8Bytes := make([]byte, len(modified))
+	if err := runtime.memory.Read(utf8Pointer, utf8Bytes); err != nil || string(utf8Bytes) != modified {
+		t.Fatalf("modified UTF-8 bytes=% x, error=%v", utf8Bytes, err)
+	}
+	if copied, err := runtime.memory.ReadUint(isCopy, 1); err != nil || copied != 1 {
+		t.Fatalf("isCopy=%d, error=%v", copied, err)
+	}
+	if _, err := runtime.Call(runtime.stub("JNIEnv.ReleaseStringUTFChars"),
+		[]uint64{runtime.JNIEnvHandle(), ref, utf8Pointer}, nil); err != nil {
+		t.Fatalf("ReleaseStringUTFChars: %v", err)
+	}
+
+	utf16Pointer := call("JNIEnv.GetStringChars", runtime.JNIEnvHandle(), ref, isCopy)
+	utf16Bytes := make([]byte, 10)
+	if err := runtime.memory.Read(utf16Pointer, utf16Bytes); err != nil ||
+		string(utf16Bytes) != "\x41\x00\x00\x00\xe9\x00\x3d\xd8\x00\xde" {
+		t.Fatalf("UTF-16 bytes=% x, error=%v", utf16Bytes, err)
+	}
+	if _, err := runtime.Call(runtime.stub("JNIEnv.ReleaseStringChars"),
+		[]uint64{runtime.JNIEnvHandle(), ref, utf16Pointer}, nil); err != nil {
+		t.Fatalf("ReleaseStringChars: %v", err)
+	}
+
+	input := "\x41\xc0\x80\xc3\xa9\xed\xa0\xbd\xed\xb8\x80\x00"
+	inputPointer, err := runtime.allocate(uint64(len(input)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.memory.Write(inputPointer, []byte(input)); err != nil {
+		t.Fatal(err)
+	}
+	newRef := call("JNIEnv.NewStringUTF", runtime.JNIEnvHandle(), inputPointer)
+	newObject, ok := runtime.ObjectRef(newRef)
+	if !ok || newObject.(*GuestString).String() != text {
+		t.Fatalf("NewStringUTF returned %T %#v", newObject, newObject)
+	}
+
+	unitsPointer, err := runtime.allocate(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.memory.Write(unitsPointer, []byte("\x41\x00\x00\x00\xe9\x00\x3d\xd8\x00\xde")); err != nil {
+		t.Fatal(err)
+	}
+	utf16Ref := call("JNIEnv.NewString", runtime.JNIEnvHandle(), unitsPointer, 5)
+	utf16Object, ok := runtime.ObjectRef(utf16Ref)
+	if !ok || utf16Object.(*GuestString).String() != text {
+		t.Fatalf("NewString returned %T %#v", utf16Object, utf16Object)
+	}
+
+	malformed, err := runtime.allocate(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.memory.Write(malformed, []byte("\xc0\x81\x00")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.Call(runtime.stub("JNIEnv.NewStringUTF"),
+		[]uint64{runtime.JNIEnvHandle(), malformed}, nil); err == nil {
+		t.Fatal("NewStringUTF accepted a non-NUL overlong sequence")
+	}
+}
+
 func TestGuestGlobalReferencesOutliveLocalFrames(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

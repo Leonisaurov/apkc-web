@@ -53,8 +53,9 @@ ofrece Studio.
   locales, `IsSameObject`, `GetObjectClass`, `DeleteLocalRef` y alias de `float[]`; fixtures devuelven
   `[1,0,1]` y `42` en Go nativo, Go/WASM/Node y Chromium. También se ejecuta una DSO AndroidX real.
   Esto no es ART ni una implementación general de Bionic.
-  Objetos JNI creados por el guest, referencias globales, campos, strings, `double`, matrices aparte
-  de `float[]`, dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports
+  Objetos JNI creados por el guest, campos, strings fuera de las ocho funciones
+  medidas en §518, `double`, matrices aparte de `float[]`, dependencias de sistema no modeladas, ELF
+  sin section headers, APS2/RELR, TLS, imports
   ajenos a la lista Go, otros ABI y cargas de apps reales completas siguen pendientes.
 - **AAB:** se puede construir, firmar y verificar. Aún no se genera un APK desde un AAB de entrada,
   ni se instala, previsualiza o ejecuta el bundle.
@@ -272,15 +273,17 @@ comportamiento; fallos con stack y método de DEX identificables.
    capturan `2` y `1.6`. §512 agrega resolución JNI por símbolo para una APK fixture cuyo ELF ARM64
    no contiene `JNI_OnLoad`: el DEX compila `ACC_NATIVE`, `Java_*` devuelve `42` en Go nativo y en el
    worker de Chromium; la prueba también corre con Go/WASM/Node.
-7. **Implementado parcialmente en §§515-517.** Métodos nativos de instancia reciben `jobject`; los handles
+7. **Implementado parcialmente en §§515-518.** Métodos nativos de instancia reciben `jobject`; los handles
    opacos mantienen identidad de objeto y referencias locales/globales, y los method IDs son handles
    estables. La APK sintética de §513 valida `IsSameObject`, `GetObjectClass`, `NewLocalRef`,
    `DeleteLocalRef` y retorno del receptor. `JNI_OnLoad` de Glide real obtiene method IDs y registra
    diez métodos en §515. §516 ejecuta `nativeDecodeByteArray`, que devuelve un `Bitmap` NDK; §517
    conserva esa referencia al pasar por `ImageView.setImageBitmap` y publica los píxeles en el modelo.
    `setImageBitmap(null)`, `setImageResource(0)` y un Drawable opaco también reemplazan el `src` XML.
-   Siguen pendientes campos JNI, otros objetos creados desde JNI, strings, `double`, otros arreglos
-   primitivos y llamadas Java desde un `jmethodID`.
+   §518 implementa `NewString`, `NewStringUTF`, longitudes UTF-16/modified-UTF-8 y las vistas
+   `GetString*Chars` con liberación; la APK fixture consulta `GetStringUTFLength` desde una DSO en
+   Chromium. Siguen pendientes campos JNI, `GetStringCritical`, regiones, otros objetos creados
+   desde JNI, `double`, otros arreglos primitivos y llamadas Java desde un `jmethodID`.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo
    `lib/arm64-v8a/`, rechaza basenames duplicados y carga el grafo `DT_NEEDED` de forma recursiva.
    Primero prepara y reubica todas las ELF; luego mapea, registra símbolos y corre constructores en

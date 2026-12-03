@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 )
 
 const (
@@ -54,6 +55,17 @@ type GuestBitmap struct {
 	pixels                        []byte
 	pixelsAddress                 uint64
 	locked                        bool
+}
+
+// GuestString stores Java's UTF-16 code units behind an opaque JNI reference.
+type GuestString struct{ UTF16 []uint16 }
+
+// String returns the Unicode text represented by this guest string.
+func (s *GuestString) String() string {
+	if s == nil {
+		return ""
+	}
+	return string(utf16.Decode(s.UTF16))
 }
 
 // PixelBytes returns a copy of the bitmap's RGBA_8888 pixel data.
@@ -148,6 +160,7 @@ type Guest struct {
 	arrays            map[uint64][]float32
 	byteArrays        map[uint64][]byte
 	arrayData         map[uint64]uint64
+	stringBuffers     map[uint64]any
 	registered        []NativeMethod
 	logs              []GuestLog
 	nextRef           uint64
@@ -172,7 +185,8 @@ func NewGuest(api int) (*Guest, error) {
 		arrayRoots:       map[uint64]uint64{}, localRefFrames: [][]uint64{{}},
 		localRefPositions: map[uint64]localRefPosition{}, localRefLive: map[uint64]bool{},
 		arrays: map[uint64][]float32{}, byteArrays: map[uint64][]byte{}, arrayData: map[uint64]uint64{},
-		loaded: map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{},
+		stringBuffers: map[uint64]any{},
+		loaded:        map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{},
 		jniLoaded: map[string]bool{}, initDone: map[string]bool{}, libraryNeeded: map[string][]string{},
 		pthreadKeys: map[uint32]uint64{}, pthreadValues: map[uint32]uint64{}, nextPthreadKey: 1,
 		pthreadMutexes: map[uint64]bool{},
@@ -247,6 +261,8 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.NewGlobalRef", "JNIEnv.DeleteGlobalRef",
 		"JNIEnv.GetMethodID", "JNIEnv.GetStaticMethodID",
 		"JNIEnv.GetFieldID", "JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength", "JNIEnv.NewByteArray",
+		"JNIEnv.NewString", "JNIEnv.GetStringLength", "JNIEnv.GetStringChars", "JNIEnv.ReleaseStringChars",
+		"JNIEnv.NewStringUTF", "JNIEnv.GetStringUTFLength", "JNIEnv.GetStringUTFChars", "JNIEnv.ReleaseStringUTFChars",
 		"JNIEnv.GetByteArrayElements", "JNIEnv.ReleaseByteArrayElements",
 		"JNIEnv.GetByteArrayRegion", "JNIEnv.SetByteArrayRegion", "JNIEnv.ExceptionCheck",
 		"JNIEnv.ExceptionOccurred", "JNIEnv.ExceptionClear",
@@ -639,6 +655,9 @@ func (r *Guest) installJNITables() error {
 		114: "JNIEnv.CallStaticObjectMethod", 115: "JNIEnv.CallStaticObjectMethodV",
 		116: "JNIEnv.CallStaticObjectMethodA",
 		94:  "JNIEnv.GetFieldID", 171: "JNIEnv.GetArrayLength", 176: "JNIEnv.NewByteArray",
+		163: "JNIEnv.NewString", 164: "JNIEnv.GetStringLength", 165: "JNIEnv.GetStringChars",
+		166: "JNIEnv.ReleaseStringChars", 167: "JNIEnv.NewStringUTF", 168: "JNIEnv.GetStringUTFLength",
+		169: "JNIEnv.GetStringUTFChars", 170: "JNIEnv.ReleaseStringUTFChars",
 		184: "JNIEnv.GetByteArrayElements", 189: "JNIEnv.GetFloatArrayElements",
 		192: "JNIEnv.ReleaseByteArrayElements", 200: "JNIEnv.GetByteArrayRegion",
 		197: "JNIEnv.ReleaseFloatArrayElements", 205: "JNIEnv.GetFloatArrayRegion",
@@ -906,6 +925,94 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = id
+	case "JNIEnv.NewString":
+		length := int32(uint32(x2))
+		if length < 0 || uint64(length) > probeHeapSize/2 {
+			return fmt.Errorf("JNI NewString length %d is outside the guest limit", length)
+		}
+		data := make([]byte, int(length)*2)
+		if len(data) > 0 {
+			if err := c.Memory.Read(x1, data); err != nil {
+				return fmt.Errorf("JNI NewString UTF-16 input: %w", err)
+			}
+		}
+		units := make([]uint16, int(length))
+		for i := range units {
+			units[i] = binary.LittleEndian.Uint16(data[i*2 : i*2+2])
+		}
+		ref, err := r.newUTF16StringRef(units)
+		if err != nil {
+			return err
+		}
+		c.X[0] = ref
+	case "JNIEnv.NewStringUTF":
+		if x1 == 0 {
+			c.X[0] = 0
+			break
+		}
+		encoded, err := readCStringLimit(c.Memory, x1, int(probeHeapSize))
+		if err != nil {
+			return fmt.Errorf("JNI NewStringUTF input: %w", err)
+		}
+		value, err := decodeModifiedUTF8(encoded)
+		if err != nil {
+			return fmt.Errorf("JNI NewStringUTF input: %w", err)
+		}
+		if uint64(len(value.UTF16)) > probeHeapSize/2 {
+			return fmt.Errorf("JNI NewStringUTF length %d exceeds guest limit", len(value.UTF16))
+		}
+		ref, err := r.NewObjectRef(value, "java/lang/String")
+		if err != nil {
+			return err
+		}
+		c.X[0] = ref
+	case "JNIEnv.GetStringLength", "JNIEnv.GetStringUTFLength":
+		if x1 == 0 {
+			c.X[0] = 0
+			break
+		}
+		value, _, err := r.guestString(x1)
+		if err != nil {
+			return err
+		}
+		if name == "JNIEnv.GetStringLength" {
+			c.X[0] = uint64(len(value.UTF16))
+		} else {
+			c.X[0] = uint64(len(modifiedUTF8(value)))
+		}
+	case "JNIEnv.GetStringChars", "JNIEnv.GetStringUTFChars":
+		if x1 == 0 {
+			c.X[0] = 0
+			break
+		}
+		value, identity, err := r.guestString(x1)
+		if err != nil {
+			return err
+		}
+		var data []byte
+		if name == "JNIEnv.GetStringUTFChars" {
+			data = append(modifiedUTF8(value), 0)
+		} else {
+			data = make([]byte, len(value.UTF16)*2)
+			for i, unit := range value.UTF16 {
+				binary.LittleEndian.PutUint16(data[i*2:i*2+2], unit)
+			}
+		}
+		pointer, err := r.pinStringBuffer(identity, data)
+		if err != nil {
+			return err
+		}
+		if x2 != 0 {
+			if err := c.Memory.WriteUint(x2, 1, 1); err != nil {
+				r.releaseStringBuffer(x1, pointer)
+				return err
+			}
+		}
+		c.X[0] = pointer
+	case "JNIEnv.ReleaseStringChars", "JNIEnv.ReleaseStringUTFChars":
+		if err := r.releaseStringBuffer(x1, x2); err != nil {
+			return err
+		}
 	case "JNIEnv.CallStaticObjectMethod", "JNIEnv.CallStaticObjectMethodV", "JNIEnv.CallStaticObjectMethodA":
 		result, err := r.callStaticObjectMethod(c, name, x1, x2, x3)
 		if err != nil {
@@ -1891,6 +1998,129 @@ func (r *Guest) NewObjectRef(identity any, class string) (uint64, error) {
 	}
 	r.objectRefs[ref] = guestObjectRef{identity: identity, class: class}
 	return ref, nil
+}
+
+// NewStringRef creates a JNI reference to a Java string made from Go Unicode text.
+func (r *Guest) NewStringRef(value string) (uint64, error) {
+	if uint64(len(value)) > probeHeapSize {
+		return 0, fmt.Errorf("JNI string length %d exceeds guest limit", len(value))
+	}
+	units := utf16.Encode([]rune(value))
+	return r.newUTF16StringRef(units)
+}
+
+func (r *Guest) newUTF16StringRef(units []uint16) (uint64, error) {
+	if uint64(len(units)) > probeHeapSize/2 {
+		return 0, fmt.Errorf("JNI string length %d exceeds guest limit", len(units))
+	}
+	identity := &GuestString{UTF16: append([]uint16(nil), units...)}
+	return r.NewObjectRef(identity, "java/lang/String")
+}
+
+func (r *Guest) guestString(ref uint64) (*GuestString, any, error) {
+	identity, ok := r.ObjectRef(ref)
+	if !ok {
+		return nil, nil, fmt.Errorf("JNI string function received unknown reference %#x", ref)
+	}
+	value, ok := identity.(*GuestString)
+	if !ok || value == nil {
+		class := "unknown"
+		if object, exists := r.objectRefs[ref]; exists {
+			class = object.class
+		}
+		return nil, nil, fmt.Errorf("JNI string function expected java/lang/String, got %s", class)
+	}
+	return value, identity, nil
+}
+
+func modifiedUTF8(value *GuestString) []byte {
+	if value == nil {
+		return nil
+	}
+	encoded := make([]byte, 0, len(value.UTF16)*3)
+	for _, unit := range value.UTF16 {
+		switch {
+		case unit >= 0x0001 && unit <= 0x007f:
+			encoded = append(encoded, byte(unit))
+		case unit <= 0x07ff:
+			encoded = append(encoded, byte(0xc0|unit>>6), byte(0x80|unit&0x3f))
+		default:
+			encoded = append(encoded, byte(0xe0|unit>>12), byte(0x80|unit>>6&0x3f), byte(0x80|unit&0x3f))
+		}
+	}
+	return encoded
+}
+
+func decodeModifiedUTF8(encoded string) (*GuestString, error) {
+	units := make([]uint16, 0, len(encoded))
+	for i := 0; i < len(encoded); {
+		first := encoded[i]
+		switch {
+		case first >= 0x01 && first <= 0x7f:
+			units = append(units, uint16(first))
+			i++
+		case first&0xe0 == 0xc0:
+			if i+1 >= len(encoded) || encoded[i+1]&0xc0 != 0x80 {
+				return nil, fmt.Errorf("malformed modified UTF-8 at byte %d", i)
+			}
+			unit := uint16(first&0x1f)<<6 | uint16(encoded[i+1]&0x3f)
+			if unit < 0x80 && unit != 0 {
+				return nil, fmt.Errorf("overlong modified UTF-8 at byte %d", i)
+			}
+			units = append(units, unit)
+			i += 2
+		case first&0xf0 == 0xe0:
+			if i+2 >= len(encoded) || encoded[i+1]&0xc0 != 0x80 || encoded[i+2]&0xc0 != 0x80 {
+				return nil, fmt.Errorf("malformed modified UTF-8 at byte %d", i)
+			}
+			unit := uint16(first&0x0f)<<12 | uint16(encoded[i+1]&0x3f)<<6 | uint16(encoded[i+2]&0x3f)
+			if unit < 0x800 {
+				return nil, fmt.Errorf("overlong modified UTF-8 at byte %d", i)
+			}
+			units = append(units, unit)
+			i += 3
+		default:
+			return nil, fmt.Errorf("invalid modified UTF-8 lead byte %#x at byte %d", first, i)
+		}
+	}
+	return &GuestString{UTF16: units}, nil
+}
+
+func (r *Guest) releaseStringBuffer(ref, pointer uint64) error {
+	if pointer == 0 {
+		return nil
+	}
+	_, identity, err := r.guestString(ref)
+	if err != nil {
+		return err
+	}
+	owner, ok := r.stringBuffers[pointer]
+	if !ok || !sameGuestIdentity(owner, identity) {
+		return fmt.Errorf("JNI ReleaseStringChars received an unknown buffer %#x for string %#x", pointer, ref)
+	}
+	delete(r.stringBuffers, pointer)
+	r.release(pointer)
+	return nil
+}
+
+func (r *Guest) pinStringBuffer(identity any, data []byte) (uint64, error) {
+	if uint64(len(data)) > probeHeapSize {
+		return 0, fmt.Errorf("JNI string buffer length %d exceeds guest heap limit", len(data))
+	}
+	size := uint64(len(data))
+	if size == 0 {
+		size = 1
+	}
+	pointer, err := r.allocate(size)
+	if err != nil {
+		return 0, err
+	}
+	if err := r.memory.Write(pointer, data); err != nil {
+		r.release(pointer)
+		return 0, err
+	}
+	r.stringBuffers[pointer] = identity
+	return pointer, nil
 }
 
 // BindObjectRef attaches the host object identity to an existing JNI float-array reference so

@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 485 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 488 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -273,6 +273,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     verifican el WebP 2×2 hasta el canvas (128.880 píxeles opacos), con 270 comprobaciones y cero
     fallos; los setters vacíos eliminan el `src` XML anterior. Evidencia:
     `docs/evidencia/118-glide-bitmap-imageview-preview.md`.
+    Actualización (§518, strings JNI en Go/WASM/Chromium, fecha 2026-12-02): el pin del emulador es
+    `ee62ab6d5d5b4b30a2676f876deb4311eb734cb4` y el gitlink `HEAD:studio` es
+    `8e13fbb86e6b9e526a28002afe0048b70042da80`; los de §517 quedan como registros históricos. La
+    suite Go amplia pasó en 127.315 s con seis pruebas externas omitidas; la APK fixture de 1.895 bytes
+    llama `GetStringUTFLength` desde una DSO ARM64 y Chromium entrega `7`/`0`, con 270 comprobaciones
+    y cero fallos. Evidencia: `docs/evidencia/119-jni-string-apis-go-wasm.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

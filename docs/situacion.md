@@ -1414,3 +1414,20 @@ omitidas. APK fixture: 158.972 bytes, SHA `ecadfbf1…`; WASM: 19.798.666 bytes,
 Esto conecta una ruta real de Glide con la salida del preview; todavía es una APK mínima, no la
 aplicación Watch completa ni soporte general de bitmap. Comandos y límites:
 [`docs/evidencia/118-glide-bitmap-imageview-preview.md`](evidencia/118-glide-bitmap-imageview-preview.md).
+
+## §518 — funciones JNI para strings
+
+El 2026-12-02, el guest ARM64 representa strings Java en UTF-16 e implementa `NewString`,
+`NewStringUTF`, las dos longitudes JNI y las dos parejas `GetString*Chars`/`ReleaseString*Chars`.
+El codec modified UTF-8 maneja NUL como `C0 80`, caracteres suplementarios mediante pares sustitutos
+y rechaza entradas mal formadas; las vistas se copian al heap guest y exigen liberación explícita.
+El puente conserva la identidad de un String Dalvik durante la llamada nativa y convierte un String
+retornado por JNI de vuelta a Dalvik. Una APK fixture con `libnative_string_length.so` consulta el
+slot 168 de `JNIEnv` y produce `7` y `0` para `Hola ñ` y null. La prueba focal pasa en Go nativo y
+Go/WASM/Node; Chromium completa 270 comprobaciones, 0 fallos, 573 peticiones del mismo origen y
+0 WebSockets. La suite Go amplia pasa en 127.315 s con seis pruebas externas omitidas. WASM mide
+19.833.194 bytes; APK fixture SHA `0172849e…`, WASM SHA `d52203cf…`. No implementa regiones,
+`GetStringCritical`, campos JNI, callbacks ni ART/Bionic general; el retorno de sustitutos aislados
+se reemplaza al convertir UTF-16 a texto Dalvik. Detalle, comandos y límites:
+[`docs/evidencia/119-jni-string-apis-go-wasm.md`](evidencia/119-jni-string-apis-go-wasm.md).
+El índice contiene 488 entradas (489 filas con cabecera).
