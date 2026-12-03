@@ -1400,3 +1400,16 @@ amplia pasó en 122.490 s con seis pruebas externas omitidas. Esto cierra una ru
 decodificación concreta, no la ejecución de una app completa ni la cobertura general de Glide,
 Bionic, ART o JNI. La suite amplia completa sigue dependiendo de seis fixtures externos. Detalle,
 comandos y límites: [`docs/evidencia/117-glide-webp-real-decode.md`](evidencia/117-glide-webp-real-decode.md).
+
+## §517 — Bitmap nativa visible en ImageView
+
+El 2026-12-02, extendí la APK fixture de Glide para que `onCreate` infle un XML, encuentre un
+`ImageView` y le asigne la Bitmap que retorna la DSO real. El modelo recibe la misma imagen de 2×2
+con los cuatro píxeles RGBA exactos. La prueba focal pasa en Go nativo y Go/WASM/Node; Chromium
+ejecutó esa APK en el worker y verificó el `idRef`, dimensiones, píxeles y `DECODE_OK`. La prueba de
+pestaña terminó 270 comprobaciones con 0 fallos; el canvas contenía 128.880 píxeles rojos, hubo 602
+peticiones del origen y 0 WebSockets. La suite Go amplia pasó en 125.665 s con seis pruebas externas
+omitidas. APK fixture: 158.972 bytes, SHA `ecadfbf1…`; WASM: 19.795.303 bytes, SHA `df1487b8…`.
+Esto conecta una ruta real de Glide con la salida del preview; todavía es una APK mínima, no la
+aplicación Watch completa ni soporte general de bitmap. Comandos y límites:
+[`docs/evidencia/118-glide-bitmap-imageview-preview.md`](evidencia/118-glide-bitmap-imageview-preview.md).

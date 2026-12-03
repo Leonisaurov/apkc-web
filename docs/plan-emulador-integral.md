@@ -272,12 +272,14 @@ comportamiento; fallos con stack y método de DEX identificables.
    capturan `2` y `1.6`. §512 agrega resolución JNI por símbolo para una APK fixture cuyo ELF ARM64
    no contiene `JNI_OnLoad`: el DEX compila `ACC_NATIVE`, `Java_*` devuelve `42` en Go nativo y en el
    worker de Chromium; la prueba también corre con Go/WASM/Node.
-7. **Implementado parcialmente en §515.** Métodos nativos de instancia reciben `jobject`; los handles
+7. **Implementado parcialmente en §§515-517.** Métodos nativos de instancia reciben `jobject`; los handles
    opacos mantienen identidad de objeto y referencias locales/globales, y los method IDs son handles
    estables. La APK sintética de §513 valida `IsSameObject`, `GetObjectClass`, `NewLocalRef`,
    `DeleteLocalRef` y retorno del receptor. `JNI_OnLoad` de Glide real obtiene method IDs y registra
-   diez métodos en §515. Siguen pendientes campos JNI, objetos creados desde JNI, strings, `double`,
-   otros arreglos primitivos y llamadas Java desde un `jmethodID`.
+   diez métodos en §515. §516 ejecuta `nativeDecodeByteArray`, que devuelve un `Bitmap` NDK; §517
+   conserva esa referencia al pasar por `ImageView.setImageBitmap` y publica los píxeles en el modelo.
+   Siguen pendientes campos JNI, otros objetos creados desde JNI, strings, `double`, otros arreglos
+   primitivos y llamadas Java desde un `jmethodID`.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo
    `lib/arm64-v8a/`, rechaza basenames duplicados y carga el grafo `DT_NEEDED` de forma recursiva.
    Primero prepara y reubica todas las ELF; luego mapea, registra símbolos y corre constructores en
@@ -288,18 +290,21 @@ comportamiento; fallos con stack y método de DEX identificables.
    corre su `.init_array` y `JNI_OnLoad` bajo Go nativo, Go/WASM/Node y Chromium, y registra diez
    natives. Las claves pthread representan un solo hilo; los imports conocidos sin semántica fallan
    con un trap al ejecutarse. La CPU suma `LDR`/`LDRSW` literal y selección condicional, usada por la
-   DSO real. Siguen pendientes el linker Android general, la mayoría de APIs Bionic, concurrencia,
-   decodificación de bitmap, símbolos versionados, APS2/RELR, ELF sin section headers, TLS general y
-   selección de ABI. La ruta sigue siendo un subconjunto ARM64 con límites explícitos.
+   DSO real. §§516-517 decodifican por Glide un WebP lossless RGBA_8888 y conectan su Bitmap a un
+   `ImageView`; el JSON muestrea como máximo 4096 píxeles. Siguen pendientes el linker Android
+   general, la mayoría de APIs Bionic, concurrencia, otros formatos y rutas de bitmap, símbolos
+   versionados, APS2/RELR, ELF sin section headers, TLS general y selección de ABI. La ruta sigue
+   siendo un subconjunto ARM64 con límites explícitos.
 9. Resolver señales, syscalls, memoria y concurrencia por hitos explícitos. Probar x86_64 después de
    ARM64; Godot y un juego son pruebas de estrés. Termux requiere además shell, pseudo terminal y
    filesystem. El host no tiene ART, adb, emulator ni KVM.
 
 
-**Criterio de cierre:** app JNI mínima real llama a una función nativa y actualiza la pantalla; una
-app con dependencias ausentes informa el símbolo, ABI o syscall que falta. Godot/Termux solo pasan
-cuando sus pruebas funcionales completas y su salida visual lo demuestran. Un inventario de `.so`
-no cuenta como ejecución nativa.
+**Criterio de cierre:** la primera prueba mínima ya pasa con la APK fixture Glide de §§516-517: la
+DSO real decodifica una imagen y la actividad la entrega al `ImageView` del preview. El cierre de F6
+aún requiere que una app con dependencias ausentes informe el símbolo, ABI o syscall que falta y que
+las rutas de bitmap restantes se cubran. Godot/Termux solo pasan cuando sus pruebas funcionales
+completas y su salida visual lo demuestran. Un inventario de `.so` no cuenta como ejecución nativa.
 
 ### F7. Arquitectura y rendimiento
 
