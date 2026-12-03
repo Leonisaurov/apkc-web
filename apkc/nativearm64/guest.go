@@ -339,7 +339,7 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.SetStaticIntField", "JNIEnv.SetStaticLongField", "JNIEnv.SetStaticFloatField",
 		"JNIEnv.SetStaticDoubleField",
 		"JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength", "JNIEnv.GetObjectArrayElement",
-		"JNIEnv.SetObjectArrayElement", "JNIEnv.NewBooleanArray", "JNIEnv.NewByteArray", "JNIEnv.NewCharArray", "JNIEnv.NewShortArray", "JNIEnv.NewIntArray", "JNIEnv.NewLongArray", "JNIEnv.NewDoubleArray",
+		"JNIEnv.SetObjectArrayElement", "JNIEnv.NewBooleanArray", "JNIEnv.NewByteArray", "JNIEnv.NewCharArray", "JNIEnv.NewShortArray", "JNIEnv.NewIntArray", "JNIEnv.NewLongArray", "JNIEnv.NewFloatArray", "JNIEnv.NewDoubleArray",
 		"JNIEnv.NewString", "JNIEnv.GetStringLength", "JNIEnv.GetStringChars", "JNIEnv.ReleaseStringChars",
 		"JNIEnv.NewStringUTF", "JNIEnv.GetStringUTFLength", "JNIEnv.GetStringUTFChars", "JNIEnv.ReleaseStringUTFChars",
 		"JNIEnv.GetStringCritical", "JNIEnv.ReleaseStringCritical",
@@ -753,7 +753,7 @@ func (r *Guest) installJNITables() error {
 		158: "JNIEnv.SetStaticShortField", 159: "JNIEnv.SetStaticIntField", 160: "JNIEnv.SetStaticLongField", 161: "JNIEnv.SetStaticFloatField", 162: "JNIEnv.SetStaticDoubleField",
 		171: "JNIEnv.GetArrayLength", 173: "JNIEnv.GetObjectArrayElement",
 		174: "JNIEnv.SetObjectArrayElement", 175: "JNIEnv.NewBooleanArray", 176: "JNIEnv.NewByteArray", 177: "JNIEnv.NewCharArray", 178: "JNIEnv.NewShortArray", 179: "JNIEnv.NewIntArray",
-		180: "JNIEnv.NewLongArray", 182: "JNIEnv.NewDoubleArray",
+		180: "JNIEnv.NewLongArray", 181: "JNIEnv.NewFloatArray", 182: "JNIEnv.NewDoubleArray",
 		163: "JNIEnv.NewString", 164: "JNIEnv.GetStringLength", 165: "JNIEnv.GetStringChars",
 		166: "JNIEnv.ReleaseStringChars", 167: "JNIEnv.NewStringUTF", 168: "JNIEnv.GetStringUTFLength",
 		169: "JNIEnv.GetStringUTFChars", 170: "JNIEnv.ReleaseStringUTFChars",
@@ -1478,43 +1478,80 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		if err != nil {
 			return err
 		}
+		if err := r.trackNewArrayRef(ref); err != nil {
+			return err
+		}
 		c.X[0] = ref
 	case "JNIEnv.NewBooleanArray":
 		length := int64(int32(uint32(x1)))
 		if length < 0 || uint64(length) > probeHeapSize {
 			return fmt.Errorf("JNI NewBooleanArray length %d is outside the guest limit", length)
 		}
-		c.X[0] = r.newBooleanArray(make([]byte, int(length)))
+		ref := r.newBooleanArray(make([]byte, int(length)))
+		if err := r.trackNewArrayRef(ref); err != nil {
+			return err
+		}
+		c.X[0] = ref
 	case "JNIEnv.NewCharArray":
 		length := int64(int32(uint32(x1)))
 		if length < 0 || uint64(length) > probeHeapSize/2 {
 			return fmt.Errorf("JNI NewCharArray length %d is outside the guest limit", length)
 		}
-		c.X[0] = r.newCharArray(make([]uint16, int(length)))
+		ref := r.newCharArray(make([]uint16, int(length)))
+		if err := r.trackNewArrayRef(ref); err != nil {
+			return err
+		}
+		c.X[0] = ref
 	case "JNIEnv.NewShortArray":
 		length := int64(int32(uint32(x1)))
 		if length < 0 || uint64(length) > probeHeapSize/2 {
 			return fmt.Errorf("JNI NewShortArray length %d is outside the guest limit", length)
 		}
-		c.X[0] = r.newShortArray(make([]uint16, int(length)))
+		ref := r.newShortArray(make([]uint16, int(length)))
+		if err := r.trackNewArrayRef(ref); err != nil {
+			return err
+		}
+		c.X[0] = ref
 	case "JNIEnv.NewDoubleArray":
 		length := int64(int32(uint32(x1)))
 		if length < 0 || uint64(length) > probeHeapSize/8 {
 			return fmt.Errorf("JNI NewDoubleArray length %d is outside the guest limit", length)
 		}
-		c.X[0] = r.newDoubleArray(make([]float64, int(length)))
+		ref := r.newDoubleArray(make([]float64, int(length)))
+		if err := r.trackNewArrayRef(ref); err != nil {
+			return err
+		}
+		c.X[0] = ref
 	case "JNIEnv.NewIntArray":
 		length := int64(int32(uint32(x1)))
 		if length < 0 || uint64(length) > probeHeapSize/4 {
 			return fmt.Errorf("JNI NewIntArray length %d is outside the guest limit", length)
 		}
-		c.X[0] = r.newIntArray(make([]int32, int(length)))
+		ref := r.newIntArray(make([]int32, int(length)))
+		if err := r.trackNewArrayRef(ref); err != nil {
+			return err
+		}
+		c.X[0] = ref
 	case "JNIEnv.NewLongArray":
 		length := int64(int32(uint32(x1)))
 		if length < 0 || uint64(length) > probeHeapSize/8 {
 			return fmt.Errorf("JNI NewLongArray length %d is outside the guest limit", length)
 		}
-		c.X[0] = r.newLongArray(make([]int64, int(length)))
+		ref := r.newLongArray(make([]int64, int(length)))
+		if err := r.trackNewArrayRef(ref); err != nil {
+			return err
+		}
+		c.X[0] = ref
+	case "JNIEnv.NewFloatArray":
+		length := int64(int32(uint32(x1)))
+		if length < 0 || uint64(length) > probeHeapSize/4 {
+			return fmt.Errorf("JNI NewFloatArray length %d is outside the guest limit", length)
+		}
+		ref := r.newFloatArray(make([]float32, int(length)))
+		if err := r.trackNewArrayRef(ref); err != nil {
+			return err
+		}
+		c.X[0] = ref
 	case "JNIEnv.GetArrayLength":
 		if r.deletedArrayRefs[x1] {
 			return fmt.Errorf("JNI GetArrayLength used a deleted local array reference %#x", x1)
@@ -3645,8 +3682,8 @@ func (r *Guest) pinStringBuffer(identity any, data []byte) (uint64, error) {
 	return pointer, nil
 }
 
-// BindObjectRef attaches the host object identity to an existing JNI float-array reference so
-// IsSameObject, GetObjectClass, and object-return marshaling use the same Java array identity.
+// BindObjectRef attaches the host object identity to an existing JNI array reference so
+// IsSameObject, GetObjectClass, and object-return marshaling preserve the Java array identity.
 func (r *Guest) BindObjectRef(ref uint64, identity any, class string) error {
 	_, isFloatArray := r.arrays[ref]
 	_, isByteArray := r.byteArrays[ref]
@@ -4355,6 +4392,50 @@ func (r *Guest) newLocalRefID() (uint64, error) {
 	return ref, nil
 }
 
+func (r *Guest) trackNewArrayRef(ref uint64) error {
+	if ref == 0 {
+		return nil
+	}
+	if len(r.localRefLive) >= maxGuestLocalRefs {
+		r.deleteArrayStorage(ref)
+		return fmt.Errorf("JNI local reference limit exceeded (%d)", maxGuestLocalRefs)
+	}
+	if _, exists := r.localRefLive[ref]; exists {
+		r.deleteArrayStorage(ref)
+		return fmt.Errorf("JNI array handle %#x is already a live local reference", ref)
+	}
+	if len(r.localRefFrames) == 0 {
+		r.localRefFrames = [][]uint64{{}}
+	}
+	frame := len(r.localRefFrames) - 1
+	r.localRefPositions[ref] = localRefPosition{frame: frame, index: len(r.localRefFrames[frame])}
+	r.localRefFrames[frame] = append(r.localRefFrames[frame], ref)
+	r.localRefLive[ref] = true
+	return nil
+}
+
+func (r *Guest) deleteArrayStorage(ref uint64) {
+	object := r.objectRefs[ref]
+	switch object.class {
+	case "[Z":
+		r.DeleteBooleanArray(ref)
+	case "[B":
+		r.DeleteByteArray(ref)
+	case "[C":
+		r.DeleteCharArray(ref)
+	case "[S":
+		r.DeleteShortArray(ref)
+	case "[I":
+		r.DeleteIntArray(ref)
+	case "[J":
+		r.DeleteLongArray(ref)
+	case "[F":
+		r.DeleteFloatArray(ref)
+	case "[D":
+		r.DeleteDoubleArray(ref)
+	}
+}
+
 func sameGuestIdentity(first, second any) bool {
 	typeOf := reflect.TypeOf(first)
 	return typeOf != nil && typeOf == reflect.TypeOf(second) && typeOf.Comparable() && first == second
@@ -4493,6 +4574,100 @@ func (r *Guest) DoubleArray(ref uint64) []float64 {
 		return nil
 	}
 	return append([]float64(nil), r.doubleArrays[ref]...)
+}
+
+// PrimitiveArray snapshots a JNI primitive array as Dalvik values and its exact descriptor.
+// The interpreter uses it when a native method returns an array created inside the guest.
+func (r *Guest) PrimitiveArray(ref uint64) (string, []any, bool) {
+	if ref == 0 || r.deletedArrayRefs[ref] {
+		return "", nil, false
+	}
+	object, ok := r.objectRefs[ref]
+	if !ok {
+		return "", nil, false
+	}
+	var values []any
+	switch object.class {
+	case "[Z":
+		array, exists := r.byteArrays[ref]
+		if !exists {
+			return "", nil, false
+		}
+		values = make([]any, len(array))
+		for i, value := range array {
+			if value == 0 {
+				values[i] = int32(0)
+			} else {
+				values[i] = int32(1)
+			}
+		}
+	case "[B":
+		array, exists := r.byteArrays[ref]
+		if !exists {
+			return "", nil, false
+		}
+		values = make([]any, len(array))
+		for i, value := range array {
+			values[i] = int32(int8(value))
+		}
+	case "[C":
+		array, exists := r.shortArrays[ref]
+		if !exists {
+			return "", nil, false
+		}
+		values = make([]any, len(array))
+		for i, value := range array {
+			values[i] = int32(value)
+		}
+	case "[S":
+		array, exists := r.shortArrays[ref]
+		if !exists {
+			return "", nil, false
+		}
+		values = make([]any, len(array))
+		for i, value := range array {
+			values[i] = int32(int16(value))
+		}
+	case "[I":
+		array, exists := r.intArrays[ref]
+		if !exists {
+			return "", nil, false
+		}
+		values = make([]any, len(array))
+		for i, value := range array {
+			values[i] = value
+		}
+	case "[J":
+		array, exists := r.longArrays[ref]
+		if !exists {
+			return "", nil, false
+		}
+		values = make([]any, len(array))
+		for i, value := range array {
+			values[i] = value
+		}
+	case "[F":
+		array, exists := r.arrays[ref]
+		if !exists {
+			return "", nil, false
+		}
+		values = make([]any, len(array))
+		for i, value := range array {
+			values[i] = value
+		}
+	case "[D":
+		array, exists := r.doubleArrays[ref]
+		if !exists {
+			return "", nil, false
+		}
+		values = make([]any, len(array))
+		for i, value := range array {
+			values[i] = value
+		}
+	default:
+		return "", nil, false
+	}
+	return object.class, values, true
 }
 
 // SetDoubleArray updates all aliases and any pinned guest-memory copy.

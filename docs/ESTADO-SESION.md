@@ -7,23 +7,19 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §530
+### Entrega más reciente: §531
 
-El guest implementa `double[]` (`[D`) con creación, elementos, regiones, acceso crítico y referencias
-locales/globales. Conserva los bits IEEE-754 de 64 bits y sincroniza las mutaciones al arreglo Dalvik.
-La prueba directa cubre abort/commit, regiones, acceso crítico, clase, alias y límites. Una APK
-DEX/DSO ARM64 cambia `4.0` a `2.0`; DEX comprueba el retorno y el valor mutado. `nativearm64` y la
-integración pasan en Go nativo; el test directo e integrado también pasan en WASM/Node. Chromium
-termina 270/0 con 648 solicitudes locales y cero WebSockets, y el fixture JNI confirma la DSO cargada,
-error vacío y ambos valores observados por DEX. APK: 10.722 bytes (`cb616645…`); DSO: 4.928 bytes
-(`d3010b66…`); WASM: 19.880.287 bytes (`8f70a478…`). La suite de raíz pasa en 146.749 s al excluir
-seis pruebas que requieren `android-stub-34-full.jar`, `APK_FDROID` o `preview-post.json`. Evidencia:
-`docs/evidencia/131-jni-double-arrays.md`.
+Los ocho slots `New*Array` convierten arrays JNI en arreglos Dalvik con descriptor, ancho y signo
+preservados; los handles se registran en el frame local y se liberan tras retornar. Una APK DEX/DSO
+crea `[D`, escribe `{0.0, 2.0}` y la devuelve; DEX verifica longitud y ambos elementos. `nativearm64`
+completo y la APK integrada pasan en Go nativo y WASM/Node. La suite raíz pasa en 150.133 s con seis
+exclusiones por fixtures ausentes. Chromium termina 270/0 con 632 solicitudes locales y cero
+WebSockets. APK: 11.368 bytes (`dd7ce906…`); DSO: 4.928 bytes (`e2fdaa5f…`); WASM: 19.898.926 bytes
+(`4625a0cd…`). Evidencia: `docs/evidencia/132-jni-primitivas-creadas-retornadas.md`.
 
-§530 está publicado en el emulador (`bbaa1f93d4c8bd45752aaa0944f0e83d267dac35`) y en el gitlink
-de Studio (`8a2b64ce0f6a002e819981381e110d37ca0edb33`). El siguiente corte abordará arrays
-creados/devueltos por JNI; después quedan los escalares `double` de método JNI, semántica de errores
-y callbacks. F0 permanece abierto.
+§531 está pendiente de publicar en los tres repositorios. El siguiente corte abordará `NewObjectArray`
+y arrays de referencias creados/devueltos por JNI; después quedan los escalares `double` de método
+JNI, semántica de errores y callbacks. F0 permanece abierto.
 
 ### Entrega anterior: §529
 

@@ -1156,6 +1156,88 @@ func TestGuestJNIDoubleArrayElementsRegionsCriticalAndReferences(t *testing.T) {
 	}
 }
 
+func TestGuestJNINewPrimitiveArraysSnapshotWithDalvikDescriptors(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := runtime.memory.ReadUint(runtime.JNIEnvHandle(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(slot int, args ...uint64) uint64 {
+		t.Helper()
+		function, readErr := runtime.memory.ReadUint(table+uint64(slot*8), 8)
+		if readErr != nil || function == 0 {
+			t.Fatalf("JNIEnv slot %d missing: function=%#x error=%v", slot, function, readErr)
+		}
+		value, callErr := runtime.Call(function, args, nil)
+		if callErr != nil {
+			t.Fatalf("JNIEnv slot %d: %v", slot, callErr)
+		}
+		return value
+	}
+	env := runtime.JNIEnvHandle()
+	frame := runtime.BeginLocalRefFrame()
+	refs := []uint64{
+		call(175, env, 2), call(176, env, 2), call(177, env, 2), call(178, env, 2),
+		call(179, env, 2), call(180, env, 2), call(181, env, 2), call(182, env, 2),
+	}
+	if err := runtime.SetBooleanArray(refs[0], []byte{0, 5}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.SetByteArray(refs[1], []byte{0xff, 0x7f}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.SetCharArray(refs[2], []uint16{0, 65535}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.SetShortArray(refs[3], []int16{-1, 32767}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.SetIntArray(refs[4], []int32{-3, 4}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.SetLongArray(refs[5], []int64{-5, 1 << 40}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.SetFloatArray(refs[6], []float32{1.25, -3.5}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.SetDoubleArray(refs[7], []float64{2.5, -7.25}); err != nil {
+		t.Fatal(err)
+	}
+	want := []struct {
+		descriptor string
+		values     []any
+	}{
+		{"[Z", []any{int32(0), int32(1)}},
+		{"[B", []any{int32(-1), int32(127)}},
+		{"[C", []any{int32(0), int32(65535)}},
+		{"[S", []any{int32(-1), int32(32767)}},
+		{"[I", []any{int32(-3), int32(4)}},
+		{"[J", []any{int64(-5), int64(1 << 40)}},
+		{"[F", []any{float32(1.25), float32(-3.5)}},
+		{"[D", []any{float64(2.5), float64(-7.25)}},
+	}
+	for i, ref := range refs {
+		descriptor, values, ok := runtime.PrimitiveArray(ref)
+		if !ok || descriptor != want[i].descriptor || !reflect.DeepEqual(values, want[i].values) {
+			t.Errorf("PrimitiveArray(%#x)=(%q,%#v,%t), want (%q,%#v,true)",
+				ref, descriptor, values, ok, want[i].descriptor, want[i].values)
+		}
+	}
+	if descriptor, values, ok := runtime.PrimitiveArray(0); ok || descriptor != "" || values != nil {
+		t.Fatalf("PrimitiveArray(null)=(%q,%#v,%t), want empty false", descriptor, values, ok)
+	}
+	runtime.EndLocalRefFrame(frame)
+	for _, ref := range refs {
+		if _, _, ok := runtime.PrimitiveArray(ref); ok {
+			t.Errorf("EndLocalRefFrame left JNI-created array %#x live", ref)
+		}
+	}
+}
+
 func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

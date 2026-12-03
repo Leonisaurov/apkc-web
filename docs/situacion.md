@@ -1631,6 +1631,22 @@ y DEX recupera el valor modificado. APK: 10.722 bytes (`cb616645…`); DSO: 4.92
 (`d3010b66…`); WASM: 19.880.287 bytes (`8f70a478…`). Evidencia:
 [`docs/evidencia/131-jni-double-arrays.md`](evidencia/131-jni-double-arrays.md).
 
-Siguen pendientes arrays creados/devueltos por JNI, argumentos/retornos escalares `double` de
-métodos JNI, excepciones/callbacks ART y compatibilidad general de Bionic. La fixture demuestra una
-ruta concreta, no compatibilidad de todas las apps.
+## §531 — JNI crea y devuelve arrays primitivos al DEX
+
+Los ocho slots `New*Array` (boolean, byte, char, short, int, long, float y double) ahora registran
+sus handles como referencias locales. `Guest.PrimitiveArray` copia los valores hacia Dalvik con el
+descriptor y las reglas de ancho/signo correctas; al retornar de un método JNI, el intérprete
+comprueba el tipo declarado y cierra el frame nativo para liberar el handle.
+
+El test directo crea todos los tipos y confirma su descriptor y datos. Una APK DEX/DSO crea `[D`,
+escribe `{0.0, 2.0}` con `GetDoubleArrayElements` y lo devuelve; DEX comprueba longitud y ambos
+valores. `nativearm64` completo pasa en Go y WASM/Node, la prueba integrada pasa en ambos, y la suite
+raíz termina `ok github.com/ajinasokan/apkc 150.133s` con seis exclusiones por fixtures externas.
+Chromium ejecuta la APK con 270/0, 632 solicitudes locales y cero WebSockets. WASM de producción:
+19.898.926 bytes (`4625a0cd…`); APK: 11.368 bytes (`dd7ce906…`); DSO: 4.928 bytes
+(`e2fdaa5f…`). Evidencia: [`docs/evidencia/132-jni-primitivas-creadas-retornadas.md`](evidencia/132-jni-primitivas-creadas-retornadas.md).
+
+Siguen pendientes `NewObjectArray` y arrays de referencias creados/devueltos por JNI, llamadas JNI
+con argumentos o retorno escalar `double`, asignabilidad y `ArrayStoreException`, errores/callbacks
+ART y compatibilidad general de Bionic. Esta APK fixture verifica una ruta, no compatibilidad de
+todas las apps.
