@@ -278,6 +278,7 @@ comportamiento; fallos con stack y método de DEX identificables.
    `DeleteLocalRef` y retorno del receptor. `JNI_OnLoad` de Glide real obtiene method IDs y registra
    diez métodos en §515. §516 ejecuta `nativeDecodeByteArray`, que devuelve un `Bitmap` NDK; §517
    conserva esa referencia al pasar por `ImageView.setImageBitmap` y publica los píxeles en el modelo.
+   `setImageBitmap(null)`, `setImageResource(0)` y un Drawable opaco también reemplazan el `src` XML.
    Siguen pendientes campos JNI, otros objetos creados desde JNI, strings, `double`, otros arreglos
    primitivos y llamadas Java desde un `jmethodID`.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo

@@ -12,17 +12,18 @@ test pasa en Go nativo y Go/WASM con Node. Chromium ejecuta la APK desde OPFS en
 comprueba actividad, salida `DECODE_OK`, DSO cargada, `idRef=0x7f030000`, dimensiones 2×2 y los cuatro
 valores `#ff0000ff`. `pintarModelo` dibuja el `ImageView` cuando también es la raíz del árbol; una
 lectura del canvas contó 128.880 píxeles opacos rojos. La prueba completa `studio/prueba-pestana.js`
-terminó con 270 comprobaciones correctas y cero fallos, 593 peticiones del mismo origen y cero
+terminó con 270 comprobaciones correctas y cero fallos, 547 peticiones del mismo origen y cero
 WebSockets. La prueba adicional de dimensiones cubre imágenes cuadradas y panorámicas y asegura
-que la cuadrícula no supere 4096 muestras.
+que la cuadrícula no supere 4096 muestras. También cubre `setImageBitmap(null)`, `setImageResource(0)`
+y un `Drawable` opaco: los tres reemplazan el `android:src` anterior sin volver a dibujarlo.
 
 Artefactos de esta corrida:
 
 - APK fixture: 158.972 bytes, SHA-256 `ecadfbf1adc5f9fd27da797a7ac244b138cf3f567d2b8043f6931e68e1823d46`.
 - DSO ARM64: 321.880 bytes, SHA-256 `5b25b645a55841e9b8193e2a160568235316daee0864ce21d4d44211a72d6cad`.
 - WebP de entrada: 36 bytes, SHA-256 `c9dc1a52108d95533724a1fd89eb3053c65caa466f37e463d1e3540b873d4a07`.
-- WASM de producción: 19.795.303 bytes, SHA-256 `df1487b82c57eee9c758b0c37c690db8c7ef8fa22e58d5cdbaa8f3509a127532`.
-- WASM comprimido servido en Chromium: 4.919.089 bytes, SHA-256 `79859bfcd0c11372f0f19ffff4a0755b5ddca76dc0e36ee69dc2da0b5d3332e5`.
+- WASM de producción: 19.798.666 bytes, SHA-256 `58c2834b8657a540dea7a6f8d43dae87d58bbedb276624f923028176d34517f5`.
+- WASM comprimido servido en Chromium: 4.920.645 bytes, SHA-256 `32e363c187009be217745077ef39e47c322199354ea940146c047114d2545075`.
 
 ## Reproducción
 
@@ -35,12 +36,12 @@ cd apkc
 
 APKC_NATIVE_GLIDE_WEBP_FIXTURE=/tmp/apkc-native/libglide-webp.so \
 APKC_NATIVE_GLIDE_WEBP_APK_OUT=/tmp/apkc-browser-glide-imageview.apk \
-  go test -run '^(TestDexLoadRealGlideWebpDecodesByteArray|TestDimensionesMuestreoImagenRespetanElPresupuesto)$' -count=1 -v .
+  go test -run '^(TestDexLoadRealGlideWebpDecodesByteArray|TestDimensionesMuestreoImagenRespetanElPresupuesto|TestImageViewReemplazoVacioLimpiaImagenDelLayout)$' -count=1 -v .
 
 GOOS=js GOARCH=wasm CGO_ENABLED=0 \
 APKC_NATIVE_GLIDE_WEBP_FIXTURE=/tmp/apkc-native/libglide-webp.so \
   go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" \
-  -run '^(TestDexLoadRealGlideWebpDecodesByteArray|TestDimensionesMuestreoImagenRespetanElPresupuesto)$' -count=1 -v .
+  -run '^(TestDexLoadRealGlideWebpDecodesByteArray|TestDimensionesMuestreoImagenRespetanElPresupuesto|TestImageViewReemplazoVacioLimpiaImagenDelLayout)$' -count=1 -v .
 
 GOOS=js GOARCH=wasm CGO_ENABLED=0 \
   go build -o /tmp/apkc-glide-imageview.wasm .
@@ -63,7 +64,7 @@ APKC_NATIVE_GLIDE_WEBP_FIXTURE=/tmp/apkc-native/libglide-webp.so \
 ```
 
 Las pruebas focales de Glide y del límite de muestreo pasaron en Go nativo y WASM/Node. La suite Go
-amplia terminó `ok github.com/ajinasokan/apkc 125.665s` y `ok github.com/ajinasokan/apkc/nativearm64 0.033s`, con seis
+amplia terminó `ok github.com/ajinasokan/apkc 128.094s` y `ok github.com/ajinasokan/apkc/nativearm64 0.023s`, con seis
 pruebas externas omitidas. Requieren `APK_FDROID`, `.cache/apkc-web/fase-d-evidencia/preview-post.json`
 o `.cache/apkc-web/androidjar/android-stub-34-full.jar`.
 

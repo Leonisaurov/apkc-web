@@ -267,11 +267,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     pasan; en el fixture real decodifica un WebP 2×2 y verifica los píxeles por JNI y desde Dalvik.
     Evidencia: `docs/evidencia/117-glide-webp-real-decode.md`.
     Actualización (§517, Bitmap Glide en ImageView, renderer raíz y muestreo acotado, fecha 2026-12-02):
-    el pin del emulador es `434df3904ba3853dcad8483ca63c3221dbe97a74` y el gitlink `HEAD:studio` es
-    `80a84e726c4b77fa51c75e19aa55122f668fd9ff`; los de §516 quedan como registros históricos. La
-    suite Go amplia pasó en 125.665 s con seis pruebas externas omitidas; Go/WASM/Node y Chromium
+    el pin del emulador es `2043c5c687987a0af6e7d92190e720e00ffcd90e` y el gitlink `HEAD:studio` es
+    `b56084fff0599f76e69d25de1c34c9a4fb8ca70d`; los de §516 quedan como registros históricos. La
+    suite Go amplia pasó en 128.094 s con seis pruebas externas omitidas; Go/WASM/Node y Chromium
     verifican el WebP 2×2 hasta el canvas (128.880 píxeles opacos), con 270 comprobaciones y cero
-    fallos. Evidencia: `docs/evidencia/118-glide-bitmap-imageview-preview.md`.
+    fallos; los setters vacíos eliminan el `src` XML anterior. Evidencia:
+    `docs/evidencia/118-glide-bitmap-imageview-preview.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
