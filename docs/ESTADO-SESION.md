@@ -7,27 +7,28 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-02
 
-### Entrega más reciente: §513
+### Entrega más reciente: §514
 
-El puente DEX despacha métodos JNI de instancia con receptor `jobject`; el guest implementa identidad
-por objeto, `IsSameObject`, `GetObjectClass`, `NewLocalRef`, `DeleteLocalRef`, frames anidados y
-alias de `float[]` con copyback. Una APK ARM64 sintética imprime `[1,0,1]` al comparar identidades y
-devolver el receptor. Go nativo, Go/WASM/Node y Chromium pasan; la última corrida de Chromium tuvo
-`270 comprobaciones bien, 0 mal`, 602 solicitudes locales y cero WebSockets. WASM:
-19.590.198 bytes, SHA-256 `337a6c075c05615e1b0ecfa5ce34d8aac976d384e33d4fa091bacbd2915e08c5`.
-El benchmark de `IsSameObject` mide 8.723 ns/op y cero asignaciones. Evidencia:
-`docs/evidencia/114-jni-instance-object-refs.md`.
+El guest ARM64 ahora resuelve desde la APK el grafo recursivo `DT_NEEDED`, rechaza dependencia,
+símbolo o basename ambiguos/ausentes y enlaza una importación `R_AARCH64_JUMP_SLOT` entre dos DSO.
+El test ejecuta el código proveedor por `LDR` literal y `BLR`; la APK sintética captura `42` en CLI,
+Go nativo, Go/WASM/Node y Chromium. Chromium terminó con 270 comprobaciones, 0 fallos, 544
+solicitudes del mismo origen y cero WebSockets. WASM: 19.624.902 bytes, SHA-256
+`76b242c7f68d4e8304899061dc9f5df1129228e7dc923931b7c4b86e97e094b4`; evidencia:
+`docs/evidencia/115-jni-needed-transitive.md`.
 
-La suite amplia Go no se declara verde: seis tests necesitan fixtures externos ausentes. El paquete
-`nativearm64` completo y las pruebas focales sí pasan. Aún faltan objetos creados en JNI, refs
-globales, campos, strings, `double`, otros arreglos, dependencias `DT_NEEDED`, Bionic general,
-Termux, Godot y juegos. Siguiente corte: cargar transitivamente una DSO ARM64 indicada por
-`DT_NEEDED`, ejecutar inicializadores en orden y enlazar un símbolo importado entre ambas; rechazar
-ambigüedad o dependencia ausente sin dejar memoria parcial mapeada.
+La suite Go amplia pasó en 119.514 s con seis casos que necesitan fixtures externos ausentes
+excluidos; `nativearm64` completo pasó en Go nativo, los casos focales de dependencias pasan en Go
+nativo y Go/WASM/Node, y la DSO AndroidX ejecutó sus resultados esperados por ambas rutas. Esto aún
+es un linker parcial: faltan APS2/RELR, TLS, versiones y namespaces de Bionic,
+stubs de sistema amplios, APIs JNI comunes, ART, y cobertura de Termux/Godot/juegos. Próximo frente:
+añadir compatibilidad JNI y Bionic guiada por un `.so` ARM64 real que falle por un símbolo concreto,
+con límite de memoria y regresión WASM antes de ampliar la tabla de stubs.
 
-Pines de `codex/emulador-audit` tras publicar §513: emulador
-`27e07d9524d1bbb48cd956aeaa061a7181596298`, Studio
-`5e8bb6b5835a811d1d5630ee7f1f27ae81cf89ea`; el gitlink de Studio apunta al mismo SHA de emulador.
+Pines locales de §514: emulador
+`3cfddb450e8e1d327df189796841b449e125cd92`, Studio
+`b8f58891ce1d2b21fb36afb80e222a68611b99c3`; el gitlink de Studio apunta al SHA del emulador.
+El commit raíz y el estado remoto se completan después de cerrar esta evidencia.
 
 ## Actualizaciones anteriores al 2026-12-01
 

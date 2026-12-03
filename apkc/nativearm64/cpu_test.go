@@ -32,6 +32,39 @@ func TestCPUExecutesGuestCodeAgainstBoundedMemory(t *testing.T) {
 	}
 }
 
+func TestAArch64PCRelativeLiteralLoads(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		opc  uint32
+		data uint64
+		want uint64
+	}{
+		{name: "ldr_w", opc: 0, data: 0x80000001, want: 0x80000001},
+		{name: "ldr_x", opc: 1, data: 0x1234567887654321, want: 0x1234567887654321},
+		{name: "ldrsw_x", opc: 2, data: 0x80000001, want: 0xffffffff80000001},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			memory := NewMemory()
+			code := make([]byte, 0x18)
+			literal := uint32(0x18000000) | test.opc<<30 | 4<<5 // PC 0x1000 -> literal 0x1010
+			binary.LittleEndian.PutUint32(code, literal)
+			binary.LittleEndian.PutUint32(code[4:], 0xd65f03c0) // ret
+			binary.LittleEndian.PutUint64(code[0x10:], test.data)
+			if err := memory.Map(0x1000, code); err != nil {
+				t.Fatal(err)
+			}
+			cpu := NewCPU(memory)
+			got, err := cpu.Call(0x1000, 0x2000, 0x4000, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Fatalf("literal load=%#x, want %#x", got, test.want)
+			}
+		})
+	}
+}
+
 func TestAArch64ScalarFloatImmediateExpansion(t *testing.T) {
 	for _, tc := range []struct {
 		imm  uint32

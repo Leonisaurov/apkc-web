@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"debug/elf"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"reflect"
 	"sort"
@@ -50,6 +52,10 @@ type nativeMethodKey struct {
 	FirstSymbol, SecondSymbol string
 }
 
+// GuestLibraryResolver returns bytes for one APK-packaged DSO. Missing system libraries should
+// wrap fs.ErrNotExist so the guest can distinguish them from unavailable packaged dependencies.
+type GuestLibraryResolver func(name string) ([]byte, error)
+
 // Guest is a bounded Go-only ARM64 process with a small JNI/Bionic host surface. It is an execution
 // layer for native DSO work; callers still need to adapt their Java object model to JNI handles.
 type Guest struct {
@@ -58,6 +64,9 @@ type Guest struct {
 	loaded            map[string]*Image
 	loadErrors        map[string]error
 	loadVersions      map[string]uint32
+	jniLoaded         map[string]bool
+	initDone          map[string]bool
+	libraryNeeded     map[string][]string
 	nativeSymbols     map[string][]loadedNativeSymbol
 	nativeMethodCache map[nativeMethodKey]NativeMethod
 	nextBase          uint64
@@ -98,6 +107,7 @@ func NewGuest(api int) (*Guest, error) {
 		localRefPositions: map[uint64]localRefPosition{}, localRefLive: map[uint64]bool{},
 		arrays: map[uint64][]float32{}, arrayData: map[uint64]uint64{},
 		loaded: map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{},
+		jniLoaded: map[string]bool{}, initDone: map[string]bool{}, libraryNeeded: map[string][]string{},
 		nativeSymbols: map[string][]loadedNativeSymbol{}, nativeMethodCache: map[nativeMethodKey]NativeMethod{},
 		nextRef:  probeRefs,
 		heapNext: probeHeap, heapLimit: probeHeap + probeHeapSize, heapAllocs: map[uint64]uint64{}, nextBase: imageBase, api: api,
@@ -177,44 +187,271 @@ func supportedGuestImport(name string) bool {
 	}
 }
 
-// LoadLibrary maps one DSO, runs its constructors, then calls JNI_OnLoad when present. Repeated
-// loads of the same library name return the already loaded image and version.
+// LoadLibrary loads one root DSO and its APK-packaged dependencies, runs constructors, then calls
+// JNI_OnLoad for the requested library. Repeated loads return the already loaded image and version.
 func (r *Guest) LoadLibrary(name string, data []byte) (*Image, uint32, error) {
-	if img := r.loaded[name]; img != nil {
-		return img, r.loadVersions[name], nil
-	}
+	return r.LoadLibraryWithResolver(name, data, nil)
+}
+
+// LoadLibraryWithResolver loads APK-packaged DT_NEEDED dependencies before their consumers and
+// resolves ELF imports only from that dependency graph or the guest's explicit Go imports.
+func (r *Guest) LoadLibraryWithResolver(name string, data []byte, resolveLibrary GuestLibraryResolver) (*Image, uint32, error) {
+	return r.loadLibraryResolved(name, data, resolveLibrary)
+}
+
+type pendingGuestLibrary struct {
+	name   string
+	data   []byte
+	needed []string
+	image  *Image
+}
+
+func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary GuestLibraryResolver) (*Image, uint32, error) {
 	if err := r.loadErrors[name]; err != nil {
 		return nil, 0, err
 	}
-	registeredBefore := len(r.registered)
-	failed := func(err error) (*Image, uint32, error) {
-		if len(r.registered) > registeredBefore {
-			r.registered = r.registered[:registeredBefore]
+	if image := r.loaded[name]; image != nil {
+		if !r.initDone[name] {
+			return nil, 0, fmt.Errorf("library %s is already mapped but its constructors are still running", name)
 		}
+		version, err := r.finishJNILoad(name, image)
+		if err != nil {
+			return nil, 0, err
+		}
+		return image, version, nil
+	}
+	failed := func(err error) (*Image, uint32, error) {
 		r.loadErrors[name] = err
 		return nil, 0, err
 	}
-	img, err := r.LoadELF(data)
-	if err != nil {
-		return failed(err)
-	}
-	if err := r.runInitArray(data, img); err != nil {
-		return failed(err)
-	}
-	version := uint32(0)
-	if entry := img.ExportedSymbols["JNI_OnLoad"]; entry != 0 {
-		v, err := r.Call(entry, []uint64{probeVM, 0}, nil)
+
+	order := make([]*pendingGuestLibrary, 0, 4)
+	pending := map[string]*pendingGuestLibrary{}
+	visiting := map[string]bool{}
+	var visit func(string, []byte) error
+	visit = func(library string, bytes []byte) error {
+		if r.loaded[library] != nil || pending[library] != nil {
+			return nil
+		}
+		if visiting[library] {
+			return fmt.Errorf("DT_NEEDED dependency cycle reaches %s", library)
+		}
+		visiting[library] = true
+		needed, err := neededLibraries(bytes)
 		if err != nil {
-			return failed(err)
+			return fmt.Errorf("%s: %w", library, err)
 		}
-		version = uint32(v)
-		if err := validaVersionJNI(version); err != nil {
-			return failed(fmt.Errorf("JNI_OnLoad de %s: %w", name, err))
+		for _, dependency := range needed {
+			if r.loaded[dependency] != nil || pending[dependency] != nil {
+				continue
+			}
+			if err := r.loadErrors[dependency]; err != nil {
+				return fmt.Errorf("dependency %s previously failed: %w", dependency, err)
+			}
+			if resolveLibrary == nil {
+				if isGuestSystemLibrary(dependency) {
+					continue
+				}
+				return fmt.Errorf("%s needs packaged library %s but no resolver is available", library, dependency)
+			}
+			dependencyBytes, resolveErr := resolveLibrary(dependency)
+			if resolveErr != nil {
+				if errors.Is(resolveErr, fs.ErrNotExist) && isGuestSystemLibrary(dependency) {
+					continue
+				}
+				if errors.Is(resolveErr, fs.ErrNotExist) {
+					return fmt.Errorf("%s needs missing APK library %s: %w", library, dependency, resolveErr)
+				}
+				return fmt.Errorf("resolve %s needed by %s: %w", dependency, library, resolveErr)
+			}
+			if len(dependencyBytes) == 0 {
+				return fmt.Errorf("resolver returned empty bytes for dependency %s", dependency)
+			}
+			if err := visit(dependency, dependencyBytes); err != nil {
+				return err
+			}
+		}
+		delete(visiting, library)
+		item := &pendingGuestLibrary{name: library, data: bytes, needed: needed}
+		pending[library] = item
+		order = append(order, item)
+		return nil
+	}
+	if err := visit(name, data); err != nil {
+		return failed(err)
+	}
+	if len(order) == 0 {
+		return failed(fmt.Errorf("library %s was not staged", name))
+	}
+
+	base := r.nextBase
+	var stagedBytes uint64
+	for _, library := range order {
+		var resolveErr error
+		image, err := LoadAt(library.data, base, func(symbol string) (uint64, bool) {
+			address, ok, linkErr := r.resolveLibraryImport(library, symbol, pending)
+			if linkErr != nil {
+				resolveErr = linkErr
+				return 0, false
+			}
+			return address, ok
+		})
+		if err != nil {
+			if resolveErr != nil {
+				err = resolveErr
+			}
+			return failed(fmt.Errorf("link %s: %w", library.name, err))
+		}
+		if r.imageBytes > maxGuestImageMemory || stagedBytes > maxGuestImageMemory-r.imageBytes ||
+			uint64(len(image.Memory)) > maxGuestImageMemory-r.imageBytes-stagedBytes {
+			return failed(fmt.Errorf("guest ELF memory budget exceeded while staging %s", library.name))
+		}
+		library.image = image
+		stagedBytes += uint64(len(image.Memory))
+		base = alignUp(image.Base+image.MaxVAddr+0x10000, pageSize)
+	}
+	for _, library := range order {
+		if err := r.memory.checkMap(library.image.Base+library.image.MinVAddr, len(library.image.Memory)); err != nil {
+			return failed(fmt.Errorf("map %s: %w", library.name, err))
 		}
 	}
-	r.loaded[name], r.loadVersions[name] = img, version
-	r.indexNativeSymbols(name, img)
-	return img, version, nil
+	for _, library := range order {
+		if err := r.memory.Map(library.image.Base+library.image.MinVAddr, library.image.Memory); err != nil {
+			return failed(fmt.Errorf("map %s: %w", library.name, err))
+		}
+	}
+	r.imageBytes += stagedBytes
+	r.nextBase = base
+	for _, library := range order {
+		r.loaded[library.name] = library.image
+		r.libraryNeeded[library.name] = append([]string(nil), library.needed...)
+		r.loadVersions[library.name] = 0
+		r.jniLoaded[library.name] = false
+		r.image = library.image
+		r.indexNativeSymbols(library.name, library.image)
+	}
+	for _, library := range order {
+		if err := r.runInitArray(library.data, library.image); err != nil {
+			wrapped := fmt.Errorf("constructors de %s: %w", library.name, err)
+			r.loadErrors[library.name] = wrapped
+			return failed(wrapped)
+		}
+		r.initDone[library.name] = true
+	}
+	version, err := r.finishJNILoad(name, r.loaded[name])
+	if err != nil {
+		return nil, 0, err
+	}
+	return r.loaded[name], version, nil
+}
+
+func neededLibraries(data []byte) ([]string, error) {
+	file, err := elf.NewFile(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("read ELF dynamic dependencies: %w", err)
+	}
+	needed, err := file.DynString(elf.DT_NEEDED)
+	if err != nil {
+		return nil, fmt.Errorf("read DT_NEEDED: %w", err)
+	}
+	result := make([]string, 0, len(needed))
+	seen := map[string]bool{}
+	for _, dependency := range needed {
+		if dependency == "" || strings.ContainsAny(dependency, "/\\") || dependency == "." || dependency == ".." {
+			return nil, fmt.Errorf("invalid DT_NEEDED library name %q", dependency)
+		}
+		if !seen[dependency] {
+			result = append(result, dependency)
+			seen[dependency] = true
+		}
+	}
+	return result, nil
+}
+
+func isGuestSystemLibrary(name string) bool {
+	switch name {
+	case "libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so", "libz.so",
+		"libEGL.so", "libGLESv1_CM.so", "libGLESv2.so", "libGLESv3.so", "libOpenSLES.so",
+		"libjnigraphics.so", "libvulkan.so", "libmediandk.so", "libnativewindow.so":
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, symbol string, pending map[string]*pendingGuestLibrary) (uint64, bool, error) {
+	var matches []uint64
+	seenLibraries := map[string]bool{}
+	var visit func(string)
+	visit = func(name string) {
+		if seenLibraries[name] {
+			return
+		}
+		seenLibraries[name] = true
+		image := r.loaded[name]
+		dependencies := r.libraryNeeded[name]
+		if library := pending[name]; library != nil {
+			image = library.image
+			dependencies = library.needed
+		}
+		if image == nil {
+			return
+		}
+		if address := image.ExportedSymbols[symbol]; address != 0 {
+			found := false
+			for _, existing := range matches {
+				if existing == address {
+					found = true
+					break
+				}
+			}
+			if !found {
+				matches = append(matches, address)
+			}
+		}
+		for _, dependency := range dependencies {
+			visit(dependency)
+		}
+	}
+	for _, dependency := range current.needed {
+		visit(dependency)
+	}
+	if len(matches) > 1 {
+		return 0, false, fmt.Errorf("ambiguous ELF import %q for %s resolves from multiple DT_NEEDED libraries", symbol, current.name)
+	}
+	if len(matches) == 1 {
+		return matches[0], true, nil
+	}
+	if supportedGuestImport(symbol) {
+		return r.stub(symbol), true, nil
+	}
+	return 0, false, nil
+}
+
+func (r *Guest) finishJNILoad(name string, image *Image) (uint32, error) {
+	if r.jniLoaded[name] {
+		return r.loadVersions[name], nil
+	}
+	registeredBefore := len(r.registered)
+	version := uint32(0)
+	if entry := image.ExportedSymbols["JNI_OnLoad"]; entry != 0 {
+		value, err := r.Call(entry, []uint64{probeVM, 0}, nil)
+		if err == nil {
+			version = uint32(value)
+			err = validaVersionJNI(version)
+		}
+		if err != nil {
+			err = fmt.Errorf("JNI_OnLoad de %s: %w", name, err)
+			if len(r.registered) > registeredBefore {
+				r.registered = r.registered[:registeredBefore]
+			}
+			r.loadErrors[name] = err
+			return 0, err
+		}
+	}
+	r.loadVersions[name] = version
+	r.jniLoaded[name] = true
+	return version, nil
 }
 
 func (r *Guest) indexNativeSymbols(library string, image *Image) {

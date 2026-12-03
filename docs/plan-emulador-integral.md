@@ -45,14 +45,16 @@ ofrece Studio.
   `classes2.dex`, etc., y ejecuta un subconjunto de Dalvik y de las APIs Android. Los layouts y
   widgets se dibujan como un modelo de Studio, no como vistas Android.
 - **Bibliotecas nativas:** el preview abre bajo demanda bibliotecas ARM64, mapea una ELF ET_DYN con
-  secciones dinámicas presentes y relocaciones AArch64 acotadas, ejecuta constructores y `JNI_OnLoad`
-  o resuelve símbolos JNI exportados `Java_*` si no existe registro (§512), y despacha métodos
-  estáticos y de instancia `ACC_NATIVE` (§513). La ruta de instancia implementa identidad básica de
-  `jobject`, referencias locales, `IsSameObject`, `GetObjectClass`, `DeleteLocalRef` y alias de
-  `float[]`; la APK fixture devuelve `[1,0,1]` en Go nativo, Go/WASM/Node y Chromium. Las rutas también
-  usan una DSO AndroidX real. Esto no es ART ni una implementación general de Bionic.
+  secciones dinámicas presentes y relocaciones AArch64 acotadas, carga recursivamente `DT_NEEDED`
+  desde el APK y resuelve imports dentro del grafo de dependencias (§514). Ejecuta constructores en
+  orden de dependencia y `JNI_OnLoad` para la biblioteca solicitada, o resuelve símbolos JNI
+  exportados `Java_*` si no existe registro (§512); despacha métodos estáticos y de instancia
+  `ACC_NATIVE` (§513). La ruta de instancia implementa identidad básica de `jobject`, referencias
+  locales, `IsSameObject`, `GetObjectClass`, `DeleteLocalRef` y alias de `float[]`; fixtures devuelven
+  `[1,0,1]` y `42` en Go nativo, Go/WASM/Node y Chromium. También se ejecuta una DSO AndroidX real.
+  Esto no es ART ni una implementación general de Bionic.
   Objetos JNI creados por el guest, referencias globales, campos, strings, `double`, matrices aparte
-  de `float[]`, DSO transitivas, ELF sin section headers, relocaciones Android empaquetadas, imports
+  de `float[]`, dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports
   ajenos a la lista Go, otros ABI y cargas de apps reales completas siguen pendientes.
 - **AAB:** se puede construir, firmar y verificar. Aún no se genera un APK desde un AAB de entrada,
   ni se instala, previsualiza o ejecuta el bundle.
@@ -275,11 +277,16 @@ comportamiento; fallos con stack y método de DEX identificables.
    valida `IsSameObject`, `GetObjectClass`, `NewLocalRef`, `DeleteLocalRef` y retorno del receptor.
    No implementa todavía campos, objetos creados en JNI, referencias globales, strings, `double` ni
    otros arreglos primitivos.
-8. **Siguiente implementación:** cargar dependencias `DT_NEEDED` empaquetadas en el APK, resolver
-   símbolos entre las DSO en orden de carga y añadir fixtures con una biblioteca que dependa de otra.
-   Luego ampliar imports de sistema/Bionic, relocaciones Android APS2/RELR, secciones ausentes, TLS y
-   selección de ABI. La ruta vigente es un subconjunto ARM64 con límites explícitos, no compatibilidad
-   general.
+8. **Implementado parcialmente en §514.** El resolver de la APK busca nombres exactos bajo
+   `lib/arm64-v8a/`, rechaza basenames duplicados y carga el grafo `DT_NEEDED` de forma recursiva.
+   Primero prepara y reubica todas las ELF; luego mapea, registra símbolos y corre constructores en
+   orden de dependencia. Los imports se buscan solo en las dependencias de cada DSO o en stubs Go
+   explícitos; faltantes, ciclos, símbolos sin proveedor y proveedores ambiguos dan error. La APK
+   fixture llama desde un método JNI exportado al símbolo de la DSO proveedora y obtiene `42` en Go,
+   WASM/Node y Chromium. La CPU suma `LDR` literal y `LDRSW` literal, comunes en código ARM64.
+   Siguen pendientes el linker Android general, las dependencias de sistema no modeladas, símbolos
+   versionados, APS2/RELR, ELF sin section headers, TLS y selección de ABI. La ruta sigue siendo un
+   subconjunto ARM64 con límites explícitos.
 9. Resolver señales, syscalls, memoria y concurrencia por hitos explícitos. Probar x86_64 después de
    ARM64; Godot y un juego son pruebas de estrés. Termux requiere además shell, pseudo terminal y
    filesystem. El host no tiene ART, adb, emulator ni KVM.

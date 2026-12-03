@@ -20,20 +20,27 @@ type memoryRegion struct {
 func NewMemory() *Memory { return &Memory{} }
 
 func (m *Memory) Map(base uint64, data []byte) error {
-	if len(data) == 0 {
+	if err := m.checkMap(base, len(data)); err != nil {
+		return err
+	}
+	m.regions = append(m.regions, memoryRegion{base: base, data: data})
+	return nil
+}
+
+func (m *Memory) checkMap(base uint64, size int) error {
+	if size <= 0 {
 		return fmt.Errorf("cannot map an empty guest region")
 	}
-	end := base + uint64(len(data))
-	if end < base {
+	if uint64(size) > math.MaxUint64-base {
 		return fmt.Errorf("guest mapping overflows address space")
 	}
+	end := base + uint64(size)
 	for _, r := range m.regions {
 		re := r.base + uint64(len(r.data))
 		if base < re && r.base < end {
 			return fmt.Errorf("guest mapping [%#x,%#x) overlaps [%#x,%#x)", base, end, r.base, re)
 		}
 	}
-	m.regions = append(m.regions, memoryRegion{base: base, data: data})
 	return nil
 }
 
@@ -602,6 +609,27 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	}
 
 	// Loads, stores, and register pairs, including the scalar and vector forms in Android JNI code.
+	if w&0x3f000000 == 0x18000000 { // LDR literal, LDRSW literal, and the PRFM hint
+		opc := (w >> 30) & 3
+		if opc == 3 { // prefetch is only a performance hint in the guest
+			return true, nil
+		}
+		bytes := 4
+		if opc == 1 {
+			bytes = 8
+		}
+		address := uint64(int64(pc) + signExtend(uint64((w>>5)&0x7ffff), 19)*4)
+		value, err := c.Memory.ReadUint(address, bytes)
+		if err != nil {
+			return true, err
+		}
+		if opc == 2 { // LDRSW Xt, label
+			write(rd, uint64(signExtend(value, 32)), 64)
+		} else {
+			write(rd, value, bytes*8)
+		}
+		return true, nil
+	}
 	if w&0x3a000000 == 0x28000000 {
 		if err := c.execPair(w, readBase, write); err != nil {
 			return true, err
