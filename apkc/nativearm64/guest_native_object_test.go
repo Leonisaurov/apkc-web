@@ -1798,6 +1798,98 @@ func TestGuestJNIStaticIntMethodAReturnsDEXResult(t *testing.T) {
 	}
 }
 
+func TestGuestJNIStaticObjectMethodAUsesDEXHostAndPreservesIdentity(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classRef := runtime.EnsureClassRef("fixture/StaticCallback")
+	method, err := runtime.methodID("fixture/StaticCallback", "echoStatic", "(Ljava/lang/Object;)Ljava/lang/Object;", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := &nativeObjectFixture{value: 91}
+	argumentRef, err := runtime.NewObjectRef(value, "fixture/Payload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const argumentAddress = probeHeap + 0x900
+	if err := runtime.memory.WriteUint(argumentAddress, 8, argumentRef); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	runtime.SetStaticMethodInvoker(func(owner, name, signature string, arguments []any) (any, error) {
+		calls++
+		if owner != "fixture/StaticCallback" || name != "echoStatic" ||
+			signature != "(Ljava/lang/Object;)Ljava/lang/Object;" || len(arguments) != 1 || arguments[0] != value {
+			t.Fatalf("host static callback=(%q,%q,%q,%#v)", owner, name, signature, arguments)
+		}
+		return arguments[0], nil
+	})
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+		runtime.JNIEnvHandle(), classRef, method, argumentAddress
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.CallStaticObjectMethodA"); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || !runtime.IsSameObject(runtime.cpu.X[0], argumentRef) {
+		t.Fatalf("static object callback calls=%d ref=%#x, which should preserve original %#x identity", calls, runtime.cpu.X[0], argumentRef)
+	}
+	if ref := runtime.objectRefs[runtime.cpu.X[0]]; ref.class != "fixture/Payload" || ref.identity != value {
+		t.Fatalf("returned reference=%#v, want same fixture/Payload object", ref)
+	}
+
+	nullMethod, err := runtime.methodID("fixture/StaticCallback", "nullStatic", "()Ljava/lang/Object;", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.SetStaticMethodInvoker(func(string, string, string, []any) (any, error) { return nil, nil })
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+		runtime.JNIEnvHandle(), classRef, nullMethod, 0
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.CallStaticObjectMethodA"); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.cpu.X[0] != 0 {
+		t.Fatalf("null static object callback returned %#x, want JNI null", runtime.cpu.X[0])
+	}
+}
+
+func TestGuestJNIStaticBitmapCreateBitmapStillUsesNativeBitmapModel(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classRef := runtime.EnsureClassRef("android/graphics/Bitmap")
+	method, err := runtime.methodID("android/graphics/Bitmap", "createBitmap",
+		"(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configRef, err := runtime.NewObjectRef(&nativeObjectFixture{}, "android/graphics/Bitmap$Config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const argumentAddress = probeHeap + 0xa00
+	for index, value := range []uint64{3, 2, configRef} {
+		if err := runtime.memory.WriteUint(argumentAddress+uint64(index*8), 8, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+		runtime.JNIEnvHandle(), classRef, method, argumentAddress
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.CallStaticObjectMethodA"); err != nil {
+		t.Fatal(err)
+	}
+	ref := runtime.cpu.X[0]
+	if ref == 0 || runtime.objectRefs[ref].class != "android/graphics/Bitmap" {
+		t.Fatalf("Bitmap.createBitmap returned ref=%#x metadata=%#v", ref, runtime.objectRefs[ref])
+	}
+	bitmap, ok := runtime.ObjectRef(ref)
+	guestBitmap, isBitmap := bitmap.(*GuestBitmap)
+	if !ok || !isBitmap || guestBitmap.Width != 3 || guestBitmap.Height != 2 {
+		t.Fatalf("Bitmap.createBitmap returned %T %#v, want a 3x2 GuestBitmap", bitmap, bitmap)
+	}
+}
+
 func TestGuestJNIStaticPrimitiveMethodAResults(t *testing.T) {
 	intResult := func(value int32) uint64 { return uint64(uint32(value)) }
 	longResult := func(value int64) uint64 { return uint64(value) }

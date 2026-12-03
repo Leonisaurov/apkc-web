@@ -7,7 +7,18 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §544 — callbacks DEX estáticos para los nueve retornos primitivos
+### Entrega más reciente: §545 — callback de objeto estático DEX desde una DSO
+
+`CallStaticObjectMethodA` (slot 116) conserva el caso Bitmap y ahora ejecuta métodos estáticos DEX
+que devuelven objetos. Una APK hace round trip de un objeto `java.lang.Object`; DEX compara la
+referencia nativa con el campo estático y confirma la misma identidad. Las pruebas directas también
+cubren `jvalue.l`, retorno null y `Bitmap.createBitmap`. Pasa en Go nativo, WASM/Node, Chromium y la
+suite raíz con seis exclusiones: `ok github.com/ajinasokan/apkc 145.813s`; `nativearm64` en 0.092 s.
+Chromium termina **270/0**, 602 solicitudes locales, cero WebSockets. WASM: 20.305.592 bytes
+(`b98ba5f4…`); APK: 23.303 bytes (`ebf726ae…`); DSO: 4.928 bytes (`8c77056d…`). Evidencia:
+`docs/evidencia/146-jni-static-object-callbacks.md`.
+
+### Entrega anterior: §544 — callbacks DEX estáticos para los nueve retornos primitivos
 
 `GetStaticMethodID` se amplía a `CallStaticBoolean/Byte/Char/Short/Int/Long/Float/Double/VoidMethodA`
 (slots 119, 122, 125, 128, 131, 134, 137, 140 y 143). El guest valida el descriptor y escribe los retornos en X0, S0 o D0 con el ancho
@@ -68,9 +79,9 @@ termina `ok github.com/ajinasokan/apkc 142.059s`; `nativearm64` pasa en 0.063 s.
 La suite raíz termina en 141.420 s con seis exclusiones; Chromium 270/0 con 603 solicitudes locales
 y cero WebSockets. Evidencia: `docs/evidencia/139-jni-boolean-callbacks.md`.
 
-Los callbacks cubren las nueve variantes estáticas `CallStatic*MethodA` primitivas y, para instancia,
-`CallByte/Char/Short/Float/Double/Long/Boolean/Object/Int/VoidMethodA` con métodos disponibles en
-DEX. Siguen pendientes retornos estáticos de objeto, las variantes `V` generales, callbacks a APIs
+Los callbacks cubren `CallStaticObjectMethodA`, las nueve variantes estáticas
+`CallStatic*MethodA` primitivas y, para instancia, `CallByte/Char/Short/Float/Double/Long/Boolean/Object/Int/VoidMethodA`
+con métodos disponibles en DEX. Siguen pendientes las variantes `V` generales, callbacks a APIs
 externas y la resolución completa de IDs.
 
 ### Entrega anterior: §537 — retorno de objeto por callback JNI

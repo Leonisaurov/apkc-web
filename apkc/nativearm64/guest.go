@@ -1314,6 +1314,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		if err != nil {
 			return err
 		}
+		if r.pendingException != nil {
+			c.X[0] = 0
+			break
+		}
 		c.X[0] = result
 	case "JNIEnv.CallStaticBooleanMethodA", "JNIEnv.CallStaticByteMethodA", "JNIEnv.CallStaticCharMethodA",
 		"JNIEnv.CallStaticShortMethodA", "JNIEnv.CallStaticIntMethodA", "JNIEnv.CallStaticLongMethodA",
@@ -2902,8 +2906,21 @@ func (r *Guest) callStaticObjectMethod(c *CPU, variant string, classRef, methodR
 	if !ok || !method.static {
 		return 0, fmt.Errorf("JNI %s received unknown or non-static method ID %#x", variant, methodRef)
 	}
-	if (method.class != "android/graphics/Bitmap" && method.class != "com/bumptech/glide/integration/webp/WebpBitmapFactory") || method.name != "createBitmap" {
-		return 0, fmt.Errorf("JNI %s does not implement %s.%s%s", variant, method.class, method.name, method.signature)
+	class := r.classes[classRef]
+	if class == "" || class != method.class {
+		return 0, fmt.Errorf("JNI %s class reference %q does not match method owner %q", variant, class, method.class)
+	}
+	close := strings.IndexByte(method.signature, ')')
+	if close < 0 || !jniReferenceFieldSignature(method.signature[close+1:]) {
+		return 0, fmt.Errorf("JNI %s cannot call method with return type %q", variant, method.signature)
+	}
+	bitmapFactory := method.class == "android/graphics/Bitmap" ||
+		method.class == "com/bumptech/glide/integration/webp/WebpBitmapFactory"
+	if !bitmapFactory || method.name != "createBitmap" {
+		if variant != "JNIEnv.CallStaticObjectMethodA" {
+			return 0, fmt.Errorf("JNI %s only dispatches DEX static objects through the A variant", variant)
+		}
+		return r.callStaticObjectMethodA(c, variant, method, argumentPointer)
 	}
 	kinds, err := jniParameterKinds(method.signature)
 	if err != nil {
@@ -2933,6 +2950,36 @@ func (r *Guest) callStaticObjectMethod(c *CPU, variant string, classRef, methodR
 		return 0, err
 	}
 	return r.NewObjectRef(bitmap, "android/graphics/Bitmap")
+}
+
+func (r *Guest) callStaticObjectMethodA(c *CPU, variant string, method jniMethodID, argumentPointer uint64) (uint64, error) {
+	if r.staticMethodInvoker == nil {
+		return 0, fmt.Errorf("JNI %s has no Java static-method host", variant)
+	}
+	kinds, err := jniParameterKinds(method.signature)
+	if err != nil {
+		return 0, err
+	}
+	words, err := readJNIArgumentsFromJValues(c.Memory, argumentPointer, kinds)
+	if err != nil {
+		return 0, fmt.Errorf("JNI %s %s.%s%s arguments: %w", variant, method.class, method.name, method.signature, err)
+	}
+	arguments, err := r.decodeJNIArguments(kinds, words)
+	if err != nil {
+		return 0, fmt.Errorf("JNI %s %s.%s%s arguments: %w", variant, method.class, method.name, method.signature, err)
+	}
+	value, err := r.staticMethodInvoker(method.class, method.name, method.signature, arguments)
+	if err != nil {
+		return 0, err
+	}
+	if r.pendingException != nil {
+		return 0, nil
+	}
+	ref, err := r.newInstanceMethodObjectRef(value)
+	if err != nil {
+		return 0, fmt.Errorf("JNI %s %s.%s%s: %w", variant, method.class, method.name, method.signature, err)
+	}
+	return ref, nil
 }
 
 func (r *Guest) callStaticMethodA(c *CPU, variant string, classRef, methodRef, argumentPointer uint64) (any, error) {

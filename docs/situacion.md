@@ -1830,3 +1830,16 @@ pasa en Go nativo y WASM/Node; Chromium termina **270/0** con 602 solicitudes lo
 WebSockets. WASM: 20.298.253 bytes (`bb581451…`); APK: 22.610 bytes (`3d1dcfbd…`); cada DSO:
 4.928 bytes. Evidencia:
 [`docs/evidencia/145-jni-static-primitive-callbacks.md`](evidencia/145-jni-static-primitive-callbacks.md).
+
+## §545 — una DSO recupera un objeto estático DEX por `CallStaticObjectMethodA`
+
+`CallStaticObjectMethodA` (slot 116) mantiene el tratamiento existente de `Bitmap.createBitmap` y
+ahora ejecuta métodos estáticos disponibles en DEX con retorno de referencia. El puente valida el
+`jclass`, decodifica `jvalue[]` y devuelve un handle JNI con la identidad y clase del objeto; null
+vuelve como cero. La APK fixture llama `readStaticCallbackObject()Ljava/lang/Object;` desde una DSO,
+devuelve el `jobject` al método nativo y DEX confirma `==` con el campo estático original. La prueba
+directa cubre argumento `jvalue.l`, identidad, null y la regresión del Bitmap 3×2. Go nativo,
+WASM/Node y Chromium pasan; Chromium termina 270/0, 602 solicitudes locales, cero WebSockets. Suite
+raíz con seis exclusiones: 145.813 s. WASM: 20.305.592 bytes (`b98ba5f4…`); APK: 23.303 bytes
+(`ebf726ae…`); DSO: 4.928 bytes (`8c77056d…`). Evidencia:
+[`docs/evidencia/146-jni-static-object-callbacks.md`](evidencia/146-jni-static-object-callbacks.md).

@@ -425,6 +425,14 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     142.058s`; `nativearm64` termina en 0.111 s. WASM 20.298.253 bytes (`bb581451…`), APK
     22.610 bytes (`3d1dcfbd…`), tres DSOs de 4.928 bytes cada una. Evidencia:
     `docs/evidencia/145-jni-static-primitive-callbacks.md`.
+    Actualización (§545, callback de objeto estático DEX, fecha 2026-12-03): `CallStaticObjectMethodA`
+    conserva `Bitmap.createBitmap` y ahora invoca métodos estáticos DEX de retorno de referencia.
+    Una APK devuelve a Java el mismo objeto que el método DEX obtiene del campo estático; DEX confirma
+    la identidad. Pruebas directas validan `jvalue.l`, null y el Bitmap 3×2. Go nativo, WASM/Node,
+    Chromium y suite raíz pasan; Chromium termina 270/0 con 602 solicitudes locales y cero
+    WebSockets. Suite con seis exclusiones: 145.813 s (`nativearm64` 0.092 s). WASM 20.305.592 bytes
+    (`b98ba5f4…`), APK 23.303 bytes (`ebf726ae…`), DSO 4.928 bytes (`8c77056d…`). Evidencia:
+    `docs/evidencia/146-jni-static-object-callbacks.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

@@ -98,6 +98,8 @@ ofrece Studio.
   `GetStaticMethodID`/`CallStaticIntMethodA`: `sumStatic(11,31)` se ejecuta en DEX y devuelve `42`.
   §544 extiende las llamadas estáticas `A` a los nueve retornos primitivos: DEX/DSO verifican
   boolean, double y void; pruebas directas cubren también byte, char, short, int, long y float.
+  §545 amplía `CallStaticObjectMethodA` a métodos DEX de retorno de referencia: una DSO recupera el
+  mismo objeto estático por JNI y DEX confirma su identidad; `Bitmap.createBitmap` conserva su ruta.
   Strings fuera de las funciones
   medidas en §§518-519, matrices aparte de `float[]`,
   dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports ajenos a la
@@ -362,8 +364,9 @@ comportamiento; fallos con stack y método de DEX identificables.
    estrechos `B`, `C` y `S`, incluida la extensión correcta de `byte`, `char` y `short`; §543 conecta
    `GetStaticMethodID`/`CallStaticIntMethodA` con un método estático DEX. §544 implementa los nueve
    `CallStatic*MethodA` primitivos, con validación exacta del descriptor y registros de retorno
-   enteros/FP; la APK verifica `boolean`, `double` y `void`. Permanecen pendientes los retornos
-   estáticos de objeto, las demás variantes de llamada, callbacks a APIs Java externas, la política
+   enteros/FP; la APK verifica `boolean`, `double` y `void`. §545 conecta `CallStaticObjectMethodA`
+   con métodos DEX y conserva identidad de objeto. Permanecen pendientes las demás variantes de
+   llamada, callbacks a APIs Java externas, la política
    general JNI mientras una excepción está pendiente y covarianza de retorno JNI,
    la cadena ART de errores de inicializador, otros objetos creados desde JNI y llamadas Java desde
    un `jmethodID`.
