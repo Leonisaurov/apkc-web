@@ -7,22 +7,30 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §528
+### Entrega más reciente: §529
 
-El guest implementa creación, elementos, regiones y acceso crítico de `boolean[]`. Usa el descriptor
-`[Z` para separarlo de `byte[]` y normaliza cualquier valor no cero a `JNI_TRUE`. La prueba directa
-cubre abort, commit, regiones, acceso crítico, referencias local/global y tipos/rangos inválidos.
-Una APK DEX envía `{false,false,true}` a una DSO ARM64, que copia el tercer booleano al primero y
-devuelve `1`; DEX confirma ambos resultados. Las suites focales pasan en Go nativo y WASM/Node, y
-Chromium ejecuta la APK en el worker WASM con 270/0, 602 solicitudes locales y cero WebSockets. APK: 8.843 bytes
-(SHA-256 `acd8ec1a83a6cb4039d9f297056489bc6a51911413c692f59dc312029c8ae838`); WASM: 20.049.778
-bytes (SHA-256 `74b14156d3f79e32444215f68b37980a4576e102e2ff296579bacd8189ff4a04`). Faltan
-`char[]`, `short[]`, `double[]`, arrays creados/devueltos por JNI y excepciones ART. Evidencia:
-`docs/evidencia/129-jni-boolean-arrays.md`.
+El guest implementa creación, elementos, regiones y acceso crítico para `char[]` (`[C`) y
+`short[]` (`[S`). Comparten palabras de 16 bits, pero `char` conserva valor sin signo y `short`
+extiende el signo al volver al DEX. La prueba directa verifica abort/commit, regiones, acceso crítico,
+referencias local/global, tipos cruzados y límites. La APK DEX/DSO modifica `65530` a `1` y retorna
+`65537` para `char[]`; con `short[]`, `ldrsh` convierte `-32760` y la DEX observa `-32750` en retorno
+y arreglo. `nativearm64` completo y la integración pasan en Go nativo y WASM/Node; Chromium termina
+270/0, 632 solicitudes locales y cero WebSockets. APK: 10.075 bytes (`eb397294…`); WASM:
+19.833.632 bytes (`bac11c68…`). La suite nativa de raíz pasa en 133.661 s al excluir seis pruebas
+que requieren `android-stub-34-full.jar`, `APK_FDROID` o `preview-post.json`; sin excluirlas falla
+por dichos artefactos ausentes. La suite de raíz bajo WASM incluye pruebas host-only que usan pipes
+de `os/exec`; `nativearm64` y el test DEX focal sí pasan en WASM/Node. Evidencia:
+`docs/evidencia/130-jni-char-short-arrays.md`.
 
-§528 está publicado en el emulador (`43afc1ecc4faa5bb145229c3c588c99153304f4f`) y en el gitlink de
-Studio (`4d6b4fad83375aeb1c93b8a7364212cabef1ee86`). El siguiente corte implementa `char[]` y
-`short[]` con sus anchos y extensiones de signo correctos; F0 permanece abierto.
+§529 está publicado en el emulador (`7230530011a2a595eaf44e2fe7124464fbfc16d1`) y en el gitlink de
+Studio (`10c37cb97454b611fa14aa107af6cbc63fb3467a`). El siguiente corte aborda `double[]`, seguido
+por arreglos creados/devueltos por JNI; F0 permanece abierto.
+
+### Entrega anterior: §528
+
+`boolean[]` usa el descriptor `[Z`, distinto de `byte[]`, y normaliza cualquier valor JNI no cero a
+`JNI_TRUE`. La APK/DSO copia un elemento y DEX confirma el retorno y la mutación. Chromium pasó
+270/0 con 602 solicitudes locales y cero WebSockets. Véase `docs/evidencia/129-jni-boolean-arrays.md`.
 
 ### Entrega anterior: §527
 

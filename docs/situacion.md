@@ -1592,3 +1592,24 @@ en ambos. Chromium termina 270/0 con 602 solicitudes locales y cero WebSockets, 
 20.049.778 bytes (`74b14156…`). Siguen pendientes `char[]`, `short[]`, `double[]`, arrays creados o
 devueltos por JNI y excepciones ART. La DSO sintética no prueba Bionic general. Evidencia:
 [`docs/evidencia/129-jni-boolean-arrays.md`](evidencia/129-jni-boolean-arrays.md).
+
+## §529 — JNI conserva signo y ancho de `char[]` y `short[]`
+
+El guest comparte almacenamiento de 16 bits, pero aplica los descriptores `[C` y `[S` por separado.
+La ruta JNI implementa creación, elementos, regiones y acceso crítico; el puente DEX pasa valores
+`char` como UTF-16 sin signo y valores `short` con signo. Tests directos cubren elementos, abort,
+commit, regiones, referencias local/global, tipos cruzados y límites.
+
+La APK DEX/DSO suma 7 al `char` 65530: JNI devuelve `65537` y DEX lee el valor almacenado `1`.
+La DSO usa extensión de signo para el `short` -32760, suma 10 y DEX observa `-32750` tanto en el
+retorno como en el arreglo. `nativearm64` completo y la APK focal pasan en Go nativo y WASM/Node;
+Chromium ejecuta el fixture con 270/0, 632 solicitudes locales y cero WebSockets. APK: 10.075 bytes
+(`eb397294…`); WASM: 19.833.632 bytes (`bac11c68…`). Evidencia:
+[`docs/evidencia/130-jni-char-short-arrays.md`](evidencia/130-jni-char-short-arrays.md).
+
+La suite completa de raíz en Go nativo termina `ok github.com/ajinasokan/apkc 133.661s` al excluir
+las seis pruebas que requieren `android-stub-34-full.jar`, `APK_FDROID` o `preview-post.json`.
+Sin exclusiones, la suite falla por esos artefactos ausentes. Bajo WASM, la suite de raíz también
+incluye pruebas host-only que fallan al abrir pipes de `os/exec`; el paquete `nativearm64` y la
+prueba DEX focal sí pasan en ese target. Siguen pendientes `double[]`, arrays creados/devueltos por
+JNI y excepciones ART.

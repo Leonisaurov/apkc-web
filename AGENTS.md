@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 498 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 499 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -130,12 +130,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
      no la prudencia de tokens.
 14. **El único emulador es el submódulo `studio/apkc-emulador` (§357).** El padre ya no guarda pin
     espejo: el gitlink anidado de `studio` apunta a
-    `ea57ccc5538e68b9e1e2e1b68777677cf5adc15b` y el `HEAD` de `studio` es el gitlink `HEAD:studio` del padre,
-    `2f3b3fad7f0cc6776b29a3954e6d4b501854f7f8`. Ejecuta la
+    `7230530011a2a595eaf44e2fe7124464fbfc16d1` y el `HEAD` de `studio` es el gitlink `HEAD:studio` del padre,
+    `10c37cb97454b611fa14aa107af6cbc63fb3467a`. Ejecuta la
     guardia al cerrar cada fase:
     `git -C studio rev-parse HEAD:apkc-emulador` debe dar
-    `ea57ccc5538e68b9e1e2e1b68777677cf5adc15b` (y `git -C . rev-parse HEAD:studio`,
-    `2f3b3fad7f0cc6776b29a3954e6d4b501854f7f8`); si no, es un fallo, no un aviso.
+    `7230530011a2a595eaf44e2fe7124464fbfc16d1` (y `git -C . rev-parse HEAD:studio`,
+    `10c37cb97454b611fa14aa107af6cbc63fb3467a`); si no, es un fallo, no un aviso.
     Actualización (getParentFile, fecha 2026-11-28): el pin pasó a
     `e65f98c7607390a7e1c1f0f89c6111d471023fa0`, hoy registro histórico fechado;
     `037948bb243577630003e1cefbaa90251f4d3e23` queda como registro histórico fechado.
@@ -333,6 +333,13 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `nativearm64` pasa en Go y WASM/Node; Chromium termina 270/0, con 602 solicitudes locales y
     cero WebSockets, y ejecuta la APK mediante el worker WASM. Evidencia:
     `docs/evidencia/129-jni-boolean-arrays.md`.
+    Actualización (§529, JNI `char[]`/`short[]`, fecha 2026-12-03): almacenamiento de 16 bits con
+    descriptor separado, `char` sin signo y `short` con signo; la APK DEX/DSO prueba los resultados
+    `65537, 1, -32750, -32750` en Go, WASM/Node y Chromium. `nativearm64` pasa completa en ambos
+    targets; Chromium termina 270/0, 632 solicitudes locales y cero WebSockets. WASM de producción:
+    19.833.632 bytes (`bac11c68…`). La suite de raíz requiere seis pruebas excluidas por recursos
+    externos; la corrida completa WASM también tropieza con pruebas host-only que usan `os/exec`.
+    Evidencia: `docs/evidencia/130-jni-char-short-arrays.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

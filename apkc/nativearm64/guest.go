@@ -222,6 +222,7 @@ type Guest struct {
 	byteArrays        map[uint64][]byte
 	intArrays         map[uint64][]int32
 	longArrays        map[uint64][]int64
+	shortArrays       map[uint64][]uint16
 	arrayData         map[uint64]uint64
 	stringBuffers     map[uint64]any
 	registered        []NativeMethod
@@ -247,7 +248,7 @@ func NewGuest(api int) (*Guest, error) {
 		deletedArrayRefs: map[uint64]bool{},
 		arrayRoots:       map[uint64]uint64{}, localRefFrames: [][]uint64{{}},
 		localRefPositions: map[uint64]localRefPosition{}, localRefLive: map[uint64]bool{},
-		arrays: map[uint64][]float32{}, byteArrays: map[uint64][]byte{}, intArrays: map[uint64][]int32{}, longArrays: map[uint64][]int64{}, arrayData: map[uint64]uint64{},
+		arrays: map[uint64][]float32{}, byteArrays: map[uint64][]byte{}, intArrays: map[uint64][]int32{}, longArrays: map[uint64][]int64{}, shortArrays: map[uint64][]uint16{}, arrayData: map[uint64]uint64{},
 		stringBuffers: map[uint64]any{},
 		loaded:        map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{},
 		jniLoaded: map[string]bool{}, initDone: map[string]bool{}, libraryNeeded: map[string][]string{},
@@ -337,12 +338,14 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.SetStaticIntField", "JNIEnv.SetStaticLongField", "JNIEnv.SetStaticFloatField",
 		"JNIEnv.SetStaticDoubleField",
 		"JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength", "JNIEnv.GetObjectArrayElement",
-		"JNIEnv.SetObjectArrayElement", "JNIEnv.NewBooleanArray", "JNIEnv.NewByteArray", "JNIEnv.NewIntArray", "JNIEnv.NewLongArray",
+		"JNIEnv.SetObjectArrayElement", "JNIEnv.NewBooleanArray", "JNIEnv.NewByteArray", "JNIEnv.NewCharArray", "JNIEnv.NewShortArray", "JNIEnv.NewIntArray", "JNIEnv.NewLongArray",
 		"JNIEnv.NewString", "JNIEnv.GetStringLength", "JNIEnv.GetStringChars", "JNIEnv.ReleaseStringChars",
 		"JNIEnv.NewStringUTF", "JNIEnv.GetStringUTFLength", "JNIEnv.GetStringUTFChars", "JNIEnv.ReleaseStringUTFChars",
 		"JNIEnv.GetStringCritical", "JNIEnv.ReleaseStringCritical",
 		"JNIEnv.GetStringRegion", "JNIEnv.GetStringUTFRegion",
 		"JNIEnv.GetBooleanArrayElements", "JNIEnv.ReleaseBooleanArrayElements", "JNIEnv.GetBooleanArrayRegion", "JNIEnv.SetBooleanArrayRegion",
+		"JNIEnv.GetCharArrayElements", "JNIEnv.ReleaseCharArrayElements", "JNIEnv.GetCharArrayRegion", "JNIEnv.SetCharArrayRegion",
+		"JNIEnv.GetShortArrayElements", "JNIEnv.ReleaseShortArrayElements", "JNIEnv.GetShortArrayRegion", "JNIEnv.SetShortArrayRegion",
 		"JNIEnv.GetByteArrayElements", "JNIEnv.ReleaseByteArrayElements",
 		"JNIEnv.GetByteArrayRegion", "JNIEnv.SetByteArrayRegion", "JNIEnv.GetIntArrayElements",
 		"JNIEnv.ReleaseIntArrayElements", "JNIEnv.GetIntArrayRegion", "JNIEnv.SetIntArrayRegion",
@@ -747,17 +750,17 @@ func (r *Guest) installJNITables() error {
 		154: "JNIEnv.SetStaticObjectField", 155: "JNIEnv.SetStaticBooleanField", 156: "JNIEnv.SetStaticByteField", 157: "JNIEnv.SetStaticCharField",
 		158: "JNIEnv.SetStaticShortField", 159: "JNIEnv.SetStaticIntField", 160: "JNIEnv.SetStaticLongField", 161: "JNIEnv.SetStaticFloatField", 162: "JNIEnv.SetStaticDoubleField",
 		171: "JNIEnv.GetArrayLength", 173: "JNIEnv.GetObjectArrayElement",
-		174: "JNIEnv.SetObjectArrayElement", 175: "JNIEnv.NewBooleanArray", 176: "JNIEnv.NewByteArray", 179: "JNIEnv.NewIntArray",
+		174: "JNIEnv.SetObjectArrayElement", 175: "JNIEnv.NewBooleanArray", 176: "JNIEnv.NewByteArray", 177: "JNIEnv.NewCharArray", 178: "JNIEnv.NewShortArray", 179: "JNIEnv.NewIntArray",
 		180: "JNIEnv.NewLongArray",
 		163: "JNIEnv.NewString", 164: "JNIEnv.GetStringLength", 165: "JNIEnv.GetStringChars",
 		166: "JNIEnv.ReleaseStringChars", 167: "JNIEnv.NewStringUTF", 168: "JNIEnv.GetStringUTFLength",
 		169: "JNIEnv.GetStringUTFChars", 170: "JNIEnv.ReleaseStringUTFChars",
 		220: "JNIEnv.GetStringRegion", 221: "JNIEnv.GetStringUTFRegion",
 		224: "JNIEnv.GetStringCritical", 225: "JNIEnv.ReleaseStringCritical",
-		183: "JNIEnv.GetBooleanArrayElements", 184: "JNIEnv.GetByteArrayElements", 187: "JNIEnv.GetIntArrayElements", 188: "JNIEnv.GetLongArrayElements", 189: "JNIEnv.GetFloatArrayElements",
-		191: "JNIEnv.ReleaseBooleanArrayElements", 192: "JNIEnv.ReleaseByteArrayElements", 195: "JNIEnv.ReleaseIntArrayElements", 196: "JNIEnv.ReleaseLongArrayElements", 199: "JNIEnv.GetBooleanArrayRegion", 200: "JNIEnv.GetByteArrayRegion",
+		183: "JNIEnv.GetBooleanArrayElements", 184: "JNIEnv.GetByteArrayElements", 185: "JNIEnv.GetCharArrayElements", 186: "JNIEnv.GetShortArrayElements", 187: "JNIEnv.GetIntArrayElements", 188: "JNIEnv.GetLongArrayElements", 189: "JNIEnv.GetFloatArrayElements",
+		191: "JNIEnv.ReleaseBooleanArrayElements", 192: "JNIEnv.ReleaseByteArrayElements", 193: "JNIEnv.ReleaseCharArrayElements", 194: "JNIEnv.ReleaseShortArrayElements", 195: "JNIEnv.ReleaseIntArrayElements", 196: "JNIEnv.ReleaseLongArrayElements", 199: "JNIEnv.GetBooleanArrayRegion", 200: "JNIEnv.GetByteArrayRegion", 201: "JNIEnv.GetCharArrayRegion", 202: "JNIEnv.GetShortArrayRegion",
 		197: "JNIEnv.ReleaseFloatArrayElements", 205: "JNIEnv.GetFloatArrayRegion",
-		203: "JNIEnv.GetIntArrayRegion", 204: "JNIEnv.GetLongArrayRegion", 207: "JNIEnv.SetBooleanArrayRegion", 208: "JNIEnv.SetByteArrayRegion", 211: "JNIEnv.SetIntArrayRegion",
+		203: "JNIEnv.GetIntArrayRegion", 204: "JNIEnv.GetLongArrayRegion", 207: "JNIEnv.SetBooleanArrayRegion", 208: "JNIEnv.SetByteArrayRegion", 209: "JNIEnv.SetCharArrayRegion", 210: "JNIEnv.SetShortArrayRegion", 211: "JNIEnv.SetIntArrayRegion",
 		212: "JNIEnv.SetLongArrayRegion",
 		213: "JNIEnv.SetFloatArrayRegion", 215: "JNIEnv.RegisterNatives",
 		222: "JNIEnv.GetPrimitiveArrayCritical", 223: "JNIEnv.ReleasePrimitiveArrayCritical",
@@ -1480,6 +1483,18 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return fmt.Errorf("JNI NewBooleanArray length %d is outside the guest limit", length)
 		}
 		c.X[0] = r.newBooleanArray(make([]byte, int(length)))
+	case "JNIEnv.NewCharArray":
+		length := int64(int32(uint32(x1)))
+		if length < 0 || uint64(length) > probeHeapSize/2 {
+			return fmt.Errorf("JNI NewCharArray length %d is outside the guest limit", length)
+		}
+		c.X[0] = r.newCharArray(make([]uint16, int(length)))
+	case "JNIEnv.NewShortArray":
+		length := int64(int32(uint32(x1)))
+		if length < 0 || uint64(length) > probeHeapSize/2 {
+			return fmt.Errorf("JNI NewShortArray length %d is outside the guest limit", length)
+		}
+		c.X[0] = r.newShortArray(make([]uint16, int(length)))
 	case "JNIEnv.NewIntArray":
 		length := int64(int32(uint32(x1)))
 		if length < 0 || uint64(length) > probeHeapSize/4 {
@@ -1503,6 +1518,8 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		} else if values, ok := r.intArrays[x1]; ok {
 			c.X[0] = uint64(len(values))
 		} else if values, ok := r.longArrays[x1]; ok {
+			c.X[0] = uint64(len(values))
+		} else if values, ok := r.shortArrays[x1]; ok {
 			c.X[0] = uint64(len(values))
 		} else {
 			if object, known := r.objectRefs[x1]; known {
@@ -1661,7 +1678,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		values, ok := r.intArrays[x1]
 		start, count := int(int32(uint32(x2))), int(int32(uint32(x3)))
-		if !ok || start < 0 || count < 0 || start+count > len(values) {
+		if !ok || start < 0 || count < 0 || start > len(values) || count > len(values)-start {
 			return fmt.Errorf("int array region out of bounds: start=%d length=%d", start, count)
 		}
 		if name == "JNIEnv.GetIntArrayRegion" {
@@ -1739,13 +1756,109 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		values, ok := r.longArrays[x1]
 		start, count := int(int32(uint32(x2))), int(int32(uint32(x3)))
-		if !ok || start < 0 || count < 0 || start+count > len(values) {
+		if !ok || start < 0 || count < 0 || start > len(values) || count > len(values)-start {
 			return fmt.Errorf("long array region out of bounds: start=%d length=%d", start, count)
 		}
 		if name == "JNIEnv.GetLongArrayRegion" {
 			return r.writeLongArray(x4, values[start:start+count])
 		}
 		updated, err := r.readLongArray(x4, count)
+		if err != nil {
+			return err
+		}
+		copy(values[start:start+count], updated)
+	case "JNIEnv.GetCharArrayElements", "JNIEnv.GetShortArrayElements":
+		if r.deletedArrayRefs[x1] {
+			return fmt.Errorf("JNI %s used a deleted local array reference %#x", strings.TrimPrefix(name, "JNIEnv."), x1)
+		}
+		values, ok := r.shortArrays[x1]
+		wantClass, wantName := "[C", "char[]"
+		if name == "JNIEnv.GetShortArrayElements" {
+			wantClass, wantName = "[S", "short[]"
+		}
+		if object, known := r.objectRefs[x1]; known && object.class != wantClass {
+			return fmt.Errorf("JNI %s expects %s, got %s", strings.TrimPrefix(name, "JNIEnv."), wantName, object.class)
+		}
+		if !ok {
+			if x1 == 0 {
+				c.X[0] = 0
+				return nil
+			}
+			return fmt.Errorf("JNI %s received unknown array reference %#x", strings.TrimPrefix(name, "JNIEnv."), x1)
+		}
+		root := r.arrayRoots[x1]
+		if root == 0 {
+			root = x1
+			r.arrayRoots[x1] = root
+		}
+		ptr := r.arrayData[root]
+		if ptr == 0 {
+			allocated, err := r.allocate(uint64(len(values)*2 + 16))
+			if err != nil {
+				return err
+			}
+			ptr = allocated
+			r.arrayData[root] = ptr
+		}
+		if err := r.writeShortArray(ptr, values); err != nil {
+			return err
+		}
+		if x2 != 0 {
+			if err := c.Memory.WriteUint(x2, 1, 1); err != nil {
+				return err
+			}
+		}
+		c.X[0] = ptr
+	case "JNIEnv.ReleaseCharArrayElements", "JNIEnv.ReleaseShortArrayElements":
+		if r.deletedArrayRefs[x1] {
+			return fmt.Errorf("JNI %s used a deleted local array reference %#x", strings.TrimPrefix(name, "JNIEnv."), x1)
+		}
+		values, ok := r.shortArrays[x1]
+		wantClass, wantName := "[C", "char[]"
+		if name == "JNIEnv.ReleaseShortArrayElements" {
+			wantClass, wantName = "[S", "short[]"
+		}
+		if object, known := r.objectRefs[x1]; known && object.class != wantClass {
+			return fmt.Errorf("JNI %s expects %s, got %s", strings.TrimPrefix(name, "JNIEnv."), wantName, object.class)
+		}
+		if !ok && x1 != 0 {
+			return fmt.Errorf("JNI %s received unknown array reference %#x", strings.TrimPrefix(name, "JNIEnv."), x1)
+		}
+		if ok && x3 != 2 {
+			root := r.arrayRoots[x1]
+			if root == 0 {
+				root = x1
+			}
+			ptr := r.arrayData[root]
+			if ptr == 0 || ptr != x2 {
+				return fmt.Errorf("JNI %s without matching Get%sArrayElements", strings.TrimPrefix(name, "JNIEnv."), strings.TrimSuffix(wantName, "[]"))
+			}
+			updated, err := r.readShortArray(ptr, len(values))
+			if err != nil {
+				return err
+			}
+			copy(values, updated)
+		}
+	case "JNIEnv.GetCharArrayRegion", "JNIEnv.SetCharArrayRegion", "JNIEnv.GetShortArrayRegion", "JNIEnv.SetShortArrayRegion":
+		if r.deletedArrayRefs[x1] {
+			return fmt.Errorf("JNI %s used a deleted local array reference %#x", strings.TrimPrefix(name, "JNIEnv."), x1)
+		}
+		values, ok := r.shortArrays[x1]
+		wantClass, wantName := "[C", "char[]"
+		if strings.Contains(name, "Short") {
+			wantClass, wantName = "[S", "short[]"
+		}
+		if object, known := r.objectRefs[x1]; known && object.class != wantClass {
+			return fmt.Errorf("JNI %s expects %s, got %s", strings.TrimPrefix(name, "JNIEnv."), wantName, object.class)
+		}
+		start, count := int(int32(uint32(x2))), int(int32(uint32(x3)))
+		if !ok || start < 0 || count < 0 || start > len(values) || count > len(values)-start {
+			return fmt.Errorf("%s region out of bounds: start=%d length=%d", wantName, start, count)
+		}
+		if strings.HasPrefix(name, "JNIEnv.Get") {
+			return r.writeShortArray(x4, values[start:start+count])
+		}
+		updated, err := r.readShortArray(x4, count)
 		if err != nil {
 			return err
 		}
@@ -1845,7 +1958,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return fmt.Errorf("JNI %s expects %s, got %s", strings.TrimPrefix(name, "JNIEnv."), wantName, object.class)
 		}
 		start, count := int(int32(uint32(x2))), int(int32(uint32(x3)))
-		if !ok || start < 0 || count < 0 || start+count > len(values) {
+		if !ok || start < 0 || count < 0 || start > len(values) || count > len(values)-start {
 			return fmt.Errorf("%s region out of bounds: start=%d length=%d", wantName, start, count)
 		}
 		if strings.HasPrefix(name, "JNIEnv.Get") {
@@ -1866,6 +1979,36 @@ func (r *Guest) callImport(c *CPU, name string) error {
 	case "JNIEnv.GetFloatArrayElements", "JNIEnv.GetPrimitiveArrayCritical":
 		if r.deletedArrayRefs[x1] {
 			return fmt.Errorf("JNI GetFloatArrayElements used a deleted local array reference %#x", x1)
+		}
+		if values, ok := r.shortArrays[x1]; ok {
+			if name != "JNIEnv.GetPrimitiveArrayCritical" {
+				class := r.objectRefs[x1].class
+				return fmt.Errorf("JNI GetFloatArrayElements expects float[], got %s", class)
+			}
+			root := r.arrayRoots[x1]
+			if root == 0 {
+				root = x1
+				r.arrayRoots[x1] = root
+			}
+			ptr := r.arrayData[root]
+			if ptr == 0 {
+				allocated, err := r.allocate(uint64(len(values)*2 + 16))
+				if err != nil {
+					return err
+				}
+				ptr = allocated
+				r.arrayData[root] = ptr
+			}
+			if err := r.writeShortArray(ptr, values); err != nil {
+				return err
+			}
+			if x2 != 0 {
+				if err := c.Memory.WriteUint(x2, 1, 1); err != nil {
+					return err
+				}
+			}
+			c.X[0] = ptr
+			return nil
 		}
 		if values, ok := r.longArrays[x1]; ok {
 			if name != "JNIEnv.GetPrimitiveArrayCritical" {
@@ -1981,6 +2124,28 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		if r.deletedArrayRefs[x1] {
 			return fmt.Errorf("JNI ReleaseFloatArrayElements used a deleted local array reference %#x", x1)
 		}
+		if values, ok := r.shortArrays[x1]; ok {
+			if name != "JNIEnv.ReleasePrimitiveArrayCritical" {
+				class := r.objectRefs[x1].class
+				return fmt.Errorf("JNI ReleaseFloatArrayElements expects float[], got %s", class)
+			}
+			if x3 != 2 {
+				root := r.arrayRoots[x1]
+				if root == 0 {
+					root = x1
+				}
+				ptr := r.arrayData[root]
+				if ptr == 0 || ptr != x2 {
+					return fmt.Errorf("JNI ReleasePrimitiveArrayCritical does not match GetPrimitiveArrayCritical")
+				}
+				updated, err := r.readShortArray(ptr, len(values))
+				if err != nil {
+					return err
+				}
+				copy(values, updated)
+			}
+			return nil
+		}
 		if values, ok := r.longArrays[x1]; ok {
 			if name != "JNIEnv.ReleasePrimitiveArrayCritical" {
 				return fmt.Errorf("JNI ReleaseFloatArrayElements expects float[], got long[]")
@@ -2069,7 +2234,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		values, ok := r.arrays[x1]
 		start, count := int(x2), int(x3)
-		if !ok || start < 0 || count < 0 || start+count > len(values) {
+		if !ok || start < 0 || count < 0 || start > len(values) || count > len(values)-start {
 			return fmt.Errorf("float array region out of bounds: start=%d length=%d", start, count)
 		}
 		if name == "JNIEnv.GetFloatArrayRegion" {
@@ -2538,6 +2703,14 @@ func (r *Guest) writeLongArray(addr uint64, values []int64) error {
 	return r.memory.Write(addr, data)
 }
 
+func (r *Guest) writeShortArray(addr uint64, values []uint16) error {
+	data := make([]byte, len(values)*2)
+	for i, value := range values {
+		binary.LittleEndian.PutUint16(data[i*2:], value)
+	}
+	return r.memory.Write(addr, data)
+}
+
 func (r *Guest) readFloatArray(addr uint64, count int) ([]float32, error) {
 	data := make([]byte, count*4)
 	if err := r.memory.Read(addr, data); err != nil {
@@ -2570,6 +2743,18 @@ func (r *Guest) readLongArray(addr uint64, count int) ([]int64, error) {
 	values := make([]int64, count)
 	for i := range values {
 		values[i] = int64(binary.LittleEndian.Uint64(data[i*8:]))
+	}
+	return values, nil
+}
+
+func (r *Guest) readShortArray(addr uint64, count int) ([]uint16, error) {
+	data := make([]byte, count*2)
+	if err := r.memory.Read(addr, data); err != nil {
+		return nil, err
+	}
+	values := make([]uint16, count)
+	for i := range values {
+		values[i] = binary.LittleEndian.Uint16(data[i*2:])
 	}
 	return values, nil
 }
@@ -2699,6 +2884,31 @@ func (r *Guest) newLongArray(values []int64) uint64 {
 	r.arrayRoots[ref] = ref
 	delete(r.deletedArrayRefs, ref)
 	r.objectRefs[ref] = guestObjectRef{identity: ref, class: "[J"}
+	return ref
+}
+
+func (r *Guest) newCharArray(values []uint16) uint64 {
+	ref := r.newShortStorageArray(values, "[C")
+	return ref
+}
+
+func (r *Guest) newShortArray(values []uint16) uint64 {
+	return r.newShortStorageArray(values, "[S")
+}
+
+func (r *Guest) newShortStorageArray(values []uint16, class string) uint64 {
+	var ref uint64
+	if len(r.freeRefs) != 0 {
+		ref = r.freeRefs[len(r.freeRefs)-1]
+		r.freeRefs = r.freeRefs[:len(r.freeRefs)-1]
+	} else {
+		ref = r.nextRef
+		r.nextRef += 0x100
+	}
+	r.shortArrays[ref] = append([]uint16(nil), values...)
+	r.arrayRoots[ref] = ref
+	delete(r.deletedArrayRefs, ref)
+	r.objectRefs[ref] = guestObjectRef{identity: ref, class: class}
 	return ref
 }
 
@@ -3262,7 +3472,8 @@ func (r *Guest) BindObjectRef(ref uint64, identity any, class string) error {
 	_, isByteArray := r.byteArrays[ref]
 	_, isIntArray := r.intArrays[ref]
 	_, isLongArray := r.longArrays[ref]
-	if !isFloatArray && !isByteArray && !isIntArray && !isLongArray {
+	_, isShortArray := r.shortArrays[ref]
+	if !isFloatArray && !isByteArray && !isIntArray && !isLongArray && !isShortArray {
 		return fmt.Errorf("unknown guest JNI array reference %#x", ref)
 	}
 	typeOf := reflect.TypeOf(identity)
@@ -3287,7 +3498,8 @@ func (r *Guest) ObjectRef(ref uint64) (any, bool) {
 	_, isByteArray := r.byteArrays[ref]
 	_, isIntArray := r.intArrays[ref]
 	_, isLongArray := r.longArrays[ref]
-	isArray := isFloatArray || isByteArray || isIntArray || isLongArray
+	_, isShortArray := r.shortArrays[ref]
+	isArray := isFloatArray || isByteArray || isIntArray || isLongArray || isShortArray
 	if isArray && object.identity == ref {
 		return nil, false
 	}
@@ -3383,6 +3595,25 @@ func (r *Guest) NewLocalRef(ref uint64) (uint64, error) {
 		}
 		return local, nil
 	}
+	if values, isArray := r.shortArrays[ref]; isArray {
+		local, err := r.newLocalRefID()
+		if err != nil {
+			return 0, err
+		}
+		root := r.arrayRoots[ref]
+		if root == 0 {
+			root = ref
+			r.arrayRoots[ref] = root
+		}
+		r.shortArrays[local] = values
+		r.arrayRoots[local] = root
+		if object, ok := r.objectRefs[ref]; ok {
+			r.objectRefs[local] = object
+		} else {
+			return 0, fmt.Errorf("JNI NewLocalRef found short array %#x without runtime class", ref)
+		}
+		return local, nil
+	}
 	if values, isArray := r.byteArrays[ref]; isArray {
 		local, err := r.newLocalRefID()
 		if err != nil {
@@ -3433,7 +3664,8 @@ func (r *Guest) NewGlobalRef(ref uint64) (uint64, error) {
 	_, isByteArray := r.byteArrays[ref]
 	_, isIntArray := r.intArrays[ref]
 	_, isLongArray := r.longArrays[ref]
-	isArray := isFloatArray || isByteArray || isIntArray || isLongArray
+	_, isShortArray := r.shortArrays[ref]
+	isArray := isFloatArray || isByteArray || isIntArray || isLongArray || isShortArray
 	_, isObject := r.objectRefs[ref]
 	_, isClass := r.classes[ref]
 	if !isArray && !isObject && !isClass {
@@ -3497,6 +3729,19 @@ func (r *Guest) NewGlobalRef(ref uint64) (uint64, error) {
 			r.objectRefs[global] = object
 		} else {
 			r.objectRefs[global] = guestObjectRef{identity: ref, class: "[J"}
+		}
+	} else if values, isArray := r.shortArrays[ref]; isArray {
+		root := r.arrayRoots[ref]
+		if root == 0 {
+			root = ref
+			r.arrayRoots[ref] = root
+		}
+		r.shortArrays[global] = values
+		r.arrayRoots[global] = root
+		if object, ok := r.objectRefs[ref]; ok {
+			r.objectRefs[global] = object
+		} else {
+			return 0, fmt.Errorf("JNI NewGlobalRef found short array %#x without runtime class", ref)
 		}
 	} else if object, ok := r.objectRefs[ref]; ok {
 		r.objectRefs[global] = object
@@ -3686,6 +3931,47 @@ func (r *Guest) DeleteLocalRef(ref uint64) {
 		}
 		return
 	}
+	if _, isArray := r.shortArrays[ref]; isArray {
+		root := r.arrayRoots[ref]
+		if root == 0 {
+			root = ref
+		}
+		if wasLocal {
+			delete(r.shortArrays, ref)
+			delete(r.objectRefs, ref)
+			delete(r.arrayRoots, ref)
+			if ref != root {
+				delete(r.arrayData, ref)
+				return
+			}
+			ptr := r.arrayData[root]
+			kept := false
+			for alias, aliasRoot := range r.arrayRoots {
+				if aliasRoot != root {
+					continue
+				}
+				if r.globalRefs[alias] {
+					r.arrayRoots[alias] = alias
+					if ptr != 0 {
+						r.arrayData[alias] = ptr
+					}
+					kept = true
+					continue
+				}
+				delete(r.shortArrays, alias)
+				delete(r.objectRefs, alias)
+				delete(r.arrayRoots, alias)
+				delete(r.arrayData, alias)
+			}
+			delete(r.arrayData, root)
+			if ptr != 0 && !kept {
+				r.release(ptr)
+			}
+		} else {
+			r.deletedArrayRefs[ref] = true
+		}
+		return
+	}
 	delete(r.objectRefs, ref)
 	if class, ok := r.classes[ref]; ok && r.classRefs[class] != ref {
 		delete(r.classes, ref)
@@ -3746,6 +4032,22 @@ func (r *Guest) DeleteGlobalRef(ref uint64) {
 			root = ref
 		}
 		delete(r.longArrays, ref)
+		delete(r.objectRefs, ref)
+		delete(r.arrayRoots, ref)
+		if ref == root {
+			if ptr := r.arrayData[root]; ptr != 0 {
+				r.release(ptr)
+				delete(r.arrayData, root)
+			}
+		}
+		return
+	}
+	if _, isArray := r.shortArrays[ref]; isArray {
+		root := r.arrayRoots[ref]
+		if root == 0 {
+			root = ref
+		}
+		delete(r.shortArrays, ref)
 		delete(r.objectRefs, ref)
 		delete(r.arrayRoots, ref)
 		if ref == root {
@@ -3842,6 +4144,148 @@ func (r *Guest) DeleteBooleanArray(ref uint64) {
 	if object, ok := r.objectRefs[ref]; ok && object.class == "[Z" {
 		r.DeleteByteArray(ref)
 	}
+}
+
+// NewCharArray creates a bounded JNI char[] whose elements are unsigned UTF-16 code units.
+func (r *Guest) NewCharArray(values []uint16) (uint64, error) {
+	if uint64(len(values)) > probeHeapSize/2 {
+		return 0, fmt.Errorf("JNI char array length %d exceeds guest limit", len(values))
+	}
+	return r.newCharArray(values), nil
+}
+
+// CharArray returns a copy of a guest JNI char[] as unsigned UTF-16 code units.
+func (r *Guest) CharArray(ref uint64) []uint16 {
+	if object := r.objectRefs[ref]; object.class != "[C" {
+		return nil
+	}
+	return append([]uint16(nil), r.shortArrays[ref]...)
+}
+
+// SetCharArray updates all char[] aliases and any pinned guest-memory copy.
+func (r *Guest) SetCharArray(ref uint64, values []uint16) error {
+	return r.setShortStorageArray(ref, values, "[C", "char")
+}
+
+// DeleteCharArray releases a local JNI char[] handle and its pinned guest-memory buffer.
+func (r *Guest) DeleteCharArray(ref uint64) { r.deleteShortStorageArray(ref, "[C") }
+
+// NewShortArray creates a bounded JNI short[] while preserving signed Java values.
+func (r *Guest) NewShortArray(values []int16) (uint64, error) {
+	if uint64(len(values)) > probeHeapSize/2 {
+		return 0, fmt.Errorf("JNI short array length %d exceeds guest limit", len(values))
+	}
+	raw := make([]uint16, len(values))
+	for i, value := range values {
+		raw[i] = uint16(value)
+	}
+	return r.newShortArray(raw), nil
+}
+
+// ShortArray returns a copy of a guest JNI short[] with Java's signed 16-bit interpretation.
+func (r *Guest) ShortArray(ref uint64) []int16 {
+	if object := r.objectRefs[ref]; object.class != "[S" {
+		return nil
+	}
+	raw := r.shortArrays[ref]
+	values := make([]int16, len(raw))
+	for i, value := range raw {
+		values[i] = int16(value)
+	}
+	return values
+}
+
+// SetShortArray updates all short[] aliases and any pinned guest-memory copy.
+func (r *Guest) SetShortArray(ref uint64, values []int16) error {
+	raw := make([]uint16, len(values))
+	for i, value := range values {
+		raw[i] = uint16(value)
+	}
+	return r.setShortStorageArray(ref, raw, "[S", "short")
+}
+
+// DeleteShortArray releases a local JNI short[] handle and its pinned guest-memory buffer.
+func (r *Guest) DeleteShortArray(ref uint64) { r.deleteShortStorageArray(ref, "[S") }
+
+func (r *Guest) setShortStorageArray(ref uint64, values []uint16, class, label string) error {
+	object, ok := r.objectRefs[ref]
+	if !ok || object.class != class {
+		return fmt.Errorf("unknown guest JNI %s-array reference %#x", label, ref)
+	}
+	if _, ok := r.shortArrays[ref]; !ok {
+		return fmt.Errorf("unknown guest JNI %s-array reference %#x", label, ref)
+	}
+	if uint64(len(values)) > probeHeapSize/2 {
+		return fmt.Errorf("JNI %s array length %d exceeds guest limit", label, len(values))
+	}
+	copyValues := append([]uint16(nil), values...)
+	root := r.arrayRoots[ref]
+	if root == 0 {
+		root = ref
+	}
+	for alias, aliasRoot := range r.arrayRoots {
+		if aliasRoot == root {
+			r.shortArrays[alias] = copyValues
+		}
+	}
+	if ptr := r.arrayData[root]; ptr != 0 {
+		return r.writeShortArray(ptr, copyValues)
+	}
+	return nil
+}
+
+func (r *Guest) deleteShortStorageArray(ref uint64, class string) {
+	if ref == 0 || r.globalRefs[ref] {
+		return
+	}
+	object, hasObject := r.objectRefs[ref]
+	if !hasObject || object.class != class {
+		return
+	}
+	if _, ok := r.shortArrays[ref]; !ok {
+		return
+	}
+	root := r.arrayRoots[ref]
+	if root == 0 {
+		root = ref
+	}
+	if root != ref {
+		delete(r.shortArrays, ref)
+		delete(r.objectRefs, ref)
+		delete(r.arrayRoots, ref)
+		delete(r.arrayData, ref)
+		delete(r.deletedArrayRefs, ref)
+		return
+	}
+	ptr := r.arrayData[root]
+	kept := false
+	for alias, aliasRoot := range r.arrayRoots {
+		if aliasRoot != root {
+			continue
+		}
+		if r.globalRefs[alias] {
+			r.arrayRoots[alias] = alias
+			if ptr != 0 {
+				r.arrayData[alias] = ptr
+			}
+			kept = true
+			continue
+		}
+		delete(r.shortArrays, alias)
+		delete(r.objectRefs, alias)
+		delete(r.arrayRoots, alias)
+		delete(r.arrayData, alias)
+		delete(r.deletedArrayRefs, alias)
+	}
+	delete(r.shortArrays, ref)
+	delete(r.objectRefs, ref)
+	delete(r.arrayRoots, ref)
+	delete(r.arrayData, ref)
+	delete(r.deletedArrayRefs, ref)
+	if ptr != 0 && !kept {
+		r.release(ptr)
+	}
+	r.freeRefs = append(r.freeRefs, ref)
 }
 
 // NewIntArray creates a bounded guest JNI int-array handle for a host-provided value slice.

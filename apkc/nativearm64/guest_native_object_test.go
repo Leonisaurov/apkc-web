@@ -848,6 +848,183 @@ func TestGuestJNIBooleanArrayElementsRegionsAndCritical(t *testing.T) {
 	}
 }
 
+func TestGuestJNICharShortArrayElementsRegionsAndCritical(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := runtime.memory.ReadUint(runtime.JNIEnvHandle(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(slot int, args ...uint64) uint64 {
+		t.Helper()
+		function, readErr := runtime.memory.ReadUint(table+uint64(slot*8), 8)
+		if readErr != nil || function == 0 {
+			t.Fatalf("JNIEnv slot %d missing: function=%#x error=%v", slot, function, readErr)
+		}
+		value, callErr := runtime.Call(function, args, nil)
+		if callErr != nil {
+			t.Fatalf("JNIEnv slot %d: %v", slot, callErr)
+		}
+		return value
+	}
+	env := runtime.JNIEnvHandle()
+	rawShort := func(value int16) uint64 { return uint64(uint16(value)) }
+	chars := call(177, env, 4)
+	shorts := call(178, env, 4)
+	if err := runtime.SetCharArray(chars, []uint16{1, 65530, 3, 4}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.SetShortArray(shorts, []int16{-3, 32760, -32760, 4}); err != nil {
+		t.Fatal(err)
+	}
+	if got := call(171, env, chars); got != 4 {
+		t.Fatalf("GetArrayLength(char[])=%d, want 4", got)
+	}
+	if got := call(171, env, shorts); got != 4 {
+		t.Fatalf("GetArrayLength(short[])=%d, want 4", got)
+	}
+	copyFlag, err := runtime.allocate(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ptr := call(185, env, chars, copyFlag)
+	if got, err := runtime.memory.ReadUint(ptr+2, 2); err != nil || got != 65530 {
+		t.Fatalf("char[] pinned high-bit element=%d error=%v, want 65530", got, err)
+	}
+	if err := runtime.memory.WriteUint(ptr, 2, 999); err != nil {
+		t.Fatal(err)
+	}
+	call(193, env, chars, ptr, 2) // JNI_ABORT leaves the host char[] untouched.
+	if got := runtime.CharArray(chars)[0]; got != 1 {
+		t.Fatalf("JNI_ABORT changed char[] element to %d", got)
+	}
+	ptr = call(185, env, chars, copyFlag)
+	if err := runtime.memory.WriteUint(ptr+4, 2, 7); err != nil {
+		t.Fatal(err)
+	}
+	call(193, env, chars, ptr, 1) // JNI_COMMIT copies but keeps the elements buffer active.
+	if got := runtime.CharArray(chars)[2]; got != 7 {
+		t.Fatalf("JNI_COMMIT char[] element=%d, want 7", got)
+	}
+	call(193, env, chars, ptr, 0)
+	ptr = call(186, env, shorts, copyFlag)
+	if got, err := runtime.memory.ReadUint(ptr+4, 2); err != nil || int16(got) != -32760 {
+		t.Fatalf("short[] pinned signed element=%d error=%v, want -32760", int16(got), err)
+	}
+	if err := runtime.memory.WriteUint(ptr, 2, 123); err != nil {
+		t.Fatal(err)
+	}
+	call(194, env, shorts, ptr, 2)
+	if got := runtime.ShortArray(shorts)[0]; got != -3 {
+		t.Fatalf("JNI_ABORT changed short[] element to %d", got)
+	}
+	ptr = call(186, env, shorts, copyFlag)
+	if err := runtime.memory.WriteUint(ptr+2, 2, rawShort(-32123)); err != nil {
+		t.Fatal(err)
+	}
+	call(194, env, shorts, ptr, 1)
+	if got := runtime.ShortArray(shorts)[1]; got != -32123 {
+		t.Fatalf("JNI_COMMIT short[] element=%d, want -32123", got)
+	}
+	call(194, env, shorts, ptr, 0)
+
+	region, err := runtime.allocate(8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(201, env, chars, 1, 2, region)
+	if got, err := runtime.memory.ReadUint(region, 2); err != nil || got != 65530 {
+		t.Fatalf("GetCharArrayRegion[0]=%d error=%v, want 65530", got, err)
+	}
+	if err := runtime.memory.WriteUint(region, 2, 50000); err != nil {
+		t.Fatal(err)
+	}
+	call(209, env, chars, 0, 1, region)
+	if got := runtime.CharArray(chars)[0]; got != 50000 {
+		t.Fatalf("SetCharArrayRegion[0]=%d, want 50000", got)
+	}
+	call(202, env, shorts, 0, 2, region)
+	if got, err := runtime.memory.ReadUint(region, 2); err != nil || int16(got) != -3 {
+		t.Fatalf("GetShortArrayRegion[0]=%d error=%v, want -3", int16(got), err)
+	}
+	if err := runtime.memory.WriteUint(region, 2, rawShort(-30000)); err != nil {
+		t.Fatal(err)
+	}
+	call(210, env, shorts, 3, 1, region)
+	if got := runtime.ShortArray(shorts)[3]; got != -30000 {
+		t.Fatalf("SetShortArrayRegion[3]=%d, want -30000", got)
+	}
+
+	critical := call(222, env, chars, copyFlag)
+	if err := runtime.memory.WriteUint(critical+2, 2, 42); err != nil {
+		t.Fatal(err)
+	}
+	call(223, env, chars, critical, 0)
+	if got := runtime.CharArray(chars)[1]; got != 42 {
+		t.Fatalf("ReleasePrimitiveArrayCritical(char[])=%d, want 42", got)
+	}
+	critical = call(222, env, shorts, copyFlag)
+	if err := runtime.memory.WriteUint(critical+6, 2, rawShort(-77)); err != nil {
+		t.Fatal(err)
+	}
+	call(223, env, shorts, critical, 0)
+	if got := runtime.ShortArray(shorts)[3]; got != -77 {
+		t.Fatalf("ReleasePrimitiveArrayCritical(short[])=%d, want -77", got)
+	}
+
+	local, err := runtime.NewLocalRef(chars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	global, err := runtime.NewGlobalRef(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.DeleteLocalRef(local)
+	if got := call(171, env, global); got != 4 {
+		t.Fatalf("global char[] length=%d, want 4", got)
+	}
+	if class, classErr := runtime.GetObjectClass(global); classErr != nil || class != runtime.ClassRef("[C") {
+		t.Fatalf("global char[] class handle=%#x want %#x error=%v", class, runtime.ClassRef("[C"), classErr)
+	}
+	runtime.DeleteGlobalRef(global)
+	shortLocal, err := runtime.NewLocalRef(shorts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shortGlobal, err := runtime.NewGlobalRef(shortLocal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.DeleteLocalRef(shortLocal)
+	if got := call(171, env, shortGlobal); got != 4 {
+		t.Fatalf("global short[] length=%d, want 4", got)
+	}
+	if class, classErr := runtime.GetObjectClass(shortGlobal); classErr != nil || class != runtime.ClassRef("[S") {
+		t.Fatalf("global short[] class handle=%#x want %#x error=%v", class, runtime.ClassRef("[S"), classErr)
+	}
+	runtime.DeleteGlobalRef(shortGlobal)
+
+	runtime.cpu.X[0], runtime.cpu.X[1] = env, uint64(uint32(0xffffffff))
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.NewCharArray"); err == nil {
+		t.Fatal("NewCharArray accepted a negative jint length")
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1] = env, uint64(uint32(0xffffffff))
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.NewShortArray"); err == nil {
+		t.Fatal("NewShortArray accepted a negative jint length")
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3], runtime.cpu.X[4] = env, chars, 3, 2, region
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.GetCharArrayRegion"); err == nil {
+		t.Fatal("GetCharArrayRegion accepted an out-of-range region")
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1] = env, shorts
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.GetCharArrayElements"); err == nil {
+		t.Fatal("GetCharArrayElements accepted short[]")
+	}
+}
+
 func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

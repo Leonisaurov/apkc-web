@@ -6,7 +6,7 @@ es ART. El objetivo es cerrar brechas con cambios pequeños, medidos y visibles 
 declara compatibilidad por el nombre de una app: cada recorrido debe probarse con su APK/AAB y
 quedar clasificado como completo, parcial o no soportado.
 
-Fecha de revisión: 2026-12-02.
+Fecha de revisión: 2026-12-03.
 
 ## Objetivo y contrato
 
@@ -70,7 +70,9 @@ ofrece Studio.
   recibe el valor actualizado en Go nativo, WASM/Node y Chromium. §527 añade el mismo puente para
   `long[]`; una APK prueba que la DSO suma 7 a un valor mayor que 2^32 y DEX recupera los 64 bits.
   §528 añade `boolean[]` con descriptor `[Z`, distinto de `[B`; la APK verifica normalización de
-  valores JNI y copia del booleano de vuelta al DEX. Siguen pendientes `char[]`, `short[]`, `double[]`
+  valores JNI y copia del booleano de vuelta al DEX. §529 añade `char[]` y `short[]` con almacenamiento
+  compartido de 16 bits, pero descriptor, signo y API host diferenciados; una APK DEX/DSO confirma
+  `65537, 1, -32750, -32750` en Go nativo, WASM/Node y Chromium. Sigue pendiente `double[]`
   y arrays creados/devueltos por JNI, la
   asignabilidad de elementos, semántica completa de excepciones e inicialización concurrente,
   validación
@@ -318,8 +320,8 @@ comportamiento; fallos con stack y método de DEX identificables.
    §526 implementa las operaciones JNI de creación, elementos, regiones y acceso crítico para
    `int[]`; §527 las añade para `long[]` y la APK prueba el retorno exacto de 64 bits al DEX.
    §528 añade los elementos, regiones y acceso crítico para `boolean[]`; una DSO modifica un slot y
-   DEX observa el booleano normalizado. Siguen pendientes `char[]`, `short[]`, `double[]` y APIs
-   JNI para arrays
+   DEX observa el booleano normalizado. §529 cubre `char[]`/`short[]` y sus reglas de signo en la APK.
+   Siguen pendientes `double[]` y APIs JNI para arrays
    creados/devueltos,
    asignabilidad/`ArrayStoreException`,
    la cadena ART de errores de inicializador, otros objetos creados desde JNI y llamadas Java desde
