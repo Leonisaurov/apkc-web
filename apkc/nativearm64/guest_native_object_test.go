@@ -1574,6 +1574,53 @@ func TestGuestJNIObjectMethodAReturnsHostIdentity(t *testing.T) {
 	}
 }
 
+func TestGuestJNIInstanceBooleanMethodANormalizesReturn(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver := &nativeObjectFixture{value: 7}
+	receiverRef, err := runtime.NewObjectRef(receiver, "fixture/Callback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	method, err := runtime.methodID("fixture/Callback", "isPositive", "(I)Z", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.SetInstanceMethodInvoker(func(owner, name, signature string, actualReceiver any, args []any) (any, error) {
+		if owner != "fixture/Callback" || name != "isPositive" || signature != "(I)Z" ||
+			actualReceiver != receiver || len(args) != 1 {
+			t.Fatalf("host boolean callback=(%q,%q,%q,%T,%#v)", owner, name, signature, actualReceiver, args)
+		}
+		value, ok := args[0].(int32)
+		if !ok {
+			t.Fatalf("isPositive argument has type %T, want int32", args[0])
+		}
+		if value > 0 {
+			return int32(0x101), nil
+		}
+		return int32(0), nil
+	})
+	argumentAddress := probeHeap + 0x500
+	call := func(argument uint64, want uint64) {
+		t.Helper()
+		if err := runtime.memory.WriteUint(argumentAddress, 8, argument); err != nil {
+			t.Fatal(err)
+		}
+		runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+			runtime.JNIEnvHandle(), receiverRef, method, argumentAddress
+		if err := runtime.callImport(runtime.cpu, "JNIEnv.CallBooleanMethodA"); err != nil {
+			t.Fatal(err)
+		}
+		if got := runtime.cpu.X[0]; got != want {
+			t.Fatalf("CallBooleanMethodA returned %d, want normalized %d", got, want)
+		}
+	}
+	call(7, 1)
+	call(0, 0)
+}
+
 func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

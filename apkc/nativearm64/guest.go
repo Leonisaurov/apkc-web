@@ -475,7 +475,7 @@ func supportedGuestImport(name string) bool {
 		"realloc", "strlen", "strcmp", "strncmp",
 		"pthread_mutex_init", "pthread_mutex_destroy", "pthread_mutex_lock", "pthread_mutex_unlock",
 		"JNIEnv.CallStaticObjectMethod", "JNIEnv.CallStaticObjectMethodV", "JNIEnv.CallStaticObjectMethodA",
-		"JNIEnv.CallObjectMethodA", "JNIEnv.CallIntMethodA", "JNIEnv.CallVoidMethodA",
+		"JNIEnv.CallObjectMethodA", "JNIEnv.CallBooleanMethodA", "JNIEnv.CallIntMethodA", "JNIEnv.CallVoidMethodA",
 		"AndroidBitmap_getInfo", "AndroidBitmap_lockPixels", "AndroidBitmap_unlockPixels",
 		"JNIEnv.GetFloatArrayElements", "JNIEnv.GetPrimitiveArrayCritical",
 		"JNIEnv.ReleaseFloatArrayElements", "JNIEnv.ReleasePrimitiveArrayCritical",
@@ -859,7 +859,7 @@ func (r *Guest) installJNITables() error {
 		23: "JNIEnv.DeleteLocalRef",
 		24: "JNIEnv.IsSameObject", 25: "JNIEnv.NewLocalRef", 31: "JNIEnv.GetObjectClass",
 		33: "JNIEnv.GetMethodID", 113: "JNIEnv.GetStaticMethodID",
-		36: "JNIEnv.CallObjectMethodA", 51: "JNIEnv.CallIntMethodA", 63: "JNIEnv.CallVoidMethodA",
+		36: "JNIEnv.CallObjectMethodA", 39: "JNIEnv.CallBooleanMethodA", 51: "JNIEnv.CallIntMethodA", 63: "JNIEnv.CallVoidMethodA",
 		114: "JNIEnv.CallStaticObjectMethod", 115: "JNIEnv.CallStaticObjectMethodV",
 		116: "JNIEnv.CallStaticObjectMethodA",
 		94:  "JNIEnv.GetFieldID", 95: "JNIEnv.GetObjectField",
@@ -1304,7 +1304,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = result
-	case "JNIEnv.CallObjectMethodA", "JNIEnv.CallIntMethodA", "JNIEnv.CallVoidMethodA":
+	case "JNIEnv.CallObjectMethodA", "JNIEnv.CallBooleanMethodA", "JNIEnv.CallIntMethodA", "JNIEnv.CallVoidMethodA":
 		result, err := r.callInstanceMethodA(c, name, x1, x2, x3)
 		if err != nil {
 			return err
@@ -1319,6 +1319,18 @@ func (r *Guest) callImport(c *CPU, name string) error {
 				return fmt.Errorf("JNI %s: %w", name, err)
 			}
 			c.X[0] = ref
+			break
+		}
+		if name == "JNIEnv.CallBooleanMethodA" {
+			value, ok := jniInt32(result)
+			if !ok {
+				return fmt.Errorf("JNI %s returned %T for %s", name, result, r.jniMethodIDs[x2].signature)
+			}
+			if value != 0 {
+				c.X[0] = 1
+			} else {
+				c.X[0] = 0
+			}
 			break
 		}
 		value, ok := jniInt32(result)
@@ -2872,6 +2884,9 @@ func (r *Guest) callInstanceMethodA(c *CPU, variant string, receiverRef, methodR
 		return nil, fmt.Errorf("JNI %s cannot call method with return type %q", variant, returnKind)
 	}
 	if variant == "JNIEnv.CallIntMethodA" && returnKind != "I" {
+		return nil, fmt.Errorf("JNI %s cannot call method with return type %q", variant, returnKind)
+	}
+	if variant == "JNIEnv.CallBooleanMethodA" && returnKind != "Z" {
 		return nil, fmt.Errorf("JNI %s cannot call method with return type %q", variant, returnKind)
 	}
 	if variant == "JNIEnv.CallObjectMethodA" && !jniReferenceFieldSignature(returnKind) {

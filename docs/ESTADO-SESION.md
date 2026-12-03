@@ -7,19 +7,25 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §537 — retorno de objeto por callback JNI
+### Entrega más reciente: §538 — retorno booleano por callback JNI
 
-Una DSO ARM64 obtiene `readPayload()Ljava/lang/Object;` mediante `GetMethodID`, invoca
-`CallObjectMethodA` y retorna el `jobject` al DEX. La APK confirma que conserva identidad (`1`). Pasa
-en Go, WASM/Node y Chromium; la matriz de Chromium termina **270/0**, con 595 solicitudes locales y
-cero WebSockets. WASM: 20.281.274 bytes (`9469e2e4…`); APK: 15.446 bytes (`c77fa51b…`); DSO:
-4.928 bytes (`9be4ac97…`). La suite raíz con seis exclusiones externas termina
-`ok github.com/ajinasokan/apkc 136.678s`; `nativearm64` pasa en 0.053 s. Evidencia:
+Una DSO ARM64 invoca `isPositive(int)` en DEX mediante `CallBooleanMethodA`; la APK verifica `1` y
+`0`. La prueba integrada pasa en Go, WASM/Node y Chromium. La matriz de Chromium termina **270/0**,
+con 603 solicitudes locales y cero WebSockets. WASM: 20.283.193 bytes (`0f404451…`); APK: 16.096
+bytes (`86d1b95b…`); DSO: 4.928 bytes (`036b3974…`). La suite raíz con seis exclusiones externas
+termina `ok github.com/ajinasokan/apkc 141.420s`; `nativearm64` pasa en 0.032 s. Evidencia:
+`docs/evidencia/139-jni-boolean-callbacks.md`.
+
+Los callbacks cubren solo `CallBooleanMethodA`, `CallObjectMethodA`, `CallVoidMethodA` y
+`CallIntMethodA` con métodos disponibles en DEX; las demás familias y variantes JNI, llamadas a APIs
+externas y resolución completa de IDs siguen pendientes.
+
+### Entrega anterior: §537 — retorno de objeto por callback JNI
+
+`CallObjectMethodA` devuelve a DEX el objeto de `readPayload()` con su identidad preservada. La APK
+compara el resultado con la instancia original e imprime `1`. Pasa en Go, WASM/Node y Chromium 270/0;
+la suite raíz termina en 136.678 s con seis exclusiones. Evidencia:
 `docs/evidencia/138-jni-object-callbacks.md`.
-
-El subconjunto de callbacks cubre solo `CallObjectMethodA`, `CallVoidMethodA` y `CallIntMethodA`
-con métodos disponibles en DEX; las demás familias y variantes JNI, llamadas a APIs externas y
-resolución completa de IDs siguen pendientes.
 
 ### Entrega anterior: §536 — callbacks Java desde DSO
 

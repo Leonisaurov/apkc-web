@@ -387,6 +387,11 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     pasan; Chromium termina 270/0, 595 solicitudes locales y cero WebSockets. Solo se añade este
     slot A; las demás familias/variantes JNI y callbacks a APIs externas siguen pendientes. Evidencia:
     `docs/evidencia/138-jni-object-callbacks.md`.
+    Actualización (§538, retorno booleano por callback DEX, fecha 2026-12-03): `CallBooleanMethodA`
+    pasa `isPositive(int)` a DEX y normaliza ambos resultados `1, 0`; Go nativo, WASM/Node, suite raíz
+    (141.420 s con seis exclusiones) y Chromium pasan. Chromium termina 270/0, 603 solicitudes
+    locales y cero WebSockets. Las demás familias/variantes JNI y APIs externas siguen pendientes.
+    Evidencia: `docs/evidencia/139-jni-boolean-callbacks.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
