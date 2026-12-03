@@ -1546,3 +1546,18 @@ produce 22 líneas iguales a Go/WASM. La suite Go amplia no se repitió para est
 de campo primitivo están cubiertos, pero las APIs de arreglos primitivos, llamadas JNI generales,
 excepciones ART y compatibilidad general de ELF/Bionic siguen pendientes. Evidencia:
 [`docs/evidencia/126-jni-campos-primitivos.md`](evidencia/126-jni-campos-primitivos.md).
+
+## §526 — intercambio JNI de `int[]` entre DEX y ARM64
+
+El guest implementa `NewIntArray`, `Get/ReleaseIntArrayElements`, las regiones de lectura/escritura
+y el acceso crítico para `int[]`. El puente DEX crea el arreglo dentro del guest, lo entrega como
+argumento nativo y copia el contenido modificado de regreso al arreglo Dalvik. Una APK fixture
+contiene una DSO ARM64 que suma 7 al índice 1 de `{4,10,2}`; DEX recibe `17` como retorno y vuelve a
+leer `17` en el mismo elemento.
+
+La prueba directa verifica longitud, `isCopy`, commit/abort, regiones, acceso crítico y rango
+inválido. Pasa en Go nativo y WASM/Node; Chromium/WASM termina 270/0, con 575 solicitudes locales y
+cero WebSockets. APK: 7.581 bytes (`96a6c263…`); WASM: 19.981.038 bytes (`9baf95aa…`). La
+integración cubre solo `int[]`: faltan los otros arreglos primitivos, arrays creados/devueltos por
+JNI y excepciones ART. La DSO es sintética, por lo que no demuestra compatibilidad general con
+Bionic ni con apps completas. Evidencia: [`docs/evidencia/127-jni-int-arrays.md`](evidencia/127-jni-int-arrays.md).

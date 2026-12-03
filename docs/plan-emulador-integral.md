@@ -65,8 +65,10 @@ ofrece Studio.
   acceso de campo estático JNI con `<clinit>` y la jerarquía DEX: la APK mide que una clase calcula
   un entero una vez antes de que una DSO lo lea. §525 implementa los accesores de campos `boolean`,
   `byte`, `char`, `short`, `float` y `double` estáticos y de instancia; el test directo cubre todos
-  y la APK confirma el wrap de un `byte` de instancia a través de DEX/JNI. Siguen pendientes las
-  APIs JNI para arreglos primitivos, la
+  y la APK confirma el wrap de un `byte` de instancia a través de DEX/JNI. §526 añade creación,
+  elementos, regiones y acceso crítico para `int[]`; una DSO ARM64 cambia un elemento y el DEX
+  recibe el valor actualizado en Go nativo, WASM/Node y Chromium. Siguen pendientes los demás tipos
+  de arreglos primitivos, arrays creados/devueltos por JNI, la
   asignabilidad de elementos, semántica completa de excepciones e inicialización concurrente,
   validación
   ART de tipos/accesibilidad y JNI completo; tampoco equivale a ejecutar una app real completa.
@@ -310,7 +312,10 @@ comportamiento; fallos con stack y método de DEX identificables.
    que una DSO lea un campo calculado una sola vez por `<clinit>`. §525 implementa los accesores de
    campos primitivos `boolean`/`byte`/`char`/`short`/`float`/`double` estáticos y de instancia; una
    APK con DSO prueba el wrap `byte` en DEX/JNI, y los slots de todos los tipos pasan tests directos.
-   Siguen pendientes APIs de elementos para arreglos primitivos, asignabilidad/`ArrayStoreException`,
+   §526 implementa las operaciones JNI de creación, elementos, regiones y acceso crítico para
+   `int[]`; la fixture APK prueba que la mutación de la DSO vuelve al mismo arreglo DEX.
+   Siguen pendientes otros tipos de arreglos primitivos, APIs JNI para arrays creados/devueltos,
+   asignabilidad/`ArrayStoreException`,
    la cadena ART de errores de inicializador, otros objetos creados desde JNI y llamadas Java desde
    un `jmethodID`.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo

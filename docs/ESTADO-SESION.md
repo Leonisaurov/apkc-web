@@ -7,7 +7,24 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §525
+### Entrega más reciente: §526
+
+El guest añade las APIs JNI de `int[]`: creación, longitud, elementos, regiones y acceso crítico.
+El puente comparte la misma matriz entre DEX y la DSO ARM64, y copia sus cambios de regreso. La
+fixture APK recibe `{4,10,2}`, suma 7 al índice 1 y entrega `17` como retorno y como lectura DEX
+posterior. Las pruebas focales pasan en Go nativo y WASM/Node; Chromium termina 270/0, 575
+solicitudes del mismo origen y cero WebSockets. El WASM de producción mide 19.981.038 bytes
+(SHA-256 `9baf95aa0c0ba92ea46e9622c5432ba388a1fd7d4f5ad60af921145cf9370831`); la APK mide 7.581
+bytes (SHA-256 `96a6c26360ad3852682ede090db0cefc251682c2506a1654e3c1460e60db8e7d`). La integración
+solo cubre `int[]`; los otros arreglos primitivos, arrays creados/devueltos por JNI y excepciones ART
+siguen pendientes. Evidencia: `docs/evidencia/127-jni-int-arrays.md`.
+
+§526 está publicado en el emulador (`03b0feac0102f1bde5ba8d58e9ef93a4548e34d3`) y en el gitlink de
+Studio (`24e2701377e806927a9804e2ccfab5f8fd8c8cfe`).
+Próximo frente de F6: completar los demás arreglos primitivos JNI; F0 sigue abierto y no se declara
+soporte general por nombre de app.
+
+### Entrega anterior: §525
 
 El guest instala `Get/SetBooleanField`, `ByteField`, `CharField`, `ShortField`, `FloatField` y
 `DoubleField` en slots de instancia y estáticos. Los tests directos verifican los seis tipos en ambos
@@ -22,9 +39,7 @@ slots directos. Las APIs de arreglos primitivos, llamadas JNI generales y excepc
 pendientes. Evidencia: `docs/evidencia/126-jni-campos-primitivos.md`.
 
 §525 está publicado en el emulador (`6dffd1f097539deac8487b3f2c527c968cbece65`) y en el gitlink de
-Studio (`1ba67fafaa528124cfb152f03a18e579b05e18c5`). Próximo frente de F6: implementar y medir las
-APIs JNI de arreglos primitivos restantes; F0 sigue abierto y no se declara soporte general por
-nombre de app.
+Studio (`1ba67fafaa528124cfb152f03a18e579b05e18c5`).
 
 ## Actualizaciones anteriores al 2026-12-01
 

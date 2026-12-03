@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"reflect"
 	"testing"
 )
 
@@ -490,6 +491,120 @@ func TestGuestJNIPrimitiveFieldConversionsAndSlots(t *testing.T) {
 				t.Fatalf("GetStatic%sField after set=%d, want %d", tc.signature, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestGuestJNIIntArrayElementsRegionsAndCritical(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := runtime.memory.ReadUint(runtime.JNIEnvHandle(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(slot int, args ...uint64) uint64 {
+		t.Helper()
+		function, readErr := runtime.memory.ReadUint(table+uint64(slot*8), 8)
+		if readErr != nil || function == 0 {
+			t.Fatalf("JNIEnv slot %d missing: function=%#x error=%v", slot, function, readErr)
+		}
+		value, callErr := runtime.Call(function, args, nil)
+		if callErr != nil {
+			t.Fatalf("JNIEnv slot %d: %v", slot, callErr)
+		}
+		return value
+	}
+	env := runtime.JNIEnvHandle()
+	array := call(179, env, 3)
+	if err := runtime.SetIntArray(array, []int32{1, -2, 3}); err != nil {
+		t.Fatal(err)
+	}
+	if got := call(171, env, array); got != 3 {
+		t.Fatalf("GetArrayLength(int[])=%d, want 3", got)
+	}
+	copyFlag, err := runtime.allocate(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ptr := call(187, env, array, copyFlag)
+	if ptr == 0 {
+		t.Fatal("GetIntArrayElements returned a null pointer")
+	}
+	if got, err := runtime.memory.ReadUint(copyFlag, 1); err != nil || got != 1 {
+		t.Fatalf("GetIntArrayElements isCopy=%d, error=%v, want 1", got, err)
+	}
+	if got, err := runtime.memory.ReadUint(ptr+4, 4); err != nil || int32(uint32(got)) != -2 {
+		t.Fatalf("int[] pinned data[1]=%d, error=%v, want -2", int32(uint32(got)), err)
+	}
+	if err := runtime.memory.WriteUint(ptr+4, 4, 17); err != nil {
+		t.Fatal(err)
+	}
+	call(195, env, array, ptr, 0)
+	if got := runtime.IntArray(array)[1]; got != 17 {
+		t.Fatalf("ReleaseIntArrayElements did not commit: %d", got)
+	}
+	region, err := runtime.allocate(8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(203, env, array, 0, 2, region)
+	first, err := runtime.memory.ReadUint(region, 4)
+	if err != nil || int32(uint32(first)) != 1 {
+		t.Fatalf("GetIntArrayRegion[0]=%d error=%v", int32(uint32(first)), err)
+	}
+	second, err := runtime.memory.ReadUint(region+4, 4)
+	if err != nil || int32(uint32(second)) != 17 {
+		t.Fatalf("GetIntArrayRegion[1]=%d error=%v", int32(uint32(second)), err)
+	}
+	if err := runtime.memory.WriteUint(region, 4, 21); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.memory.WriteUint(region+4, 4, 22); err != nil {
+		t.Fatal(err)
+	}
+	call(211, env, array, 1, 2, region)
+	if got := runtime.IntArray(array); !reflect.DeepEqual(got, []int32{1, 21, 22}) {
+		t.Fatalf("SetIntArrayRegion=%v, want [1 21 22]", got)
+	}
+	ptr = call(187, env, array, copyFlag)
+	if err := runtime.memory.WriteUint(ptr+4, 4, 99); err != nil {
+		t.Fatal(err)
+	}
+	call(195, env, array, ptr, 2) // JNI_ABORT discards the copied changes.
+	if got := runtime.IntArray(array); !reflect.DeepEqual(got, []int32{1, 21, 22}) {
+		t.Fatalf("JNI_ABORT changed int[]: %v", got)
+	}
+	ptr = call(187, env, array, copyFlag)
+	if err := runtime.memory.WriteUint(ptr+4, 4, 23); err != nil {
+		t.Fatal(err)
+	}
+	call(195, env, array, ptr, 1) // JNI_COMMIT copies changes and leaves the buffer usable.
+	if got := runtime.IntArray(array); got[1] != 23 {
+		t.Fatalf("JNI_COMMIT did not copy back: %v", got)
+	}
+	call(195, env, array, ptr, 0) // The matching release completes the pinned-buffer lifetime.
+	critical := call(222, env, array, copyFlag)
+	if critical == 0 {
+		t.Fatal("GetPrimitiveArrayCritical(int[]) returned null")
+	}
+	if err := runtime.memory.WriteUint(critical, 4, 31); err != nil {
+		t.Fatal(err)
+	}
+	call(223, env, array, critical, 0)
+	if got := runtime.IntArray(array)[0]; got != 31 {
+		t.Fatalf("ReleasePrimitiveArrayCritical did not commit: %v", runtime.IntArray(array))
+	}
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.GetIntArrayRegion"); err == nil {
+		t.Fatal("GetIntArrayRegion accepted an out-of-range region")
+	}
+	byteArray, err := runtime.NewByteArray([]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1] = env, byteArray
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.GetIntArrayElements"); err == nil {
+		t.Fatal("GetIntArrayElements accepted byte[]")
 	}
 }
 
