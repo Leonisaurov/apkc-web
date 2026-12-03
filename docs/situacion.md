@@ -1786,3 +1786,12 @@ una DSO ARM64. Go nativo, WASM/Node y Chromium pasan; Chromium termina 270/0 con
 locales y cero WebSockets. WASM: 20.288.673 bytes (`016d8616…`); APK: 17.389 bytes (`9946e254…`);
 DSO: 4.928 bytes (`43ce93b8…`). La suite raíz con seis exclusiones termina en 150.317 s. Evidencia:
 [`docs/evidencia/141-jni-double-callbacks.md`](evidencia/141-jni-double-callbacks.md).
+
+## §541 — una DSO ARM64 recibe un `float` desde callback DEX
+
+`CallFloatMethodA` (slot 57) invoca `readCallbackFloat()F`, interpreta `return` como bits IEEE-754 y
+entrega `1.625` en `S0`. El test directo confirma los 32 bits y la APK valida el cruce completo con
+una DSO ARM64. Go nativo, WASM/Node y Chromium pasan; Chromium termina 270/0 con 610 solicitudes
+locales y cero WebSockets. WASM: 20.291.735 bytes (`24b22b77…`); APK: 18.048 bytes (`75b2ced6…`);
+DSO: 4.928 bytes (`9d661489…`). La suite raíz con seis exclusiones termina en 155.725 s. Evidencia:
+[`docs/evidencia/142-jni-float-callbacks.md`](evidencia/142-jni-float-callbacks.md).

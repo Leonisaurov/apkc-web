@@ -1690,6 +1690,38 @@ func TestGuestJNIInstanceDoubleMethodAReturnsInD0(t *testing.T) {
 	}
 }
 
+func TestGuestJNIInstanceFloatMethodAReturnsInS0(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver := &nativeObjectFixture{value: 7}
+	receiverRef, err := runtime.NewObjectRef(receiver, "fixture/Callback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	method, err := runtime.methodID("fixture/Callback", "readCallbackFloat", "()F", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const result float32 = 1.625
+	runtime.SetInstanceMethodInvoker(func(owner, name, signature string, actualReceiver any, args []any) (any, error) {
+		if owner != "fixture/Callback" || name != "readCallbackFloat" || signature != "()F" ||
+			actualReceiver != receiver || len(args) != 0 {
+			t.Fatalf("host float callback=(%q,%q,%q,%T,%#v), want readCallbackFloat()F", owner, name, signature, actualReceiver, args)
+		}
+		return int32(math.Float32bits(result)), nil
+	})
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+		runtime.JNIEnvHandle(), receiverRef, method, 0
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.CallFloatMethodA"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := binary.LittleEndian.Uint32(runtime.cpu.V[0][:4]), math.Float32bits(result); got != want {
+		t.Fatalf("CallFloatMethodA returned S0 bits %#x, want %#x", got, want)
+	}
+}
+
 func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

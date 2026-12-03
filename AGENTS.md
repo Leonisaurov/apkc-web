@@ -402,6 +402,10 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     WASM/Node, suite raíz (150.317 s con seis exclusiones) y Chromium pasan; Chromium termina 270/0,
     583 solicitudes locales y cero WebSockets. Evidencia:
     `docs/evidencia/141-jni-double-callbacks.md`.
+    Actualización (§541, callback DEX `float`, fecha 2026-12-03): `CallFloatMethodA` usa el slot 57,
+    interpreta los bits IEEE-754 del `return` DEX y entrega `1.625` en S0. Go nativo, WASM/Node,
+    suite raíz (155.725 s con seis exclusiones) y Chromium pasan; Chromium termina 270/0, 610
+    solicitudes locales y cero WebSockets. Evidencia: `docs/evidencia/142-jni-float-callbacks.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
