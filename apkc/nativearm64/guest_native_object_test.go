@@ -1691,6 +1691,79 @@ func TestGuestJNINewObjectACallsDEXConstructorAndUsesLocalReference(t *testing.T
 	runtime.EndLocalRefFrame(mark)
 }
 
+func TestGuestJNINewObjectVariadicFormsDecodeConstructorArguments(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classRef := runtime.EnsureClassRef("fixture/Created")
+	method, err := runtime.methodID("fixture/Created", "<init>", "(I)V", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		jvalues = probeHeap + 0x400
+		vaList  = probeHeap + 0x500
+		grBase  = probeHeap + 0x600
+		vrBase  = probeHeap + 0x700
+		stack   = probeHeap + 0x800
+	)
+	if err := runtime.memory.WriteUint(jvalues, 8, 73); err != nil {
+		t.Fatal(err)
+	}
+	for offset, value := range map[uint64]uint64{0: stack, 8: grBase + 8, 16: vrBase + 128} {
+		if err := runtime.memory.WriteUint(vaList+offset, 8, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := runtime.memory.WriteUint(vaList+24, 4, 0xfffffff8); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.memory.WriteUint(vaList+28, 4, 0xffffff80); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.memory.WriteUint(grBase, 8, 73); err != nil {
+		t.Fatal(err)
+	}
+	created := &nativeConstructedFixture{value: 73}
+	calls := 0
+	runtime.SetConstructorInvoker(func(owner, signature string, args []any) (any, error) {
+		calls++
+		if owner != "fixture/Created" || signature != "(I)V" || !reflect.DeepEqual(args, []any{int32(73)}) {
+			t.Fatalf("constructor callback=(%q,%q,%#v)", owner, signature, args)
+		}
+		return created, nil
+	})
+	for _, variant := range []string{"JNIEnv.NewObject", "JNIEnv.NewObjectV", "JNIEnv.NewObjectA"} {
+		t.Run(variant, func(t *testing.T) {
+			mark := runtime.BeginLocalRefFrame()
+			argument := uint64(73)
+			switch variant {
+			case "JNIEnv.NewObjectV":
+				argument = vaList
+			case "JNIEnv.NewObjectA":
+				argument = jvalues
+			}
+			runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+				probeJNIEnv, classRef, method, argument
+			if err := runtime.callImport(runtime.cpu, variant); err != nil {
+				t.Fatalf("%s: %v", variant, err)
+			}
+			ref := runtime.cpu.X[0]
+			if identity, ok := runtime.ObjectRef(ref); !ok || identity != created {
+				t.Fatalf("%s returned ref=%#x identity=%#v, want constructor object %p", variant, ref, identity, created)
+			}
+			runtime.EndLocalRefFrame(mark)
+			if _, ok := runtime.ObjectRef(ref); ok {
+				t.Fatalf("%s result ref %#x survived its native frame", variant, ref)
+			}
+		})
+	}
+	if calls != 3 {
+		t.Fatalf("constructor host called %d times, want 3 variants", calls)
+	}
+}
+
 func TestGuestJNIInstancePrimitiveMethodVariantsReturnDEXValues(t *testing.T) {
 	returnCases := []struct {
 		name, descriptor    string

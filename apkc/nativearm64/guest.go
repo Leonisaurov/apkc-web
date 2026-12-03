@@ -457,7 +457,7 @@ func supportedGuestImport(name string) bool {
 	case "JavaVM.GetEnv", "JNIEnv.GetVersion", "JNIEnv.FindClass", "JNIEnv.IsSameObject",
 		"JNIEnv.NewLocalRef", "JNIEnv.GetObjectClass", "JNIEnv.DeleteLocalRef",
 		"JNIEnv.NewGlobalRef", "JNIEnv.DeleteGlobalRef",
-		"JNIEnv.GetMethodID", "JNIEnv.GetStaticMethodID", "JNIEnv.NewObjectA",
+		"JNIEnv.GetMethodID", "JNIEnv.GetStaticMethodID", "JNIEnv.NewObject", "JNIEnv.NewObjectV", "JNIEnv.NewObjectA",
 		"JNIEnv.GetFieldID", "JNIEnv.GetObjectField", "JNIEnv.GetBooleanField", "JNIEnv.GetByteField",
 		"JNIEnv.GetCharField", "JNIEnv.GetShortField", "JNIEnv.GetIntField", "JNIEnv.GetLongField",
 		"JNIEnv.GetFloatField", "JNIEnv.GetDoubleField", "JNIEnv.SetBooleanField", "JNIEnv.SetByteField",
@@ -872,7 +872,8 @@ func (r *Guest) installJNITables() error {
 		15: "JNIEnv.ExceptionOccurred", 17: "JNIEnv.ExceptionClear",
 		21: "JNIEnv.NewGlobalRef", 22: "JNIEnv.DeleteGlobalRef",
 		23: "JNIEnv.DeleteLocalRef",
-		24: "JNIEnv.IsSameObject", 25: "JNIEnv.NewLocalRef", 30: "JNIEnv.NewObjectA", 31: "JNIEnv.GetObjectClass",
+		24: "JNIEnv.IsSameObject", 25: "JNIEnv.NewLocalRef", 28: "JNIEnv.NewObject", 29: "JNIEnv.NewObjectV",
+		30: "JNIEnv.NewObjectA", 31: "JNIEnv.GetObjectClass",
 		33: "JNIEnv.GetMethodID", 113: "JNIEnv.GetStaticMethodID",
 		34: "JNIEnv.CallObjectMethod", 35: "JNIEnv.CallObjectMethodV", 36: "JNIEnv.CallObjectMethodA",
 		114: "JNIEnv.CallStaticObjectMethod", 115: "JNIEnv.CallStaticObjectMethodV",
@@ -1242,8 +1243,8 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = id
-	case "JNIEnv.NewObjectA":
-		ref, err := r.newObjectA(c, x1, x2, x3)
+	case "JNIEnv.NewObject", "JNIEnv.NewObjectV", "JNIEnv.NewObjectA":
+		ref, err := r.newObject(c, name, x1, x2, x3)
 		if err != nil {
 			return err
 		}
@@ -3145,63 +3146,76 @@ func (r *Guest) callInstanceMethod(c *CPU, variant string, receiverRef, methodRe
 	return r.instanceMethodInvoker(method.class, method.name, method.signature, receiver.identity, arguments)
 }
 
-func (r *Guest) newObjectA(c *CPU, classRef, methodRef, argumentPointer uint64) (uint64, error) {
+func (r *Guest) newObject(c *CPU, variant string, classRef, methodRef, argumentPointer uint64) (uint64, error) {
 	method, ok := r.jniMethodIDs[methodRef]
 	if !ok || method.static {
-		return 0, fmt.Errorf("JNI NewObjectA received unknown or static method ID %#x", methodRef)
+		return 0, fmt.Errorf("JNI %s received unknown or static method ID %#x", variant, methodRef)
 	}
 	class := r.classes[classRef]
 	if class == "" || class != method.class {
-		return 0, fmt.Errorf("JNI NewObjectA class reference %q does not match method owner %q", class, method.class)
+		return 0, fmt.Errorf("JNI %s class reference %q does not match method owner %q", variant, class, method.class)
 	}
 	if method.name != "<init>" {
-		return 0, fmt.Errorf("JNI NewObjectA requires <init>, got %s", method.name)
+		return 0, fmt.Errorf("JNI %s requires <init>, got %s", variant, method.name)
 	}
 	close := strings.IndexByte(method.signature, ')')
 	if close < 0 || method.signature[close+1:] != "V" {
-		return 0, fmt.Errorf("JNI NewObjectA constructor must return void, got %q", method.signature)
+		return 0, fmt.Errorf("JNI %s constructor must return void, got %q", variant, method.signature)
 	}
 	if r.constructorInvoker == nil {
-		return 0, fmt.Errorf("JNI NewObjectA has no Java constructor host")
+		return 0, fmt.Errorf("JNI %s has no Java constructor host", variant)
 	}
 	kinds, err := jniParameterKinds(method.signature)
 	if err != nil {
 		return 0, err
 	}
-	words, err := readJNIArgumentsFromJValues(c.Memory, argumentPointer, kinds)
+	var words []uint64
+	switch variant {
+	case "JNIEnv.NewObjectA":
+		words, err = readJNIArgumentsFromJValues(c.Memory, argumentPointer, kinds)
+	case "JNIEnv.NewObjectV":
+		words, err = readJNIArgumentsFromVAList(c.Memory, argumentPointer, kinds)
+	case "JNIEnv.NewObject":
+		words, err = readJNIArgumentsFromVariadicRegisters(c, kinds)
+	default:
+		return 0, fmt.Errorf("JNI %s is unsupported", variant)
+	}
 	if err != nil {
-		return 0, fmt.Errorf("JNI NewObjectA %s.%s arguments: %w", method.class, method.signature, err)
+		return 0, fmt.Errorf("JNI %s %s.%s arguments: %w", variant, method.class, method.signature, err)
+	}
+	if variant != "JNIEnv.NewObjectA" {
+		words = normalizeJNIVariadicArguments(kinds, words)
 	}
 	arguments, err := r.decodeJNIArguments(kinds, words)
 	if err != nil {
-		return 0, fmt.Errorf("JNI NewObjectA %s.%s arguments: %w", method.class, method.signature, err)
+		return 0, fmt.Errorf("JNI %s %s.%s arguments: %w", variant, method.class, method.signature, err)
 	}
 	value, err := r.constructorInvoker(method.class, method.signature, arguments)
 	if r.pendingException != nil {
 		return 0, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("JNI NewObjectA %s.<init>%s: %w", method.class, method.signature, err)
+		return 0, fmt.Errorf("JNI %s %s.<init>%s: %w", variant, method.class, method.signature, err)
 	}
 	if value == nil {
-		return 0, fmt.Errorf("JNI NewObjectA constructor %s.<init>%s returned no object", method.class, method.signature)
+		return 0, fmt.Errorf("JNI %s constructor %s.<init>%s returned no object", variant, method.class, method.signature)
 	}
 	ref, err := r.newInstanceMethodObjectRef(value)
 	if err != nil {
-		return 0, fmt.Errorf("JNI NewObjectA %s.<init>%s: %w", method.class, method.signature, err)
+		return 0, fmt.Errorf("JNI %s %s.<init>%s: %w", variant, method.class, method.signature, err)
 	}
 	object, ok := r.objectRefs[ref]
 	if !ok || object.identity == nil {
-		return 0, fmt.Errorf("JNI NewObjectA constructor %s.<init>%s returned a null object reference", method.class, method.signature)
+		return 0, fmt.Errorf("JNI %s constructor %s.<init>%s returned a null object reference", variant, method.class, method.signature)
 	}
 	target := jniObjectReferenceDescriptor(method.class)
 	source := jniObjectReferenceDescriptor(object.class)
 	assignable, known := r.referenceAssignable(target, source)
 	if !known {
-		return 0, fmt.Errorf("JNI NewObjectA cannot verify that %s is assignable to %s", source, target)
+		return 0, fmt.Errorf("JNI %s cannot verify that %s is assignable to %s", variant, source, target)
 	}
 	if !assignable {
-		return 0, fmt.Errorf("JNI NewObjectA constructor returned %s for class %s", source, target)
+		return 0, fmt.Errorf("JNI %s constructor returned %s for class %s", variant, source, target)
 	}
 	return ref, nil
 }
@@ -3906,7 +3920,7 @@ func (r *Guest) SetInstanceMethodInvoker(invoke JNIInstanceMethodInvoker) {
 	r.instanceMethodInvoker = invoke
 }
 
-// SetConstructorInvoker connects JNI NewObjectA to the host DEX allocator and constructor.
+// SetConstructorInvoker connects JNI object construction to the host DEX allocator and constructor.
 func (r *Guest) SetConstructorInvoker(invoke JNIConstructorInvoker) {
 	r.constructorInvoker = invoke
 }

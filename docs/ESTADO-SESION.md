@@ -7,15 +7,24 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §550 — creación de objetos DEX con `NewObjectA`
+### Entrega más reciente: §551 — constructores JNI `NewObject`, `NewObjectV` y `NewObjectA`
+
+Los slots 28/29/30 ya crean instancias DEX con argumentos de registros variádicos, `va_list` y
+`jvalue[]`. Tres DSOs ARM64 construyen `NativePayload(int)` y DEX lee `73` en cada ruta. Pruebas
+focales pasan en Go nativo y WASM/Node; la suite amplia termina en 134.879 s con seis exclusiones
+por fixtures externos ausentes. Chromium termina **270/0**, con 582 solicitudes locales y cero
+WebSockets. WASM: 20.041.963 bytes (`7b194c8f…`); APK: 30.432 bytes (`01762a03…`); las tres DSOs
+miden 4.928 bytes. Evidencia: `docs/evidencia/152-jni-new-object-variadic.md`.
+
+### Entrega anterior: §550 — creación de objetos DEX con `NewObjectA`
 
 El slot 30 crea un objeto con `jvalue[]`, ejecuta el `<init>` DEX y devuelve una referencia local.
 Una APK con DSO ARM64 lee `73` desde el campo escrito por el constructor. Pruebas focales pasan en
 Go nativo y WASM/Node; la suite Go amplia termina en 145.862 s con seis exclusiones por fixtures
 externos ausentes. Chromium termina **270/0**, con 602 solicitudes locales y cero WebSockets. WASM:
 20.037.875 bytes (`227ca933…`); APK: 29.170 bytes (`6e6a7f03…`); DSO: 4.928 bytes
-(`6b79ae20…`). Siguen pendientes `NewObject`/`NewObjectV`; esta fixture no certifica ART ni apps
-nativas generales. Evidencia: `docs/evidencia/151-jni-new-object-a.md`.
+(`6b79ae20…`). En el corte de §550 faltaban `NewObject`/`NewObjectV`, que §551 implementa; esta
+fixture no certifica ART ni apps nativas generales. Evidencia: `docs/evidencia/151-jni-new-object-a.md`.
 
 ### Entrega anterior: §549 — callbacks DEX primitivos de instancia en sus tres formas
 

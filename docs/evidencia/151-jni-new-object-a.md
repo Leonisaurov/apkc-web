@@ -4,8 +4,8 @@ El guest ARM64 Go instala `JNIEnv.NewObjectA` en el slot 30. Comprueba que el `j
 con el dueño del `jmethodID`, exige un método de instancia `<init>` con retorno `V`, decodifica los
 parámetros de `jvalue[]` y pide al puente DEX que cree el objeto y ejecute el constructor. La
 referencia devuelta es local a la llamada nativa. El puente inicializa la jerarquía DEX y transforma
-una excepción del constructor en excepción JNI pendiente. Los slots `NewObject` y `NewObjectV` aún
-no están implementados.
+una excepción del constructor en excepción JNI pendiente. Esta entrega cubrió solo el slot `A`;
+§551 amplía la ruta a los slots base y `V`.
 
 `TestGuestJNINewObjectACallsDEXConstructorAndUsesLocalReference` comprueba el argumento `int32(73)`,
 la identidad del objeto devuelto y el fin del ámbito local; rechaza IDs estáticos y clases distintas

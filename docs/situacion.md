@@ -1920,5 +1920,18 @@ La APK fixture incluye `NativePayload(int)` y una DSO ARM64 que llama `FindClass
 WASM/Node y Chromium. Chromium termina **270/0**, con 602 solicitudes locales y cero WebSockets.
 La suite raíz con seis exclusiones termina en 145.862 s y `nativearm64` en 0.139 s. WASM:
 20.037.875 bytes (`227ca933…`); APK: 29.170 bytes (`6e6a7f03…`); DSO: 4.928 bytes
-(`6b79ae20…`). `NewObject` y `NewObjectV` quedan pendientes, igual que ART completo y JNI general.
+(`6b79ae20…`). En este corte, `NewObject` y `NewObjectV` estaban pendientes; §551 completa ambas
+variantes. ART completo y JNI general siguen fuera de alcance.
 Evidencia: [`docs/evidencia/151-jni-new-object-a.md`](evidencia/151-jni-new-object-a.md).
+
+## §551 — las tres formas `NewObject*` crean instancias DEX
+
+Se añadieron los slots 28 y 29, `NewObject` y `NewObjectV`, al puente del constructor JNI ya usado
+por `NewObjectA` (slot 30). La ruta base lee registros ARM64; `V` interpreta la `va_list` AArch64;
+`A` lee `jvalue[]`. Tres DSOs ARM64 de la APK ejecutan el mismo `<init>(I)V`, y DEX recupera `73`
+de cada objeto. El fixture `V` sitúa el argumento en el banco GP salvado de x3. Pruebas focales Go y
+WASM/Node pasan; la suite raíz con seis exclusiones termina en 134.879 s. Chromium termina **270/0**,
+582 solicitudes locales y cero WebSockets. WASM: 20.041.963 bytes (`7b194c8f…`); APK: 30.432
+bytes (`01762a03…`); tres DSOs de 4.928 bytes. `NewObjectA` conserva las validaciones y el retorno
+local de §550. Faltan ART/Bionic general y firmas más amplias de constructores. Evidencia:
+[`docs/evidencia/152-jni-new-object-variadic.md`](evidencia/152-jni-new-object-variadic.md).
