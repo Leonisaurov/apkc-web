@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"math/bits"
 
 	"github.com/ajinasokan/apkc/internal/arm64asm"
 )
@@ -328,6 +329,28 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		}
 		return true, nil
 	}
+	if w&0x7e000000 == 0x36000000 { // TBZ / TBNZ
+		bit := int(((w >> 31) & 1) << 5)
+		bit |= int((w >> 19) & 31)
+		set := readX(rd)&(uint64(1)<<bit) != 0
+		nonzero := w&(1<<24) != 0
+		if set == nonzero {
+			c.PC = uint64(int64(pc) + (signExtend(uint64((w>>5)&0x3fff), 14) << 2))
+		}
+		return true, nil
+	}
+	if op == "EXTR" || op == "ROR" && w&0x7f800000 == 0x13800000 && rn == rm {
+		shift := uint((w >> 10) & 63)
+		if width == 32 {
+			shift &= 31
+			value := uint32(readX(rm))>>shift | uint32(readX(rn))<<(32-shift)
+			write(rd, uint64(value), 32)
+		} else {
+			value := readX(rm)>>shift | readX(rn)<<(64-shift)
+			write(rd, value, 64)
+		}
+		return true, nil
+	}
 	if w&0xfffffc1f == 0xd65f0000 { // RET
 		reg := int((w >> 5) & 31)
 		c.PC = readX(reg)
@@ -560,8 +583,52 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		write(rd, result, width)
 		return true, nil
 	}
+	if w&0x1f000000 == 0x1b000000 { // MADD / MSUB and MUL alias
+		accumulator := int((w >> 10) & 31)
+		left, right := readX(rn), readX(rm)
+		if width == 32 {
+			left, right = uint64(uint32(left)), uint64(uint32(right))
+		}
+		value := left * right
+		if accumulator != 31 {
+			acc := readX(accumulator)
+			if width == 32 {
+				acc = uint64(uint32(acc))
+			}
+			if w&(1<<15) != 0 {
+				value -= acc
+			} else {
+				value += acc
+			}
+		}
+		write(rd, value, width)
+		return true, nil
+	}
+	if op == "UDIV" || op == "SDIV" {
+		dividend, divisor := readX(rn), readX(rm)
+		if width == 32 {
+			dividend, divisor = uint64(uint32(dividend)), uint64(uint32(divisor))
+		}
+		if divisor == 0 {
+			write(rd, 0, width)
+			return true, nil
+		}
+		if op == "SDIV" {
+			if width == 32 {
+				write(rd, uint64(uint32(int32(dividend)/int32(divisor))), 32)
+			} else {
+				write(rd, uint64(int64(dividend)/int64(divisor)), 64)
+			}
+		} else {
+			write(rd, dividend/divisor, width)
+		}
+		return true, nil
+	}
 	if w&0xffffffe0 == 0xd53bd040 { // MRS TPIDR_EL0
 		c.X[rd] = c.TLS
+		return true, nil
+	}
+	if op == "NOP" {
 		return true, nil
 	}
 	if op == "LSL" || op == "LSR" || op == "ASR" || op == "ROR" {
@@ -661,10 +728,83 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		}
 		return true, nil
 	}
+	if w&0x3b200c00 == 0x38200800 { // register-offset integer and SIMD load/store
+		if err := c.execRegisterOffsetMem(w, readX, readBase, write, writeSP, writeV); err != nil {
+			return true, err
+		}
+		return true, nil
+	}
 	if w&0x3b200000 == 0x38000000 {
 		if err := c.execUnscaledMem(w, readBase, write, writeSP, writeV); err != nil {
 			return true, err
 		}
+		return true, nil
+	}
+	if op == "SMAXV" || op == "SMINV" || op == "UMAXV" || op == "UMINV" { // AdvSIMD horizontal integer reduction
+		elementBytes := 1 << ((w >> 22) & 3)
+		if elementBytes > 4 {
+			return true, fmt.Errorf("invalid %s element width %d", op, elementBytes*8)
+		}
+		vectorBytes := 8
+		if w&(1<<30) != 0 {
+			vectorBytes = 16
+		}
+		best := vectorLane(c.V[rn], 0, elementBytes)
+		for offset := elementBytes; offset < vectorBytes; offset += elementBytes {
+			candidate := vectorLane(c.V[rn], offset, elementBytes)
+			chooseCandidate := false
+			switch op {
+			case "SMAXV":
+				chooseCandidate = signExtend(candidate, uint(elementBytes*8)) > signExtend(best, uint(elementBytes*8))
+			case "SMINV":
+				chooseCandidate = signExtend(candidate, uint(elementBytes*8)) < signExtend(best, uint(elementBytes*8))
+			case "UMAXV":
+				chooseCandidate = candidate > best
+			case "UMINV":
+				chooseCandidate = candidate < best
+			}
+			if chooseCandidate {
+				best = candidate
+			}
+		}
+		c.V[rd] = Vector{}
+		for i := 0; i < elementBytes; i++ {
+			c.V[rd][i] = byte(best >> (8 * i))
+		}
+		return true, nil
+	}
+	if op == "SMAX" || op == "SMIN" || op == "UMAX" || op == "UMIN" { // AdvSIMD integer min/max by lane
+		elementBytes := 1 << ((w >> 22) & 3)
+		vectorBytes := 8
+		if w&(1<<30) != 0 {
+			vectorBytes = 16
+		}
+		if elementBytes > vectorBytes {
+			return true, fmt.Errorf("invalid %s vector element width %d", op, elementBytes*8)
+		}
+		var result Vector
+		for offset := 0; offset < vectorBytes; offset += elementBytes {
+			a := vectorLane(c.V[rn], offset, elementBytes)
+			b := vectorLane(c.V[rm], offset, elementBytes)
+			chooseA := false
+			switch op {
+			case "SMAX":
+				chooseA = signExtend(a, uint(elementBytes*8)) >= signExtend(b, uint(elementBytes*8))
+			case "SMIN":
+				chooseA = signExtend(a, uint(elementBytes*8)) <= signExtend(b, uint(elementBytes*8))
+			case "UMAX":
+				chooseA = a >= b
+			case "UMIN":
+				chooseA = a <= b
+			}
+			if chooseA {
+				b = a
+			}
+			for i := 0; i < elementBytes; i++ {
+				result[offset+i] = byte(b >> (8 * i))
+			}
+		}
+		c.V[rd] = result
 		return true, nil
 	}
 
@@ -673,6 +813,95 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		return true, err
 	}
 	return false, nil
+}
+
+func (c *CPU) execRegisterOffsetMem(w uint32, readX, readBase func(int) uint64, write func(int, uint64, int), writeSP func(int, uint64, int), writeV func(int, int, uint64)) error {
+	vector := w&(1<<26) != 0
+	size := int((w >> 30) & 3)
+	elem := 1 << size
+	load := (w>>22)&3 != 0
+	if vector {
+		load = w&(1<<22) != 0
+		elem = vectorElementSize(w)
+	}
+	option := (w >> 13) & 7
+	index := int((w >> 16) & 31)
+	offset := extendRegisterOffset(readX(index), option)
+	if w&(1<<12) != 0 {
+		if vector {
+			shift := 0
+			for (1 << shift) < elem {
+				shift++
+			}
+			offset <<= shift
+		} else {
+			offset <<= size
+		}
+	}
+	reg, baseReg := int(w&31), int((w>>5)&31)
+	addr := readBase(baseReg) + offset
+	if vector {
+		if elem != 4 && elem != 8 && elem != 16 {
+			return fmt.Errorf("unsupported SIMD register-offset memory width %d", elem)
+		}
+		if load {
+			if err := c.Memory.Read(addr, c.V[reg][:elem]); err != nil {
+				return err
+			}
+			for i := elem; i < len(c.V[reg]); i++ {
+				c.V[reg][i] = 0
+			}
+			return nil
+		}
+		return c.Memory.Write(addr, c.V[reg][:elem])
+	}
+	if elem > 8 {
+		return fmt.Errorf("unsupported integer register-offset memory width %d", elem)
+	}
+	if !load {
+		var value uint64
+		if reg != 31 {
+			value = c.X[reg]
+		}
+		return c.Memory.WriteUint(addr, elem, value)
+	}
+	value, err := c.Memory.ReadUint(addr, elem)
+	if err != nil {
+		return err
+	}
+	value, bits, err := extendIntegerLoad(value, elem, (w>>22)&3)
+	if err != nil {
+		return err
+	}
+	if bits == 64 {
+		write(reg, value, bits)
+	} else {
+		write(reg, value, bits)
+	}
+	return nil
+}
+
+func extendRegisterOffset(value uint64, option uint32) uint64 {
+	switch option {
+	case 0: // UXTB
+		return uint64(uint8(value))
+	case 1: // UXTH
+		return uint64(uint16(value))
+	case 2: // UXTW
+		return uint64(uint32(value))
+	case 3: // UXTX
+		return value
+	case 4: // SXTB
+		return uint64(signExtend(value, 8))
+	case 5: // SXTH
+		return uint64(signExtend(value, 16))
+	case 6: // SXTW
+		return uint64(signExtend(value, 32))
+	case 7: // SXTX
+		return value
+	default:
+		return 0
+	}
 }
 
 func (c *CPU) execPair(w uint32, readBase func(int) uint64, write func(int, uint64, int)) error {
@@ -909,6 +1138,14 @@ func (c *CPU) vectorScalar(r, n int) uint64 {
 	return binary.LittleEndian.Uint64(c.V[r][:8])
 }
 
+func vectorLane(v Vector, offset, size int) uint64 {
+	var value uint64
+	for i := 0; i < size; i++ {
+		value |= uint64(v[offset+i]) << (8 * i)
+	}
+	return value
+}
+
 func vectorElementSize(w uint32) int {
 	switch (w >> 30) & 3 {
 	case 0:
@@ -927,6 +1164,19 @@ func vectorElementSize(w uint32) int {
 	}
 }
 func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int) uint64, readV func(int, int) uint64, write func(int, uint64, int), writeV func(int, int, uint64)) (bool, error) {
+	if op == "FCVT" {
+		switch w & 0xfffffc00 {
+		case 0x1e22c000: // FCVT Dd, Sn
+			value := float64(math.Float32frombits(uint32(readV(rn, 4))))
+			writeV(rd, 8, math.Float64bits(value))
+		case 0x1e624000: // FCVT Sd, Dn
+			value := float32(math.Float64frombits(readV(rn, 8)))
+			writeV(rd, 4, uint64(math.Float32bits(value)))
+		default:
+			return true, fmt.Errorf("unsupported FCVT encoding")
+		}
+		return true, nil
+	}
 	fpBytes := 4
 	if w&(1<<22) != 0 {
 		fpBytes = 8
@@ -1086,12 +1336,94 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 		}
 		return true, fmt.Errorf("unsupported FMOV encoding")
 	}
+	if op == "MOV" && w&0x9fe0fc00 == 0x0e001c00 { // INS alias: MOV Vd.D[0/1], Xn
+		imm5 := int((w >> 16) & 31)
+		lane := -1
+		switch imm5 {
+		case 8:
+			lane = 0
+		case 24:
+			lane = 1
+		default:
+			return true, fmt.Errorf("unsupported SIMD GPR-to-vector lane encoding %#x", w)
+		}
+		binary.LittleEndian.PutUint64(c.V[rd][lane*8:], readX(rn))
+		return true, nil
+	}
+	if op == "MOV" && w&0x9fa0fc00 == 0x0ea01c00 { // AdvSIMD ORR alias: MOV Vd.8B/16B, Vn.8B/16B
+		if rn != rm {
+			return true, fmt.Errorf("invalid AdvSIMD MOV alias with Rn=%d and Rm=%d", rn, rm)
+		}
+		c.V[rd] = Vector{}
+		width := 16
+		if w&(1<<30) == 0 {
+			width = 8
+		}
+		copy(c.V[rd][:width], c.V[rn][:width])
+		return true, nil
+	}
 	if op == "MOVI" { // zero/vector constants, including the all-zero vector used by this library
 		if w&0x00ffffff == 0x0000e400 {
 			c.V[rd] = Vector{}
 			return true, nil
 		}
-		return true, fmt.Errorf("unsupported MOVI encoding")
+		imm8 := uint64((((w >> 16) & 7) << 5) | ((w >> 5) & 31))
+		cmode := int((w >> 12) & 15)
+		laneBytes := 0
+		var laneValue uint64
+		switch cmode {
+		case 0, 2, 4, 6: // 32-bit lane, LSL #0/#8/#16/#24
+			laneBytes = 4
+			laneValue = (imm8 << uint((cmode/2)*8)) & math.MaxUint32
+		case 8, 9: // 16-bit lane, LSL #0/#8
+			laneBytes = 2
+			laneValue = (imm8 << uint((cmode&1)*8)) & math.MaxUint16
+		case 12, 13: // 32-bit lane with MSL #8/#16
+			laneBytes = 4
+			shift := uint((cmode - 11) * 8)
+			laneValue = (imm8 << shift) | ((uint64(1) << shift) - 1)
+		case 14: // byte lane
+			laneBytes = 1
+			laneValue = imm8
+		default:
+			return true, fmt.Errorf("unsupported MOVI cmode %d", cmode)
+		}
+		vectorBytes := 8
+		if w&(1<<30) != 0 {
+			vectorBytes = 16
+		}
+		c.V[rd] = Vector{}
+		for offset := 0; offset < vectorBytes; offset += laneBytes {
+			for i := 0; i < laneBytes; i++ {
+				c.V[rd][offset+i] = byte(laneValue >> (8 * i))
+			}
+		}
+		return true, nil
+	}
+	if op == "DUP" && w&0xbfe0fc00 == 0x0e000c00 { // AdvSIMD DUP Vd.<T>, Rn
+		imm5 := int((w >> 16) & 31)
+		if imm5 == 0 {
+			return true, fmt.Errorf("invalid AdvSIMD DUP element size")
+		}
+		elementBytes := 1 << bits.TrailingZeros(uint(imm5))
+		if elementBytes > 8 {
+			return true, fmt.Errorf("unsupported AdvSIMD DUP element size %d", elementBytes)
+		}
+		vectorBytes := 8
+		if w&(1<<30) != 0 {
+			vectorBytes = 16
+		}
+		value := readX(rn)
+		if elementBytes < 8 {
+			value &= (uint64(1) << (elementBytes * 8)) - 1
+		}
+		c.V[rd] = Vector{}
+		for offset := 0; offset < vectorBytes; offset += elementBytes {
+			for i := 0; i < elementBytes; i++ {
+				c.V[rd][offset+i] = byte(value >> (8 * i))
+			}
+		}
+		return true, nil
 	}
 	if op == "EXT" {
 		imm := int((w >> 11) & 15)

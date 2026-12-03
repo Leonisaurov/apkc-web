@@ -5082,6 +5082,8 @@ func (e *emisor) empaquetaVarargs(rest []jexpr, arreglo string) error {
 // lo que javac escribe en `new char[] {'a','b'}` (parrafo 87), y `aastore` para referencias y arreglos.
 func guardadoDeArreglo(elem byte) (byte, bool) {
 	switch elem {
+	case 'B', 'Z':
+		return 0x54, true
 	case 'I':
 		return 0x4f, true
 	case 'J':
@@ -5092,6 +5094,8 @@ func guardadoDeArreglo(elem byte) (byte, bool) {
 		return 0x52, true
 	case 'C':
 		return 0x55, true
+	case 'S':
+		return 0x56, true
 	case 'L', '[':
 		return 0x53, true
 	}
@@ -5641,6 +5645,8 @@ func (e *emisor) leeIndice(v jindice) (string, error) {
 	switch elem[0] {
 	case 'I':
 		e.emite(0x2e)
+	case 'B', 'Z':
+		e.emite(0x33)
 	case 'J':
 		e.emite(0x2f)
 	case 'F':
@@ -5650,6 +5656,8 @@ func (e *emisor) leeIndice(v jindice) (string, error) {
 	case 'C':
 		// `caload` 0x34, medido en `Letras.lee` (`aload_0; iload_1; caload; ireturn`, parrafo 87)
 		e.emite(0x34)
+	case 'S':
+		e.emite(0x35)
 	case 'L', '[':
 		e.emite(0x32)
 	default:
@@ -5698,6 +5706,8 @@ func (e *emisor) escribeIndice(v jindice, valor jexpr) error {
 	switch elem[0] {
 	case 'I':
 		e.emite(0x4f)
+	case 'B', 'Z':
+		e.emite(0x54)
 	case 'J':
 		e.emite(0x50)
 	case 'F':
@@ -5707,6 +5717,8 @@ func (e *emisor) escribeIndice(v jindice, valor jexpr) error {
 	case 'C':
 		// `castore` 0x55, medido en `Letras.escribe` (`aload_0; iload_1; iload_2; castore`, parrafo 87)
 		e.emite(0x55)
+	case 'S':
+		e.emite(0x56)
 	case 'L', '[':
 		e.emite(0x53)
 	default:
@@ -7375,6 +7387,8 @@ func (e *emisor) porCadaIterable(v jporCada, dCol, declarado string) error {
 // que no se toca para no mover lo ya medido.
 func (e *emisor) cargaDeArreglo(elem string) error {
 	switch elem[0] {
+	case 'B', 'Z':
+		e.emite(0x33)
 	case 'I':
 		e.emite(0x2e)
 	case 'J':
@@ -7385,6 +7399,8 @@ func (e *emisor) cargaDeArreglo(elem string) error {
 		e.emite(0x31)
 	case 'C':
 		e.emite(0x34) // caload, medido en `Letras.lee` (parrafo 87)
+	case 'S':
+		e.emite(0x35)
 	case 'L', '[':
 		e.emite(0x32)
 	default:

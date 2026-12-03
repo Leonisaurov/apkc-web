@@ -112,12 +112,12 @@ func TestGuestHeapRejectsOverflowAndUnsupportedImports(t *testing.T) {
 	if _, err := r.allocate(math.MaxUint64); err == nil || !strings.Contains(err.Error(), "overflows") {
 		t.Fatalf("overflow allocation error=%v", err)
 	}
-	for _, name := range []string{"malloc", "JNIEnv.RegisterNatives", "__cxa_finalize"} {
+	for _, name := range []string{"malloc", "JNIEnv.RegisterNatives", "__cxa_finalize", "__android_log_print"} {
 		if !supportedGuestImport(name) {
 			t.Errorf("implemented import %q was rejected", name)
 		}
 	}
-	for _, name := range []string{"__android_log_print", "dlopen", "JNIEnv.slot42"} {
+	for _, name := range []string{"dlopen", "JNIEnv.slot42"} {
 		if supportedGuestImport(name) {
 			t.Errorf("unsupported import %q was accepted", name)
 		}

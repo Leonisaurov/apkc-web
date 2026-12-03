@@ -975,9 +975,9 @@ func (a *analisis) aplica(in jvmInstr) ([]int, bool, error) {
 			return nil, false, err
 		}
 		return nil, false, nil
-	case op == 0x2e || op == 0x34: // iaload, caload
-		// el `char` sale del arreglo como entero en la pila del intérprete: `caload` consume arreglo e
-		// indice y empuja `int`, igual que `iaload` (JVMS 2.11.3, medido en `Letras`, parrafo 87)
+	case op == 0x2e || op == 0x33 || op == 0x34 || op == 0x35: // iaload, baload, caload, saload
+		// Los tipos estrechos salen del arreglo como entero en la pila del intérprete; `baload`,
+		// `caload` y `saload` consumen arreglo e índice y empujan `int`, igual que `iaload`.
 		if err := a.sacaEntero(); err != nil {
 			return nil, false, err
 		}
@@ -1018,8 +1018,8 @@ func (a *analisis) aplica(in jvmInstr) ([]int, bool, error) {
 			elem = verifRef(arreglo.clase[1:])
 		}
 		a.empuja(elem)
-	case op == 0x4f || op == 0x55: // iastore, castore
-		// el `castore` consume arreglo, indice y un `int` de la pila (el `char` viaja como entero)
+	case op == 0x4f || op == 0x54 || op == 0x55 || op == 0x56: // iastore, bastore, castore, sastore
+		// Los stores estrechos consumen arreglo, índice y un `int`; el valor viaja como entero.
 		if err := a.sacaEntero(); err != nil {
 			return nil, false, err
 		}

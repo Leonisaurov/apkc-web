@@ -260,6 +260,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `40a468762f9a2b8d6abf24e70032687de849ee55`; los de §514 quedan como registros históricos. La
     suite amplia, el build WASM y Chromium pasan; seis pruebas externas se excluyeron. Evidencia:
     `docs/evidencia/116-glide-webp-jni-real.md`.
+    Actualización (§516, decode WebP real por JNI y Bitmap RGBA en Go/WASM, fecha 2026-12-02): el pin
+    del emulador es `7709fd03fa15bfe78153b9083c126e7e650dc0dc` y el gitlink `HEAD:studio` es
+    `c8716d37083d24fba2a7798558e117f0277b7d27`; los de §515 quedan como registros históricos. La
+    suite Go amplia pasó en 122.490 s con seis fixtures externos omitidos, build WASM y Chromium
+    pasan; en el fixture real decodifica un WebP 2×2 y verifica los píxeles por JNI y desde Dalvik.
+    Evidencia: `docs/evidencia/117-glide-webp-real-decode.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

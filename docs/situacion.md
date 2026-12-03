@@ -1387,3 +1387,16 @@ Quinto intento (`f0-composer`, abandonado sin commit): tampoco produjo `compose:
 - Recuento de ese cierre: el índice pasó a 423 entradas / 424 filas con cabecera y `§453`
   (`docs/evidencia.md:9` actualizado); no se afirma «0 pendientes». Cifra histórica: el recuento
   vigente es 445 entradas / 446 filas con cabecera (`docs/evidencia.md:9`).
+
+## §516 — ejecución de decodificación WebP real
+
+El 2026-12-02, `libglide-webp.so` extraída de `watch-base-runtime.apk` decodificó una imagen WebP
+de 2×2 recibida por JNI como `byte[]`; la Bitmap retornó al DEX, cuyos getters verificaron sus
+dimensiones, stride y primer píxel; los 16 bytes RGBA coincidieron con cuatro píxeles rojos opacos.
+El caso pasa en Go nativo y Go/WASM/Node. En Chromium, Studio terminó 270 comprobaciones con cero
+fallos; el worker WASM cargó la DSO, ejecutó el DEX de fixture y publicó `DECODE_OK`. `nativearm64`
+pasa en ambos targets y el ejecutable WASM mide 19.759.145 bytes (SHA `dbd2cc6f…`). La suite Go
+amplia pasó en 122.490 s con seis pruebas externas omitidas. Esto cierra una ruta de
+decodificación concreta, no la ejecución de una app completa ni la cobertura general de Glide,
+Bionic, ART o JNI. La suite amplia completa sigue dependiendo de seis fixtures externos. Detalle,
+comandos y límites: [`docs/evidencia/117-glide-webp-real-decode.md`](evidencia/117-glide-webp-real-decode.md).

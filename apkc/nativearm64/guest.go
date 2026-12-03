@@ -15,22 +15,23 @@ import (
 )
 
 const (
-	probeStubBase              = uint64(0x20000000)
-	probeStop                  = uint64(0x21000000)
-	probeVM                    = uint64(0x22000000)
-	probeJNIEnv                = uint64(0x22001000)
-	probeVMTable               = uint64(0x22002000)
-	probeJNITable              = uint64(0x22003000)
-	probeRefs                  = uint64(0x22010000)
-	probeStack                 = uint64(0x23000000)
-	probeHeap                  = uint64(0x24000000)
-	probeTLS                   = uint64(0x25000000)
-	probeMethodIDBase          = uint64(0x26000000)
-	probeHeapSize              = uint64(1 << 20)
-	maxGuestImageMemory uint64 = 128 << 20
-	maxGuestLocalRefs          = 4096
-	maxGuestGlobalRefs         = 4096
-	maxGuestPthreadKeys uint32 = 1024
+	probeStubBase                  = uint64(0x20000000)
+	probeStop                      = uint64(0x21000000)
+	probeVM                        = uint64(0x22000000)
+	probeJNIEnv                    = uint64(0x22001000)
+	probeVMTable                   = uint64(0x22002000)
+	probeJNITable                  = uint64(0x22003000)
+	probeRefs                      = uint64(0x22010000)
+	probeStack                     = uint64(0x23000000)
+	probeHeap                      = uint64(0x24000000)
+	probeTLS                       = uint64(0x25000000)
+	probeMethodIDBase              = uint64(0x26000000)
+	probeHeapSize                  = uint64(1 << 20)
+	maxGuestImageMemory     uint64 = 128 << 20
+	maxGuestLocalRefs              = 4096
+	maxGuestGlobalRefs             = 4096
+	maxGuestPthreadKeys     uint32 = 1024
+	maxGuestMemoryOperation        = uint64(16 << 20)
 )
 
 // NativeMethod is a native function resolved through RegisterNatives or a Java_* ELF export.
@@ -38,6 +39,49 @@ type NativeMethod struct {
 	Class, Name, Signature string
 	Entry                  uint64
 	Symbol, Library        string
+}
+
+// GuestLog is an Android log call captured without forwarding guest pointers to the host.
+type GuestLog struct {
+	Priority int32
+	Tag      string
+	Format   string
+}
+
+// GuestBitmap is the bounded pixel store exposed through the AndroidBitmap NDK calls.
+type GuestBitmap struct {
+	Width, Height, Stride, Format uint32
+	pixels                        []byte
+	pixelsAddress                 uint64
+	locked                        bool
+}
+
+// PixelBytes returns a copy of the bitmap's RGBA_8888 pixel data.
+func (b *GuestBitmap) PixelBytes() []byte { return append([]byte(nil), b.pixels...) }
+
+// RGBAAt returns one pixel without exposing the guest-owned backing slice.
+func (b *GuestBitmap) RGBAAt(x, y uint32) (r, g, bl, a byte, ok bool) {
+	if b == nil || x >= b.Width || y >= b.Height || b.Stride < b.Width*4 {
+		return 0, 0, 0, 0, false
+	}
+	offset := uint64(y)*uint64(b.Stride) + uint64(x)*4
+	if offset+4 > uint64(len(b.pixels)) {
+		return 0, 0, 0, 0, false
+	}
+	return b.pixels[offset], b.pixels[offset+1], b.pixels[offset+2], b.pixels[offset+3], true
+}
+
+// SetRGBAAt updates one pixel in the bounded guest bitmap.
+func (b *GuestBitmap) SetRGBAAt(x, y uint32, r, g, bl, a byte) bool {
+	if b == nil || x >= b.Width || y >= b.Height || b.Stride < b.Width*4 {
+		return false
+	}
+	offset := uint64(y)*uint64(b.Stride) + uint64(x)*4
+	if offset+4 > uint64(len(b.pixels)) {
+		return false
+	}
+	b.pixels[offset], b.pixels[offset+1], b.pixels[offset+2], b.pixels[offset+3] = r, g, bl, a
+	return true
 }
 
 type loadedNativeSymbol struct {
@@ -83,6 +127,7 @@ type Guest struct {
 	pthreadValues     map[uint32]uint64
 	nextPthreadKey    uint32
 	freePthreadKeys   []uint32
+	pthreadMutexes    map[uint64]bool
 	nativeSymbols     map[string][]loadedNativeSymbol
 	nativeMethodCache map[nativeMethodKey]NativeMethod
 	jniMethodIDs      map[uint64]jniMethodID
@@ -101,8 +146,10 @@ type Guest struct {
 	localRefPositions map[uint64]localRefPosition
 	localRefLive      map[uint64]bool
 	arrays            map[uint64][]float32
+	byteArrays        map[uint64][]byte
 	arrayData         map[uint64]uint64
 	registered        []NativeMethod
+	logs              []GuestLog
 	nextRef           uint64
 	freeRefs          []uint64
 	heapNext          uint64
@@ -124,11 +171,12 @@ func NewGuest(api int) (*Guest, error) {
 		deletedArrayRefs: map[uint64]bool{},
 		arrayRoots:       map[uint64]uint64{}, localRefFrames: [][]uint64{{}},
 		localRefPositions: map[uint64]localRefPosition{}, localRefLive: map[uint64]bool{},
-		arrays: map[uint64][]float32{}, arrayData: map[uint64]uint64{},
+		arrays: map[uint64][]float32{}, byteArrays: map[uint64][]byte{}, arrayData: map[uint64]uint64{},
 		loaded: map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{},
 		jniLoaded: map[string]bool{}, initDone: map[string]bool{}, libraryNeeded: map[string][]string{},
 		pthreadKeys: map[uint32]uint64{}, pthreadValues: map[uint32]uint64{}, nextPthreadKey: 1,
-		nativeSymbols: map[string][]loadedNativeSymbol{}, nativeMethodCache: map[nativeMethodKey]NativeMethod{},
+		pthreadMutexes: map[uint64]bool{},
+		nativeSymbols:  map[string][]loadedNativeSymbol{}, nativeMethodCache: map[nativeMethodKey]NativeMethod{},
 		jniMethodIDs: map[uint64]jniMethodID{}, jniMethodByKey: map[jniMethodKey]uint64{},
 		nextRef:  probeRefs,
 		heapNext: probeHeap, heapLimit: probeHeap + probeHeapSize, heapAllocs: map[uint64]uint64{}, nextBase: imageBase, api: api,
@@ -198,7 +246,15 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.NewLocalRef", "JNIEnv.GetObjectClass", "JNIEnv.DeleteLocalRef",
 		"JNIEnv.NewGlobalRef", "JNIEnv.DeleteGlobalRef",
 		"JNIEnv.GetMethodID", "JNIEnv.GetStaticMethodID",
-		"JNIEnv.GetFieldID", "JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength",
+		"JNIEnv.GetFieldID", "JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength", "JNIEnv.NewByteArray",
+		"JNIEnv.GetByteArrayElements", "JNIEnv.ReleaseByteArrayElements",
+		"JNIEnv.GetByteArrayRegion", "JNIEnv.SetByteArrayRegion", "JNIEnv.ExceptionCheck",
+		"JNIEnv.ExceptionOccurred", "JNIEnv.ExceptionClear",
+		"__android_log_print", "calloc", "memcpy", "memmove", "memset", "memcmp",
+		"realloc", "strlen", "strcmp", "strncmp",
+		"pthread_mutex_init", "pthread_mutex_destroy", "pthread_mutex_lock", "pthread_mutex_unlock",
+		"JNIEnv.CallStaticObjectMethod", "JNIEnv.CallStaticObjectMethodV", "JNIEnv.CallStaticObjectMethodA",
+		"AndroidBitmap_getInfo", "AndroidBitmap_lockPixels", "AndroidBitmap_unlockPixels",
 		"JNIEnv.GetFloatArrayElements", "JNIEnv.GetPrimitiveArrayCritical",
 		"JNIEnv.ReleaseFloatArrayElements", "JNIEnv.ReleasePrimitiveArrayCritical",
 		"JNIEnv.GetFloatArrayRegion", "JNIEnv.SetFloatArrayRegion",
@@ -216,15 +272,11 @@ func supportedGuestImport(name string) bool {
 // run, while callImport reports the exact unsupported API if execution reaches the trap.
 func deferredGuestImport(name string) bool {
 	switch name {
-	case "AndroidBitmap_getInfo", "AndroidBitmap_lockPixels", "AndroidBitmap_unlockPixels",
-		"__android_log_print", "__google_potentially_blocking_region_begin",
-		"__google_potentially_blocking_region_end", "__sF", "abort", "calloc", "dl_iterate_phdr",
-		"fputc", "fputs", "fwrite", "memcmp", "memcpy", "memmove", "memset", "pthread_cond_destroy",
+	case "__google_potentially_blocking_region_begin",
+		"__google_potentially_blocking_region_end", "__sF", "abort", "dl_iterate_phdr",
+		"fputc", "fputs", "fwrite", "pthread_cond_destroy",
 		"pthread_cond_init", "pthread_cond_signal", "pthread_cond_wait", "pthread_create",
-		"pthread_join",
-		"pthread_mutex_destroy", "pthread_mutex_init", "pthread_mutex_lock", "pthread_mutex_unlock",
-		"pthread_once", "pthread_setspecific", "realloc", "sprintf", "strerror", "strcmp", "strlen",
-		"strncmp", "syscall", "vsnprintf", "write":
+		"pthread_join", "pthread_once", "pthread_setspecific", "sprintf", "strerror", "syscall", "vsnprintf", "write":
 		return true
 	default:
 		return false
@@ -579,14 +631,20 @@ func (r *Guest) installJNITables() error {
 		return err
 	}
 	known := map[int]string{
-		4: "JNIEnv.GetVersion", 6: "JNIEnv.FindClass", 21: "JNIEnv.NewGlobalRef", 22: "JNIEnv.DeleteGlobalRef",
+		4: "JNIEnv.GetVersion", 6: "JNIEnv.FindClass", 15: "JNIEnv.ExceptionOccurred", 17: "JNIEnv.ExceptionClear",
+		21: "JNIEnv.NewGlobalRef", 22: "JNIEnv.DeleteGlobalRef",
 		23: "JNIEnv.DeleteLocalRef",
 		24: "JNIEnv.IsSameObject", 25: "JNIEnv.NewLocalRef", 31: "JNIEnv.GetObjectClass",
 		33: "JNIEnv.GetMethodID", 113: "JNIEnv.GetStaticMethodID",
-		94: "JNIEnv.GetFieldID", 171: "JNIEnv.GetArrayLength", 189: "JNIEnv.GetFloatArrayElements",
+		114: "JNIEnv.CallStaticObjectMethod", 115: "JNIEnv.CallStaticObjectMethodV",
+		116: "JNIEnv.CallStaticObjectMethodA",
+		94:  "JNIEnv.GetFieldID", 171: "JNIEnv.GetArrayLength", 176: "JNIEnv.NewByteArray",
+		184: "JNIEnv.GetByteArrayElements", 189: "JNIEnv.GetFloatArrayElements",
+		192: "JNIEnv.ReleaseByteArrayElements", 200: "JNIEnv.GetByteArrayRegion",
 		197: "JNIEnv.ReleaseFloatArrayElements", 205: "JNIEnv.GetFloatArrayRegion",
-		213: "JNIEnv.SetFloatArrayRegion", 215: "JNIEnv.RegisterNatives",
+		208: "JNIEnv.SetByteArrayRegion", 213: "JNIEnv.SetFloatArrayRegion", 215: "JNIEnv.RegisterNatives",
 		222: "JNIEnv.GetPrimitiveArrayCritical", 223: "JNIEnv.ReleasePrimitiveArrayCritical",
+		228: "JNIEnv.ExceptionCheck",
 	}
 	for i := 0; i < 233; i++ {
 		name := known[i]
@@ -623,6 +681,195 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		c.X[0] = 0
 	case "JNIEnv.GetVersion":
 		c.X[0] = 0x00010006
+	case "JNIEnv.ExceptionCheck":
+		// The guest currently stops on JNI faults, so no pending exception can reach guest code.
+		c.X[0] = 0
+	case "JNIEnv.ExceptionOccurred":
+		c.X[0] = 0
+	case "JNIEnv.ExceptionClear":
+	case "AndroidBitmap_getInfo":
+		bitmap, err := r.bitmapFromRef(x1)
+		if err != nil {
+			return err
+		}
+		info := make([]byte, 20)
+		binary.LittleEndian.PutUint32(info[0:], bitmap.Width)
+		binary.LittleEndian.PutUint32(info[4:], bitmap.Height)
+		binary.LittleEndian.PutUint32(info[8:], bitmap.Stride)
+		binary.LittleEndian.PutUint32(info[12:], bitmap.Format)
+		if err := c.Memory.Write(x2, info); err != nil {
+			return err
+		}
+		c.X[0] = 0
+	case "AndroidBitmap_lockPixels":
+		bitmap, err := r.bitmapFromRef(x1)
+		if err != nil {
+			return err
+		}
+		if bitmap.locked {
+			return fmt.Errorf("AndroidBitmap_lockPixels called while pixels are already locked")
+		}
+		if bitmap.pixelsAddress == 0 {
+			ptr, err := r.allocate(uint64(len(bitmap.pixels) + 16))
+			if err != nil {
+				return err
+			}
+			bitmap.pixelsAddress = ptr
+		}
+		if err := c.Memory.Write(bitmap.pixelsAddress, bitmap.pixels); err != nil {
+			return err
+		}
+		if err := c.Memory.WriteUint(x2, 8, bitmap.pixelsAddress); err != nil {
+			return err
+		}
+		bitmap.locked = true
+		c.X[0] = 0
+	case "AndroidBitmap_unlockPixels":
+		bitmap, err := r.bitmapFromRef(x1)
+		if err != nil {
+			return err
+		}
+		if !bitmap.locked || bitmap.pixelsAddress == 0 {
+			return fmt.Errorf("AndroidBitmap_unlockPixels called without a successful lock")
+		}
+		if err := c.Memory.Read(bitmap.pixelsAddress, bitmap.pixels); err != nil {
+			return err
+		}
+		bitmap.locked = false
+		c.X[0] = 0
+	case "__android_log_print":
+		tag, err := readCString(c.Memory, x1)
+		if err != nil {
+			return err
+		}
+		format, err := readCString(c.Memory, x2)
+		if err != nil {
+			return err
+		}
+		if len(r.logs) < 1024 {
+			r.logs = append(r.logs, GuestLog{Priority: int32(x0), Tag: tag, Format: format})
+		}
+		c.X[0] = 0
+	case "calloc":
+		if x1 != 0 && x0 > probeHeapSize/x1 {
+			return fmt.Errorf("guest calloc size overflows the %d-byte heap", probeHeapSize)
+		}
+		size := x0 * x1
+		if size == 0 {
+			size = 1
+		}
+		ptr, err := r.allocate(size)
+		if err != nil {
+			return err
+		}
+		if err := c.Memory.Write(ptr, make([]byte, int(size))); err != nil {
+			return err
+		}
+		c.X[0] = ptr
+	case "realloc":
+		if x1 == 0 {
+			r.release(x0)
+			c.X[0] = 0
+			return nil
+		}
+		if x0 == 0 {
+			ptr, err := r.allocate(x1)
+			if err != nil {
+				return err
+			}
+			c.X[0] = ptr
+			return nil
+		}
+		oldSize := r.heapAllocs[x0]
+		if oldSize == 0 {
+			return fmt.Errorf("guest realloc received unknown allocation %#x", x0)
+		}
+		ptr, err := r.allocate(x1)
+		if err != nil {
+			return err
+		}
+		count := minU64(oldSize, x1)
+		data := make([]byte, int(count))
+		if err := c.Memory.Read(x0, data); err != nil {
+			r.release(ptr)
+			return err
+		}
+		if err := c.Memory.Write(ptr, data); err != nil {
+			r.release(ptr)
+			return err
+		}
+		r.release(x0)
+		c.X[0] = ptr
+	case "memset":
+		size, err := guestMemorySize(x2)
+		if err != nil {
+			return fmt.Errorf("guest memset: %w", err)
+		}
+		data := make([]byte, size)
+		for i := range data {
+			data[i] = byte(x1)
+		}
+		if err := c.Memory.Write(x0, data); err != nil {
+			return err
+		}
+		c.X[0] = x0
+	case "memcpy", "memmove":
+		size, err := guestMemorySize(x2)
+		if err != nil {
+			return fmt.Errorf("guest %s: %w", name, err)
+		}
+		data := make([]byte, size)
+		if err := c.Memory.Read(x1, data); err != nil {
+			return err
+		}
+		if err := c.Memory.Write(x0, data); err != nil {
+			return err
+		}
+		c.X[0] = x0
+	case "memcmp":
+		size, err := guestMemorySize(x2)
+		if err != nil {
+			return fmt.Errorf("guest memcmp: %w", err)
+		}
+		left, right := make([]byte, size), make([]byte, size)
+		if err := c.Memory.Read(x0, left); err != nil {
+			return err
+		}
+		if err := c.Memory.Read(x1, right); err != nil {
+			return err
+		}
+		result := int64(0)
+		for i := range left {
+			if left[i] != right[i] {
+				result = int64(left[i]) - int64(right[i])
+				break
+			}
+		}
+		c.X[0] = uint64(result)
+	case "strlen":
+		value, err := readCStringLimit(c.Memory, x0, int(probeHeapSize))
+		if err != nil {
+			return err
+		}
+		c.X[0] = uint64(len(value))
+	case "strcmp", "strncmp":
+		limit := int(probeHeapSize)
+		if name == "strncmp" {
+			var err error
+			limit, err = guestMemorySize(x2)
+			if err != nil {
+				return fmt.Errorf("guest strncmp: %w", err)
+			}
+		}
+		left, err := readCStringLimit(c.Memory, x0, limit)
+		if err != nil {
+			return err
+		}
+		right, err := readCStringLimit(c.Memory, x1, limit)
+		if err != nil {
+			return err
+		}
+		c.X[0] = uint64(int64(compareGuestStrings(left, right, limit)))
 	case "JNIEnv.FindClass":
 		class, err := readCString(c.Memory, x1)
 		if err != nil {
@@ -659,6 +906,12 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = id
+	case "JNIEnv.CallStaticObjectMethod", "JNIEnv.CallStaticObjectMethodV", "JNIEnv.CallStaticObjectMethodA":
+		result, err := r.callStaticObjectMethod(c, name, x1, x2, x3)
+		if err != nil {
+			return err
+		}
+		c.X[0] = result
 	case "JNIEnv.DeleteLocalRef":
 		r.DeleteLocalRef(x1)
 	case "JNIEnv.NewGlobalRef":
@@ -707,21 +960,137 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			r.registered = append(r.registered, NativeMethod{Class: class, Name: method, Signature: sig, Entry: entry})
 		}
 		c.X[0] = 0
+	case "JNIEnv.NewByteArray":
+		length := int64(x1)
+		if length < 0 || uint64(length) > probeHeapSize {
+			return fmt.Errorf("JNI NewByteArray length %d is outside the guest limit", length)
+		}
+		ref, err := r.NewByteArray(make([]byte, int(length)))
+		if err != nil {
+			return err
+		}
+		c.X[0] = ref
 	case "JNIEnv.GetArrayLength":
 		if r.deletedArrayRefs[x1] {
 			return fmt.Errorf("JNI GetArrayLength used a deleted local array reference %#x", x1)
 		}
-		values, ok := r.arrays[x1]
-		if !ok {
+		if values, ok := r.arrays[x1]; ok {
+			c.X[0] = uint64(len(values))
+		} else if values, ok := r.byteArrays[x1]; ok {
+			c.X[0] = uint64(len(values))
+		} else {
 			if object, known := r.objectRefs[x1]; known {
-				return fmt.Errorf("JNI GetArrayLength currently supports only float[], got %s", object.class)
+				return fmt.Errorf("JNI GetArrayLength does not support %s", object.class)
 			}
 			return fmt.Errorf("JNI GetArrayLength received unknown array reference %#x", x1)
 		}
-		c.X[0] = uint64(len(values))
+	case "JNIEnv.GetByteArrayElements":
+		if r.deletedArrayRefs[x1] {
+			return fmt.Errorf("JNI GetByteArrayElements used a deleted local array reference %#x", x1)
+		}
+		values, ok := r.byteArrays[x1]
+		if !ok {
+			if x1 == 0 {
+				c.X[0] = 0
+				return nil
+			}
+			if object, known := r.objectRefs[x1]; known {
+				return fmt.Errorf("JNI GetByteArrayElements expects byte[], got %s", object.class)
+			}
+			return fmt.Errorf("JNI GetByteArrayElements received unknown array reference %#x", x1)
+		}
+		root := r.arrayRoots[x1]
+		if root == 0 {
+			root = x1
+			r.arrayRoots[x1] = root
+		}
+		ptr := r.arrayData[root]
+		if ptr == 0 {
+			allocated, err := r.allocate(uint64(len(values) + 16))
+			if err != nil {
+				return err
+			}
+			ptr = allocated
+			r.arrayData[root] = ptr
+		}
+		if err := r.writeByteArray(ptr, values); err != nil {
+			return err
+		}
+		if x2 != 0 {
+			if err := c.Memory.WriteUint(x2, 1, 1); err != nil {
+				return err
+			}
+		}
+		c.X[0] = ptr
+	case "JNIEnv.ReleaseByteArrayElements":
+		if r.deletedArrayRefs[x1] {
+			return fmt.Errorf("JNI ReleaseByteArrayElements used a deleted local array reference %#x", x1)
+		}
+		values, ok := r.byteArrays[x1]
+		if !ok && x1 != 0 {
+			return fmt.Errorf("JNI ReleaseByteArrayElements received unknown array reference %#x", x1)
+		}
+		if ok && x3 != 2 {
+			root := r.arrayRoots[x1]
+			if root == 0 {
+				root = x1
+			}
+			ptr := r.arrayData[root]
+			if ptr == 0 {
+				return fmt.Errorf("JNI ReleaseByteArrayElements without GetByteArrayElements")
+			}
+			updated := make([]byte, len(values))
+			if err := c.Memory.Read(x2, updated); err != nil {
+				return err
+			}
+			copy(values, updated)
+		}
+	case "JNIEnv.GetByteArrayRegion", "JNIEnv.SetByteArrayRegion":
+		if r.deletedArrayRefs[x1] {
+			return fmt.Errorf("JNI byte array region used a deleted local reference %#x", x1)
+		}
+		values, ok := r.byteArrays[x1]
+		start, count := int(x2), int(x3)
+		if !ok || start < 0 || count < 0 || start+count > len(values) {
+			return fmt.Errorf("byte array region out of bounds: start=%d length=%d", start, count)
+		}
+		if name == "JNIEnv.GetByteArrayRegion" {
+			return c.Memory.Write(x4, values[start:start+count])
+		}
+		updated := make([]byte, count)
+		if err := c.Memory.Read(x4, updated); err != nil {
+			return err
+		}
+		copy(values[start:start+count], updated)
 	case "JNIEnv.GetFloatArrayElements", "JNIEnv.GetPrimitiveArrayCritical":
 		if r.deletedArrayRefs[x1] {
 			return fmt.Errorf("JNI GetFloatArrayElements used a deleted local array reference %#x", x1)
+		}
+		if values, ok := r.byteArrays[x1]; ok {
+			root := r.arrayRoots[x1]
+			if root == 0 {
+				root = x1
+				r.arrayRoots[x1] = root
+			}
+			ptr := r.arrayData[root]
+			if ptr == 0 {
+				allocated, err := r.allocate(uint64(len(values) + 16))
+				if err != nil {
+					return err
+				}
+				ptr = allocated
+				r.arrayData[root] = ptr
+			}
+			if err := r.writeByteArray(ptr, values); err != nil {
+				return err
+			}
+			if x2 != 0 {
+				if err := c.Memory.WriteUint(x2, 1, 1); err != nil {
+					return err
+				}
+			}
+			c.X[0] = ptr
+			return nil
 		}
 		values, ok := r.arrays[x1]
 		if !ok {
@@ -755,6 +1124,24 @@ func (r *Guest) callImport(c *CPU, name string) error {
 	case "JNIEnv.ReleaseFloatArrayElements", "JNIEnv.ReleasePrimitiveArrayCritical":
 		if r.deletedArrayRefs[x1] {
 			return fmt.Errorf("JNI ReleaseFloatArrayElements used a deleted local array reference %#x", x1)
+		}
+		if values, ok := r.byteArrays[x1]; ok {
+			if x3 != 2 {
+				root := r.arrayRoots[x1]
+				if root == 0 {
+					root = x1
+				}
+				ptr := r.arrayData[root]
+				if ptr == 0 || ptr != x2 {
+					return fmt.Errorf("JNI ReleasePrimitiveArrayCritical does not match GetPrimitiveArrayCritical")
+				}
+				updated := make([]byte, len(values))
+				if err := c.Memory.Read(ptr, updated); err != nil {
+					return err
+				}
+				copy(values, updated)
+			}
+			return nil
 		}
 		values, ok := r.arrays[x1]
 		if !ok && x1 != 0 {
@@ -844,6 +1231,65 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			break
 		}
 		c.X[0] = r.pthreadValues[key]
+	case "pthread_mutex_init":
+		if x0 == 0 {
+			c.X[0] = 22 // EINVAL
+			break
+		}
+		if _, err := c.Memory.ReadUint(x0, 1); err != nil {
+			return fmt.Errorf("pthread_mutex_init address: %w", err)
+		}
+		if r.pthreadMutexes[x0] {
+			c.X[0] = 16 // EBUSY
+			break
+		}
+		r.pthreadMutexes[x0] = false
+		c.X[0] = 0
+	case "pthread_mutex_destroy":
+		if x0 == 0 {
+			c.X[0] = 22
+			break
+		}
+		if _, err := c.Memory.ReadUint(x0, 1); err != nil {
+			return fmt.Errorf("pthread_mutex_destroy address: %w", err)
+		}
+		if r.pthreadMutexes[x0] {
+			c.X[0] = 16 // EBUSY
+			break
+		}
+		delete(r.pthreadMutexes, x0)
+		c.X[0] = 0
+	case "pthread_mutex_lock":
+		if x0 == 0 {
+			c.X[0] = 22
+			break
+		}
+		if _, err := c.Memory.ReadUint(x0, 1); err != nil {
+			return fmt.Errorf("pthread_mutex_lock address: %w", err)
+		}
+		if r.pthreadMutexes[x0] {
+			c.X[0] = 16 // EBUSY: the single guest thread cannot block on itself.
+			break
+		}
+		if len(r.pthreadMutexes) >= 4096 {
+			return fmt.Errorf("guest pthread mutex limit exceeded")
+		}
+		r.pthreadMutexes[x0] = true
+		c.X[0] = 0
+	case "pthread_mutex_unlock":
+		if x0 == 0 {
+			c.X[0] = 22
+			break
+		}
+		if _, err := c.Memory.ReadUint(x0, 1); err != nil {
+			return fmt.Errorf("pthread_mutex_unlock address: %w", err)
+		}
+		if !r.pthreadMutexes[x0] {
+			c.X[0] = 1 // EPERM
+			break
+		}
+		r.pthreadMutexes[x0] = false
+		c.X[0] = 0
 	case "pthread_setspecific":
 		key := uint32(x0)
 		if _, ok := r.pthreadKeys[key]; !ok {
@@ -871,6 +1317,193 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		return fmt.Errorf("unimplemented guest import %q", name)
 	}
 	return nil
+}
+
+func (r *Guest) callStaticObjectMethod(c *CPU, variant string, classRef, methodRef, argumentPointer uint64) (uint64, error) {
+	method, ok := r.jniMethodIDs[methodRef]
+	if !ok || !method.static {
+		return 0, fmt.Errorf("JNI %s received unknown or non-static method ID %#x", variant, methodRef)
+	}
+	if (method.class != "android/graphics/Bitmap" && method.class != "com/bumptech/glide/integration/webp/WebpBitmapFactory") || method.name != "createBitmap" {
+		return 0, fmt.Errorf("JNI %s does not implement %s.%s%s", variant, method.class, method.name, method.signature)
+	}
+	kinds, err := jniParameterKinds(method.signature)
+	if err != nil {
+		return 0, err
+	}
+	var values []uint64
+	switch variant {
+	case "JNIEnv.CallStaticObjectMethodV":
+		values, err = readJNIArgumentsFromVAList(c.Memory, argumentPointer, kinds)
+	case "JNIEnv.CallStaticObjectMethodA":
+		values, err = readJNIArgumentsFromJValues(c.Memory, argumentPointer, kinds)
+	default:
+		values, err = readJNIArgumentsFromRegisters(c, kinds)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("JNI %s %s.%s%s arguments: %w", variant, method.class, method.name, method.signature, err)
+	}
+	if len(values) != 3 || len(kinds) != 3 || kinds[0] != "I" || kinds[1] != "I" || kinds[2] != "L" {
+		return 0, fmt.Errorf("JNI %s unsupported Bitmap.createBitmap signature %s", variant, method.signature)
+	}
+	width, height := int32(uint32(values[0])), int32(uint32(values[1]))
+	if width <= 0 || height <= 0 {
+		return 0, fmt.Errorf("Bitmap.createBitmap dimensions %dx%d are invalid", width, height)
+	}
+	bitmap, err := newGuestBitmap(uint32(width), uint32(height))
+	if err != nil {
+		return 0, err
+	}
+	return r.NewObjectRef(bitmap, "android/graphics/Bitmap")
+}
+
+func jniParameterKinds(signature string) ([]string, error) {
+	start := strings.IndexByte(signature, '(')
+	end := strings.IndexByte(signature, ')')
+	if start < 0 || end <= start {
+		return nil, fmt.Errorf("invalid JNI method signature %q", signature)
+	}
+	kinds := make([]string, 0, 8)
+	for i := start + 1; i < end; {
+		switch signature[i] {
+		case 'L':
+			semi := strings.IndexByte(signature[i:end], ';')
+			if semi < 0 {
+				return nil, fmt.Errorf("invalid object parameter in JNI signature %q", signature)
+			}
+			kinds = append(kinds, "L")
+			i += semi + 1
+		case '[':
+			i++
+			for i < end && signature[i] == '[' {
+				i++
+			}
+			if i >= end {
+				return nil, fmt.Errorf("invalid array parameter in JNI signature %q", signature)
+			}
+			if signature[i] == 'L' {
+				semi := strings.IndexByte(signature[i:end], ';')
+				if semi < 0 {
+					return nil, fmt.Errorf("invalid array object parameter in JNI signature %q", signature)
+				}
+				i += semi + 1
+			} else {
+				i++
+			}
+			kinds = append(kinds, "L")
+		default:
+			kinds = append(kinds, signature[i:i+1])
+			i++
+		}
+	}
+	return kinds, nil
+}
+
+func readJNIArgumentsFromRegisters(c *CPU, kinds []string) ([]uint64, error) {
+	values := make([]uint64, len(kinds))
+	for i := range kinds {
+		reg := 3 + i
+		if reg < 8 {
+			values[i] = c.X[reg]
+			continue
+		}
+		addr := c.SP + uint64((reg-len(c.X))*8)
+		value, err := c.Memory.ReadUint(addr, 8)
+		if err != nil {
+			return nil, err
+		}
+		values[i] = value
+	}
+	return values, nil
+}
+
+func readJNIArgumentsFromJValues(memory *Memory, address uint64, kinds []string) ([]uint64, error) {
+	values := make([]uint64, len(kinds))
+	for i := range kinds {
+		value, err := memory.ReadUint(address+uint64(i*8), 8)
+		if err != nil {
+			return nil, err
+		}
+		values[i] = value
+	}
+	return values, nil
+}
+
+func readJNIArgumentsFromVAList(memory *Memory, address uint64, kinds []string) ([]uint64, error) {
+	if address == 0 {
+		return nil, fmt.Errorf("null va_list")
+	}
+	stack, err := memory.ReadUint(address, 8)
+	if err != nil {
+		return nil, err
+	}
+	grTop, err := memory.ReadUint(address+8, 8)
+	if err != nil {
+		return nil, err
+	}
+	vrTop, err := memory.ReadUint(address+16, 8)
+	if err != nil {
+		return nil, err
+	}
+	grOffValue, err := memory.ReadUint(address+24, 4)
+	if err != nil {
+		return nil, err
+	}
+	vrOffValue, err := memory.ReadUint(address+28, 4)
+	if err != nil {
+		return nil, err
+	}
+	grOff, vrOff := int32(grOffValue), int32(vrOffValue)
+	values := make([]uint64, len(kinds))
+	for i, kind := range kinds {
+		var argAddress uint64
+		switch kind {
+		case "F", "D":
+			if vrOff < 0 {
+				argAddress = uint64(int64(vrTop) + int64(vrOff))
+				vrOff += 16
+			} else {
+				argAddress = stack
+				stack += 8
+			}
+		default:
+			if grOff < 0 {
+				argAddress = uint64(int64(grTop) + int64(grOff))
+				grOff += 8
+			} else {
+				argAddress = stack
+				stack += 8
+			}
+		}
+		value, err := memory.ReadUint(argAddress, 8)
+		if err != nil {
+			return nil, fmt.Errorf("parameter %d (%s) at %#x: %w", i, kind, argAddress, err)
+		}
+		values[i] = value
+	}
+	return values, nil
+}
+
+func newGuestBitmap(width, height uint32) (*GuestBitmap, error) {
+	pixels := uint64(width) * uint64(height)
+	if width == 0 || height == 0 || pixels > probeHeapSize/4 {
+		return nil, fmt.Errorf("Bitmap.createBitmap dimensions %dx%d exceed the %d-byte guest pixel budget", width, height, probeHeapSize)
+	}
+	stride := width * 4
+	return &GuestBitmap{Width: width, Height: height, Stride: stride, Format: 1,
+		pixels: make([]byte, int(stride*height))}, nil
+}
+
+func (r *Guest) bitmapFromRef(ref uint64) (*GuestBitmap, error) {
+	identity, ok := r.ObjectRef(ref)
+	if !ok {
+		return nil, fmt.Errorf("AndroidBitmap received unknown jobject %#x", ref)
+	}
+	bitmap, ok := identity.(*GuestBitmap)
+	if !ok {
+		return nil, fmt.Errorf("AndroidBitmap expected android.graphics.Bitmap, got %T", identity)
+	}
+	return bitmap, nil
 }
 
 func (r *Guest) allocate(size uint64) (uint64, error) {
@@ -980,6 +1613,10 @@ func (r *Guest) writeFloatArray(addr uint64, values []float32) error {
 	return r.memory.Write(addr, data)
 }
 
+func (r *Guest) writeByteArray(addr uint64, values []byte) error {
+	return r.memory.Write(addr, values)
+}
+
 func (r *Guest) readFloatArray(addr uint64, count int) ([]float32, error) {
 	data := make([]byte, count*4)
 	if err := r.memory.Read(addr, data); err != nil {
@@ -992,9 +1629,23 @@ func (r *Guest) readFloatArray(addr uint64, count int) ([]float32, error) {
 	return values, nil
 }
 
+func guestMemorySize(size uint64) (int, error) {
+	if size > maxGuestMemoryOperation {
+		return 0, fmt.Errorf("operation size %d exceeds the %d-byte guest limit", size, maxGuestMemoryOperation)
+	}
+	return int(size), nil
+}
+
 func readCString(m *Memory, addr uint64) (string, error) {
+	return readCStringLimit(m, addr, 4096)
+}
+
+func readCStringLimit(m *Memory, addr uint64, limit int) (string, error) {
+	if limit < 0 || limit > int(maxGuestMemoryOperation) {
+		return "", fmt.Errorf("invalid guest C string limit %d", limit)
+	}
 	data := make([]byte, 0, 128)
-	for i := 0; i < 4096; i++ {
+	for i := 0; i < limit; i++ {
 		v, err := m.ReadUint(addr+uint64(i), 1)
 		if err != nil {
 			return "", err
@@ -1004,7 +1655,26 @@ func readCString(m *Memory, addr uint64) (string, error) {
 		}
 		data = append(data, byte(v))
 	}
-	return "", fmt.Errorf("unterminated guest string at %#x", addr)
+	return "", fmt.Errorf("unterminated guest string at %#x within %d bytes", addr, limit)
+}
+
+func compareGuestStrings(left, right string, limit int) int {
+	for i := 0; i < limit; i++ {
+		var a, b byte
+		if i < len(left) {
+			a = left[i]
+		}
+		if i < len(right) {
+			b = right[i]
+		}
+		if a != b {
+			return int(a) - int(b)
+		}
+		if a == 0 {
+			return 0
+		}
+	}
+	return 0
 }
 
 func writeCString(m *Memory, addr uint64, s string) error { return m.Write(addr, append([]byte(s), 0)) }
@@ -1022,6 +1692,22 @@ func (r *Guest) newFloatArray(values []float32) uint64 {
 	r.arrayRoots[ref] = ref
 	delete(r.deletedArrayRefs, ref)
 	r.objectRefs[ref] = guestObjectRef{identity: ref, class: "[F"}
+	return ref
+}
+
+func (r *Guest) newByteArray(values []byte) uint64 {
+	var ref uint64
+	if len(r.freeRefs) != 0 {
+		ref = r.freeRefs[len(r.freeRefs)-1]
+		r.freeRefs = r.freeRefs[:len(r.freeRefs)-1]
+	} else {
+		ref = r.nextRef
+		r.nextRef += 0x100
+	}
+	r.byteArrays[ref] = append([]byte(nil), values...)
+	r.arrayRoots[ref] = ref
+	delete(r.deletedArrayRefs, ref)
+	r.objectRefs[ref] = guestObjectRef{identity: ref, class: "[B"}
 	return ref
 }
 
@@ -1058,6 +1744,9 @@ func (r *Guest) Image() *Image { return r.image }
 func (r *Guest) RegisteredMethods() []NativeMethod {
 	return append([]NativeMethod(nil), r.registered...)
 }
+
+// Logs returns the bounded Android log calls captured from guest code.
+func (r *Guest) Logs() []GuestLog { return append([]GuestLog(nil), r.logs...) }
 
 func (r *Guest) jniMethodIDFromCall(c *CPU, classRef, nameAddress, signatureAddress uint64, static bool) (uint64, error) {
 	class := r.classes[classRef]
@@ -1207,7 +1896,9 @@ func (r *Guest) NewObjectRef(identity any, class string) (uint64, error) {
 // BindObjectRef attaches the host object identity to an existing JNI float-array reference so
 // IsSameObject, GetObjectClass, and object-return marshaling use the same Java array identity.
 func (r *Guest) BindObjectRef(ref uint64, identity any, class string) error {
-	if _, ok := r.arrays[ref]; !ok {
+	_, isFloatArray := r.arrays[ref]
+	_, isByteArray := r.byteArrays[ref]
+	if !isFloatArray && !isByteArray {
 		return fmt.Errorf("unknown guest JNI array reference %#x", ref)
 	}
 	typeOf := reflect.TypeOf(identity)
@@ -1228,10 +1919,13 @@ func (r *Guest) ObjectRef(ref uint64) (any, bool) {
 	if !ok {
 		return nil, false
 	}
-	if _, isArray := r.arrays[ref]; isArray && object.identity == ref {
+	_, isFloatArray := r.arrays[ref]
+	_, isByteArray := r.byteArrays[ref]
+	isArray := isFloatArray || isByteArray
+	if isArray && object.identity == ref {
 		return nil, false
 	}
-	if _, isArray := r.arrays[ref]; isArray {
+	if isArray {
 		root := r.arrayRoots[ref]
 		if identity, ok := object.identity.(uint64); ok && identity == root {
 			return nil, false
@@ -1285,6 +1979,25 @@ func (r *Guest) NewLocalRef(ref uint64) (uint64, error) {
 		}
 		return local, nil
 	}
+	if values, isArray := r.byteArrays[ref]; isArray {
+		local, err := r.newLocalRefID()
+		if err != nil {
+			return 0, err
+		}
+		root := r.arrayRoots[ref]
+		if root == 0 {
+			root = ref
+			r.arrayRoots[ref] = root
+		}
+		r.byteArrays[local] = values
+		r.arrayRoots[local] = root
+		if object, ok := r.objectRefs[ref]; ok {
+			r.objectRefs[local] = object
+		} else {
+			r.objectRefs[local] = guestObjectRef{identity: ref, class: "[B"}
+		}
+		return local, nil
+	}
 	if object, ok := r.objectRefs[ref]; ok {
 		local, err := r.newLocalRefID()
 		if err != nil {
@@ -1312,7 +2025,9 @@ func (r *Guest) NewGlobalRef(ref uint64) (uint64, error) {
 	if r.deletedArrayRefs[ref] {
 		return 0, fmt.Errorf("JNI NewGlobalRef received deleted array reference %#x", ref)
 	}
-	_, isArray := r.arrays[ref]
+	_, isFloatArray := r.arrays[ref]
+	_, isByteArray := r.byteArrays[ref]
+	isArray := isFloatArray || isByteArray
 	_, isObject := r.objectRefs[ref]
 	_, isClass := r.classes[ref]
 	if !isArray && !isObject && !isClass {
@@ -1337,6 +2052,19 @@ func (r *Guest) NewGlobalRef(ref uint64) (uint64, error) {
 			r.objectRefs[global] = object
 		} else {
 			r.objectRefs[global] = guestObjectRef{identity: ref, class: "[F"}
+		}
+	} else if values, isArray := r.byteArrays[ref]; isArray {
+		root := r.arrayRoots[ref]
+		if root == 0 {
+			root = ref
+			r.arrayRoots[ref] = root
+		}
+		r.byteArrays[global] = values
+		r.arrayRoots[global] = root
+		if object, ok := r.objectRefs[ref]; ok {
+			r.objectRefs[global] = object
+		} else {
+			r.objectRefs[global] = guestObjectRef{identity: ref, class: "[B"}
 		}
 	} else if object, ok := r.objectRefs[ref]; ok {
 		r.objectRefs[global] = object
@@ -1403,6 +2131,47 @@ func (r *Guest) DeleteLocalRef(ref uint64) {
 		}
 		return
 	}
+	if _, isArray := r.byteArrays[ref]; isArray {
+		root := r.arrayRoots[ref]
+		if root == 0 {
+			root = ref
+		}
+		if wasLocal {
+			delete(r.byteArrays, ref)
+			delete(r.objectRefs, ref)
+			delete(r.arrayRoots, ref)
+			if ref != root {
+				delete(r.arrayData, ref)
+				return
+			}
+			ptr := r.arrayData[root]
+			kept := false
+			for alias, aliasRoot := range r.arrayRoots {
+				if aliasRoot != root {
+					continue
+				}
+				if r.globalRefs[alias] {
+					r.arrayRoots[alias] = alias
+					if ptr != 0 {
+						r.arrayData[alias] = ptr
+					}
+					kept = true
+					continue
+				}
+				delete(r.byteArrays, alias)
+				delete(r.objectRefs, alias)
+				delete(r.arrayRoots, alias)
+				delete(r.arrayData, alias)
+			}
+			delete(r.arrayData, root)
+			if ptr != 0 && !kept {
+				r.release(ptr)
+			}
+		} else {
+			r.deletedArrayRefs[ref] = true
+		}
+		return
+	}
 	delete(r.objectRefs, ref)
 	if class, ok := r.classes[ref]; ok && r.classRefs[class] != ref {
 		delete(r.classes, ref)
@@ -1423,6 +2192,22 @@ func (r *Guest) DeleteGlobalRef(ref uint64) {
 		delete(r.arrayRoots, ref)
 		delete(r.arrayData, ref)
 		delete(r.objectRefs, ref)
+		return
+	}
+	if _, isArray := r.byteArrays[ref]; isArray {
+		root := r.arrayRoots[ref]
+		if root == 0 {
+			root = ref
+		}
+		delete(r.byteArrays, ref)
+		delete(r.objectRefs, ref)
+		delete(r.arrayRoots, ref)
+		if ref == root {
+			if ptr := r.arrayData[root]; ptr != 0 {
+				r.release(ptr)
+				delete(r.arrayData, root)
+			}
+		}
 		return
 	}
 	delete(r.objectRefs, ref)
@@ -1460,6 +2245,91 @@ func (r *Guest) NewFloatArray(values []float32) uint64 { return r.newFloatArray(
 
 // FloatArray returns a copy of a guest float array, or nil if the handle is not a float array.
 func (r *Guest) FloatArray(ref uint64) []float32 { return append([]float32(nil), r.arrays[ref]...) }
+
+// NewByteArray creates a bounded guest JNI byte-array handle for a host-provided value slice.
+func (r *Guest) NewByteArray(values []byte) (uint64, error) {
+	if len(values) > int(probeHeapSize) {
+		return 0, fmt.Errorf("JNI byte array length %d exceeds guest limit %d", len(values), probeHeapSize)
+	}
+	return r.newByteArray(values), nil
+}
+
+// ByteArray returns a copy of a guest JNI byte array.
+func (r *Guest) ByteArray(ref uint64) []byte { return append([]byte(nil), r.byteArrays[ref]...) }
+
+// SetByteArray updates all aliases and any pinned guest-memory copy.
+func (r *Guest) SetByteArray(ref uint64, values []byte) error {
+	if _, ok := r.byteArrays[ref]; !ok {
+		return fmt.Errorf("unknown guest JNI byte-array reference %#x", ref)
+	}
+	if len(values) > int(probeHeapSize) {
+		return fmt.Errorf("JNI byte array length %d exceeds guest limit %d", len(values), probeHeapSize)
+	}
+	copyValues := append([]byte(nil), values...)
+	root := r.arrayRoots[ref]
+	if root == 0 {
+		root = ref
+	}
+	for alias, aliasRoot := range r.arrayRoots {
+		if aliasRoot == root {
+			r.byteArrays[alias] = copyValues
+		}
+	}
+	if ptr := r.arrayData[root]; ptr != 0 {
+		return r.writeByteArray(ptr, copyValues)
+	}
+	return nil
+}
+
+// DeleteByteArray releases the input handle and any pinned guest-memory buffer.
+func (r *Guest) DeleteByteArray(ref uint64) {
+	if ref == 0 || r.globalRefs[ref] {
+		return
+	}
+	if _, ok := r.byteArrays[ref]; !ok {
+		return
+	}
+	root := r.arrayRoots[ref]
+	if root == 0 {
+		root = ref
+	}
+	if root != ref {
+		delete(r.byteArrays, ref)
+		delete(r.objectRefs, ref)
+		delete(r.arrayRoots, ref)
+		delete(r.arrayData, ref)
+		delete(r.deletedArrayRefs, ref)
+		return
+	}
+	ptr := r.arrayData[root]
+	kept := false
+	for alias, aliasRoot := range r.arrayRoots {
+		if aliasRoot != root {
+			continue
+		}
+		if r.globalRefs[alias] {
+			r.arrayRoots[alias] = alias
+			if ptr != 0 {
+				r.arrayData[alias] = ptr
+			}
+			kept = true
+			continue
+		}
+		delete(r.byteArrays, alias)
+		delete(r.objectRefs, alias)
+		delete(r.arrayRoots, alias)
+		delete(r.arrayData, alias)
+	}
+	delete(r.byteArrays, ref)
+	delete(r.objectRefs, ref)
+	delete(r.arrayRoots, ref)
+	delete(r.arrayData, ref)
+	delete(r.deletedArrayRefs, ref)
+	if ptr != 0 && !kept {
+		r.release(ptr)
+	}
+	r.freeRefs = append(r.freeRefs, ref)
+}
 
 // SetFloatArray updates an existing guest float-array handle and its pinned guest-memory copy.
 func (r *Guest) SetFloatArray(ref uint64, values []float32) error {

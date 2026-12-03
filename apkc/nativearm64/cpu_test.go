@@ -65,6 +65,181 @@ func TestAArch64PCRelativeLiteralLoads(t *testing.T) {
 	}
 }
 
+func TestAArch64TestBitBranches(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		word uint32
+		arg  uint64
+		want uint64
+	}{
+		{name: "tbz branches on zero", word: 0x36100040, arg: 0, want: 0},
+		{name: "tbz falls through on one", word: 0x36100040, arg: 4, want: 1},
+		{name: "tbnz branches on one", word: 0x37100040, arg: 4, want: 4},
+		{name: "tbnz falls through on zero", word: 0x37100040, arg: 0, want: 1},
+		{name: "tbnz tests bit 40", word: 0xb7400040, arg: 1 << 40, want: 1 << 40},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			memory := NewMemory()
+			code := make([]byte, 12)
+			binary.LittleEndian.PutUint32(code, test.word)      // branch to ret at PC+8
+			binary.LittleEndian.PutUint32(code[4:], 0xd2800020) // movz x0,#1
+			binary.LittleEndian.PutUint32(code[8:], 0xd65f03c0) // ret
+			if err := memory.Map(0x1000, code); err != nil {
+				t.Fatal(err)
+			}
+			cpu := NewCPU(memory)
+			got, err := cpu.Call(0x1000, 0x2000, 0x4000, []uint64{test.arg}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Fatalf("branch result=%#x, want %#x", got, test.want)
+			}
+		})
+	}
+}
+
+func TestAArch64RegisterOffsetByteLoads(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		word uint32
+		base uint64
+		idx  uint64
+		want uint64
+	}{
+		{name: "ldrb uxtx", word: 0x38616800, base: 0x3000, idx: 2, want: 0xa5},
+		{name: "ldrb uxtw", word: 0x38614800, base: 0x3000, idx: 2, want: 0xa5},
+		{name: "ldrsb x", word: 0x38a16800, base: 0x3000, idx: 2, want: 0xffffffffffffffa5},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			memory := NewMemory()
+			code := make([]byte, 8)
+			binary.LittleEndian.PutUint32(code, test.word)
+			binary.LittleEndian.PutUint32(code[4:], 0xd65f03c0)
+			if err := memory.Map(0x1000, code); err != nil {
+				t.Fatal(err)
+			}
+			if err := memory.Map(test.base, []byte{0x11, 0x22, 0xa5}); err != nil {
+				t.Fatal(err)
+			}
+			cpu := NewCPU(memory)
+			got, err := cpu.Call(0x1000, 0x2000, 0x4000, []uint64{test.base, test.idx}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Fatalf("load result=%#x, want %#x", got, test.want)
+			}
+		})
+	}
+}
+
+func TestAArch64ExtractAliasRotateRight(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		word uint32
+		arg  uint64
+		want uint64
+	}{
+		{name: "x", word: 0x93c12020, arg: 0x0123456789abcdef, want: 0xef0123456789abcd},
+		{name: "w", word: 0x13812020, arg: 0x89abcdef, want: 0xef89abcd},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			memory := NewMemory()
+			code := make([]byte, 8)
+			binary.LittleEndian.PutUint32(code, test.word) // extr x0,x1,x1,#8 / extr w0,w1,w1,#8
+			binary.LittleEndian.PutUint32(code[4:], 0xd65f03c0)
+			if err := memory.Map(0x1000, code); err != nil {
+				t.Fatal(err)
+			}
+			cpu := NewCPU(memory)
+			cpu.X[1] = test.arg
+			cpu.PC = 0x1000
+			if err := cpu.step(); err != nil {
+				t.Fatalf("EXTR step error=%v", err)
+			}
+			if cpu.X[0] != test.want {
+				t.Fatalf("EXTR result=%#x, want %#x", cpu.X[0], test.want)
+			}
+		})
+	}
+}
+
+func TestAArch64ScalarFloatWidthConversions(t *testing.T) {
+	t.Run("single to double", func(t *testing.T) {
+		cpu := NewCPU(NewMemory())
+		binary.LittleEndian.PutUint32(cpu.V[1][:4], math.Float32bits(1.5))
+		handled, err := cpu.exec(0x1e22c020, "FCVT", 0x1000) // fcvt d0,s1
+		if err != nil || !handled {
+			t.Fatalf("FCVT handled=%v error=%v", handled, err)
+		}
+		if got := math.Float64frombits(binary.LittleEndian.Uint64(cpu.V[0][:8])); got != 1.5 {
+			t.Fatalf("FCVT D0,S1=%v, want 1.5", got)
+		}
+	})
+	t.Run("double to single", func(t *testing.T) {
+		cpu := NewCPU(NewMemory())
+		binary.LittleEndian.PutUint64(cpu.V[1][:8], math.Float64bits(1.5))
+		handled, err := cpu.exec(0x1e624020, "FCVT", 0x1000) // fcvt s0,d1
+		if err != nil || !handled {
+			t.Fatalf("FCVT handled=%v error=%v", handled, err)
+		}
+		if got := math.Float32frombits(binary.LittleEndian.Uint32(cpu.V[0][:4])); got != 1.5 {
+			t.Fatalf("FCVT S0,D1=%v, want 1.5", got)
+		}
+	})
+}
+
+func TestAArch64MultiplyAccumulateAndMulAlias(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		word uint32
+		want uint64
+	}{
+		{name: "mul w", word: 0x1b0a7d68, want: 42},
+		{name: "madd x", word: 0x9b0a3168, want: 47}, // x8 = x11*x10 + x12
+		{name: "msub x", word: 0x9b0ab168, want: 37}, // x8 = x11*x10 - x12
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cpu := NewCPU(NewMemory())
+			cpu.X[11], cpu.X[10], cpu.X[12] = 6, 7, 5
+			handled, err := cpu.exec(test.word, "MUL", 0x1000)
+			if err != nil || !handled {
+				t.Fatalf("multiply handled=%v error=%v", handled, err)
+			}
+			if cpu.X[8] != test.want {
+				t.Fatalf("x8=%d, want %d", cpu.X[8], test.want)
+			}
+		})
+	}
+}
+
+func TestAArch64IntegerDivision(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		word uint32
+		op   string
+		a, b uint64
+		want uint64
+	}{
+		{name: "udiv x", word: 0x9ac20820, op: "UDIV", a: 100, b: 7, want: 14},
+		{name: "sdiv w truncates toward zero", word: 0x1ac20c20, op: "SDIV", a: 0xffffffeb, b: 4, want: 0xfffffffb},
+		{name: "udiv by zero", word: 0x9ac20820, op: "UDIV", a: 100, b: 0, want: 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cpu := NewCPU(NewMemory())
+			cpu.X[1], cpu.X[2] = test.a, test.b
+			handled, err := cpu.exec(test.word, test.op, 0x1000)
+			if err != nil || !handled {
+				t.Fatalf("division handled=%v error=%v", handled, err)
+			}
+			if cpu.X[0] != test.want {
+				t.Fatalf("division result=%#x, want %#x", cpu.X[0], test.want)
+			}
+		})
+	}
+}
+
 func TestAArch64ConditionalSelectAndCSet(t *testing.T) {
 	for _, test := range []struct {
 		name     string
@@ -120,6 +295,191 @@ func TestAArch64ScalarFloatImmediateExpansion(t *testing.T) {
 		if got := expandFPImmediate64(tc.imm); got != math.Float64bits(tc.want) {
 			t.Errorf("D imm %#x -> %#016x, want %#016x", tc.imm, got, math.Float64bits(tc.want))
 		}
+	}
+}
+
+func TestAArch64AdvSIMDMoveVectorAlias(t *testing.T) {
+	cpu := NewCPU(NewMemory())
+	cpu.V[0] = Vector{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+	for _, test := range []struct {
+		name string
+		word uint32
+		want Vector
+	}{
+		{name: "16b", word: 0x4ea01c08, want: Vector{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}},
+		{name: "8b zeroes upper half", word: 0x0ea01c08, want: Vector{0, 1, 2, 3, 4, 5, 6, 7}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			handled, err := cpu.exec(test.word, "MOV", 0x1000)
+			if err != nil || !handled {
+				t.Fatalf("AdvSIMD MOV handled=%v error=%v", handled, err)
+			}
+			if cpu.V[8] != test.want {
+				t.Fatalf("V8=%v, want %v", cpu.V[8], test.want)
+			}
+		})
+	}
+	t.Run("insert x register into upper d lane", func(t *testing.T) {
+		cpu.V[0] = Vector{1, 2, 3, 4, 5, 6, 7, 8}
+		cpu.X[9] = 0x1122334455667788
+		handled, err := cpu.exec(0x4e181d20, "MOV", 0x1000) // mov v0.d[1],x9
+		if err != nil || !handled {
+			t.Fatalf("vector lane MOV handled=%v error=%v", handled, err)
+		}
+		if got := binary.LittleEndian.Uint64(cpu.V[0][8:]); got != cpu.X[9] {
+			t.Fatalf("V0.D[1]=%#x, want %#x", got, cpu.X[9])
+		}
+		if cpu.V[0][0] != 1 || cpu.V[0][7] != 8 {
+			t.Fatalf("MOV into D[1] changed the lower lane: %v", cpu.V[0])
+		}
+	})
+}
+
+func TestAArch64AdvSIMDDupFromGeneralRegister(t *testing.T) {
+	tests := []struct {
+		name         string
+		word         uint32
+		reg          int
+		value        uint64
+		elementBytes int
+		vectorBytes  int
+	}{
+		{name: "byte lanes", word: 0x4e010c20, reg: 1, value: 0x1122334455667788, elementBytes: 1, vectorBytes: 16},
+		{name: "halfword lanes", word: 0x4e020c20, reg: 1, value: 0x1122334455667788, elementBytes: 2, vectorBytes: 16},
+		{name: "word lanes", word: 0x4e040c20, reg: 1, value: 0x1122334455667788, elementBytes: 4, vectorBytes: 16},
+		{name: "doubleword lanes used by Glide", word: 0x4e080d00, reg: 8, value: 0x1122334455667788, elementBytes: 8, vectorBytes: 16},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cpu := NewCPU(NewMemory())
+			cpu.V[0] = Vector{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
+			cpu.X[test.reg] = test.value
+			handled, err := cpu.exec(test.word, "DUP", 0x1000)
+			if err != nil || !handled {
+				t.Fatalf("DUP handled=%v error=%v", handled, err)
+			}
+			wantElement := make([]byte, test.elementBytes)
+			for i := range wantElement {
+				wantElement[i] = byte(test.value >> (8 * i))
+			}
+			var want Vector
+			for offset := 0; offset < test.vectorBytes; offset += test.elementBytes {
+				copy(want[offset:offset+test.elementBytes], wantElement)
+			}
+			if cpu.V[0] != want {
+				t.Fatalf("DUP result=%x, want %x", cpu.V[0], want)
+			}
+		})
+	}
+}
+
+func TestAArch64AdvSIMDIntegerMinMax(t *testing.T) {
+	tests := []struct {
+		name string
+		op   string
+		word uint32
+		want [4]int32
+	}{
+		{name: "signed max", op: "SMAX", word: 0x4ea06440, want: [4]int32{4, 7, 8, -9}},
+		{name: "signed min", op: "SMIN", word: 0x4ea06c40, want: [4]int32{-3, -2, 5, -10}},
+		{name: "unsigned max", op: "UMAX", word: 0x6ea06440, want: [4]int32{-3, -2, 8, -9}},
+		{name: "unsigned min", op: "UMIN", word: 0x6ea06c40, want: [4]int32{4, 7, 5, -10}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cpu := NewCPU(NewMemory())
+			for i, value := range [4]int32{-3, 7, 5, -9} {
+				binary.LittleEndian.PutUint32(cpu.V[2][i*4:], uint32(value))
+			}
+			for i, value := range [4]int32{4, -2, 8, -10} {
+				binary.LittleEndian.PutUint32(cpu.V[0][i*4:], uint32(value))
+			}
+			handled, err := cpu.exec(test.word, test.op, 0x1000)
+			if err != nil || !handled {
+				t.Fatalf("%s handled=%v error=%v", test.op, handled, err)
+			}
+			for i, want := range test.want {
+				if got := int32(binary.LittleEndian.Uint32(cpu.V[0][i*4:])); got != want {
+					t.Errorf("lane %d=%d, want %d", i, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestAArch64AdvSIMDIntegerMinMaxReduction(t *testing.T) {
+	tests := []struct {
+		name string
+		op   string
+		word uint32
+		want int32
+	}{
+		{name: "signed max", op: "SMAXV", word: 0x4eb0a800, want: 7},
+		{name: "signed min", op: "SMINV", word: 0x4eb1a800, want: -9},
+		{name: "unsigned max", op: "UMAXV", word: 0x6eb0a800, want: -3},
+		{name: "unsigned min", op: "UMINV", word: 0x6eb1a800, want: 5},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cpu := NewCPU(NewMemory())
+			for i, value := range [4]int32{-3, 7, 5, -9} {
+				binary.LittleEndian.PutUint32(cpu.V[0][i*4:], uint32(value))
+			}
+			handled, err := cpu.exec(test.word, test.op, 0x1000)
+			if err != nil || !handled {
+				t.Fatalf("%s handled=%v error=%v", test.op, handled, err)
+			}
+			if got := int32(binary.LittleEndian.Uint32(cpu.V[0][:4])); got != test.want {
+				t.Fatalf("%s result=%d, want %d", test.op, got, test.want)
+			}
+			for _, b := range cpu.V[0][4:] {
+				if b != 0 {
+					t.Fatalf("%s did not clear upper scalar lanes: %x", test.op, cpu.V[0])
+				}
+			}
+		})
+	}
+}
+
+func TestAArch64AdvSIMDMoveImmediate(t *testing.T) {
+	tests := []struct {
+		name      string
+		word      uint32
+		laneBytes int
+		laneValue uint64
+	}{
+		{name: "8 halfwords", word: 0x4f008420, laneBytes: 2, laneValue: 1}, // MOVI V0.8H, #1
+		{name: "4 words shifted by 16", word: 0x4f004420, laneBytes: 4, laneValue: 0x00010000},
+		{name: "16 bytes", word: 0x4f00e420, laneBytes: 1, laneValue: 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cpu := NewCPU(NewMemory())
+			for i := range cpu.V[0] {
+				cpu.V[0][i] = 0xff
+			}
+			handled, err := cpu.exec(test.word, "MOVI", 0x1000)
+			if err != nil || !handled {
+				t.Fatalf("MOVI handled=%v error=%v", handled, err)
+			}
+			var want Vector
+			for offset := 0; offset < len(want); offset += test.laneBytes {
+				for i := 0; i < test.laneBytes; i++ {
+					want[offset+i] = byte(test.laneValue >> (8 * i))
+				}
+			}
+			if cpu.V[0] != want {
+				t.Fatalf("MOVI result=%x, want %x", cpu.V[0], want)
+			}
+		})
+	}
+}
+
+func TestAArch64NopHint(t *testing.T) {
+	cpu := NewCPU(NewMemory())
+	handled, err := cpu.exec(0xd503201f, "NOP", 0x1000)
+	if err != nil || !handled {
+		t.Fatalf("NOP handled=%v error=%v", handled, err)
 	}
 }
 

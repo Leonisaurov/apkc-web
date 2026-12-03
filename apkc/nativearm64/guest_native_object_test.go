@@ -279,6 +279,133 @@ func TestGuestPthreadSpecificKeysHaveBoundedSingleThreadState(t *testing.T) {
 	}
 }
 
+func TestGuestByteArrayJNIElementsRegionsAndGlobalReference(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := &nativeObjectFixture{value: 7}
+	array, err := runtime.NewByteArray([]byte{0x80, 0xff, 0x01, 0x42})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.BindObjectRef(array, identity, "[B"); err != nil {
+		t.Fatal(err)
+	}
+	if length, err := runtime.Call(runtime.stub("JNIEnv.GetArrayLength"), []uint64{runtime.JNIEnvHandle(), array}, nil); err != nil || length != 4 {
+		t.Fatalf("GetArrayLength=%d error=%v, want 4", length, err)
+	}
+	isCopy, err := runtime.allocate(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := runtime.Call(runtime.stub("JNIEnv.GetByteArrayElements"),
+		[]uint64{runtime.JNIEnvHandle(), array, isCopy}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := runtime.memory.ReadUint(isCopy, 1); err != nil || got != 1 {
+		t.Fatalf("GetByteArrayElements isCopy=%d error=%v, want 1", got, err)
+	}
+	if got := runtime.ByteArray(array); len(got) != 4 || got[0] != 0x80 || got[1] != 0xff {
+		t.Fatalf("initial byte array=%v", got)
+	}
+	if err := runtime.memory.WriteUint(data+1, 1, 0x7e); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.Call(runtime.stub("JNIEnv.ReleaseByteArrayElements"),
+		[]uint64{runtime.JNIEnvHandle(), array, data, 0}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := runtime.ByteArray(array); got[1] != 0x7e {
+		t.Fatalf("ReleaseByteArrayElements did not publish writes: %v", got)
+	}
+	region, err := runtime.allocate(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.Call(runtime.stub("JNIEnv.GetByteArrayRegion"),
+		[]uint64{runtime.JNIEnvHandle(), array, 1, 2, region}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if first, _ := runtime.memory.ReadUint(region, 1); first != 0x7e {
+		t.Fatalf("GetByteArrayRegion first=%#x, want 0x7e", first)
+	}
+	if err := runtime.memory.Write(region, []byte{0x11, 0x22}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.Call(runtime.stub("JNIEnv.SetByteArrayRegion"),
+		[]uint64{runtime.JNIEnvHandle(), array, 1, 2, region}, nil); err != nil {
+		t.Fatal(err)
+	}
+	global, err := runtime.NewGlobalRef(array)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.DeleteByteArray(array)
+	if got := runtime.ByteArray(global); len(got) != 4 || got[1] != 0x11 || got[2] != 0x22 {
+		t.Fatalf("global byte array lost its contents after source release: %v", got)
+	}
+	resolved, ok := runtime.ObjectRef(global)
+	if !ok || resolved != identity {
+		t.Fatalf("global byte array identity=%v ok=%v, want original pointer", resolved, ok)
+	}
+	runtime.DeleteGlobalRef(global)
+}
+
+func TestGuestPthreadMutexModelsSingleThreadLocking(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutex, err := runtime.allocate(8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(name string) uint64 {
+		t.Helper()
+		value, err := runtime.Call(runtime.stub(name), []uint64{mutex, 0, 0}, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return value
+	}
+	if got := call("pthread_mutex_lock"); got != 0 {
+		t.Fatalf("first lock result=%d, want 0", got)
+	}
+	if got := call("pthread_mutex_lock"); got != 16 {
+		t.Fatalf("recursive lock result=%d, want EBUSY(16)", got)
+	}
+	if got := call("pthread_mutex_unlock"); got != 0 {
+		t.Fatalf("unlock result=%d, want 0", got)
+	}
+	if got := call("pthread_mutex_unlock"); got != 1 {
+		t.Fatalf("unlocked mutex result=%d, want EPERM(1)", got)
+	}
+	if got := call("pthread_mutex_destroy"); got != 0 {
+		t.Fatalf("destroy result=%d, want 0", got)
+	}
+}
+
+func TestGuestBitmapPixelAccessIsBounded(t *testing.T) {
+	bitmap, err := newGuestBitmap(2, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bitmap.SetRGBAAt(1, 1, 0x12, 0x34, 0x56, 0x78) {
+		t.Fatal("SetRGBAAt rejected an in-bounds pixel")
+	}
+	if r, g, b, a, ok := bitmap.RGBAAt(1, 1); !ok || [4]byte{r, g, b, a} != [4]byte{0x12, 0x34, 0x56, 0x78} {
+		t.Fatalf("RGBAAt=%#v ok=%v, want [12 34 56 78]", [4]byte{r, g, b, a}, ok)
+	}
+	if bitmap.SetRGBAAt(2, 1, 1, 2, 3, 4) {
+		t.Fatal("SetRGBAAt accepted an out-of-bounds pixel")
+	}
+	if _, _, _, _, ok := bitmap.RGBAAt(1, 2); ok {
+		t.Fatal("RGBAAt accepted an out-of-bounds pixel")
+	}
+}
+
 func TestGuestObjectLocalReferenceLimitIsBounded(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {
