@@ -7,15 +7,21 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §558 — callback JNI a `String.startsWith(String)`
+### Entrega más reciente: §559 — callback JNI a `String.indexOf(String)`
 
-El stub compara prefijos como unidades UTF-16 y lanza `NullPointerException` para un prefijo null.
-Una DSO ARM64 ejecuta `GetMethodID`/`CallBooleanMethodA`, y DEX obtiene `1,0,1,0` con prefijos ASCII,
-emoji y un prefijo que no empieza en la posición cero. Go nativo, WASM/Node, suite amplia, build
-WASM, `node prueba.js` y Chromium pasan. La suite termina en 117.628 s con seis exclusiones;
-Chromium pasa 270/270 con 587 solicitudes locales y cero WebSockets. El emulador está fijado en
-`ea9e43c02f84865d2289b44ed79048db3939b7a6`; el gitlink de Studio en
-`39683c6a2dff897455e23da193869e115f49aaa7`. Detalles y hashes:
+Se añadió la sobrecarga `String.indexOf(String)I`; `indexOf(String,int)` conserva el `fromIndex`.
+Ambas cuentan unidades UTF-16 y null lanza `NullPointerException`. Una DSO ARM64 usa
+`CallIntMethodA`; DEX valida `ñ`, un emoji en índice 1, una búsqueda ausente y el prefijo vacío
+(`1,1,1,1`). Go, WASM/Node, suite amplia, build WASM, `node prueba.js` y Chromium pasan. La suite
+termina en 130.722 s con seis exclusiones; Chromium pasa 270/270 con 580 solicitudes locales y cero
+WebSockets. El emulador está fijado en `07f41d785f66432b628f740cf8e59525e1c012c9`; el gitlink de
+Studio en `228e948d8c66189a0583b1017b2c9c4fc0598376`. Detalles y hashes:
+[`docs/evidencia/160-jni-string-indexof-callback.md`](evidencia/160-jni-string-indexof-callback.md).
+
+### Entrega anterior: §558 — callback JNI a `String.startsWith(String)`
+
+Focales Go 0.036 s y WASM/Node 1.600 s; suite amplia 117.628 s con seis exclusiones; Chromium
+270/0, 587 solicitudes locales y cero WebSockets. Evidencia:
 [`docs/evidencia/159-jni-string-startswith-callback.md`](evidencia/159-jni-string-startswith-callback.md).
 
 ### Entrega anterior: §557 — callback JNI a `String.equals(Object)`

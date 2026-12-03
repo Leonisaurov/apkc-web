@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 528 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 529 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -479,6 +479,13 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     Focales nativa 0.036 s y WASM/Node 1.600 s; suite amplia 117.628 s con seis exclusiones;
     Chromium 270/0, 587 solicitudes locales y cero WebSockets. APK `d0f37789…`, DSO `51aff8fd…`,
     WASM `2cd0b73b…`. Evidencia: `docs/evidencia/159-jni-string-startswith-callback.md`.
+    Actualización (§559, callback JNI a `String.indexOf(String)`, fecha 2026-12-03): pin vigente
+    del emulador `07f41d785f66432b628f740cf8e59525e1c012c9`, gitlink vigente de Studio
+    `228e948d8c66189a0583b1017b2c9c4fc0598376`; las guardias deben coincidir. El stub devuelve
+    índices UTF-16 y conserva `(String,int)`, incluido cadena vacía y NPE de null. Focales Go
+    0.040 s y WASM/Node 1.731 s; suite amplia 130.722 s con seis exclusiones; Chromium 270/0,
+    580 solicitudes locales y cero WebSockets. APK `e124d447…`, DSO `8fe388c1…`, WASM `771aaec7…`.
+    Evidencia: `docs/evidencia/160-jni-string-indexof-callback.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

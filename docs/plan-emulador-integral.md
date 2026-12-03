@@ -400,8 +400,10 @@ comportamiento; fallos con stack y método de DEX identificables.
   `String.equals(Object)Z`, el paso de un argumento `jstring`, el retorno booleano y `null`. §558
   implementa y prueba `String.startsWith(String)Z` por JNI, con comparación UTF-16, prefijo vacío y
   `NullPointerException` para null. El próximo corte prueba `String.indexOf(String)I` para comprobar
-  retorno entero e índices UTF-16 por callback; siguen pendientes la resolución completa de métodos
-  externos y la equivalencia de inicialización con ART.
+  retorno entero e índices UTF-16 por callback. §559 cubre `String.indexOf(String)I`, conserva
+  `fromIndex`, devuelve posiciones en unidades UTF-16 y maneja null/cadena vacía. El siguiente corte
+  prueba `String.substring(I)String` y el retorno de un objeto String desde el callback JNI; siguen
+  pendientes la resolución completa de métodos externos y la equivalencia de inicialización con ART.
   Los fallos internos sin `Throwable` Java conservan el fallback tolerante del preview para no romper apps que
   llaman APIs de framework aún no modeladas.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo

@@ -2041,3 +2041,14 @@ amplia 117.628 s con seis exclusiones; Chromium **270/0**, 587 solicitudes local
 WebSockets. APK 2.127 B (`d0f37789…`), DSO 4.928 B (`51aff8fd…`) y WASM 20.072.125 B
 (`2cd0b73b…`); gzip servido 4.959.730 B (`8b2c2bad…`). Evidencia:
 [`docs/evidencia/159-jni-string-startswith-callback.md`](evidencia/159-jni-string-startswith-callback.md).
+
+## §559 — callback JNI a `String.indexOf(String)`
+
+El stub Java añade la sobrecarga `indexOf(String)I`, conserva `indexOf(String,int)` y busca por
+unidades UTF-16. Null lanza `NullPointerException`; el prefijo vacío retorna 0 o el `fromIndex`
+acotado. Una DSO ARM64 llama por `CallIntMethodA`; DEX valida `ñ` en el índice 5, emoji en el
+índice 1, búsqueda ausente y cadena vacía (`1,1,1,1`). Focales Go 0.040 s y WASM/Node 1.731 s;
+suite amplia 130.722 s con seis exclusiones; Chromium **270/0**, 580 solicitudes locales y cero
+WebSockets. APK 2.162 B (`e124d447…`), DSO 4.928 B (`8fe388c1…`) y WASM 20.073.051 B
+(`771aaec7…`); gzip servido 4.960.656 B (`336406eb…`). Evidencia:
+[`docs/evidencia/160-jni-string-indexof-callback.md`](evidencia/160-jni-string-indexof-callback.md).
