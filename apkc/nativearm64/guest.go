@@ -113,6 +113,12 @@ type JNIFieldAccess interface {
 	SetJNIField(owner, name, signature string, value any) error
 }
 
+// JNIObjectField identifies an object value exposed by a host field adapter. The returned identity
+// must be a non-nil pointer and class must be an internal JVM name, such as java/lang/Object.
+type JNIObjectField interface {
+	JNIObjectField() (identity any, class string, err error)
+}
+
 type nativeMethodKey struct {
 	Class, Name, Signature    string
 	FirstSymbol, SecondSymbol string
@@ -273,8 +279,9 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.NewLocalRef", "JNIEnv.GetObjectClass", "JNIEnv.DeleteLocalRef",
 		"JNIEnv.NewGlobalRef", "JNIEnv.DeleteGlobalRef",
 		"JNIEnv.GetMethodID", "JNIEnv.GetStaticMethodID",
-		"JNIEnv.GetFieldID", "JNIEnv.GetIntField", "JNIEnv.GetLongField",
+		"JNIEnv.GetFieldID", "JNIEnv.GetObjectField", "JNIEnv.GetIntField", "JNIEnv.GetLongField",
 		"JNIEnv.SetIntField", "JNIEnv.SetLongField",
+		"JNIEnv.SetObjectField",
 		"JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength", "JNIEnv.NewByteArray",
 		"JNIEnv.NewString", "JNIEnv.GetStringLength", "JNIEnv.GetStringChars", "JNIEnv.ReleaseStringChars",
 		"JNIEnv.NewStringUTF", "JNIEnv.GetStringUTFLength", "JNIEnv.GetStringUTFChars", "JNIEnv.ReleaseStringUTFChars",
@@ -671,8 +678,9 @@ func (r *Guest) installJNITables() error {
 		33: "JNIEnv.GetMethodID", 113: "JNIEnv.GetStaticMethodID",
 		114: "JNIEnv.CallStaticObjectMethod", 115: "JNIEnv.CallStaticObjectMethodV",
 		116: "JNIEnv.CallStaticObjectMethodA",
-		94:  "JNIEnv.GetFieldID", 100: "JNIEnv.GetIntField", 101: "JNIEnv.GetLongField",
-		109: "JNIEnv.SetIntField", 110: "JNIEnv.SetLongField",
+		94:  "JNIEnv.GetFieldID", 95: "JNIEnv.GetObjectField",
+		100: "JNIEnv.GetIntField", 101: "JNIEnv.GetLongField",
+		104: "JNIEnv.SetObjectField", 109: "JNIEnv.SetIntField", 110: "JNIEnv.SetLongField",
 		171: "JNIEnv.GetArrayLength", 176: "JNIEnv.NewByteArray",
 		163: "JNIEnv.NewString", 164: "JNIEnv.GetStringLength", 165: "JNIEnv.GetStringChars",
 		166: "JNIEnv.ReleaseStringChars", 167: "JNIEnv.NewStringUTF", 168: "JNIEnv.GetStringUTFLength",
@@ -1087,6 +1095,39 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = id
+	case "JNIEnv.GetObjectField":
+		field, ok := r.jniFieldIDs[x2]
+		if !ok || !strings.HasPrefix(field.signature, "L") || !strings.HasSuffix(field.signature, ";") {
+			return fmt.Errorf("JNI GetObjectField received unknown or non-object field ID %#x", x2)
+		}
+		identity, ok := r.ObjectRef(x1)
+		if !ok || identity == nil {
+			return fmt.Errorf("JNI GetObjectField received unknown object reference %#x", x1)
+		}
+		fields, ok := identity.(JNIFieldAccess)
+		if !ok {
+			return fmt.Errorf("JNI GetObjectField object %T does not expose fields", identity)
+		}
+		value, found, err := fields.GetJNIField(field.class, field.name, field.signature)
+		if err != nil {
+			return fmt.Errorf("JNI GetObjectField %s.%s: %w", field.class, field.name, err)
+		}
+		if !found || value == nil {
+			c.X[0] = 0
+			break
+		}
+		objectIdentity, class := value, strings.TrimSuffix(strings.TrimPrefix(field.signature, "L"), ";")
+		if object, ok := value.(JNIObjectField); ok {
+			objectIdentity, class, err = object.JNIObjectField()
+			if err != nil {
+				return fmt.Errorf("JNI GetObjectField %s.%s: %w", field.class, field.name, err)
+			}
+		}
+		ref, err := r.NewObjectRef(objectIdentity, class)
+		if err != nil {
+			return fmt.Errorf("JNI GetObjectField %s.%s: %w", field.class, field.name, err)
+		}
+		c.X[0] = ref
 	case "JNIEnv.GetIntField":
 		field, ok := r.jniFieldIDs[x2]
 		if !ok || field.signature != "I" {
@@ -1128,6 +1169,30 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		if err := fields.SetJNIField(field.class, field.name, field.signature, int32(uint32(x3))); err != nil {
 			return fmt.Errorf("JNI SetIntField %s.%s: %w", field.class, field.name, err)
+		}
+	case "JNIEnv.SetObjectField":
+		field, ok := r.jniFieldIDs[x2]
+		if !ok || !strings.HasPrefix(field.signature, "L") || !strings.HasSuffix(field.signature, ";") {
+			return fmt.Errorf("JNI SetObjectField received unknown or non-object field ID %#x", x2)
+		}
+		identity, ok := r.ObjectRef(x1)
+		if !ok || identity == nil {
+			return fmt.Errorf("JNI SetObjectField received unknown object reference %#x", x1)
+		}
+		fields, ok := identity.(JNIFieldAccess)
+		if !ok {
+			return fmt.Errorf("JNI SetObjectField object %T does not expose fields", identity)
+		}
+		var value any
+		if x3 != 0 {
+			var found bool
+			value, found = r.ObjectRef(x3)
+			if !found || value == nil {
+				return fmt.Errorf("JNI SetObjectField received unknown value reference %#x", x3)
+			}
+		}
+		if err := fields.SetJNIField(field.class, field.name, field.signature, value); err != nil {
+			return fmt.Errorf("JNI SetObjectField %s.%s: %w", field.class, field.name, err)
 		}
 	case "JNIEnv.GetLongField":
 		field, ok := r.jniFieldIDs[x2]

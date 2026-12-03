@@ -1460,3 +1460,22 @@ La corrida completa sin exclusiones falló en tres pruebas al no encontrar `APK_
 `preview-post.json`. No cubre campos estáticos, otros tipos, JNI completo ni ART/Bionic; las dos
 DSO de campos son ARM64 sintéticas. Evidencia y comandos:
 [`docs/evidencia/121-jni-campos-instancia-int-long.md`](evidencia/121-jni-campos-instancia-int-long.md).
+
+## §521 — campos JNI de referencia con identidad Dalvik
+
+`GetObjectField` y `SetObjectField` (`JNIEnv` slots 95/104) ahora resuelven IDs cacheados de campos
+con descriptor `L...;`. El guest crea handles locales del objeto referenciado y compara su identidad
+con `IsSameObject`; al escribir, el objeto vuelve al mapa de campos del objeto Dalvik sin copiarlo.
+El adaptador mantiene también la identidad de strings y bitmaps que pasan por JNI. La prueba de
+integración ejecuta una cuarta DSO ARM64 sintética desde una APK fixture: la native compara el
+objeto leído con el argumento que escribió y el código DEX comprueba la misma identidad en el heap.
+La salida amplía la fixture anterior de `7, 0, 1, 2, 1, 2` a
+`7, 0, 1, 2, 1, 2, 1, 1`.
+
+Pasan las pruebas focales en Go nativo y WASM/Node; la suite amplia Go terminó en 138.013 s con seis
+pruebas que dependen de fixtures externos ausentes excluidas. Chromium ejecutó la APK dentro del
+worker Go/WASM: 270 comprobaciones, cero fallos, 595 solicitudes del mismo origen y cero WebSockets.
+La APK mide 3.720 bytes (`3f26f0e6…`) y el WASM 19.858.792 bytes (`b74d2beb…`). Los campos de
+array, los estáticos, la validación de tipo y las excepciones JNI siguen fuera; la DSO es sintética,
+así que no implica soporte general de bibliotecas nativas. Evidencia:
+[`docs/evidencia/122-jni-campos-referencia-instancia.md`](evidencia/122-jni-campos-referencia-instancia.md).

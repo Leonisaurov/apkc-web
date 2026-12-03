@@ -55,8 +55,11 @@ ofrece Studio.
   Esto no es ART ni una implementación general de Bionic.
   §520 añade IDs JNI de campos estables y cacheados, acceso de instancia `int`/`long` compartido con
   los campos del objeto Dalvik y una APK ARM64 fixture que muta ambos tipos desde dos `.so`; Go,
-  WASM/Node y Chromium comprueban la salida `7, 0, 1, 2, 1, 2`. Los campos estáticos, objetos y
-  demás tipos JNI siguen pendientes; tampoco equivale a ejecutar una app real completa.
+  WASM/Node y Chromium comprueban la salida `7, 0, 1, 2, 1, 2`. §521 añade `GetObjectField` y
+  `SetObjectField` para campos `L...;`; una APK con cuatro DSO comprueba escritura, lectura e
+  identidad Dalvik en Go, WASM/Node y Chromium, con salida `7, 0, 1, 2, 1, 2, 1, 1`. Siguen
+  pendientes los campos estáticos, descriptores de array en estos slots, otros tipos JNI, validación
+  ART de tipos/accesibilidad y JNI completo; tampoco equivale a ejecutar una app real completa.
   Strings fuera de las funciones medidas en §§518-519, `double`, matrices aparte de `float[]`,
   dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports ajenos a la
   lista Go y otros ABI también siguen pendientes.
@@ -286,10 +289,11 @@ comportamiento; fallos con stack y método de DEX identificables.
    §518 implementa `NewString`, `NewStringUTF`, longitudes UTF-16/modified-UTF-8 y las vistas
    `GetString*Chars` con liberación; la APK fixture consulta `GetStringUTFLength` desde una DSO en
    Chromium. §519 añade `GetStringCritical`/`ReleaseStringCritical` y las dos regiones de strings.
-   §520 implementa `GetFieldID` cacheado y acceso a campos de instancia `int` y `long`; una APK con
-   dos `.so` ARM64 lee/incrementa/relee ambos campos desde el guest en Chromium. Siguen pendientes
-   campos estáticos, otros tipos JNI de campo, otros objetos creados desde JNI, `double`, otros
-   arreglos primitivos y llamadas Java desde un `jmethodID`.
+   §§520-521 implementan `GetFieldID` cacheado, acceso a campos de instancia `int`/`long` y
+   referencias `L...;` mediante `Get/SetObjectField`; una APK con cuatro `.so` ARM64 verifica
+   cambios de valores e identidad de objeto en Chromium. Siguen pendientes campos estáticos,
+   descriptores de array en estos slots, otros tipos JNI de campo, otros objetos creados desde JNI,
+   `double`, otros arreglos primitivos y llamadas Java desde un `jmethodID`.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo
    `lib/arm64-v8a/`, rechaza basenames duplicados y carga el grafo `DT_NEEDED` de forma recursiva.
    Primero prepara y reubica todas las ELF; luego mapea, registra símbolos y corre constructores en

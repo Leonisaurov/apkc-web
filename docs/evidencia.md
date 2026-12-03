@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§520` (490 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§521` (491 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -535,6 +535,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §518 | JNI crea, mide y expone strings UTF-16/modified-UTF-8; una APK con `.so` ARM64 consulta `GetStringUTFLength` en Chromium/WASM | [119-jni-string-apis-go-wasm.md](evidencia/119-jni-string-apis-go-wasm.md) |
 | §519 | JNI expone copias UTF-16 por `GetStringCritical` y extrae regiones UTF-16/modified-UTF-8 con límites validados | [120-jni-critical-y-regiones.md](evidencia/120-jni-critical-y-regiones.md) |
 | §520 | JNI cachea IDs de campo y una APK con dos `.so` ARM64 lee y muta campos de instancia `int` y `long` en Go/WASM/Chromium | [121-jni-campos-instancia-int-long.md](evidencia/121-jni-campos-instancia-int-long.md) |
+| §521 | JNI lee y escribe campos de objeto conservando identidad Dalvik; una APK con cuatro DSO devuelve ocho resultados en Chromium/WASM | [122-jni-campos-referencia-instancia.md](evidencia/122-jni-campos-referencia-instancia.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
@@ -542,7 +543,7 @@ aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla si
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
 añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466`, `§467`, `§468`, `§469`, `§470`, `§471`, `§472`, `§473`, `§474`, `§475`, `§476`, `§477`, `§478`, `§479`, `§480`, `§481`, `§482`, `§483`, `§484`, `§485`, `§486`, `§487`, `§488`, `§489`, `§490` y `§491`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
-`§492` a `§501` también se incorporaron después y se sitúan junto al bloque de su fichero, no en orden numérico.
+`§492` a `§521` también se incorporaron después y se sitúan junto al bloque de su fichero, no en orden numérico.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad: **reserva vacía, no medición**), `§315-316` (incremental), `§321-325` (infra),

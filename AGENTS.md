@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 490 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 491 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -290,6 +290,11 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     en Chromium/WASM (270 comprobaciones, 0 fallos). Suite Go amplia 139.427 s, con seis pruebas
     externas excluidas; la corrida sin excluir fixtures falta `APK_FDROID` y `preview-post.json`.
     Evidencia: `docs/evidencia/121-jni-campos-instancia-int-long.md`.
+    Actualización (§521, campos JNI de referencia, fecha 2026-12-02): `Get/SetObjectField` usa los
+    IDs cacheados y mantiene identidad Dalvik; una APK con cuatro DSO imprime `7, 0, 1, 2, 1, 2, 1, 1`.
+    Go nativo y WASM/Node pasan; Chromium termina 270/0, 595 solicitudes locales y cero WebSockets.
+    Suite Go amplia 138.013 s con seis pruebas de fixtures ausentes excluidas. Evidencia:
+    `docs/evidencia/122-jni-campos-referencia-instancia.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

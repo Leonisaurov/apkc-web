@@ -73,10 +73,17 @@ func TestGuestJNIFieldIDsAndIntLongFieldAccess(t *testing.T) {
 	if longFieldID == 0 || longFieldID == fieldID || longFieldID == otherID {
 		t.Fatalf("long field received invalid or aliased JNI ID %#x", longFieldID)
 	}
+	objectFieldID := call(94, "JNIEnv.GetFieldID", env, classRef,
+		allocCString("payload"), allocCString("Lfixture/Payload;"))
+	if objectFieldID == 0 || objectFieldID == fieldID || objectFieldID == longFieldID {
+		t.Fatalf("object field received invalid or aliased JNI ID %#x", objectFieldID)
+	}
 
+	peer := &nativeObjectFixture{value: 73}
 	object := &nativeObjectFixture{fields: map[string]any{
-		"Lfixture/NativeBridge;.count": int32(37),
-		"Lfixture/NativeBridge;.ticks": int64(1 << 40),
+		"Lfixture/NativeBridge;.count":   int32(37),
+		"Lfixture/NativeBridge;.ticks":   int64(1 << 40),
+		"Lfixture/NativeBridge;.payload": peer,
 	}}
 	objectRef, err := runtime.NewObjectRef(object, "fixture/NativeBridge")
 	if err != nil {
@@ -102,6 +109,31 @@ func TestGuestJNIFieldIDsAndIntLongFieldAccess(t *testing.T) {
 	}
 	if got := call(101, "JNIEnv.GetLongField", env, objectRef, longFieldID); got != uint64(longValue) {
 		t.Fatalf("GetLongField after set=%#x, want %#x", got, uint64(longValue))
+	}
+	peerRef, err := runtime.NewObjectRef(peer, "fixture/Payload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fieldRef := call(95, "JNIEnv.GetObjectField", env, objectRef, objectFieldID)
+	if fieldRef == 0 || call(24, "JNIEnv.IsSameObject", env, fieldRef, peerRef) != 1 {
+		t.Fatalf("GetObjectField did not preserve field identity: ref=%#x", fieldRef)
+	}
+	replacement := &nativeObjectFixture{value: 91}
+	replacementRef, err := runtime.NewObjectRef(replacement, "fixture/Payload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(104, "JNIEnv.SetObjectField", env, objectRef, objectFieldID, replacementRef)
+	if got := object.fields["Lfixture/NativeBridge;.payload"]; got != replacement {
+		t.Fatalf("SetObjectField stored %T %#v, want original payload identity %p", got, got, replacement)
+	}
+	fieldRef = call(95, "JNIEnv.GetObjectField", env, objectRef, objectFieldID)
+	if fieldRef == 0 || call(24, "JNIEnv.IsSameObject", env, fieldRef, replacementRef) != 1 {
+		t.Fatalf("GetObjectField after set did not preserve identity: ref=%#x", fieldRef)
+	}
+	call(104, "JNIEnv.SetObjectField", env, objectRef, objectFieldID, 0)
+	if got := call(95, "JNIEnv.GetObjectField", env, objectRef, objectFieldID); got != 0 {
+		t.Fatalf("null SetObjectField left a live value %#x", got)
 	}
 	if _, err := runtime.Call(runtime.stub("JNIEnv.GetIntField"), []uint64{env, objectRef, otherID}, nil); err == nil {
 		t.Fatal("GetIntField accepted a non-int field ID")

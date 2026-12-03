@@ -7,23 +7,24 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-02
 
-### Entrega más reciente: §520
+### Entrega más reciente: §521
 
-`GetFieldID` ahora cachea IDs por clase/nombre/firma y el guest ARM64 comparte `int`/`long` de
-instancia con el mapa de campos Dalvik. Una APK fixture incluye tres DSO ARM64 y produce
-`7, 0, 1, 2, 1, 2`: Go nativo y WASM/Node pasan; Chromium ejecuta la APK en el worker Go/WASM y
-termina 270/0, 595 solicitudes del mismo origen y cero WebSockets. El WASM mide 19.839.584 bytes
-(SHA-256 `4a1cde931881fcd7640357279c56c18986dd6d6c1458d6d87192985c05d5efc3`); la APK mide 3.069
-bytes (SHA-256 `40e3487734e85e94b01a2af1429bb455dc91d1ad852c0117aae7e689903d9ae6`). La suite Go
-amplia pasó en 139.427 s con seis pruebas externas omitidas. Sin exclusiones, tres pruebas fallan
-por `APK_FDROID` y `preview-post.json` ausentes. Campos estáticos, referencias y tipos JNI
-adicionales, callbacks, ART y Bionic general siguen pendientes. Evidencia:
-`docs/evidencia/121-jni-campos-instancia-int-long.md`.
+`GetFieldID` cachea IDs por clase/nombre/firma y el guest ARM64 comparte campos Dalvik de instancia
+`int`, `long` y referencias `L...;`. `Get/SetObjectField` conserva la identidad del objeto a través
+de JNI y permite escribir `null`. La APK fixture incluye cuatro DSO ARM64 y produce
+`7, 0, 1, 2, 1, 2, 1, 1`: Go nativo y WASM/Node pasan; Chromium ejecuta la APK en el worker Go/WASM y
+termina 270/0, con 595 solicitudes del mismo origen y cero WebSockets. El WASM mide 19.858.792 bytes
+(SHA-256 `b74d2beb440fe8c5d7d5eac263b0c9d5906a8e7ae6ad14b0da366c2daf19cca4`); la APK mide 3.720
+bytes (SHA-256 `3f26f0e698007f0e439f18026a72bc63394c88f448247da019079e0aac35d13e`). La suite Go
+amplia pasó en 138.013 s con seis pruebas externas omitidas. Sin exclusiones, tres pruebas fallan
+por `APK_FDROID` y `preview-post.json` ausentes. Campos estáticos, descriptores de array, otros
+tipos JNI, callbacks, ART y Bionic general siguen pendientes. Evidencia:
+`docs/evidencia/122-jni-campos-referencia-instancia.md`.
 
-Pins publicados y verificados: emulador `8df6ac58efad0a4ec5f271cd50e70738d4bad89a`, Studio
-`b28e8841a2b9a967df4536c55ee8ac9531cc7ec3` (su gitlink apunta al mismo SHA del emulador). Próximo
-frente de F6: modelar campos JNI de referencia manteniendo identidad entre guest y Dalvik; F0 sigue
-abierto y no se declara soporte general por nombre de app.
+La implementación §521 está publicada en el repositorio del emulador (`cd40b7571ec85eaff6cce70ca377101d9220a160`)
+y en el gitlink de Studio (`8ed76aad34136bddded13f7354918711925efcdc`). Próximo frente de F6:
+arrays en campos JNI y campos estáticos; F0 sigue abierto y no se declara soporte general por nombre
+de app.
 
 ## Actualizaciones anteriores al 2026-12-01
 
