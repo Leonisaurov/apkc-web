@@ -1296,9 +1296,13 @@ func TestGuestJNINewObjectArrayPreservesTypeElementsAndLocalLifetime(t *testing.
 	other := runtime.EnsureClassRef("example/NotString")
 	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
 		runtime.JNIEnvHandle(), 1, other, value
-	if err := runtime.callImport(runtime.cpu, "JNIEnv.NewObjectArray"); err == nil {
-		t.Fatal("NewObjectArray accepted an initial String in an unrelated reference array")
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.NewObjectArray"); err != nil || runtime.cpu.X[0] != 0 {
+		t.Fatalf("NewObjectArray incompatible initial value=(%#x, %v), want null and pending exception", runtime.cpu.X[0], err)
 	}
+	if className, _, pending := runtime.PendingException(); !pending || className != "java/lang/ArrayStoreException" {
+		t.Fatalf("NewObjectArray pending exception=(%q, %t), want ArrayStoreException", className, pending)
+	}
+	runtime.ClearPendingException()
 	runtime.EndLocalRefFrame(frame)
 	if _, _, ok := runtime.ObjectArray(array); ok {
 		t.Fatalf("EndLocalRefFrame left NewObjectArray reference %#x live", array)
@@ -1357,8 +1361,24 @@ func TestGuestJNIObjectArrayChecksRuntimeAssignability(t *testing.T) {
 	}
 	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
 		runtime.JNIEnvHandle(), baseArray, 0, unrelated
-	if err := runtime.callImport(runtime.cpu, "JNIEnv.SetObjectArrayElement"); err == nil {
-		t.Fatal("SetObjectArrayElement stored an unrelated runtime class")
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.SetObjectArrayElement"); err != nil {
+		t.Fatalf("SetObjectArrayElement returned a hard error instead of pending exception: %v", err)
+	}
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.ExceptionCheck"); err != nil || runtime.cpu.X[0] != 1 {
+		t.Fatalf("ExceptionCheck=(%d, %v), want pending", runtime.cpu.X[0], err)
+	}
+	runtime.cpu.X[0] = runtime.JNIEnvHandle()
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.ExceptionOccurred"); err != nil {
+		t.Fatal(err)
+	}
+	if got := runtime.objectRefs[runtime.cpu.X[0]].class; got != "java/lang/ArrayStoreException" {
+		t.Fatalf("ExceptionOccurred class=%q, want ArrayStoreException", got)
+	}
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.ExceptionClear"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.ExceptionCheck"); err != nil || runtime.cpu.X[0] != 0 {
+		t.Fatalf("ExceptionClear left pending state: result=%d error=%v", runtime.cpu.X[0], err)
 	}
 	_, values, ok = runtime.ObjectArray(baseArray)
 	if !ok || values[0] != child {
@@ -1391,6 +1411,56 @@ func TestGuestJNIObjectArrayChecksRuntimeAssignability(t *testing.T) {
 	}
 	if got := runtime.objectRefs[element(objectMatrix)].class; got != "[[Ljava/lang/String;" {
 		t.Fatalf("nested array element runtime class=%q, want [[Ljava/lang/String;", got)
+	}
+}
+
+func TestGuestJNIExceptionPendingCanBeObservedClearedAndThrown(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := runtime.BeginLocalRefFrame()
+	defer runtime.EndLocalRefFrame(frame)
+	messageAddress := probeHeap + 0x100
+	if err := runtime.memory.Write(messageAddress, []byte("bad element\x00")); err != nil {
+		t.Fatal(err)
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2] =
+		runtime.JNIEnvHandle(), runtime.EnsureClassRef("java/lang/IllegalArgumentException"), messageAddress
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.ThrowNew"); err != nil {
+		t.Fatal(err)
+	}
+	if class, message, pending := runtime.PendingException(); !pending || class != "java/lang/IllegalArgumentException" || message != "bad element" {
+		t.Fatalf("ThrowNew pending=(%q,%q,%t)", class, message, pending)
+	}
+	runtime.cpu.X[0] = runtime.JNIEnvHandle()
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.ExceptionCheck"); err != nil || runtime.cpu.X[0] != 1 {
+		t.Fatalf("ExceptionCheck after ThrowNew=(%d,%v), want pending", runtime.cpu.X[0], err)
+	}
+	runtime.cpu.X[0] = runtime.JNIEnvHandle()
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.ExceptionOccurred"); err != nil {
+		t.Fatal(err)
+	}
+	if got := runtime.objectRefs[runtime.cpu.X[0]].class; got != "java/lang/IllegalArgumentException" {
+		t.Fatalf("ExceptionOccurred returned class %q", got)
+	}
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.ExceptionClear"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, pending := runtime.PendingException(); pending {
+		t.Fatal("ExceptionClear left the pending exception set")
+	}
+
+	throwable, err := runtime.NewObjectRef(&nativeObjectFixture{}, "java/lang/IllegalStateException")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1] = runtime.JNIEnvHandle(), throwable
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.Throw"); err != nil {
+		t.Fatal(err)
+	}
+	if class, _, pending := runtime.PendingException(); !pending || class != "java/lang/IllegalStateException" {
+		t.Fatalf("Throw pending=(%q,%t), want IllegalStateException", class, pending)
 	}
 }
 

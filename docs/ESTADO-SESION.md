@@ -7,7 +7,22 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-02
 
-### Entrega más reciente: §534 — asignabilidad de arrays JNI
+### Entrega más reciente: §535 — excepciones JNI pendientes
+
+El guest guarda `ArrayStoreException` cuando una escritura JNI en `Object[]` no es asignable.
+`ExceptionCheck`, `ExceptionOccurred` y `ExceptionClear` exponen y limpian el estado; `Throw` y
+`ThrowNew` tienen pruebas focales. Al volver de la DSO, el puente entrega la excepción al intérprete
+DEX y el `catch (ArrayStoreException)` la captura. Una APK fixture ARM64 pasa en Go nativo,
+WASM/Node y Chromium. Chromium termina 270/0, con 597 solicitudes locales y cero WebSockets; la APK
+verifica `4.125` y termina con el marcador `ArrayStoreException caught by DEX`. WASM: 20.253.945
+bytes (`3ace9414…`); APK: 14.032 bytes (`7eece404…`). La suite raíz con seis exclusiones
+por fixtures externos termina `ok github.com/ajinasokan/apkc 137.487s`; `nativearm64` pasa en 0.064 s.
+Evidencia: `docs/evidencia/136-jni-excepciones-pendientes-arraystore.md`.
+
+Los límites incluyen excepciones JNI/ART generales, la política de JNI mientras una excepción está
+pendiente, constructores/stack traces de Throwable y familias JNI no cubiertas.
+
+### Entrega anterior: §534 — asignabilidad de arrays JNI
 
 El guest conserva la clase dinámica de las referencias en arrays y consulta las superclases e
 interfaces del DEX antes de crear o mutar `Object[]`. La APK DEX/DSO escribe `Child` en `Base[]` y
@@ -21,8 +36,7 @@ Chromium: 270/0, 602 solicitudes locales y cero WebSockets. WASM: 19.931.999 byt
 
 §534 está publicado en el emulador (`dcbfc39cbc9a516638eaadfaeb02f9649922a004`) y Studio
 (`a29772a12fd561bfd4677cc27ec368b5b9b55079`); el commit de este padre registra ese gitlink, la
-implementación Go y su evidencia. El siguiente corte implementará una excepción JNI pendiente que
-pueda viajar al DEX y ser capturada como `ArrayStoreException`; F0 permanece abierto.
+implementación Go y su evidencia. F0 permanece abierto.
 
 ### Entrega anterior: §533 — escalares JNI `float`/`double`
 

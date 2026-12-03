@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 504 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 505 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -369,8 +369,13 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     conserva clases dinámicas, consulta superclases/interfaces DEX y aplica covarianza anidada.
     APK/DSO escribe `Child` en `Base[]` y `Marker[]`; una escritura de `Object` en `String[]` se
     rechaza sin mutar el slot. Suite raíz: 143.542 s con seis exclusiones externas; Chromium 270/0,
-    602 solicitudes y cero WebSockets. Queda pendiente `ArrayStoreException` que DEX pueda capturar.
-    Evidencia: `docs/evidencia/135-jni-arrays-asignabilidad-runtime.md`.
+    602 solicitudes y cero WebSockets. Evidencia: `docs/evidencia/135-jni-arrays-asignabilidad-runtime.md`.
+    Actualización (§535, excepciones JNI pendientes, fecha 2026-12-02): `ExceptionCheck`,
+    `ExceptionOccurred` y `ExceptionClear` observan y limpian `ArrayStoreException`; el puente la
+    entrega al DEX y el handler `catch` la captura. `Throw`/`ThrowNew` tienen cobertura focal. La APK
+    ARM64 pasa Go, WASM/Node y Chromium 270/0 (597 solicitudes, cero WebSockets), con marcador
+    explícito de captura DEX; la suite raíz pasa en 137.487 s con seis exclusiones externas. No equivale a toda la política de excepciones JNI/ART.
+    Evidencia: `docs/evidencia/136-jni-excepciones-pendientes-arraystore.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

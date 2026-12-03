@@ -1709,3 +1709,16 @@ WebSockets; el worker ejecuta la fixture sin error. Evidencia:
 El guest aún convierte un store inválido en error de ejecución en lugar de dejar una
 `ArrayStoreException` pendiente que DEX pueda capturar. Las relaciones que dependan de metadata
 externa incompleta se rechazan; ART/Bionic general y compatibilidad total permanecen pendientes.
+
+## §535 — JNI propaga `ArrayStoreException` hasta los handlers DEX
+
+Una escritura incompatible desde la DSO crea una excepción pendiente con clase/mensaje. JNI puede
+consultarla con `ExceptionCheck`/`ExceptionOccurred` y limpiarla con `ExceptionClear`; `Throw` y
+`ThrowNew` tienen cobertura focal. Al regresar de ARM64, el puente Go entrega la excepción al DEX,
+donde el `catch (ArrayStoreException)` la captura. La APK fixture y las pruebas focales pasan en Go,
+WASM/Node y Chromium. La prueba de pestaña termina 270/0, 597 solicitudes locales y cero WebSockets, y valida el marcador final del `catch` DEX;
+WASM mide 20.253.945 bytes (`3ace9414…`) y APK 14.032 bytes (`7eece404…`). La suite raíz con seis
+exclusiones de fixtures externas termina `ok github.com/ajinasokan/apkc 137.487s`. La semántica
+general de excepciones JNI/ART y la política para seguir usando JNI mientras hay una excepción
+pendiente siguen abiertas. Evidencia:
+[`docs/evidencia/136-jni-excepciones-pendientes-arraystore.md`](evidencia/136-jni-excepciones-pendientes-arraystore.md).

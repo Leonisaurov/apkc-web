@@ -107,6 +107,11 @@ type guestObjectRef struct {
 	class    string
 }
 
+type guestPendingException struct {
+	class   string
+	message string
+}
+
 type guestObjectArray struct {
 	values  []any
 	classes []string
@@ -321,6 +326,7 @@ type Guest struct {
 	globalRefs        map[uint64]bool
 	staticFields      JNIStaticFieldAccess
 	assignability     JNIReferenceAssignability
+	pendingException  *guestPendingException
 	deletedArrayRefs  map[uint64]bool
 	arrayRoots        map[uint64]uint64
 	localRefFrames    [][]uint64
@@ -460,7 +466,7 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.GetByteArrayRegion", "JNIEnv.SetByteArrayRegion", "JNIEnv.GetIntArrayElements",
 		"JNIEnv.ReleaseIntArrayElements", "JNIEnv.GetIntArrayRegion", "JNIEnv.SetIntArrayRegion",
 		"JNIEnv.GetLongArrayElements", "JNIEnv.ReleaseLongArrayElements", "JNIEnv.GetLongArrayRegion", "JNIEnv.SetLongArrayRegion", "JNIEnv.ExceptionCheck",
-		"JNIEnv.ExceptionOccurred", "JNIEnv.ExceptionClear",
+		"JNIEnv.Throw", "JNIEnv.ThrowNew", "JNIEnv.ExceptionOccurred", "JNIEnv.ExceptionClear",
 		"__android_log_print", "calloc", "memcpy", "memmove", "memset", "memcmp",
 		"realloc", "strlen", "strcmp", "strncmp",
 		"pthread_mutex_init", "pthread_mutex_destroy", "pthread_mutex_lock", "pthread_mutex_unlock",
@@ -842,7 +848,8 @@ func (r *Guest) installJNITables() error {
 		return err
 	}
 	known := map[int]string{
-		4: "JNIEnv.GetVersion", 6: "JNIEnv.FindClass", 15: "JNIEnv.ExceptionOccurred", 17: "JNIEnv.ExceptionClear",
+		4: "JNIEnv.GetVersion", 6: "JNIEnv.FindClass", 13: "JNIEnv.Throw", 14: "JNIEnv.ThrowNew",
+		15: "JNIEnv.ExceptionOccurred", 17: "JNIEnv.ExceptionClear",
 		21: "JNIEnv.NewGlobalRef", 22: "JNIEnv.DeleteGlobalRef",
 		23: "JNIEnv.DeleteLocalRef",
 		24: "JNIEnv.IsSameObject", 25: "JNIEnv.NewLocalRef", 31: "JNIEnv.GetObjectClass",
@@ -912,11 +919,46 @@ func (r *Guest) callImport(c *CPU, name string) error {
 	case "JNIEnv.GetVersion":
 		c.X[0] = 0x00010006
 	case "JNIEnv.ExceptionCheck":
-		// The guest currently stops on JNI faults, so no pending exception can reach guest code.
-		c.X[0] = 0
+		if r.pendingException != nil {
+			c.X[0] = 1
+		} else {
+			c.X[0] = 0
+		}
 	case "JNIEnv.ExceptionOccurred":
-		c.X[0] = 0
+		if r.pendingException == nil {
+			c.X[0] = 0
+			break
+		}
+		ref, err := r.NewObjectRef(r.pendingException, r.pendingException.class)
+		if err != nil {
+			return fmt.Errorf("JNI ExceptionOccurred: %w", err)
+		}
+		c.X[0] = ref
 	case "JNIEnv.ExceptionClear":
+		r.ClearPendingException()
+		c.X[0] = 0
+	case "JNIEnv.Throw":
+		object, known := r.objectRefs[x1]
+		if x1 == 0 || !known || object.identity == nil {
+			return fmt.Errorf("JNI Throw received null or unknown throwable reference %#x", x1)
+		}
+		descriptor := jniObjectReferenceDescriptor(object.class)
+		if !strings.HasPrefix(descriptor, "L") || !strings.HasSuffix(descriptor, ";") {
+			return fmt.Errorf("JNI Throw received non-Throwable class %q", object.class)
+		}
+		r.SetPendingException(strings.TrimSuffix(strings.TrimPrefix(descriptor, "L"), ";"), "")
+		c.X[0] = 0
+	case "JNIEnv.ThrowNew":
+		class := r.classes[x1]
+		if class == "" {
+			return fmt.Errorf("JNI ThrowNew received unknown class reference %#x", x1)
+		}
+		message, err := readCStringLimit(c.Memory, x2, int(probeHeapSize))
+		if err != nil {
+			return fmt.Errorf("JNI ThrowNew message: %w", err)
+		}
+		r.SetPendingException(class, message)
+		c.X[0] = 0
 	case "AndroidBitmap_getInfo":
 		bitmap, err := r.bitmapFromRef(x1)
 		if err != nil {
@@ -1684,11 +1726,14 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			assignable, hierarchyKnown := r.referenceAssignable(componentDescriptor, actualDescriptor)
 			if !assignable {
 				if !hierarchyKnown {
-					return fmt.Errorf("JNI NewObjectArray cannot determine whether %s is assignable to %s",
-						actualDescriptor, componentDescriptor)
+					r.SetPendingException("java/lang/ArrayStoreException",
+						fmt.Sprintf("cannot determine whether %s is assignable to %s", actualDescriptor, componentDescriptor))
+				} else {
+					r.SetPendingException("java/lang/ArrayStoreException",
+						fmt.Sprintf("%s is not assignable to %s", actualDescriptor, componentDescriptor))
 				}
-				return fmt.Errorf("JNI NewObjectArray initial element %s is not assignable to %s",
-					actualDescriptor, componentDescriptor)
+				c.X[0] = 0
+				break
 			}
 		}
 		values := make([]any, int(length))
@@ -1816,11 +1861,14 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			assignable, hierarchyKnown := r.referenceAssignable(componentDescriptor, valueClass)
 			if !assignable {
 				if !hierarchyKnown {
-					return fmt.Errorf("JNI SetObjectArrayElement cannot determine whether %s is assignable to %s",
-						valueClass, componentDescriptor)
+					r.SetPendingException("java/lang/ArrayStoreException",
+						fmt.Sprintf("cannot determine whether %s is assignable to %s", valueClass, componentDescriptor))
+				} else {
+					r.SetPendingException("java/lang/ArrayStoreException",
+						fmt.Sprintf("%s is not assignable to %s", valueClass, componentDescriptor))
 				}
-				return fmt.Errorf("JNI SetObjectArrayElement value %s is not assignable to %s",
-					valueClass, componentDescriptor)
+				c.X[0] = 0
+				break
 			}
 		}
 		var storeErr error
@@ -3360,6 +3408,29 @@ func (r *Guest) SetStaticFieldAccess(access JNIStaticFieldAccess) {
 // SetReferenceAssignability attaches the class hierarchy used by reference arrays and JNI stores.
 func (r *Guest) SetReferenceAssignability(check JNIReferenceAssignability) {
 	r.assignability = check
+}
+
+// SetPendingException records the first exception raised during a native call, as JNI does.
+func (r *Guest) SetPendingException(class, message string) {
+	if r == nil || r.pendingException != nil || class == "" {
+		return
+	}
+	r.pendingException = &guestPendingException{class: class, message: message}
+}
+
+// PendingException reports the class and message of an exception that has not been cleared.
+func (r *Guest) PendingException() (class, message string, pending bool) {
+	if r == nil || r.pendingException == nil {
+		return "", "", false
+	}
+	return r.pendingException.class, r.pendingException.message, true
+}
+
+// ClearPendingException ends pending state after ExceptionClear or DEX exception transfer.
+func (r *Guest) ClearPendingException() {
+	if r != nil {
+		r.pendingException = nil
+	}
 }
 
 func (r *Guest) initializeJNIStaticField(field jniFieldID) error {
