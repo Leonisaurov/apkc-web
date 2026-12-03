@@ -2052,3 +2052,14 @@ suite amplia 130.722 s con seis exclusiones; Chromium **270/0**, 580 solicitudes
 WebSockets. APK 2.162 B (`e124d447…`), DSO 4.928 B (`8fe388c1…`) y WASM 20.073.051 B
 (`771aaec7…`); gzip servido 4.960.656 B (`336406eb…`). Evidencia:
 [`docs/evidencia/160-jni-string-indexof-callback.md`](evidencia/160-jni-string-indexof-callback.md).
+
+## §560 — retorno de objeto `String` por callback JNI
+
+El adaptador de callbacks convierte el resultado String del stub DEX en una cadena host; el guest
+JNI crea la referencia `GuestString` que vuelve como objeto a DEX. Una DSO ARM64 ejecuta
+`GetMethodID`/`CallObjectMethodA` para `String.substring(I)String`. DEX valida mediante `equals` el
+resultado `ñ`, el par sustituto del emoji y la cadena vacía (`1,1,1`). La focal nativa y el conjunto
+de callbacks String pasan en WASM/Node (1.595 s); suite amplia 131.828 s con seis exclusiones;
+Chromium **270/0**, 602 solicitudes locales y cero WebSockets. APK 2.143 B (`68efdff4…`), DSO
+4.928 B (`9aedf7ae…`) y WASM 20.073.871 B (`77bd2d20…`); gzip servido 4.960.284 B (`6cdd6ad1…`).
+Evidencia: [`docs/evidencia/161-jni-string-substring-object-callback.md`](evidencia/161-jni-string-substring-object-callback.md).

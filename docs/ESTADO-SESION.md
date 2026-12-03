@@ -7,15 +7,21 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §559 — callback JNI a `String.indexOf(String)`
+### Entrega más reciente: §560 — retorno objeto String por JNI
 
-Se añadió la sobrecarga `String.indexOf(String)I`; `indexOf(String,int)` conserva el `fromIndex`.
-Ambas cuentan unidades UTF-16 y null lanza `NullPointerException`. Una DSO ARM64 usa
-`CallIntMethodA`; DEX valida `ñ`, un emoji en índice 1, una búsqueda ausente y el prefijo vacío
-(`1,1,1,1`). Go, WASM/Node, suite amplia, build WASM, `node prueba.js` y Chromium pasan. La suite
-termina en 130.722 s con seis exclusiones; Chromium pasa 270/270 con 580 solicitudes locales y cero
-WebSockets. El emulador está fijado en `07f41d785f66432b628f740cf8e59525e1c012c9`; el gitlink de
-Studio en `228e948d8c66189a0583b1017b2c9c4fc0598376`. Detalles y hashes:
+Una DSO ARM64 usa `CallObjectMethodA` para ejecutar `String.substring(I)String`. El resultado del
+stub se convierte a referencia `GuestString`, vuelve a DEX y se valida con `equals` para `ñ`, un
+emoji y una cadena vacía (`1,1,1`). La focal nativa, callbacks String en WASM/Node, suite amplia,
+build WASM, `node prueba.js` y Chromium pasan. La suite termina en 131.828 s con seis exclusiones;
+Chromium da 270/270, 602 solicitudes locales y cero WebSockets. El emulador está fijado en
+`25b45688ddca38dcfa3c96e1ebb8441e3bafce33`; el gitlink de Studio en
+`84a40756981ec44126eb4d72446aed4b1a9d3086`. Detalles y hashes:
+[`docs/evidencia/161-jni-string-substring-object-callback.md`](evidencia/161-jni-string-substring-object-callback.md).
+
+### Entrega anterior: §559 — callback JNI a `String.indexOf(String)`
+
+Focales Go 0.040 s y WASM/Node 1.731 s; suite amplia 130.722 s; Chromium 270/0, 580 solicitudes
+locales y cero WebSockets. Evidencia:
 [`docs/evidencia/160-jni-string-indexof-callback.md`](evidencia/160-jni-string-indexof-callback.md).
 
 ### Entrega anterior: §558 — callback JNI a `String.startsWith(String)`

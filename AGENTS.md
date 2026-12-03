@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 529 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 530 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -486,6 +486,14 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     0.040 s y WASM/Node 1.731 s; suite amplia 130.722 s con seis exclusiones; Chromium 270/0,
     580 solicitudes locales y cero WebSockets. APK `e124d447…`, DSO `8fe388c1…`, WASM `771aaec7…`.
     Evidencia: `docs/evidencia/160-jni-string-indexof-callback.md`.
+    Actualización (§560, retorno String por callback JNI, fecha 2026-12-03): pin vigente del emulador
+    `25b45688ddca38dcfa3c96e1ebb8441e3bafce33`, gitlink vigente de Studio
+    `84a40756981ec44126eb4d72446aed4b1a9d3086`; las guardias deben coincidir. Una DSO usa
+    `CallObjectMethodA` para `String.substring(I)String`; el objeto GuestString vuelve a DEX y sus
+    contenidos se comprueban con `equals`, incluidos emoji y cadena vacía. Focal WASM/Node 1.595 s;
+    suite amplia 131.828 s con seis exclusiones; Chromium 270/0, 602 solicitudes locales y cero
+    WebSockets. APK `68efdff4…`, DSO `9aedf7ae…`, WASM `77bd2d20…`. Evidencia:
+    `docs/evidencia/161-jni-string-substring-object-callback.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
