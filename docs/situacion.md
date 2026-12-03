@@ -2019,3 +2019,25 @@ exclusiones termina en 122.545 s (`nativearm64` 0.179 s); Chromium da **270/0**,
 locales y cero WebSockets. APK: 2.110 B (`cf06b3e1…`); DSO: 4.928 B (`66550999…`); WASM:
 20.069.625 B (`96178f7a…`). Solo se confirma `charAt`; métodos externos generales siguen pendientes.
 Evidencia: [`docs/evidencia/157-jni-string-charat-callback.md`](evidencia/157-jni-string-charat-callback.md).
+
+## §557 — callback JNI a `String.equals(Object)`
+
+Una DSO ARM64 despacha `String.equals(Object)Z` con `CallBooleanMethodA`; DEX observa `1,0,1,0`
+para cadenas iguales, distintas, iguales con emoji y argumento nulo. La focal nativa y WASM/Node
+pasan; suite Go amplia 131.787 s con seis exclusiones documentadas. Chromium termina **270/0**, 593
+solicitudes locales y cero WebSockets. APK 2.101 B (`fd1b7c16…`), DSO 4.928 B (`0ab143b7…`) y WASM
+20.069.625 B (`74635783…`); gzip servido 4.959.806 B (`c3a882ae…`). El límite sigue siendo el
+callback a stubs de `String`; no se afirma resolución general de APIs. Evidencia:
+[`docs/evidencia/158-jni-string-equals-callback.md`](evidencia/158-jni-string-equals-callback.md).
+
+## §558 — callback JNI a `String.startsWith(String)`
+
+Se añadió `String.startsWith(String)Z` al stub de `String`; la comparación opera sobre unidades
+UTF-16 y lanza `NullPointerException` si el prefijo es null. Una DSO ARM64 resuelve el método con
+`GetMethodID`, pasa el argumento `jstring` en `jvalue.l` y usa `CallBooleanMethodA`. DEX/DSO imprime
+`1,0,1,0` para prefijos presentes, ausentes, con emoji y emoji desde una posición incorrecta; el
+test directo también comprueba prefijo vacío y null. Focales Go 0.036 s y WASM/Node 1.600 s; suite
+amplia 117.628 s con seis exclusiones; Chromium **270/0**, 587 solicitudes locales y cero
+WebSockets. APK 2.127 B (`d0f37789…`), DSO 4.928 B (`51aff8fd…`) y WASM 20.072.125 B
+(`2cd0b73b…`); gzip servido 4.959.730 B (`8b2c2bad…`). Evidencia:
+[`docs/evidencia/159-jni-string-startswith-callback.md`](evidencia/159-jni-string-startswith-callback.md).

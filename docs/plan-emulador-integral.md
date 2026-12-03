@@ -396,9 +396,12 @@ comportamiento; fallos con stack y método de DEX identificables.
   DSO verifica la causa aritmética en Chromium. §555 abre un callback a una API Java externa acotada: `GetMethodID` y `CallIntMethodA` llevan
   `String.length()` al stub existente, y DEX valida longitudes UTF-16 en Chromium. §556 comprueba
   `String.charAt(I)C` con `CallCharMethodA`: una DSO pasa el índice y DEX valida `ñ` y los dos
-  sustitutos UTF-16 de un emoji en Go, WASM/Node y Chromium. El siguiente corte prueba
-  `String.equals(Object)Z` y el paso de un argumento `jstring`; siguen pendientes la resolución
-  completa de métodos externos y la equivalencia de inicialización con ART.
+  sustitutos UTF-16 de un emoji en Go, WASM/Node y Chromium. §557 prueba
+  `String.equals(Object)Z`, el paso de un argumento `jstring`, el retorno booleano y `null`. §558
+  implementa y prueba `String.startsWith(String)Z` por JNI, con comparación UTF-16, prefijo vacío y
+  `NullPointerException` para null. El próximo corte prueba `String.indexOf(String)I` para comprobar
+  retorno entero e índices UTF-16 por callback; siguen pendientes la resolución completa de métodos
+  externos y la equivalencia de inicialización con ART.
   Los fallos internos sin `Throwable` Java conservan el fallback tolerante del preview para no romper apps que
   llaman APIs de framework aún no modeladas.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo

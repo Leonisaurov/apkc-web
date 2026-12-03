@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 526 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 528 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -467,6 +467,18 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `CallCharMethodA` sobre `charAt(I)C` con la unidad `ñ` y los dos sustitutos del emoji. Suite Go
     amplia 122.545 s con seis exclusiones; Chromium 270/0, 586 solicitudes locales, cero WebSockets.
     Evidencia: `docs/evidencia/157-jni-string-charat-callback.md`.
+    Actualización (§557, callback JNI a `String.equals(Object)`, fecha 2026-12-03): la DSO ARM64 usa
+    `CallBooleanMethodA`; DEX valida igualdad, diferencia, un par con emoji y `null` (`1,0,1,0`).
+    La suite Go amplia termina en 131.787 s con seis exclusiones; Chromium 270/0, 593 solicitudes
+    locales y cero WebSockets. APK `fd1b7c16…`, DSO `0ab143b7…`, WASM `74635783…`. Evidencia:
+    `docs/evidencia/158-jni-string-equals-callback.md`.
+    Actualización (§558, callback JNI a `String.startsWith(String)`, fecha 2026-12-03): pin vigente
+    del emulador `ea9e43c02f84865d2289b44ed79048db3939b7a6`, gitlink vigente de Studio
+    `39683c6a2dff897455e23da193869e115f49aaa7`; las guardias deben coincidir. El stub compara
+    unidades UTF-16; DEX/DSO comprueba `1,0,1,0`, y el test directo cubre prefijo vacío y NPE de null.
+    Focales nativa 0.036 s y WASM/Node 1.600 s; suite amplia 117.628 s con seis exclusiones;
+    Chromium 270/0, 587 solicitudes locales y cero WebSockets. APK `d0f37789…`, DSO `51aff8fd…`,
+    WASM `2cd0b73b…`. Evidencia: `docs/evidencia/159-jni-string-startswith-callback.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
