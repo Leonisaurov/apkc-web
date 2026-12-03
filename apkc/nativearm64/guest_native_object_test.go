@@ -1536,41 +1536,79 @@ func TestGuestJNIObjectMethodAReturnsHostIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	receiver := &nativeObjectFixture{value: 7}
-	returned := &nativeObjectFixture{value: 19}
 	receiverRef, err := runtime.NewObjectRef(receiver, "fixture/Callback")
 	if err != nil {
 		t.Fatal(err)
 	}
-	method, err := runtime.methodID("fixture/Callback", "payload", "()Lfixture/Payload;", false)
+	method, err := runtime.methodID("fixture/Callback", "echoPayload", "(Ljava/lang/Object;)Lfixture/Payload;", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	argument := &nativeObjectFixture{value: 23}
+	argumentRef, err := runtime.NewObjectRef(argument, "fixture/Payload")
 	if err != nil {
 		t.Fatal(err)
 	}
 	runtime.SetInstanceMethodInvoker(func(owner, name, signature string, actualReceiver any, args []any) (any, error) {
-		if owner != "fixture/Callback" || name != "payload" || signature != "()Lfixture/Payload;" ||
-			actualReceiver != receiver || len(args) != 0 {
+		if owner != "fixture/Callback" || name != "echoPayload" || signature != "(Ljava/lang/Object;)Lfixture/Payload;" ||
+			actualReceiver != receiver || len(args) != 1 || args[0] != argument {
 			t.Fatalf("host object callback=(%q,%q,%q,%T,%#v)", owner, name, signature, actualReceiver, args)
 		}
-		return returned, nil
+		return args[0], nil
 	})
-	frame := runtime.BeginLocalRefFrame()
-	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
-		runtime.JNIEnvHandle(), receiverRef, method, 0
-	if err := runtime.callImport(runtime.cpu, "JNIEnv.CallObjectMethodA"); err != nil {
+	const argumentAddress = probeHeap + 0x400
+	if err := runtime.memory.WriteUint(argumentAddress, 8, argumentRef); err != nil {
 		t.Fatal(err)
 	}
-	resultRef := runtime.cpu.X[0]
-	if resultRef == 0 {
-		t.Fatal("CallObjectMethodA returned null for a non-null object")
-	}
-	if got, ok := runtime.ObjectRef(resultRef); !ok || got != returned {
-		t.Fatalf("CallObjectMethodA identity=(%T,%v), want returned object %p", got, ok, returned)
-	}
-	if class := runtime.objectRefs[resultRef].class; class != "fixture/Payload" {
-		t.Fatalf("CallObjectMethodA class=%q, want fixture/Payload", class)
-	}
-	runtime.EndLocalRefFrame(frame)
-	if _, ok := runtime.ObjectRef(resultRef); ok {
-		t.Fatal("CallObjectMethodA result remained live after its local-reference frame")
+	for _, variant := range []string{"JNIEnv.CallObjectMethodA", "JNIEnv.CallObjectMethod", "JNIEnv.CallObjectMethodV"} {
+		frame := runtime.BeginLocalRefFrame()
+		argumentPointer := argumentAddress
+		switch variant {
+		case "JNIEnv.CallObjectMethod":
+			argumentPointer = argumentRef
+		case "JNIEnv.CallObjectMethodV":
+			const (
+				vaList = probeHeap + 0x500
+				grBase = probeHeap + 0x600
+				stack  = probeHeap + 0x700
+			)
+			for offset, pointer := range map[uint64]uint64{
+				0: stack, 8: grBase + 8, 16: grBase + 8,
+			} {
+				if err := runtime.memory.WriteUint(vaList+offset, 8, pointer); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := runtime.memory.WriteUint(vaList+24, 4, 0xfffffff8); err != nil {
+				t.Fatal(err)
+			}
+			if err := runtime.memory.WriteUint(vaList+28, 4, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := runtime.memory.WriteUint(grBase, 8, argumentRef); err != nil {
+				t.Fatal(err)
+			}
+			argumentPointer = vaList
+		}
+		runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+			runtime.JNIEnvHandle(), receiverRef, method, argumentPointer
+		if err := runtime.callImport(runtime.cpu, variant); err != nil {
+			t.Fatalf("%s: %v", variant, err)
+		}
+		resultRef := runtime.cpu.X[0]
+		if resultRef == 0 {
+			t.Fatalf("%s returned null for a non-null object", variant)
+		}
+		if got, ok := runtime.ObjectRef(resultRef); !ok || got != argument {
+			t.Fatalf("%s identity=(%T,%v), want returned object %p", variant, got, ok, argument)
+		}
+		if class := runtime.objectRefs[resultRef].class; class != "fixture/Payload" {
+			t.Fatalf("%s class=%q, want fixture/Payload", variant, class)
+		}
+		runtime.EndLocalRefFrame(frame)
+		if _, ok := runtime.ObjectRef(resultRef); ok {
+			t.Fatalf("%s result remained live after its local-reference frame", variant)
+		}
 	}
 }
 

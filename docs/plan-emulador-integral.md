@@ -87,8 +87,9 @@ ofrece Studio.
   convierte excepciones DEX en estado pendiente del guest. §537 añade `CallObjectMethodA`: una DSO
   llama a `readPayload()Ljava/lang/Object;`, retorna el mismo `jobject` al DEX y la APK confirma la
   identidad. §538 añade `CallBooleanMethodA` con argumento `int`, normaliza
-  `isPositive(5)`/`isPositive(0)` a `1, 0` y lo confirma en Chromium. Quedan las demás familias
-  `Call*Method`, variantes `V`, callbacks a APIs Java externas, covarianza de retorno y resolución
+  `isPositive(5)`/`isPositive(0)` a `1, 0` y lo confirma en Chromium. §548 completa las variantes
+  `CallObjectMethod` y `CallObjectMethodV`; siguen pendientes las variantes base/`V` de las familias
+  primitivas de instancia, callbacks a APIs Java externas, covarianza de retorno y resolución
   completa de IDs. §539 añade `CallLongMethodA` con argumento y retorno de 64 bits: la APK verifica
   `1099511627786 + 7 = 1099511627793` en los tres targets. §540 añade `CallDoubleMethodA`, decodifica
   los bits IEEE-754 que DEX entrega por `return-wide` y retorna `3.125` en `D0`; §541 añade
@@ -105,6 +106,9 @@ ofrece Studio.
   sufijo y `V` desde DEX en Go, WASM/Node y Chromium.
   §547 extiende los retornos estáticos de objeto a `Method` y `MethodV`; pruebas directas y dos DSOs
   confirman el round trip y la misma identidad DEX. `Bitmap.createBitmap` conserva su modelo.
+  §548 completa `CallObjectMethod`, `CallObjectMethodV` y `CallObjectMethodA`: dos DSOs ejercitan
+  los slots 34/35 y la APK verifica la identidad con el argumento DEX; pruebas directas cubren
+  registros, `va_list`, descriptor, receptor y alcance de referencias locales.
   Strings fuera de las funciones
   medidas en §§518-519, matrices aparte de `float[]`,
   dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports ajenos a la

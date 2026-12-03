@@ -7,7 +7,17 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §547 — callbacks estáticos DEX de objeto en sus tres formas
+### Entrega más reciente: §548 — callbacks DEX de objeto de instancia en sus tres formas
+
+`CallObjectMethod`, `CallObjectMethodV` y `CallObjectMethodA` ejecutan métodos DEX de instancia con
+retorno objeto y conservan identidad. La prueba directa decodifica el mismo objeto argumento en las
+tres convenciones; la APK usa dos DSOs nuevas y confirma `==` para los tres resultados. Go nativo y
+WASM/Node pasan. Chromium termina **270/0**, 592 solicitudes locales y cero WebSockets. WASM:
+20.024.654 bytes (`19b787f0…`); APK: 27.251 bytes (`8d8c3955…`). La suite raíz con seis exclusiones
+termina en 146.081 s; `nativearm64` en 0.390 s. Evidencia:
+`docs/evidencia/149-jni-instance-object-variadic.md`.
+
+### Entrega anterior: §547 — callbacks estáticos DEX de objeto en sus tres formas
 
 `CallStaticObjectMethod`, `CallStaticObjectMethodV` y `CallStaticObjectMethodA` ejecutan métodos
 DEX de retorno objeto y conservan la identidad al volver a la DSO. La prueba directa pasa el objeto
@@ -100,11 +110,9 @@ termina `ok github.com/ajinasokan/apkc 142.059s`; `nativearm64` pasa en 0.063 s.
 La suite raíz termina en 141.420 s con seis exclusiones; Chromium 270/0 con 603 solicitudes locales
 y cero WebSockets. Evidencia: `docs/evidencia/139-jni-boolean-callbacks.md`.
 
-Los callbacks estáticos primitivos y los callbacks de objeto cubren `Method`, `MethodV` y `MethodA`.
-Para instancia hay
-`CallByte/Char/Short/Float/Double/Long/Boolean/Object/Int/VoidMethodA` con métodos DEX. Siguen
-pendientes las variantes `V` de objeto de instancia, callbacks a APIs externas y la resolución
-completa de IDs.
+Los callbacks estáticos primitivos y de objeto, y los callbacks de objeto de instancia, cubren
+`Method`, `MethodV` y `MethodA`. Para instancia, las nueve familias primitivas siguen limitadas a
+`MethodA`. Siguen pendientes callbacks a APIs externas y la resolución completa de IDs.
 
 ### Entrega anterior: §537 — retorno de objeto por callback JNI
 

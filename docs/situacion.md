@@ -1874,3 +1874,19 @@ sufijo de la APK es `42, 42, 42, 1, 1, 1, 1, 2.875, 9, ArrayStoreException caugh
 suite raíz con seis exclusiones termina en 148.075 s y `nativearm64` en 0.167 s. WASM: 20.025.648
 bytes (`7708c63d…`); APK: 25.953 bytes (`867a7181…`); las dos DSOs: 4.928 bytes cada una.
 Evidencia: [`docs/evidencia/148-jni-static-object-variadic.md`](evidencia/148-jni-static-object-variadic.md).
+
+## §548 — las llamadas JNI de objeto de instancia cubren `Method`, `MethodV` y `MethodA`
+
+El guest ejecuta callbacks de instancia DEX de retorno objeto por `CallObjectMethod` (slot 34),
+`CallObjectMethodV` (35) y `CallObjectMethodA` (36). Valida `jmethodID`, receptor y descriptor,
+decodifica registros variádicos, `va_list` AArch64 o `jvalue[]`, conserva la identidad JNI y libera
+la referencia local al cerrar el frame. La prueba directa envía un objeto por las tres formas y DEX
+devuelve la misma instancia.
+
+La APK añade dos DSOs ARM64 para las variantes base y `V`; DEX compara sus resultados con el
+argumento original y confirma `==` junto con la variante `A`. Go nativo y WASM/Node pasan. Chromium
+termina **270/0**, con 592 solicitudes del mismo origen y cero WebSockets. El sufijo de la APK es
+`42, 42, 42, 1, 1, 1, 1, 2.875, 9, ArrayStoreException caught by DEX`; los round trips de objeto de
+instancia ocurren antes de `1099511627793`. La suite raíz con seis exclusiones termina en 146.081 s
+y `nativearm64` en 0.390 s. WASM: 20.024.654 bytes (`19b787f0…`); APK: 27.251 bytes (`8d8c3955…`).
+Evidencia: [`docs/evidencia/149-jni-instance-object-variadic.md`](evidencia/149-jni-instance-object-variadic.md).
