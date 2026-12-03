@@ -1798,6 +1798,184 @@ func TestGuestJNIStaticIntMethodAReturnsDEXResult(t *testing.T) {
 	}
 }
 
+func TestGuestJNIStaticPrimitiveMethodVariantsUseABICallForms(t *testing.T) {
+	t.Run("variadic registers separate integer and floating point banks", func(t *testing.T) {
+		runtime, err := NewGuest(34)
+		if err != nil {
+			t.Fatal(err)
+		}
+		classRef := runtime.EnsureClassRef("fixture/StaticCallback")
+		method, err := runtime.methodID("fixture/StaticCallback", "sumMixed", "(FDI)D", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runtime.cpu.V[0] = Vector{}
+		runtime.cpu.V[1] = Vector{}
+		binary.LittleEndian.PutUint64(runtime.cpu.V[0][:8], math.Float64bits(1.25))
+		binary.LittleEndian.PutUint64(runtime.cpu.V[1][:8], math.Float64bits(2.5))
+		runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+			runtime.JNIEnvHandle(), classRef, method, 7
+		runtime.SetStaticMethodInvoker(func(owner, name, signature string, args []any) (any, error) {
+			if owner != "fixture/StaticCallback" || name != "sumMixed" || signature != "(FDI)D" ||
+				!reflect.DeepEqual(args, []any{float64(1.25), float64(2.5), int32(7)}) {
+				t.Fatalf("variadic static callback=(%q,%q,%q,%#v)", owner, name, signature, args)
+			}
+			return float64(10.75), nil
+		})
+		if err := runtime.callImport(runtime.cpu, "JNIEnv.CallStaticDoubleMethod"); err != nil {
+			t.Fatal(err)
+		}
+		if got := binary.LittleEndian.Uint64(runtime.cpu.V[0][:8]); got != math.Float64bits(10.75) {
+			t.Fatalf("CallStaticDoubleMethod returned %v, want 10.75", math.Float64frombits(got))
+		}
+	})
+
+	t.Run("va_list register save areas and float promotion", func(t *testing.T) {
+		runtime, err := NewGuest(34)
+		if err != nil {
+			t.Fatal(err)
+		}
+		classRef := runtime.EnsureClassRef("fixture/StaticCallback")
+		method, err := runtime.methodID("fixture/StaticCallback", "sumMixed", "(FDI)D", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const (
+			vaList = probeHeap + 0xb00
+			grBase = probeHeap + 0xc00
+			vrBase = probeHeap + 0xd00
+			stack  = probeHeap + 0xe00
+		)
+		for offset, value := range map[uint64]uint64{
+			0: stack, 8: grBase + 64, 16: vrBase + 128,
+		} {
+			if err := runtime.memory.WriteUint(vaList+offset, 8, value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := runtime.memory.WriteUint(vaList+24, 4, 0xfffffff8); err != nil {
+			t.Fatal(err)
+		}
+		if err := runtime.memory.WriteUint(vaList+28, 4, 0xffffff80); err != nil {
+			t.Fatal(err)
+		}
+		if err := runtime.memory.WriteUint(vrBase, 8, math.Float64bits(1.25)); err != nil {
+			t.Fatal(err)
+		}
+		if err := runtime.memory.WriteUint(vrBase+16, 8, math.Float64bits(2.5)); err != nil {
+			t.Fatal(err)
+		}
+		if err := runtime.memory.WriteUint(grBase+56, 8, 7); err != nil {
+			t.Fatal(err)
+		}
+		runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+			runtime.JNIEnvHandle(), classRef, method, vaList
+		runtime.SetStaticMethodInvoker(func(_, _, _ string, args []any) (any, error) {
+			if !reflect.DeepEqual(args, []any{float64(1.25), float64(2.5), int32(7)}) {
+				t.Fatalf("va_list static callback arguments=%#v", args)
+			}
+			return float64(10.75), nil
+		})
+		if err := runtime.callImport(runtime.cpu, "JNIEnv.CallStaticDoubleMethodV"); err != nil {
+			t.Fatal(err)
+		}
+		if got := binary.LittleEndian.Uint64(runtime.cpu.V[0][:8]); got != math.Float64bits(10.75) {
+			t.Fatalf("CallStaticDoubleMethodV returned %v, want 10.75", math.Float64frombits(got))
+		}
+	})
+
+	t.Run("A variant keeps raw jvalue float bits", func(t *testing.T) {
+		runtime, err := NewGuest(34)
+		if err != nil {
+			t.Fatal(err)
+		}
+		classRef := runtime.EnsureClassRef("fixture/StaticCallback")
+		method, err := runtime.methodID("fixture/StaticCallback", "incrementFloat", "(F)F", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const argumentAddress = probeHeap + 0xf00
+		if err := runtime.memory.WriteUint(argumentAddress, 8, uint64(math.Float32bits(1.5))); err != nil {
+			t.Fatal(err)
+		}
+		runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+			runtime.JNIEnvHandle(), classRef, method, argumentAddress
+		runtime.SetStaticMethodInvoker(func(_, _, _ string, args []any) (any, error) {
+			if !reflect.DeepEqual(args, []any{float64(1.5)}) {
+				t.Fatalf("A-variant static callback arguments=%#v", args)
+			}
+			return float64(3), nil
+		})
+		if err := runtime.callImport(runtime.cpu, "JNIEnv.CallStaticFloatMethodA"); err != nil {
+			t.Fatal(err)
+		}
+		if got := binary.LittleEndian.Uint32(runtime.cpu.V[0][:4]); got != math.Float32bits(3) {
+			t.Fatalf("CallStaticFloatMethodA returned %v, want 3", math.Float32frombits(got))
+		}
+	})
+}
+
+func TestGuestJNIStaticPrimitiveVariantsOccupyJNITriplets(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, method := range []string{"Boolean", "Byte", "Char", "Short", "Int", "Long", "Float", "Double", "Void"} {
+		for variantIndex, suffix := range []string{"", "V", "A"} {
+			name := "JNIEnv.CallStatic" + method + "Method" + suffix
+			slot := 117 + index*3 + variantIndex
+			if !supportedGuestImport(name) {
+				t.Errorf("JNI import %q was rejected", name)
+				continue
+			}
+			got, err := runtime.memory.ReadUint(probeJNITable+uint64(slot*8), 8)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := runtime.stubs[name]; want == 0 || got != want {
+				t.Errorf("JNI slot %d=%#x, want %q stub %#x", slot, got, name, want)
+			}
+		}
+	}
+}
+
+func TestGuestJNIStaticVariadicArgumentsSpillEachRegisterBankToStack(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.cpu.SP = probeHeap + 0x1200
+	for index := 0; index < 5; index++ {
+		runtime.cpu.X[index+3] = uint64(11 + index)
+	}
+	for index := 0; index < 8; index++ {
+		runtime.cpu.V[index] = Vector{}
+		binary.LittleEndian.PutUint64(runtime.cpu.V[index][:8], math.Float64bits(float64(index)+0.5))
+	}
+	if err := runtime.memory.WriteUint(runtime.cpu.SP, 8, 16); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.memory.WriteUint(runtime.cpu.SP+8, 8, math.Float64bits(9.5)); err != nil {
+		t.Fatal(err)
+	}
+	if first, err := runtime.memory.ReadUint(runtime.cpu.SP, 8); err != nil || first != 16 {
+		t.Fatalf("stack fixture at %#x=%#x, want 16: %v", runtime.cpu.SP, first, err)
+	}
+	kinds := []string{"I", "I", "I", "I", "I", "I", "F", "D", "D", "D", "D", "D", "D", "D", "F"}
+	words, err := readJNIArgumentsFromVariadicRegisters(runtime.cpu, kinds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	words = normalizeJNIVariadicArguments(kinds, words)
+	want := []uint64{11, 12, 13, 14, 15, 16,
+		uint64(math.Float32bits(0.5)), math.Float64bits(1.5), math.Float64bits(2.5),
+		math.Float64bits(3.5), math.Float64bits(4.5), math.Float64bits(5.5),
+		math.Float64bits(6.5), math.Float64bits(7.5), uint64(math.Float32bits(9.5))}
+	if !reflect.DeepEqual(words, want) {
+		t.Fatalf("variadic register and stack words=%x, want %x", words, want)
+	}
+}
+
 func TestGuestJNIStaticObjectMethodAUsesDEXHostAndPreservesIdentity(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

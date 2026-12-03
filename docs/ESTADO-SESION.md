@@ -7,7 +7,17 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §545 — callback de objeto estático DEX desde una DSO
+### Entrega más reciente: §546 — llamadas JNI estáticas primitivas en sus tres formas
+
+Las nueve familias `CallStatic*Method`, `CallStatic*MethodV` y `CallStatic*MethodA` validan el
+retorno DEX y respetan los bancos ARM64 separados, la promoción C de `float` y la estructura AArch64
+`va_list`. Pruebas directas cubren `x3–x7`, `v0–v7`, spills a pila y `jvalue[]`; dos DSOs devuelven
+`42` por las variantes base y `V`. Go nativo y WASM/Node pasan. Chromium termina **270/0**, 610
+solicitudes locales y cero WebSockets; la suite raíz con seis exclusiones termina en 152.690 s y
+`nativearm64` en 0.123 s. WASM: 20.024.106 bytes (`c7931276…`); APK: 24.594 bytes
+(`f07575a3…`). Evidencia: `docs/evidencia/147-jni-static-primitive-variadic.md`.
+
+### Entrega anterior: §545 — callback de objeto estático DEX desde una DSO
 
 `CallStaticObjectMethodA` (slot 116) conserva el caso Bitmap y ahora ejecuta métodos estáticos DEX
 que devuelven objetos. Una APK hace round trip de un objeto `java.lang.Object`; DEX compara la
@@ -79,10 +89,11 @@ termina `ok github.com/ajinasokan/apkc 142.059s`; `nativearm64` pasa en 0.063 s.
 La suite raíz termina en 141.420 s con seis exclusiones; Chromium 270/0 con 603 solicitudes locales
 y cero WebSockets. Evidencia: `docs/evidencia/139-jni-boolean-callbacks.md`.
 
-Los callbacks cubren `CallStaticObjectMethodA`, las nueve variantes estáticas
-`CallStatic*MethodA` primitivas y, para instancia, `CallByte/Char/Short/Float/Double/Long/Boolean/Object/Int/VoidMethodA`
-con métodos disponibles en DEX. Siguen pendientes las variantes `V` generales, callbacks a APIs
-externas y la resolución completa de IDs.
+Los callbacks estáticos primitivos cubren `Method`, `MethodV` y `MethodA`; los retornos de objeto
+DEX continúan limitados a `CallStaticObjectMethodA`. Para instancia hay
+`CallByte/Char/Short/Float/Double/Long/Boolean/Object/Int/VoidMethodA` con métodos DEX. Siguen
+pendientes las variantes `V` de objeto/instancia, callbacks a APIs externas y la resolución completa
+de IDs.
 
 ### Entrega anterior: §537 — retorno de objeto por callback JNI
 

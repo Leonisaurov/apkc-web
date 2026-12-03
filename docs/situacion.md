@@ -1843,3 +1843,18 @@ WASM/Node y Chromium pasan; Chromium termina 270/0, 602 solicitudes locales, cer
 raíz con seis exclusiones: 145.813 s. WASM: 20.305.592 bytes (`b98ba5f4…`); APK: 23.303 bytes
 (`ebf726ae…`); DSO: 4.928 bytes (`8c77056d…`). Evidencia:
 [`docs/evidencia/146-jni-static-object-callbacks.md`](evidencia/146-jni-static-object-callbacks.md).
+
+## §546 — las llamadas estáticas JNI primitivas cubren `Method`, `MethodV` y `MethodA`
+
+Las nueve familias estáticas de retorno primitivo admiten las tres formas JNI en los slots 117–143.
+La llamada base lee `x3–x7` y `v0–v7` como bancos separados, decodifica `float` desde la promoción
+C a `double` y lee los argumentos que desbordan en la pila. La variante `V` consume `va_list` de
+AArch64; `A` conserva `jvalue[]`. Las pruebas directas cubren mezcla `(FDI)D`, `va_list`, registros,
+`jvalue.f`, spills y los 27 slots. Dos DSOs llaman `sumStatic(II)I` por `CallStaticIntMethod` y
+`CallStaticIntMethodV`; DEX recibe `42` en ambos casos.
+
+Go nativo y WASM/Node pasan. Chromium termina **270/0**, con 610 solicitudes locales y cero
+WebSockets; el sufijo de la APK es `42, 42, 42, 1, 1, 2.875, 9, ArrayStoreException caught by DEX`.
+La suite raíz con seis exclusiones termina en 152.690 s y `nativearm64` en 0.123 s. WASM:
+20.024.106 bytes (`c7931276…`); APK: 24.594 bytes (`f07575a3…`); las dos DSOs: 4.928 bytes cada
+una. Evidencia: [`docs/evidencia/147-jni-static-primitive-variadic.md`](evidencia/147-jni-static-primitive-variadic.md).
