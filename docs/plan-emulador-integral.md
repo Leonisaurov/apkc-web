@@ -381,10 +381,12 @@ comportamiento; fallos con stack y método de DEX identificables.
   y `MethodA` de las nueve familias primitivas estáticas; §547 añade esas tres formas para callbacks
   estáticos DEX con retorno de objeto. Las APK ejercitan `CallStaticIntMethod` y
   `CallStaticIntMethodV`, y las pruebas directas cubren bancos ARM64 mixtos, promociones `float` a
-  `double`, `va_list`, spills a la pila y retorno de referencia. Siguen pendientes callbacks a APIs
-  Java externas, la política general JNI mientras una excepción está pendiente y covarianza de retorno JNI,
-   la cadena ART de errores de inicializador, otros objetos creados desde JNI y llamadas Java desde
-   un `jmethodID`.
+  `double`, `va_list`, spills a la pila y retorno de referencia. §550 añade `NewObjectA` (slot 30):
+  una DSO ARM64 solicita `<init>(I)V`, la capa DEX ejecuta el constructor y devuelve una referencia
+  local cuya instancia conserva el campo `73` en Go, WASM/Node y Chromium. Siguen pendientes
+  `NewObject`/`NewObjectV`, callbacks a APIs Java externas, la política general JNI mientras una
+  excepción está pendiente, covarianza de retorno JNI, la cadena ART de errores de inicializador y
+  llamadas Java desde un `jmethodID`.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo
    `lib/arm64-v8a/`, rechaza basenames duplicados y carga el grafo `DT_NEEDED` de forma recursiva.
    Primero prepara y reubica todas las ELF; luego mapea, registra símbolos y corre constructores en

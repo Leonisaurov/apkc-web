@@ -7,7 +7,17 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §549 — callbacks DEX primitivos de instancia en sus tres formas
+### Entrega más reciente: §550 — creación de objetos DEX con `NewObjectA`
+
+El slot 30 crea un objeto con `jvalue[]`, ejecuta el `<init>` DEX y devuelve una referencia local.
+Una APK con DSO ARM64 lee `73` desde el campo escrito por el constructor. Pruebas focales pasan en
+Go nativo y WASM/Node; la suite Go amplia termina en 145.862 s con seis exclusiones por fixtures
+externos ausentes. Chromium termina **270/0**, con 602 solicitudes locales y cero WebSockets. WASM:
+20.037.875 bytes (`227ca933…`); APK: 29.170 bytes (`6e6a7f03…`); DSO: 4.928 bytes
+(`6b79ae20…`). Siguen pendientes `NewObject`/`NewObjectV`; esta fixture no certifica ART ni apps
+nativas generales. Evidencia: `docs/evidencia/151-jni-new-object-a.md`.
+
+### Entrega anterior: §549 — callbacks DEX primitivos de instancia en sus tres formas
 
 Las nueve familias JNI primitivas de instancia aceptan `Method`, `MethodV` y `MethodA`. Las pruebas
 directas cubren los 27 slots, registros ARM64, `va_list`, promociones de `float`, valores estrechos,

@@ -13,6 +13,12 @@ type nativeObjectFixture struct {
 	fields map[string]any
 }
 
+type nativeConstructedFixture struct{ value int32 }
+
+func (o *nativeConstructedFixture) JNIObjectField() (any, string, error) {
+	return o, "fixture/Created", nil
+}
+
 func (o *nativeObjectFixture) JNIObjectField() (any, string, error) {
 	return o, "fixture/Payload", nil
 }
@@ -1610,6 +1616,79 @@ func TestGuestJNIObjectMethodAReturnsHostIdentity(t *testing.T) {
 			t.Fatalf("%s result remained live after its local-reference frame", variant)
 		}
 	}
+}
+
+func TestGuestJNINewObjectACallsDEXConstructorAndUsesLocalReference(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classRef := runtime.EnsureClassRef("fixture/Created")
+	method, err := runtime.methodID("fixture/Created", "<init>", "(I)V", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const valuesAddress = probeHeap + 0x400
+	if err := runtime.memory.WriteUint(valuesAddress, 8, 73); err != nil {
+		t.Fatal(err)
+	}
+	created := &nativeConstructedFixture{value: 73}
+	calls := 0
+	runtime.SetConstructorInvoker(func(owner, signature string, args []any) (any, error) {
+		calls++
+		if owner != "fixture/Created" || signature != "(I)V" || len(args) != 1 || args[0] != int32(73) {
+			t.Fatalf("constructor callback=(%q,%q,%#v), want fixture/Created (I)V with int32(73)", owner, signature, args)
+		}
+		return created, nil
+	})
+	mark := runtime.BeginLocalRefFrame()
+	c := runtime.cpu
+	c.X[0], c.X[1], c.X[2], c.X[3] = probeJNIEnv, classRef, method, valuesAddress
+	if err := runtime.callImport(c, "JNIEnv.NewObjectA"); err != nil {
+		t.Fatal(err)
+	}
+	ref := c.X[0]
+	identity, ok := runtime.ObjectRef(ref)
+	if !ok || identity != created || calls != 1 {
+		t.Fatalf("NewObjectA ref=%#x identity=%#v calls=%d, want constructed object and one callback", ref, identity, calls)
+	}
+	runtime.EndLocalRefFrame(mark)
+	if _, ok := runtime.ObjectRef(ref); ok {
+		t.Fatalf("NewObjectA local reference %#x survived its native frame", ref)
+	}
+
+	staticMethod, err := runtime.methodID("fixture/Created", "<init>", "(I)V", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.X[0], c.X[1], c.X[2], c.X[3] = probeJNIEnv, classRef, staticMethod, valuesAddress
+	if err := runtime.callImport(c, "JNIEnv.NewObjectA"); err == nil {
+		t.Fatal("NewObjectA accepted a static method ID")
+	}
+
+	wrongClass := runtime.EnsureClassRef("fixture/Other")
+	c.X[0], c.X[1], c.X[2], c.X[3] = probeJNIEnv, wrongClass, method, valuesAddress
+	if err := runtime.callImport(c, "JNIEnv.NewObjectA"); err == nil {
+		t.Fatal("NewObjectA accepted a jclass that differs from the constructor owner")
+	}
+	if calls != 1 {
+		t.Fatalf("invalid NewObjectA calls reached constructor host %d times, want 1", calls)
+	}
+
+	runtime.SetConstructorInvoker(func(owner, signature string, args []any) (any, error) {
+		runtime.SetPendingException("java/lang/IllegalArgumentException", "constructor rejected value")
+		return nil, nil
+	})
+	mark = runtime.BeginLocalRefFrame()
+	c.X[0], c.X[1], c.X[2], c.X[3] = probeJNIEnv, classRef, method, valuesAddress
+	if err := runtime.callImport(c, "JNIEnv.NewObjectA"); err != nil || c.X[0] != 0 {
+		t.Fatalf("NewObjectA exception result=(%#x,%v), want null without a host error", c.X[0], err)
+	}
+	if className, message, pending := runtime.PendingException(); !pending || className != "java/lang/IllegalArgumentException" || message != "constructor rejected value" {
+		t.Fatalf("NewObjectA pending exception=(%q,%q,%t)", className, message, pending)
+	}
+	runtime.ClearPendingException()
+	runtime.EndLocalRefFrame(mark)
 }
 
 func TestGuestJNIInstancePrimitiveMethodVariantsReturnDEXValues(t *testing.T) {

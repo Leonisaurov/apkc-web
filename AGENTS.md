@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 519 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 520 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -433,6 +433,11 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     WebSockets. Suite con seis exclusiones: 145.813 s (`nativearm64` 0.092 s). WASM 20.305.592 bytes
     (`b98ba5f4…`), APK 23.303 bytes (`ebf726ae…`), DSO 4.928 bytes (`8c77056d…`). Evidencia:
     `docs/evidencia/146-jni-static-object-callbacks.md`.
+    Actualización (§550, creación de objetos DEX desde JNI, fecha 2026-12-03): el slot 30
+    `NewObjectA` decodifica `jvalue[]`, valida clase/ID/constructor y recibe una instancia DEX
+    después de ejecutar `<init>`. Una APK fixture llama desde una DSO ARM64 y DEX observa el campo
+    `73`; los tests también cubren referencias locales, errores de clase/ID y excepción pendiente.
+    Evidencia: `docs/evidencia/151-jni-new-object-a.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

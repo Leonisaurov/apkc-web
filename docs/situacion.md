@@ -1906,3 +1906,19 @@ invocan `readNativeValue()I` por slots 49/50; DEX recupera `37` por `CallIntMeth
 con seis exclusiones termina en 142.062 s y `nativearm64` en 0.122 s. WASM: 20.017.144 bytes
 (`38c6e47b…`); APK: 28.501 bytes (`26d73bb3…`); ambas DSOs: 4.928 bytes. Evidencia:
 [`docs/evidencia/150-jni-instance-primitives-variadic.md`](evidencia/150-jni-instance-primitives-variadic.md).
+
+## §550 — `NewObjectA` ejecuta constructores DEX desde una DSO
+
+El guest implementa el slot JNI 30: valida el dueño del método, `<init>` no estático y retorno `V`,
+decodifica los argumentos de `jvalue[]` y entrega al intérprete la clase para asignar la instancia y
+ejecutar el constructor. La referencia vuelve local al marco nativo. El puente inicializa la
+jerarquía DEX y conserva una excepción del constructor como pendiente JNI. La prueba directa cubre
+el argumento `73`, identidad, vida local, IDs incompatibles y excepción pendiente.
+
+La APK fixture incluye `NativePayload(int)` y una DSO ARM64 que llama `FindClass`, `GetMethodID` y
+`NewObjectA`; DEX lee `73` desde el campo que escribió el constructor. Pasa en Go nativo,
+WASM/Node y Chromium. Chromium termina **270/0**, con 602 solicitudes locales y cero WebSockets.
+La suite raíz con seis exclusiones termina en 145.862 s y `nativearm64` en 0.139 s. WASM:
+20.037.875 bytes (`227ca933…`); APK: 29.170 bytes (`6e6a7f03…`); DSO: 4.928 bytes
+(`6b79ae20…`). `NewObject` y `NewObjectV` quedan pendientes, igual que ART completo y JNI general.
+Evidencia: [`docs/evidencia/151-jni-new-object-a.md`](evidencia/151-jni-new-object-a.md).
