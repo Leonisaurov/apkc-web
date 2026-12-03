@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 496 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 497 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -322,6 +322,11 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     al índice 1 de `{4,10,2}` y DEX observa `17` como retorno y en el arreglo. Go nativo, WASM/Node
     y Chromium pasan; Chromium termina 270/0, 575 solicitudes locales y cero WebSockets. WASM:
     19.981.038 bytes (`9baf95aa…`). Evidencia: `docs/evidencia/127-jni-int-arrays.md`.
+    Actualización (§527, JNI `long[]`, fecha 2026-12-03): `NewLongArray`, elementos, regiones y
+    acceso crítico preservan enteros con signo de 64 bits; la APK/DSO suma 7 a `1099511627786` y
+    DEX vuelve a observar `1099511627793`. Go nativo, WASM/Node y Chromium pasan; Chromium termina
+    270/0, 588 solicitudes locales y cero WebSockets. WASM: 20.026.189 bytes (`998a3b87…`).
+    Evidencia: `docs/evidencia/128-jni-long-arrays.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

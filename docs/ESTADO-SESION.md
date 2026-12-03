@@ -7,7 +7,24 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §526
+### Entrega más reciente: §527
+
+El guest implementa creación, elementos, regiones y acceso crítico de `long[]`; el puente DEX
+mantiene la identidad y copia de vuelta sus cambios. Una APK fixture envía `{4,1099511627786,2}` a
+una DSO ARM64: suma 7 con instrucciones de 64 bits y DEX lee `1099511627793` tanto en el retorno
+como en el elemento modificado. Las pruebas focales pasan en Go nativo y WASM/Node; Chromium termina
+270/0, 588 solicitudes locales y cero WebSockets. WASM: 20.026.189 bytes (SHA-256
+`998a3b872c3e35dd25b6366cdb84fde655bb2ecad2794babf6e25c19f6a345c9`); APK: 8.208 bytes (SHA-256
+`1412e24cf0a2ed3f5909c02805abe086ad451005e249b91ef52cb448ae12fb3f`). Faltan los otros tipos de
+arreglos primitivos, arrays creados/devueltos desde JNI y excepciones ART. Evidencia:
+`docs/evidencia/128-jni-long-arrays.md`.
+
+§527 está publicado en el emulador (`e458564fe15fd1ffef77a31171982049cd54c5e5`) y en el gitlink de
+Studio (`1fca2d945b32fb3fb830733e060172346bf94f10`). El siguiente corte de F6 completa
+`boolean[]`, `char[]`, `short[]` y `double[]`; F0 permanece abierto y no se afirma soporte general
+por nombre de app.
+
+### Entrega anterior: §526
 
 El guest añade las APIs JNI de `int[]`: creación, longitud, elementos, regiones y acceso crítico.
 El puente comparte la misma matriz entre DEX y la DSO ARM64, y copia sus cambios de regreso. La
@@ -21,8 +38,6 @@ siguen pendientes. Evidencia: `docs/evidencia/127-jni-int-arrays.md`.
 
 §526 está publicado en el emulador (`03b0feac0102f1bde5ba8d58e9ef93a4548e34d3`) y en el gitlink de
 Studio (`24e2701377e806927a9804e2ccfab5f8fd8c8cfe`).
-Próximo frente de F6: completar los demás arreglos primitivos JNI; F0 sigue abierto y no se declara
-soporte general por nombre de app.
 
 ### Entrega anterior: §525
 

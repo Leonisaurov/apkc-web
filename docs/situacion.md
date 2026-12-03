@@ -1561,3 +1561,18 @@ cero WebSockets. APK: 7.581 bytes (`96a6c263…`); WASM: 19.981.038 bytes (`9baf
 integración cubre solo `int[]`: faltan los otros arreglos primitivos, arrays creados/devueltos por
 JNI y excepciones ART. La DSO es sintética, por lo que no demuestra compatibilidad general con
 Bionic ni con apps completas. Evidencia: [`docs/evidencia/127-jni-int-arrays.md`](evidencia/127-jni-int-arrays.md).
+
+## §527 — JNI conserva `long[]` de 64 bits entre DEX y ARM64
+
+El guest añade creación, elementos, regiones y acceso crítico para `long[]`; el puente DEX conserva
+la identidad y sincroniza los cambios al volver de la DSO. La prueba directa cubre valores por
+encima de 32 bits, negativos, regiones, commit/abort, acceso crítico, referencias local/global y
+rechaza longitudes/regiones inválidas y arreglos de tipo incorrecto.
+
+La APK de prueba envía `{4,1099511627786,2}` a una DSO ARM64; las instrucciones de 64 bits suman 7
+al elemento 1. El método JNI devuelve `1099511627793` y el mismo valor se vuelve a leer desde el DEX.
+Las pruebas focales pasan en Go nativo y WASM/Node. Chromium pasa 270/0 con 588 solicitudes locales
+y cero WebSockets. APK: 8.208 bytes (`1412e24c…`); WASM: 20.026.189 bytes (`998a3b87…`). La
+integración todavía no cubre `boolean[]`, `char[]`, `short[]` ni `double[]`; tampoco arrays creados o
+devueltos por JNI ni excepciones ART. La DSO sintética no demuestra Bionic general ni una app real
+completa. Evidencia: [`docs/evidencia/128-jni-long-arrays.md`](evidencia/128-jni-long-arrays.md).

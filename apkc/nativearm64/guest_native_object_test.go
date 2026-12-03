@@ -608,6 +608,128 @@ func TestGuestJNIIntArrayElementsRegionsAndCritical(t *testing.T) {
 	}
 }
 
+func TestGuestJNILongArrayElementsRegionsAndCritical(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := runtime.memory.ReadUint(runtime.JNIEnvHandle(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(slot int, args ...uint64) uint64 {
+		t.Helper()
+		function, readErr := runtime.memory.ReadUint(table+uint64(slot*8), 8)
+		if readErr != nil || function == 0 {
+			t.Fatalf("JNIEnv slot %d missing: function=%#x error=%v", slot, function, readErr)
+		}
+		value, callErr := runtime.Call(function, args, nil)
+		if callErr != nil {
+			t.Fatalf("JNIEnv slot %d: %v", slot, callErr)
+		}
+		return value
+	}
+	env := runtime.JNIEnvHandle()
+	array := call(180, env, 3)
+	runtime.cpu.X[0], runtime.cpu.X[1] = env, uint64(uint32(0xffffffff))
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.NewLongArray"); err == nil {
+		t.Fatal("NewLongArray accepted a negative jint length")
+	}
+	initial := []int64{1, 1<<40 + 5, -2}
+	if err := runtime.SetLongArray(array, initial); err != nil {
+		t.Fatal(err)
+	}
+	if got := call(171, env, array); got != uint64(len(initial)) {
+		t.Fatalf("GetArrayLength(long[])=%d, want %d", got, len(initial))
+	}
+	copyFlag, err := runtime.allocate(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ptr := call(188, env, array, copyFlag)
+	if ptr == 0 {
+		t.Fatal("GetLongArrayElements returned a null pointer")
+	}
+	if got, err := runtime.memory.ReadUint(ptr+8, 8); err != nil || int64(got) != initial[1] {
+		t.Fatalf("long[] pinned data[1]=%d error=%v, want %d", int64(got), err, initial[1])
+	}
+	if err := runtime.memory.WriteUint(ptr, 8, 77); err != nil {
+		t.Fatal(err)
+	}
+	call(196, env, array, ptr, 2)
+	if got := runtime.LongArray(array)[0]; got != initial[0] {
+		t.Fatalf("JNI_ABORT changed long[]: got %d, want %d", got, initial[0])
+	}
+	ptr = call(188, env, array, copyFlag)
+	updated := int64(1<<44 + 9)
+	if err := runtime.memory.WriteUint(ptr+8, 8, uint64(updated)); err != nil {
+		t.Fatal(err)
+	}
+	call(196, env, array, ptr, 1)
+	if got := runtime.LongArray(array)[1]; got != updated {
+		t.Fatalf("ReleaseLongArrayElements/JNI_COMMIT=%d, want %d", got, updated)
+	}
+	call(196, env, array, ptr, 0)
+	region, err := runtime.allocate(16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(204, env, array, 0, 2, region)
+	first, err := runtime.memory.ReadUint(region, 8)
+	if err != nil || int64(first) != initial[0] {
+		t.Fatalf("GetLongArrayRegion[0]=%d error=%v", int64(first), err)
+	}
+	second, err := runtime.memory.ReadUint(region+8, 8)
+	if err != nil || int64(second) != updated {
+		t.Fatalf("GetLongArrayRegion[1]=%d error=%v, want %d", int64(second), err, updated)
+	}
+	regionValue := int64(-1 << 50)
+	if err := runtime.memory.WriteUint(region, 8, uint64(regionValue)); err != nil {
+		t.Fatal(err)
+	}
+	call(212, env, array, 2, 1, region)
+	if got := runtime.LongArray(array)[2]; got != regionValue {
+		t.Fatalf("SetLongArrayRegion[2]=%d, want %d", got, regionValue)
+	}
+	critical := call(222, env, array, copyFlag)
+	if critical == 0 {
+		t.Fatal("GetPrimitiveArrayCritical(long[]) returned a null pointer")
+	}
+	criticalValue := int64(1<<48 + 17)
+	if err := runtime.memory.WriteUint(critical, 8, uint64(criticalValue)); err != nil {
+		t.Fatal(err)
+	}
+	call(223, env, array, critical, 0)
+	if got := runtime.LongArray(array)[0]; got != criticalValue {
+		t.Fatalf("ReleasePrimitiveArrayCritical(long[])=%d, want %d", got, criticalValue)
+	}
+	local, err := runtime.NewLocalRef(array)
+	if err != nil {
+		t.Fatal(err)
+	}
+	global, err := runtime.NewGlobalRef(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.DeleteLocalRef(local)
+	if got := call(171, env, global); got != uint64(len(initial)) {
+		t.Fatalf("global long[] length=%d, want %d", got, len(initial))
+	}
+	runtime.DeleteGlobalRef(global)
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3], runtime.cpu.X[4] = env, array, 2, 2, region
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.GetLongArrayRegion"); err == nil {
+		t.Fatal("GetLongArrayRegion accepted an out-of-range region")
+	}
+	byteArray, err := runtime.NewByteArray([]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1] = env, byteArray
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.GetLongArrayElements"); err == nil {
+		t.Fatal("GetLongArrayElements accepted byte[]")
+	}
+}
+
 func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

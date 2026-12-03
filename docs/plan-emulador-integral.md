@@ -67,8 +67,9 @@ ofrece Studio.
   `byte`, `char`, `short`, `float` y `double` estáticos y de instancia; el test directo cubre todos
   y la APK confirma el wrap de un `byte` de instancia a través de DEX/JNI. §526 añade creación,
   elementos, regiones y acceso crítico para `int[]`; una DSO ARM64 cambia un elemento y el DEX
-  recibe el valor actualizado en Go nativo, WASM/Node y Chromium. Siguen pendientes los demás tipos
-  de arreglos primitivos, arrays creados/devueltos por JNI, la
+  recibe el valor actualizado en Go nativo, WASM/Node y Chromium. §527 añade el mismo puente para
+  `long[]`; una APK prueba que la DSO suma 7 a un valor mayor que 2^32 y DEX recupera los 64 bits.
+  Siguen pendientes `boolean[]`, `char[]`, `short[]`, `double[]` y arrays creados/devueltos por JNI, la
   asignabilidad de elementos, semántica completa de excepciones e inicialización concurrente,
   validación
   ART de tipos/accesibilidad y JNI completo; tampoco equivale a ejecutar una app real completa.
@@ -313,8 +314,9 @@ comportamiento; fallos con stack y método de DEX identificables.
    campos primitivos `boolean`/`byte`/`char`/`short`/`float`/`double` estáticos y de instancia; una
    APK con DSO prueba el wrap `byte` en DEX/JNI, y los slots de todos los tipos pasan tests directos.
    §526 implementa las operaciones JNI de creación, elementos, regiones y acceso crítico para
-   `int[]`; la fixture APK prueba que la mutación de la DSO vuelve al mismo arreglo DEX.
-   Siguen pendientes otros tipos de arreglos primitivos, APIs JNI para arrays creados/devueltos,
+   `int[]`; §527 las añade para `long[]` y la APK prueba el retorno exacto de 64 bits al DEX.
+   Siguen pendientes `boolean[]`, `char[]`, `short[]`, `double[]` y APIs JNI para arrays
+   creados/devueltos,
    asignabilidad/`ArrayStoreException`,
    la cadena ART de errores de inicializador, otros objetos creados desde JNI y llamadas Java desde
    un `jmethodID`.

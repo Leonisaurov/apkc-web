@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§526` (496 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§527` (497 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -541,6 +541,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §524 | `GetStaticFieldID` inicializa la clase DEX antes de que JNI lea el campo; `<clinit>` corre una vez en Go/WASM/Chromium | [125-jni-inicializacion-clase.md](evidencia/125-jni-inicializacion-clase.md) |
 | §525 | JNI lee y escribe los seis tipos primitivos restantes de campos DEX, en slots de instancia y estáticos; APK/DSO confirma el wrap de `byte` en Chromium/WASM | [126-jni-campos-primitivos.md](evidencia/126-jni-campos-primitivos.md) |
 | §526 | Una DSO ARM64 modifica `int[]` con `GetIntArrayElements`/`ReleaseIntArrayElements`; DEX lee el mismo elemento en Go/WASM/Chromium | [127-jni-int-arrays.md](evidencia/127-jni-int-arrays.md) |
+| §527 | Una DSO ARM64 modifica `long[]` de más de 32 bits; DEX verifica el retorno y el arreglo en Go/WASM/Chromium | [128-jni-long-arrays.md](evidencia/128-jni-long-arrays.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
@@ -548,7 +549,7 @@ aquí; `§78` no existe y su hueco está explicado en el preámbulo. La tabla si
 original, donde `79`, `81`, `80` y `214`, `213` quedaron desordenados por decisión histórica; las filas
 añadidas después (`§313`, `§314`, `§317`, `§348`, `§349`, `§350`, `§351`, `§352`, `§354`, `§355`, `§356`, `§357`, `§365`, `§358`, `§366`, `§408-§416`, `§417-§422`, `§423-§428`, `§429-§432`, `§433`, `§434`, `§435-§438`, `§439`, `§440`, `§441`, `§442`, `§443`, `§444`, `§445`, `§446`, `§447`, `§448`, `§449`, `§450`, `§451`, `§452`, `§453`, `§454`, `§455`, `§456`, `§457`, `§458`, `§459`, `§460`, `§461`, `§462`, `§463`, `§464`, `§465`, `§466`, `§467`, `§468`, `§469`, `§470`, `§471`, `§472`, `§473`, `§474`, `§475`, `§476`, `§477`, `§478`, `§479`, `§480`, `§481`, `§482`, `§483`, `§484`, `§485`, `§486`, `§487`, `§488`, `§489`, `§490` y `§491`) se sitúan en el bloque de su fichero, no en orden numérico. Las citas `archivo:línea` de `§408-§416` corresponden al pin de `studio` descrito en el preámbulo de `docs/evidencia/34-reparacion-layout-movil.md`, no al `HEAD` actual.
 
-`§492` a `§526` también se incorporaron después y se sitúan junto al bloque de su fichero, no en orden numérico.
+`§492` a `§527` también se incorporaron después y se sitúan junto al bloque de su fichero, no en orden numérico.
 
 **Reservados en sesión.** Estas etiquetas están tomadas por trabajos en marcha y no se reutilizan:
 `§311` (fidelidad: **reserva vacía, no medición**), `§315-316` (incremental), `§321-325` (infra),
