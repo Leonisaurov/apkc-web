@@ -2009,3 +2009,13 @@ WebSockets. APK: 2.027 bytes (`3ef4a23b…`); DSO: 4.928 bytes (`79dfed3a…`); 
 de `String` solo quedan disponibles en la medida en que ya tengan stub compatible; la resolución de
 APIs externas en general sigue pendiente. Evidencia:
 [`docs/evidencia/156-jni-string-method-callback.md`](evidencia/156-jni-string-method-callback.md).
+
+## §556 — callback JNI a `String.charAt()`
+
+Una DSO ARM64 usa `GetObjectClass`/`GetMethodID` y `CallCharMethodA` para invocar `String.charAt(I)C`.
+DEX comprueba la `ñ` de `"Hola ñ"` y los sustitutos `\ud83d`/`\ude00` de `"A😀"`; las tres
+comparaciones pasan. La focal Go pasa en 0.010 s y WASM/Node en 1.139 s. La suite amplia con seis
+exclusiones termina en 122.545 s (`nativearm64` 0.179 s); Chromium da **270/0**, 586 solicitudes
+locales y cero WebSockets. APK: 2.110 B (`cf06b3e1…`); DSO: 4.928 B (`66550999…`); WASM:
+20.069.625 B (`96178f7a…`). Solo se confirma `charAt`; métodos externos generales siguen pendientes.
+Evidencia: [`docs/evidencia/157-jni-string-charat-callback.md`](evidencia/157-jni-string-charat-callback.md).

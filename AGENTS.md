@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 525 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 526 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -461,6 +461,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `6`/`3` desde `String.length()`. Suite Go amplia 132.734 s con seis exclusiones externas;
     Chromium 270/0, 570 solicitudes locales, cero WebSockets. Evidencia:
     `docs/evidencia/156-jni-string-method-callback.md`.
+    Actualización (§556, callback JNI a `String.charAt`, fecha 2026-12-03): pin vigente del emulador
+    `bc4c054f29d3562c3932aabab67318562c837c19`, gitlink vigente de Studio
+    `53cb78f9877e14fa1f52e607b4df5d9556c2242c`; las guardias deben coincidir. La APK comprueba
+    `CallCharMethodA` sobre `charAt(I)C` con la unidad `ñ` y los dos sustitutos del emoji. Suite Go
+    amplia 122.545 s con seis exclusiones; Chromium 270/0, 586 solicitudes locales, cero WebSockets.
+    Evidencia: `docs/evidencia/157-jni-string-charat-callback.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

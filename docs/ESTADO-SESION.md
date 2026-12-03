@@ -20,7 +20,7 @@ solicitudes locales y cero WebSockets. WASM: 20.064.569 bytes (`1dc49091…`); A
 intérprete sin `Throwable` Java conservan el fallback tolerante del preview. Evidencia:
 `docs/evidencia/155-jni-clinit-error-chain.md`.
 
-### Entrega más reciente: §555 — callback JNI a `String.length()` externa
+### Entrega anterior: §555 — callback JNI a `String.length()` externa
 
 El guest adapta un `jstring` al modelo de cadenas y despacha el método Java ya modelado desde una
 DSO ARM64. La APK fixture usa `GetObjectClass` → `GetMethodID` → `CallIntMethodA`; DEX verifica
@@ -29,6 +29,14 @@ exclusiones externas; el WASM de producción compila y Chromium termina **270/0*
 locales y cero WebSockets. APK 2.027 B, DSO 4.928 B y WASM 20.069.625 B. Solo está probada
 `String.length()` y los demás métodos externos requieren stub existente. Evidencia:
 `docs/evidencia/156-jni-string-method-callback.md`.
+
+### Entrega más reciente: §556 — callback JNI a `String.charAt()`
+
+Una DSO ARM64 llama `String.charAt(I)C` por `GetMethodID` y `CallCharMethodA`. DEX compara la
+unidad `ñ` y las dos unidades UTF-16 del emoji; salen `1, 1, 1`. La focal pasa en Go y WASM/Node; la
+suite amplia termina en 122.545 s con seis exclusiones externas; Chromium termina **270/0**, 586
+solicitudes locales y cero WebSockets. APK 2.110 B, DSO 4.928 B y WASM 20.069.625 B. La prueba no
+declara cobertura externa general. Evidencia: `docs/evidencia/157-jni-string-charat-callback.md`.
 
 ### Entrega anterior: §553 — asignabilidad de retornos de objeto JNI
 
@@ -748,10 +756,9 @@ Actualización (§493, dependencias y símbolos ELF acotados): el pin pasó a
 Actualización (§495, benchmark del parser ELF): el pin pasó a
 `a7220d3f545726db9c9199c897bd82cf2180802f`, con gitlink de Studio `25183109dffc2cefb14018f01f3fe3ef1cfe0766` y guardia `git -C studio rev-parse HEAD:apkc-emulador`
 → el mismo SHA.
-**Pin vigente al 2026-12-03**: `c2ae849225a1fc1a382a42bda4c01a9e47975a3f` (`AGENTS.md`, regla 14),
-con el gitlink `HEAD:studio` `a38a1d3ce861946a0a742d835d7595397f5ea8c7`. El pin del corte anterior
-§554 `fdce39180acc13fa2a21c458aa2199a778a7bc88` y su gitlink `71b5d2fc0dd05075e8d767edb5c7417791385858`, junto con los siguientes pines anteriores,
-quedan como registro histórico. El pin anterior
+**Pin vigente al 2026-12-03**: `bc4c054f29d3562c3932aabab67318562c837c19` (`AGENTS.md`, regla 14),
+con el gitlink `HEAD:studio` `53cb78f9877e14fa1f52e607b4df5d9556c2242c`. El pin del corte anterior
+§555 `c2ae849225a1fc1a382a42bda4c01a9e47975a3f` y su gitlink `a38a1d3ce861946a0a742d835d7595397f5ea8c7`, además del pin §554 `fdce39180acc13fa2a21c458aa2199a778a7bc88` y su gitlink `71b5d2fc0dd05075e8d767edb5c7417791385858`, quedan como registros históricos. El pin anterior
 `35cbd831267ae78637428b4438c9000d88969d8b` y el gitlink `6fdeebb4fdfa2d382ece5c8cb2e5195ee303e774`, el pin anterior
 `8202ce261b4da3d5f6219962ddae11ab72f7232f` y el gitlink `11d5920a4d25d4c0a6e625574d75989b9303b2c4`, el pin anterior
 `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9` y el gitlink `b2593aa975b2d799f891a8379105e57c93e050e5`, el pin anterior
