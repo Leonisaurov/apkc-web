@@ -390,8 +390,13 @@ comportamiento; fallos con stack y método de DEX identificables.
   la excepción. La semántica completa de ART y algunos recovery slots todavía no están modelados.
   §553 valida los retornos de objeto de callbacks de instancia y estáticos contra su descriptor con
   la jerarquía DEX; la APK comprueba `CovariantChild` devuelto como `CovariantBase` y conserva el
-  despacho virtual. Siguen pendientes callbacks a APIs Java externas, la cadena ART de errores de
-  inicializador y llamadas Java desde un `jmethodID`.
+  despacho virtual. §554 implementa la cadena de fallo de `<clinit>` para excepciones Java: primer
+  acceso `ExceptionInInitializerError`, accesos posteriores `NoClassDefFoundError`, jerarquía
+  `LinkageError` y causa preservada por JNI/DEX/WASM y al restaurar el estado. La APK fixture con
+  DSO verifica la causa aritmética en Chromium. Siguen pendientes callbacks a APIs Java externas y
+  su resolución completa desde `jmethodID`, además de la equivalencia de inicialización con ART.
+  Los fallos internos sin `Throwable` Java conservan el fallback tolerante del preview para no romper apps que
+  llaman APIs de framework aún no modeladas.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo
    `lib/arm64-v8a/`, rechaza basenames duplicados y carga el grafo `DT_NEEDED` de forma recursiva.
    Primero prepara y reubica todas las ELF; luego mapea, registra símbolos y corre constructores en

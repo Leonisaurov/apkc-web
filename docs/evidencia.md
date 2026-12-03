@@ -568,6 +568,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §551 | `NewObject`, `NewObjectV` y `NewObjectA` admiten tres convenciones de argumentos JNI | [152-jni-new-object-variadic.md](evidencia/152-jni-new-object-variadic.md) |
 | §552 | El guest limita las llamadas JNI mientras una excepción está pendiente y mantiene las operaciones de recuperación | [153-jni-pending-exception-policy.md](evidencia/153-jni-pending-exception-policy.md) |
 | §553 | Las llamadas JNI de objeto validan el tipo dinámico contra el descriptor de retorno | [154-jni-object-return-assignability.md](evidencia/154-jni-object-return-assignability.md) |
+| §554 | `<clinit>` conserva la cadena `ExceptionInInitializerError` → `NoClassDefFoundError` por JNI, DEX y WASM | [155-jni-clinit-error-chain.md](evidencia/155-jni-clinit-error-chain.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

@@ -7,7 +7,20 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §553 — asignabilidad de retornos de objeto JNI
+### Entrega más reciente: §554 — cadena de errores de `<clinit>` por JNI
+
+El primer fallo Java de un inicializador ahora sale como `ExceptionInInitializerError`, con la causa
+original preservada; los accesos siguientes producen `NoClassDefFoundError`. El guest ARM64 instala
+la excepción del host como pendiente JNI y el snapshot WASM conserva la referencia y la causa. La APK
+con DSO ARM64 confirma en DEX `first EIIE`, `java.lang.ArithmeticException` y `second NCDFE`.
+Pruebas focales Go, WASM/Node, Compose Navigation real y suite Go amplia pasan. La suite termina en
+121.433 s con seis exclusiones por fixtures externos ausentes. Chromium termina **270/0**, 595
+solicitudes locales y cero WebSockets. WASM: 20.064.569 bytes (`1dc49091…`); APK: 2.348 bytes
+(`60af732f…`). Esto no certifica la máquina de estados completa de ART; errores internos del
+intérprete sin `Throwable` Java conservan el fallback tolerante del preview. Evidencia:
+`docs/evidencia/155-jni-clinit-error-chain.md`.
+
+### Entrega anterior: §553 — asignabilidad de retornos de objeto JNI
 
 Los callbacks JNI de objeto ahora verifican que la clase dinámica devuelta sea asignable al
 descriptor declarado en `jmethodID`, tanto para métodos de instancia como estáticos. Subtipos DEX

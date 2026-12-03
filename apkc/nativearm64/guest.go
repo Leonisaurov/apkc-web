@@ -110,6 +110,7 @@ type guestObjectRef struct {
 type guestPendingException struct {
 	class   string
 	message string
+	object  any
 }
 
 type guestObjectArray struct {
@@ -171,6 +172,16 @@ type JNIStaticFieldAccess interface {
 // static field. Hosts without class-initialization semantics can omit this optional interface.
 type JNIStaticFieldInitializer interface {
 	InitializeJNIStaticField(owner, name, signature string) error
+}
+
+// JNIExceptionError exposes a Java exception so a failed host callback can become JNI pending state.
+type JNIExceptionError interface {
+	error
+	JNIExceptionDetails() (class, message string)
+}
+
+type JNIExceptionObject interface {
+	JNIExceptionObject() any
 }
 
 // JNIObjectField identifies an object value exposed by a host field adapter. The returned identity
@@ -1412,7 +1423,11 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		field := r.jniFieldIDs[id]
 		if err := r.initializeJNIStaticField(field); err != nil {
-			return fmt.Errorf("JNI GetStaticFieldID %s.%s: %w", field.class, field.name, err)
+			if !r.setPendingJNIException(err) {
+				return fmt.Errorf("JNI GetStaticFieldID %s.%s: %w", field.class, field.name, err)
+			}
+			c.X[0] = 0
+			break
 		}
 		c.X[0] = id
 	case "JNIEnv.GetBooleanField", "JNIEnv.GetByteField", "JNIEnv.GetCharField", "JNIEnv.GetShortField",
@@ -1466,7 +1481,11 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return fmt.Errorf("JNI GetStaticObjectField has no DEX static-field adapter for class reference %#x", x1)
 		}
 		if err := r.initializeJNIStaticField(field); err != nil {
-			return fmt.Errorf("JNI GetStaticObjectField %s.%s: %w", field.class, field.name, err)
+			if !r.setPendingJNIException(err) {
+				return fmt.Errorf("JNI GetStaticObjectField %s.%s: %w", field.class, field.name, err)
+			}
+			c.X[0] = 0
+			break
 		}
 		value, found, err := r.staticFields.GetJNIStaticField(field.class, field.name, field.signature)
 		if err != nil {
@@ -1609,7 +1628,11 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return fmt.Errorf("JNI %s has no DEX static-field adapter for class reference %#x", name, x1)
 		}
 		if err := r.initializeJNIStaticField(field); err != nil {
-			return fmt.Errorf("JNI %s %s.%s: %w", name, field.class, field.name, err)
+			if !r.setPendingJNIException(err) {
+				return fmt.Errorf("JNI %s %s.%s: %w", name, field.class, field.name, err)
+			}
+			c.X[0] = 0
+			break
 		}
 		value, found, err := r.staticFields.GetJNIStaticField(field.class, field.name, field.signature)
 		if err != nil {
@@ -1647,7 +1670,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return fmt.Errorf("JNI %s has no DEX static-field adapter for class reference %#x", name, x1)
 		}
 		if err := r.initializeJNIStaticField(field); err != nil {
-			return fmt.Errorf("JNI %s %s.%s: %w", name, field.class, field.name, err)
+			if !r.setPendingJNIException(err) {
+				return fmt.Errorf("JNI %s %s.%s: %w", name, field.class, field.name, err)
+			}
+			break
 		}
 		if err := r.staticFields.SetJNIStaticField(field.class, field.name, field.signature, value); err != nil {
 			return fmt.Errorf("JNI %s %s.%s: %w", name, field.class, field.name, err)
@@ -1661,7 +1687,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return fmt.Errorf("JNI SetStaticObjectField has no DEX static-field adapter for class reference %#x", x1)
 		}
 		if err := r.initializeJNIStaticField(field); err != nil {
-			return fmt.Errorf("JNI SetStaticObjectField %s.%s: %w", field.class, field.name, err)
+			if !r.setPendingJNIException(err) {
+				return fmt.Errorf("JNI SetStaticObjectField %s.%s: %w", field.class, field.name, err)
+			}
+			break
 		}
 		var value any
 		if x3 != 0 {
@@ -3983,10 +4012,38 @@ func (r *Guest) SetStaticMethodInvoker(invoke JNIStaticMethodInvoker) {
 
 // SetPendingException records the first exception raised during a native call, as JNI does.
 func (r *Guest) SetPendingException(class, message string) {
+	r.SetPendingExceptionObject(class, message, nil)
+}
+
+func (r *Guest) SetPendingExceptionObject(class, message string, object any) {
 	if r == nil || r.pendingException != nil || class == "" {
 		return
 	}
-	r.pendingException = &guestPendingException{class: class, message: message}
+	r.pendingException = &guestPendingException{class: class, message: message, object: object}
+}
+
+func (r *Guest) setPendingJNIException(err error) bool {
+	exception, ok := err.(JNIExceptionError)
+	if !ok {
+		return false
+	}
+	class, message := exception.JNIExceptionDetails()
+	if class == "" {
+		return false
+	}
+	var object any
+	if value, ok := err.(JNIExceptionObject); ok {
+		object = value.JNIExceptionObject()
+	}
+	r.SetPendingExceptionObject(class, message, object)
+	return true
+}
+
+func (r *Guest) PendingExceptionObject() any {
+	if r == nil || r.pendingException == nil {
+		return nil
+	}
+	return r.pendingException.object
 }
 
 // PendingException reports the class and message of an exception that has not been cleared.
@@ -4050,7 +4107,11 @@ func (r *Guest) callJNIPrimitiveField(c *CPU, name string) error {
 			return fmt.Errorf("JNI %s has no DEX static-field adapter for class reference %#x", operation, fieldRef)
 		}
 		if err := r.initializeJNIStaticField(field); err != nil {
-			return fmt.Errorf("JNI %s %s.%s: %w", operation, field.class, field.name, err)
+			if !r.setPendingJNIException(err) {
+				return fmt.Errorf("JNI %s %s.%s: %w", operation, field.class, field.name, err)
+			}
+			c.X[0] = 0
+			return nil
 		}
 	} else {
 		identity, found := r.ObjectRef(fieldRef)

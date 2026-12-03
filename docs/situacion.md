@@ -1969,3 +1969,28 @@ y cero WebSockets. WASM: 20.052.841 bytes (`fe15299b…`); APK: 31.961 bytes (`3
 comprobación es contra jerarquía DEX disponible; no suplanta resolución completa de ART ni clases
 externas ausentes. Evidencia:
 [`docs/evidencia/154-jni-object-return-assignability.md`](evidencia/154-jni-object-return-assignability.md).
+
+## §554 — cadena de fallo de `<clinit>` a través de JNI
+
+El primer fallo Java de `<clinit>` se convierte en `ExceptionInInitializerError` con la excepción
+original como causa. La clase queda marcada como errónea y los siguientes accesos producen
+`NoClassDefFoundError`, también con la causa inicial. La jerarquía modelada coloca ambos bajo
+`LinkageError`. El guest ARM64 conserva el objeto throwable al convertir un error del host en una
+excepción JNI pendiente; el estado serializado de WASM mantiene la referencia y su cadena de causas.
+El flujo también se usa en accesos estáticos y callbacks JNI estáticos, `sget`/`sput` y subclases de
+un inicializador fallido cuando el error ya es un `Throwable` Java.
+
+La prueba directa verifica primera y segunda activación, inicialización fallida de superclase,
+`sget`/`sput`, identidad de causas y snapshot JSON. Una APK generada con DEX Go y una DSO ARM64 hace
+que `<clinit>` divida por cero; DEX captura `ExceptionInInitializerError`, lee como causa
+`java.lang.ArithmeticException` y luego captura `NoClassDefFoundError`. Pasan pruebas focales Go,
+WASM/Node y Compose Navigation, y la suite amplia (124.101 s) con seis exclusiones por fixtures
+externos ausentes. Chromium termina **270/0**, con 599 solicitudes locales y cero WebSockets. WASM:
+20.064.569 bytes (`1dc4909151ae0ce98ac2668bead618f5f90ae34e6caf426549f0870693acbbfd`); APK: 2.348
+bytes (`60af732fb4a62b794a2ea1d81dde3997aea3249d766bc58e591a5ac3b75e6f07`).
+
+El alcance es explícito: errores Java lanzados por `<clinit>` respetan esta secuencia; un error
+interno del intérprete sin objeto `Throwable` Java conserva el fallback tolerante del preview porque
+puede provenir de una API de framework aún no modelada. No se afirma equivalencia completa con ART,
+ni cobertura de clases externas ausentes. Comandos, fixture y hashes completos:
+[`docs/evidencia/155-jni-clinit-error-chain.md`](evidencia/155-jni-clinit-error-chain.md).

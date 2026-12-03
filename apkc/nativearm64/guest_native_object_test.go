@@ -32,6 +32,35 @@ func (o *nativeObjectFixture) JNIObjectField() (any, string, error) {
 
 type nativeStaticFieldFixture struct{ fields map[string]any }
 
+type nativeFailingStaticFieldFixture struct {
+	nativeStaticFieldFixture
+	err   error
+	reads int
+}
+
+func (f *nativeFailingStaticFieldFixture) InitializeJNIStaticField(owner, name, signature string) error {
+	return f.err
+}
+
+func (f *nativeFailingStaticFieldFixture) GetJNIStaticField(owner, name, signature string) (any, bool, error) {
+	f.reads++
+	return f.nativeStaticFieldFixture.GetJNIStaticField(owner, name, signature)
+}
+
+type nativeJNIExceptionFixture struct {
+	class   string
+	message string
+	object  any
+}
+
+func (e *nativeJNIExceptionFixture) Error() string { return e.class + ": " + e.message }
+
+func (e *nativeJNIExceptionFixture) JNIExceptionDetails() (class, message string) {
+	return e.class, e.message
+}
+
+func (e *nativeJNIExceptionFixture) JNIExceptionObject() any { return e.object }
+
 type nativeObjectArrayFixture struct{ values []any }
 
 func (a *nativeObjectArrayFixture) JNIObjectField() (any, string, error) {
@@ -321,6 +350,53 @@ func TestGuestJNIFieldIDsAndIntLongFieldAccess(t *testing.T) {
 	}
 	if _, err := runtime.Call(runtime.stub("JNIEnv.GetLongField"), []uint64{env, objectRef, fieldID}, nil); err == nil {
 		t.Fatal("GetLongField accepted a non-long field ID")
+	}
+}
+
+func TestGuestJNIStaticInitializationFailureBecomesPendingJavaException(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		className = "fixture/FailedStatic"
+		fieldID   = uint64(0x5151)
+	)
+	exceptionObject := &struct{ marker string }{marker: "original throwable"}
+	fixture := &nativeFailingStaticFieldFixture{
+		nativeStaticFieldFixture: nativeStaticFieldFixture{fields: map[string]any{className + ".value": int32(17)}},
+		err:                      &nativeJNIExceptionFixture{class: "java/lang/ExceptionInInitializerError", message: "bad <clinit>", object: exceptionObject},
+	}
+	runtime.SetStaticFieldAccess(fixture)
+	classRef := runtime.EnsureClassRef(className)
+	runtime.jniFieldIDs[fieldID] = jniFieldID{class: className, name: "value", signature: "I", static: true}
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2] = runtime.JNIEnvHandle(), classRef, fieldID
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.GetStaticIntField"); err != nil {
+		t.Fatalf("GetStaticIntField returned a host error instead of pending JNI state: %v", err)
+	}
+	if runtime.cpu.X[0] != 0 {
+		t.Fatalf("failed static access returned %#x, want the JNI zero value", runtime.cpu.X[0])
+	}
+	class, message, pending := runtime.PendingException()
+	if !pending || class != "java/lang/ExceptionInInitializerError" || message != "bad <clinit>" {
+		t.Fatalf("pending=(%q,%q,%t), want ExceptionInInitializerError", class, message, pending)
+	}
+	if runtime.PendingExceptionObject() != exceptionObject {
+		t.Fatal("the JNI pending exception lost the original throwable object")
+	}
+	if fixture.reads != 0 {
+		t.Fatalf("failed initialization still read the field value %d times", fixture.reads)
+	}
+	runtime.cpu.X[0] = runtime.JNIEnvHandle()
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.ExceptionCheck"); err != nil || runtime.cpu.X[0] != 1 {
+		t.Fatalf("ExceptionCheck=(%d,%v), want pending", runtime.cpu.X[0], err)
+	}
+	runtime.cpu.X[0] = runtime.JNIEnvHandle()
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.ExceptionClear"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, pending := runtime.PendingException(); pending {
+		t.Fatal("ExceptionClear did not clear the initializer failure")
 	}
 }
 
