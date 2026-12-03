@@ -263,6 +263,8 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.GetFieldID", "JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength", "JNIEnv.NewByteArray",
 		"JNIEnv.NewString", "JNIEnv.GetStringLength", "JNIEnv.GetStringChars", "JNIEnv.ReleaseStringChars",
 		"JNIEnv.NewStringUTF", "JNIEnv.GetStringUTFLength", "JNIEnv.GetStringUTFChars", "JNIEnv.ReleaseStringUTFChars",
+		"JNIEnv.GetStringCritical", "JNIEnv.ReleaseStringCritical",
+		"JNIEnv.GetStringRegion", "JNIEnv.GetStringUTFRegion",
 		"JNIEnv.GetByteArrayElements", "JNIEnv.ReleaseByteArrayElements",
 		"JNIEnv.GetByteArrayRegion", "JNIEnv.SetByteArrayRegion", "JNIEnv.ExceptionCheck",
 		"JNIEnv.ExceptionOccurred", "JNIEnv.ExceptionClear",
@@ -658,6 +660,8 @@ func (r *Guest) installJNITables() error {
 		163: "JNIEnv.NewString", 164: "JNIEnv.GetStringLength", 165: "JNIEnv.GetStringChars",
 		166: "JNIEnv.ReleaseStringChars", 167: "JNIEnv.NewStringUTF", 168: "JNIEnv.GetStringUTFLength",
 		169: "JNIEnv.GetStringUTFChars", 170: "JNIEnv.ReleaseStringUTFChars",
+		220: "JNIEnv.GetStringRegion", 221: "JNIEnv.GetStringUTFRegion",
+		224: "JNIEnv.GetStringCritical", 225: "JNIEnv.ReleaseStringCritical",
 		184: "JNIEnv.GetByteArrayElements", 189: "JNIEnv.GetFloatArrayElements",
 		192: "JNIEnv.ReleaseByteArrayElements", 200: "JNIEnv.GetByteArrayRegion",
 		197: "JNIEnv.ReleaseFloatArrayElements", 205: "JNIEnv.GetFloatArrayRegion",
@@ -980,7 +984,33 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		} else {
 			c.X[0] = uint64(len(modifiedUTF8(value)))
 		}
-	case "JNIEnv.GetStringChars", "JNIEnv.GetStringUTFChars":
+	case "JNIEnv.GetStringRegion", "JNIEnv.GetStringUTFRegion":
+		value, _, err := r.guestString(x1)
+		if err != nil {
+			return err
+		}
+		start, length := int32(uint32(x2)), int32(uint32(x3))
+		end := int64(start) + int64(length)
+		if start < 0 || length < 0 || end > int64(len(value.UTF16)) {
+			return fmt.Errorf("JNI %s range [%d,%d) is outside string length %d",
+				name, start, end, len(value.UTF16))
+		}
+		units := value.UTF16[int(start):int(end)]
+		var data []byte
+		if name == "JNIEnv.GetStringUTFRegion" {
+			data = modifiedUTF8(&GuestString{UTF16: units})
+		} else {
+			data = make([]byte, len(units)*2)
+			for i, unit := range units {
+				binary.LittleEndian.PutUint16(data[i*2:i*2+2], unit)
+			}
+		}
+		if len(data) > 0 {
+			if err := c.Memory.Write(x4, data); err != nil {
+				return fmt.Errorf("JNI %s output: %w", name, err)
+			}
+		}
+	case "JNIEnv.GetStringChars", "JNIEnv.GetStringUTFChars", "JNIEnv.GetStringCritical":
 		if x1 == 0 {
 			c.X[0] = 0
 			break
@@ -1009,7 +1039,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			}
 		}
 		c.X[0] = pointer
-	case "JNIEnv.ReleaseStringChars", "JNIEnv.ReleaseStringUTFChars":
+	case "JNIEnv.ReleaseStringChars", "JNIEnv.ReleaseStringUTFChars", "JNIEnv.ReleaseStringCritical":
 		if err := r.releaseStringBuffer(x1, x2); err != nil {
 			return err
 		}

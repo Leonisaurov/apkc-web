@@ -1431,3 +1431,18 @@ Go/WASM/Node; Chromium completa 270 comprobaciones, 0 fallos, 573 peticiones del
 se reemplaza al convertir UTF-16 a texto Dalvik. Detalle, comandos y límites:
 [`docs/evidencia/119-jni-string-apis-go-wasm.md`](evidencia/119-jni-string-apis-go-wasm.md).
 El índice contiene 488 entradas (489 filas con cabecera).
+
+## §519 — strings JNI: regiones y acceso crítico
+
+El 2026-12-02, añadí slots JNI 220/221 para `GetStringRegion` y `GetStringUTFRegion`, y 224/225
+para `GetStringCritical`/`ReleaseStringCritical`. Las regiones validan inicio y longitud antes de
+escribir; UTF-16 conserva unidades sustitutas y modified UTF-8 no añade terminador. El acceso crítico
+es una copia guest acotada que debe liberarse con la misma referencia. La prueba lee los slots reales
+de `JNIEnv`, compara bytes y prueba que un rango fuera de límites falla sin copiar. Pasa en Go nativo
+y Go/WASM/Node. La suite amplia pasa en 138.154 s con seis fixtures externos omitidos. La batería
+Chromium pasa 270/0 con la APK JNI de §518, 580 solicitudes del mismo origen y cero WebSockets; esa
+APK ejercita `GetStringUTFLength`, no las funciones nuevas de §519. WASM mide 19.837.285 bytes,
+SHA `4b4b93f7…`; APK fixture SHA `0172849e…`. No se implementa el manejo de excepciones JNI como
+ART, y las regiones/string-critical de arreglos quedan aparte. Evidencia:
+[`docs/evidencia/120-jni-critical-y-regiones.md`](evidencia/120-jni-critical-y-regiones.md). El
+índice actual contiene 489 entradas (490 filas con cabecera).

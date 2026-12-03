@@ -141,6 +141,83 @@ func TestGuestJNIStringFunctionsRoundTripModifiedUTF8AndUTF16(t *testing.T) {
 		t.Fatalf("ReleaseStringChars: %v", err)
 	}
 
+	table, err := runtime.memory.ReadUint(runtime.JNIEnvHandle(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	criticalFunction, err := runtime.memory.ReadUint(table+224*8, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	criticalPointer, err := runtime.Call(criticalFunction,
+		[]uint64{runtime.JNIEnvHandle(), ref, isCopy}, nil)
+	if err != nil || criticalPointer == 0 {
+		t.Fatalf("GetStringCritical returned %#x, error=%v", criticalPointer, err)
+	}
+	if copied, err := runtime.memory.ReadUint(isCopy, 1); err != nil || copied != 1 {
+		t.Fatalf("critical isCopy=%d, error=%v", copied, err)
+	}
+	criticalBytes := make([]byte, 10)
+	if err := runtime.memory.Read(criticalPointer, criticalBytes); err != nil ||
+		string(criticalBytes) != "\x41\x00\x00\x00\xe9\x00\x3d\xd8\x00\xde" {
+		t.Fatalf("critical UTF-16 bytes=% x, error=%v", criticalBytes, err)
+	}
+	releaseCriticalFunction, err := runtime.memory.ReadUint(table+225*8, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.Call(releaseCriticalFunction,
+		[]uint64{runtime.JNIEnvHandle(), ref, criticalPointer}, nil); err != nil {
+		t.Fatalf("ReleaseStringCritical: %v", err)
+	}
+
+	regionPointer, err := runtime.allocate(8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	regionFunction, err := runtime.memory.ReadUint(table+220*8, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.Call(regionFunction,
+		[]uint64{runtime.JNIEnvHandle(), ref, 1, 4, regionPointer}, nil); err != nil {
+		t.Fatalf("GetStringRegion: %v", err)
+	}
+	regionBytes := make([]byte, 8)
+	if err := runtime.memory.Read(regionPointer, regionBytes); err != nil ||
+		string(regionBytes) != "\x00\x00\xe9\x00\x3d\xd8\x00\xde" {
+		t.Fatalf("UTF-16 region bytes=% x, error=%v", regionBytes, err)
+	}
+
+	utf8RegionPointer, err := runtime.allocate(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	utf8RegionFunction, err := runtime.memory.ReadUint(table+221*8, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.Call(utf8RegionFunction,
+		[]uint64{runtime.JNIEnvHandle(), ref, 1, 4, utf8RegionPointer}, nil); err != nil {
+		t.Fatalf("GetStringUTFRegion: %v", err)
+	}
+	utf8RegionBytes := make([]byte, 10)
+	if err := runtime.memory.Read(utf8RegionPointer, utf8RegionBytes); err != nil ||
+		string(utf8RegionBytes) != "\xc0\x80\xc3\xa9\xed\xa0\xbd\xed\xb8\x80" {
+		t.Fatalf("modified UTF-8 region bytes=% x, error=%v", utf8RegionBytes, err)
+	}
+	beforeRejectedRegion := append([]byte(nil), regionBytes...)
+	if _, err := runtime.Call(regionFunction,
+		[]uint64{runtime.JNIEnvHandle(), ref, 4, 2, regionPointer}, nil); err == nil {
+		t.Fatal("GetStringRegion accepted a range beyond the string")
+	}
+	afterRejectedRegion := make([]byte, len(regionBytes))
+	if err := runtime.memory.Read(regionPointer, afterRejectedRegion); err != nil ||
+		string(afterRejectedRegion) != string(beforeRejectedRegion) {
+		t.Fatalf("invalid region changed output: before=% x after=% x error=%v",
+			beforeRejectedRegion, afterRejectedRegion, err)
+	}
+
 	input := "\x41\xc0\x80\xc3\xa9\xed\xa0\xbd\xed\xb8\x80\x00"
 	inputPointer, err := runtime.allocate(uint64(len(input)))
 	if err != nil {

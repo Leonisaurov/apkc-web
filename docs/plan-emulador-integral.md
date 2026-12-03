@@ -53,8 +53,8 @@ ofrece Studio.
   locales, `IsSameObject`, `GetObjectClass`, `DeleteLocalRef` y alias de `float[]`; fixtures devuelven
   `[1,0,1]` y `42` en Go nativo, Go/WASM/Node y Chromium. También se ejecuta una DSO AndroidX real.
   Esto no es ART ni una implementación general de Bionic.
-  Objetos JNI creados por el guest, campos, strings fuera de las ocho funciones
-  medidas en §518, `double`, matrices aparte de `float[]`, dependencias de sistema no modeladas, ELF
+  Objetos JNI creados por el guest, campos, strings fuera de las doce funciones
+  medidas en §§518-519, `double`, matrices aparte de `float[]`, dependencias de sistema no modeladas, ELF
   sin section headers, APS2/RELR, TLS, imports
   ajenos a la lista Go, otros ABI y cargas de apps reales completas siguen pendientes.
 - **AAB:** se puede construir, firmar y verificar. Aún no se genera un APK desde un AAB de entrada,
@@ -282,8 +282,9 @@ comportamiento; fallos con stack y método de DEX identificables.
    `setImageBitmap(null)`, `setImageResource(0)` y un Drawable opaco también reemplazan el `src` XML.
    §518 implementa `NewString`, `NewStringUTF`, longitudes UTF-16/modified-UTF-8 y las vistas
    `GetString*Chars` con liberación; la APK fixture consulta `GetStringUTFLength` desde una DSO en
-   Chromium. Siguen pendientes campos JNI, `GetStringCritical`, regiones, otros objetos creados
-   desde JNI, `double`, otros arreglos primitivos y llamadas Java desde un `jmethodID`.
+   Chromium. §519 añade `GetStringCritical`/`ReleaseStringCritical` y las dos regiones de strings.
+   Siguen pendientes campos JNI, otros objetos creados desde JNI, `double`, otros arreglos primitivos
+   y llamadas Java desde un `jmethodID`.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo
    `lib/arm64-v8a/`, rechaza basenames duplicados y carga el grafo `DT_NEEDED` de forma recursiva.
    Primero prepara y reubica todas las ELF; luego mapea, registra símbolos y corre constructores en
