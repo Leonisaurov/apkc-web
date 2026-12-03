@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 522 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 523 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -447,6 +447,11 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     de referencias y liberaciones JNI); otra llamada `JNIEnv` falla sin reemplazar la excepción.
     Una DSO de APK recorre `ExceptionCheck`/`ExceptionClear`; Go/WASM/Node y Chromium pasan. Evidencia:
     `docs/evidencia/153-jni-pending-exception-policy.md`.
+    Actualización (§553, retornos de objetos JNI, fecha 2026-12-03): el guest contrasta la clase real
+    devuelta con el descriptor del método mediante la jerarquía DEX; subtipos pasan, incompatibles y
+    jerarquías desconocidas fallan sin filtrar referencias locales. DEX/DSO valida callbacks de
+    instancia y estáticos en Go, WASM/Node y Chromium. Evidencia:
+    `docs/evidencia/154-jni-object-return-assignability.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

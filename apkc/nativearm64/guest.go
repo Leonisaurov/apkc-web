@@ -961,6 +961,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			if err != nil {
 				return fmt.Errorf("JNI %s: %w", name, err)
 			}
+			if err := r.validateJNIObjectMethodReturn(name, r.jniMethodIDs[x2].signature, ref); err != nil {
+				r.DeleteLocalRef(ref)
+				return fmt.Errorf("JNI %s: %w", name, err)
+			}
 			c.X[0] = ref
 			return nil
 		}
@@ -1374,6 +1378,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		if r.pendingException != nil {
 			c.X[0] = 0
 			break
+		}
+		if err := r.validateJNIObjectMethodReturn(name, r.jniMethodIDs[x2].signature, result); err != nil {
+			r.DeleteLocalRef(result)
+			return fmt.Errorf("JNI %s: %w", name, err)
 		}
 		c.X[0] = result
 	case "JNIEnv.DeleteLocalRef":
@@ -3281,6 +3289,30 @@ func (r *Guest) newInstanceMethodObjectRef(value any) (uint64, error) {
 		return 0, nil
 	}
 	return r.NewObjectRef(identity, class)
+}
+
+func (r *Guest) validateJNIObjectMethodReturn(variant, signature string, ref uint64) error {
+	close := strings.IndexByte(signature, ')')
+	if close < 0 || !jniReferenceFieldSignature(signature[close+1:]) {
+		return fmt.Errorf("invalid object return descriptor %q", signature)
+	}
+	if ref == 0 {
+		return nil
+	}
+	object, ok := r.objectRefs[ref]
+	if !ok || object.identity == nil {
+		return fmt.Errorf("returned reference %#x has no runtime object", ref)
+	}
+	target := signature[close+1:]
+	source := jniObjectReferenceDescriptor(object.class)
+	assignable, known := r.referenceAssignable(target, source)
+	if !known {
+		return fmt.Errorf("cannot verify that returned %s is assignable to %s", source, target)
+	}
+	if !assignable {
+		return fmt.Errorf("returned %s is not assignable to declared type %s", source, target)
+	}
+	return nil
 }
 
 func (r *Guest) decodeJNIArguments(kinds []string, words []uint64) ([]any, error) {

@@ -16,6 +16,12 @@ type nativeObjectFixture struct {
 
 type nativeConstructedFixture struct{ value int32 }
 
+type nativeTypedObjectFixture struct{ class string }
+
+func (o *nativeTypedObjectFixture) JNIObjectField() (any, string, error) {
+	return o, o.class, nil
+}
+
 func (o *nativeConstructedFixture) JNIObjectField() (any, string, error) {
 	return o, "fixture/Created", nil
 }
@@ -1843,6 +1849,126 @@ func TestGuestJNINewObjectVariadicFormsDecodeConstructorArguments(t *testing.T) 
 	}
 	if calls != 3 {
 		t.Fatalf("constructor host called %d times, want 3 variants", calls)
+	}
+}
+
+func TestGuestJNIObjectCallbackReturnMustBeAssignableToDescriptor(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.SetReferenceAssignability(func(target, source string) (bool, bool) {
+		switch {
+		case target == "Lfixture/Base;" && source == "Lfixture/Child;":
+			return true, true
+		case target == "Lfixture/Base;" && source == "Lfixture/Other;":
+			return false, true
+		default:
+			return false, false
+		}
+	})
+	receiver := &nativeTypedObjectFixture{class: "fixture/Receiver"}
+	receiverRef, err := runtime.NewObjectRef(receiver, receiver.class)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instanceMethod, err := runtime.methodID(receiver.class, "child", "()Lfixture/Base;", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staticOwner := "fixture/StaticCallback"
+	staticClass := runtime.EnsureClassRef(staticOwner)
+	staticMethod, err := runtime.methodID(staticOwner, "child", "()Lfixture/Base;", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := &nativeTypedObjectFixture{class: "fixture/Child"}
+	other := &nativeTypedObjectFixture{class: "fixture/Other"}
+	returned := any(child)
+	runtime.SetInstanceMethodInvoker(func(owner, name, signature string, actualReceiver any, args []any) (any, error) {
+		if owner != receiver.class || name != "child" || signature != "()Lfixture/Base;" || actualReceiver != receiver || len(args) != 0 {
+			t.Fatalf("instance callback=(%q,%q,%q,%T,%#v)", owner, name, signature, actualReceiver, args)
+		}
+		return returned, nil
+	})
+	runtime.SetStaticMethodInvoker(func(owner, name, signature string, args []any) (any, error) {
+		if owner != staticOwner || name != "child" || signature != "()Lfixture/Base;" || len(args) != 0 {
+			t.Fatalf("static callback=(%q,%q,%q,%#v)", owner, name, signature, args)
+		}
+		return returned, nil
+	})
+
+	call := func(variant string, methodID uint64, classRef, objectRef uint64) (uint64, error) {
+		t.Helper()
+		runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+			runtime.JNIEnvHandle(), objectRef, methodID, 0
+		if strings.Contains(variant, "Static") {
+			runtime.cpu.X[1] = classRef
+		}
+		if err := runtime.callImport(runtime.cpu, variant); err != nil {
+			return 0, err
+		}
+		return runtime.cpu.X[0], nil
+	}
+	for _, test := range []struct {
+		name     string
+		variant  string
+		method   uint64
+		class    uint64
+		receiver uint64
+	}{
+		{name: "instance", variant: "JNIEnv.CallObjectMethodA", method: instanceMethod, receiver: receiverRef},
+		{name: "static", variant: "JNIEnv.CallStaticObjectMethodA", method: staticMethod, class: staticClass},
+	} {
+		t.Run(test.name+" accepts covariant subtype", func(t *testing.T) {
+			returned = child
+			ref, err := call(test.variant, test.method, test.class, test.receiver)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := runtime.objectRefs[ref].class; got != "fixture/Child" {
+				t.Fatalf("returned runtime class=%q, want fixture/Child", got)
+			}
+		})
+		t.Run(test.name+" rejects incompatible class without leaking a local ref", func(t *testing.T) {
+			returned = other
+			before := len(runtime.localRefLive)
+			_, err := call(test.variant, test.method, test.class, test.receiver)
+			if err == nil || !strings.Contains(err.Error(), "not assignable") {
+				t.Fatalf("incompatible object return error=%v, want assignability failure", err)
+			}
+			if got := len(runtime.localRefLive); got != before {
+				t.Fatalf("failed object return leaked local ref: before=%d after=%d", before, got)
+			}
+		})
+		t.Run(test.name+" fails closed when hierarchy is unknown", func(t *testing.T) {
+			returned = child
+			runtime.SetReferenceAssignability(func(string, string) (bool, bool) { return false, false })
+			before := len(runtime.localRefLive)
+			_, err := call(test.variant, test.method, test.class, test.receiver)
+			if err == nil || !strings.Contains(err.Error(), "cannot verify") {
+				t.Fatalf("unknown hierarchy error=%v, want explicit uncertainty", err)
+			}
+			if got := len(runtime.localRefLive); got != before {
+				t.Fatalf("uncertain object return leaked local ref: before=%d after=%d", before, got)
+			}
+			runtime.SetReferenceAssignability(func(target, source string) (bool, bool) {
+				if target == "Lfixture/Base;" && source == "Lfixture/Child;" {
+					return true, true
+				}
+				if target == "Lfixture/Base;" && source == "Lfixture/Other;" {
+					return false, true
+				}
+				return false, false
+			})
+		})
+		t.Run(test.name+" allows null", func(t *testing.T) {
+			returned = nil
+			ref, err := call(test.variant, test.method, test.class, test.receiver)
+			if err != nil || ref != 0 {
+				t.Fatalf("null object return=(%#x,%v), want JNI null", ref, err)
+			}
+		})
 	}
 }
 

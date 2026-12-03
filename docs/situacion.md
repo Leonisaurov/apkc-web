@@ -1951,3 +1951,21 @@ con seis exclusiones termina en 135.721 s y `nativearm64` en 0.104 s. Chromium t
 (`01762a03…`). La prueba cubre la lista de recovery implementada; no simula la política completa de
 ART ni añade las funciones JNI aún ausentes. Evidencia:
 [`docs/evidencia/153-jni-pending-exception-policy.md`](evidencia/153-jni-pending-exception-policy.md).
+
+## §553 — retornos JNI de objeto compatibles con el descriptor
+
+Los callbacks de objeto de instancia y estáticos validan la clase dinámica del resultado frente al
+tipo de retorno declarado por el `jmethodID`. `referenceAssignable` permite subtipos y covarianza de
+arrays; una incompatibilidad o una jerarquía incompleta produce un error explícito y elimina la
+referencia local provisional. `null` sigue siendo válido.
+
+Las pruebas directas pasan en Go nativo (0.016 s) y WASM/Node (0.502 s), cubriendo subtipo,
+incompatibilidad, jerarquía desconocida, `null` y ausencia de fuga de handles. La APK fixture ejecuta
+dos DSOs ARM64: una invoca el método de instancia y otra el estático; ambos declaran retorno
+`CovariantBase` y reciben `CovariantChild`. DEX lee el campo heredado `91` y despacha `marker()` al
+override de la subclase, que devuelve `2`. APK/DSO: 0.030 s. La suite amplia con seis exclusiones
+termina en 130.769 s y `nativearm64` en 0.097 s. Chromium termina **270/0**, 583 solicitudes locales
+y cero WebSockets. WASM: 20.052.841 bytes (`fe15299b…`); APK: 31.961 bytes (`3f146d32…`). La
+comprobación es contra jerarquía DEX disponible; no suplanta resolución completa de ART ni clases
+externas ausentes. Evidencia:
+[`docs/evidencia/154-jni-object-return-assignability.md`](evidencia/154-jni-object-return-assignability.md).

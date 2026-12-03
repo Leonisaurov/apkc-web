@@ -7,6 +7,18 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
+### Entrega más reciente: §553 — asignabilidad de retornos de objeto JNI
+
+Los callbacks JNI de objeto ahora verifican que la clase dinámica devuelta sea asignable al
+descriptor declarado en `jmethodID`, tanto para métodos de instancia como estáticos. Subtipos DEX
+pasan; clases incompatibles y jerarquías desconocidas fallan y limpian la referencia local creada.
+Las pruebas directas cubren ambos tipos de callback, `null`, incompatibilidad y desconocimiento; la
+APK fixture usa dos DSOs ARM64 y DEX confirma el campo heredado `91` y el override virtual `2`.
+Pruebas focales Go y WASM/Node, APK/DSO y suite amplia pasan. Suite: 130.769 s, seis exclusiones;
+Chromium **270/0**, 583 solicitudes locales y cero WebSockets. WASM: 20.052.841 bytes
+(`fe15299b…`); APK: 31.961 bytes (`3f146d32…`). Evidencia:
+`docs/evidencia/154-jni-object-return-assignability.md`.
+
 ### Entrega más reciente: §552 — política de llamadas JNI con excepción pendiente
 
 El guest bloquea imports `JNIEnv` ordinarios cuando una excepción está pendiente y conserva la

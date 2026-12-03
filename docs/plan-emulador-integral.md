@@ -388,8 +388,10 @@ comportamiento; fallos con stack y método de DEX identificables.
   `JNIEnv` cuando hay una excepción pendiente: la APK/DSO recorre `ExceptionCheck`/`ExceptionClear`
   tras `ArrayStoreException`, y el test directo comprueba que `GetVersion` se rechace sin sustituir
   la excepción. La semántica completa de ART y algunos recovery slots todavía no están modelados.
-  Siguen pendientes callbacks a APIs Java externas, covarianza de retorno JNI, la cadena ART de
-  errores de inicializador y llamadas Java desde un `jmethodID`.
+  §553 valida los retornos de objeto de callbacks de instancia y estáticos contra su descriptor con
+  la jerarquía DEX; la APK comprueba `CovariantChild` devuelto como `CovariantBase` y conserva el
+  despacho virtual. Siguen pendientes callbacks a APIs Java externas, la cadena ART de errores de
+  inicializador y llamadas Java desde un `jmethodID`.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo
    `lib/arm64-v8a/`, rechaza basenames duplicados y carga el grafo `DT_NEEDED` de forma recursiva.
    Primero prepara y reubica todas las ELF; luego mapea, registra símbolos y corre constructores en
