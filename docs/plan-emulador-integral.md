@@ -384,9 +384,12 @@ comportamiento; fallos con stack y método de DEX identificables.
   `double`, `va_list`, spills a la pila y retorno de referencia. §550 añade `NewObjectA` (slot 30),
   y §551 completa `NewObject`/`NewObjectV` (slots 28/29): tres DSOs ARM64 solicitan `<init>(I)V`
   por argumentos `jvalue[]`, registros variádicos y `va_list`; la capa DEX ejecuta el constructor
-  y la APK lee `73` en Go, WASM/Node y Chromium. Siguen pendientes callbacks a APIs Java externas,
-  la política general JNI mientras una excepción está pendiente, covarianza de retorno JNI, la
-  cadena ART de errores de inicializador y llamadas Java desde un `jmethodID`.
+  y la APK lee `73` en Go, WASM/Node y Chromium. §552 aplica una lista de recuperación a las llamadas
+  `JNIEnv` cuando hay una excepción pendiente: la APK/DSO recorre `ExceptionCheck`/`ExceptionClear`
+  tras `ArrayStoreException`, y el test directo comprueba que `GetVersion` se rechace sin sustituir
+  la excepción. La semántica completa de ART y algunos recovery slots todavía no están modelados.
+  Siguen pendientes callbacks a APIs Java externas, covarianza de retorno JNI, la cadena ART de
+  errores de inicializador y llamadas Java desde un `jmethodID`.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo
    `lib/arm64-v8a/`, rechaza basenames duplicados y carga el grafo `DT_NEEDED` de forma recursiva.
    Primero prepara y reubica todas las ELF; luego mapea, registra símbolos y corre constructores en

@@ -1935,3 +1935,19 @@ WASM/Node pasan; la suite raíz con seis exclusiones termina en 134.879 s. Chrom
 bytes (`01762a03…`); tres DSOs de 4.928 bytes. `NewObjectA` conserva las validaciones y el retorno
 local de §550. Faltan ART/Bionic general y firmas más amplias de constructores. Evidencia:
 [`docs/evidencia/152-jni-new-object-variadic.md`](evidencia/152-jni-new-object-variadic.md).
+
+## §552 — llamadas JNI acotadas con una excepción pendiente
+
+El guest conserva la primera excepción JNI y, mientras está pendiente, rechaza los imports
+`JNIEnv` ordinarios. Deja pasar las operaciones de recuperación ya implementadas: `ExceptionCheck`,
+`ExceptionOccurred`, `ExceptionClear`, borrado de referencias locales/globales y liberaciones de
+buffers de strings y arrays. Una prueba directa verifica que `GetVersion` se rechaza sin modificar
+la excepción y vuelve a funcionar tras limpiarla. La APK fixture provoca `ArrayStoreException` en
+una DSO ARM64; la DSO consulta y limpia el estado y DEX captura la excepción.
+
+Las pruebas focales pasan en Go nativo y WASM/Node; la APK/DSO termina en 0.032 s. La suite amplia
+con seis exclusiones termina en 135.721 s y `nativearm64` en 0.104 s. Chromium termina **270/0**, con
+596 solicitudes locales y cero WebSockets. WASM: 20.046.591 bytes (`7b17a2ce…`); APK: 30.432 bytes
+(`01762a03…`). La prueba cubre la lista de recovery implementada; no simula la política completa de
+ART ni añade las funciones JNI aún ausentes. Evidencia:
+[`docs/evidencia/153-jni-pending-exception-policy.md`](evidencia/153-jni-pending-exception-policy.md).

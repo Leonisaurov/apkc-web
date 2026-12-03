@@ -7,6 +7,17 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
+### Entrega más reciente: §552 — política de llamadas JNI con excepción pendiente
+
+El guest bloquea imports `JNIEnv` ordinarios cuando una excepción está pendiente y conserva la
+excepción original. Permite consulta/limpieza, borrado de referencias y liberación de buffers JNI
+que ya tienen semántica. La prueba directa verifica rechazo de `GetVersion` y recuperación; la APK
+fixture recorre `ArrayStoreException` → `ExceptionCheck` → `ExceptionClear` desde una DSO ARM64.
+Pruebas focales Go y WASM/Node, APK/DSO y suite amplia pasan. Suite: 135.721 s, con seis exclusiones;
+Chromium termina **270/0**, 596 solicitudes locales y cero WebSockets. WASM: 20.046.591 bytes
+(`7b17a2ce…`); APK: 30.432 bytes (`01762a03…`). Evidencia:
+`docs/evidencia/153-jni-pending-exception-policy.md`.
+
 ### Entrega más reciente: §551 — constructores JNI `NewObject`, `NewObjectV` y `NewObjectA`
 
 Los slots 28/29/30 ya crean instancias DEX con argumentos de registros variádicos, `va_list` y

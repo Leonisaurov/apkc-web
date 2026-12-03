@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -1471,6 +1472,87 @@ func TestGuestJNIExceptionPendingCanBeObservedClearedAndThrown(t *testing.T) {
 	}
 	if class, _, pending := runtime.PendingException(); !pending || class != "java/lang/IllegalStateException" {
 		t.Fatalf("Throw pending=(%q,%t), want IllegalStateException", class, pending)
+	}
+}
+
+func TestGuestJNIPendingExceptionAllowsOnlyRecoveryCalls(t *testing.T) {
+	for _, name := range []string{
+		"JNIEnv.DeleteGlobalRef", "JNIEnv.DeleteLocalRef",
+		"JNIEnv.ExceptionCheck", "JNIEnv.ExceptionClear", "JNIEnv.ExceptionOccurred",
+		"JNIEnv.ReleasePrimitiveArrayCritical",
+		"JNIEnv.ReleaseStringChars", "JNIEnv.ReleaseStringCritical", "JNIEnv.ReleaseStringUTFChars",
+		"JNIEnv.ReleaseBooleanArrayElements", "JNIEnv.ReleaseByteArrayElements", "JNIEnv.ReleaseCharArrayElements",
+		"JNIEnv.ReleaseShortArrayElements", "JNIEnv.ReleaseIntArrayElements", "JNIEnv.ReleaseLongArrayElements",
+		"JNIEnv.ReleaseFloatArrayElements", "JNIEnv.ReleaseDoubleArrayElements",
+	} {
+		if !jniAllowedWhileExceptionPending(name) {
+			t.Errorf("recovery call %s was not allowed", name)
+		}
+	}
+	for _, name := range []string{
+		"JNIEnv.GetVersion", "JNIEnv.FindClass", "JNIEnv.NewLocalRef", "JNIEnv.Throw", "JNIEnv.ThrowNew",
+		"JNIEnv.GetObjectField", "JNIEnv.CallIntMethodA", "JNIEnv.GetIntArrayRegion", "JNIEnv.SetIntArrayRegion",
+	} {
+		if jniAllowedWhileExceptionPending(name) {
+			t.Errorf("ordinary JNI call %s was allowed", name)
+		}
+	}
+
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := runtime.NewObjectRef(&nativeObjectFixture{value: 9}, "fixture/Reference")
+	if err != nil {
+		t.Fatal(err)
+	}
+	global, err := runtime.NewGlobalRef(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.SetPendingException("java/lang/IllegalStateException", "constructor failed")
+
+	runtime.cpu.X[0], runtime.cpu.X[1] = runtime.JNIEnvHandle(), 0
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.GetVersion"); err == nil || !strings.Contains(err.Error(), "called while java/lang/IllegalStateException is pending") {
+		t.Fatalf("GetVersion with a pending exception returned %v, want a pending-exception policy error", err)
+	}
+	if class, message, pending := runtime.PendingException(); !pending || class != "java/lang/IllegalStateException" || message != "constructor failed" {
+		t.Fatalf("rejected call changed pending exception=(%q,%q,%t)", class, message, pending)
+	}
+
+	runtime.cpu.X[0] = runtime.JNIEnvHandle()
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.ExceptionCheck"); err != nil || runtime.cpu.X[0] != 1 {
+		t.Fatalf("ExceptionCheck with a pending exception=(%d,%v), want 1", runtime.cpu.X[0], err)
+	}
+	runtime.cpu.X[0] = runtime.JNIEnvHandle()
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.ExceptionOccurred"); err != nil {
+		t.Fatal(err)
+	}
+	exceptionRef := runtime.cpu.X[0]
+	if identity, ok := runtime.ObjectRef(exceptionRef); !ok || identity == nil {
+		t.Fatalf("ExceptionOccurred returned invalid local reference %#x", exceptionRef)
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1] = runtime.JNIEnvHandle(), exceptionRef
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.DeleteLocalRef"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := runtime.ObjectRef(exceptionRef); ok {
+		t.Fatalf("DeleteLocalRef kept ExceptionOccurred result %#x alive", exceptionRef)
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1] = runtime.JNIEnvHandle(), global
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.DeleteGlobalRef"); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.globalRefs[global] {
+		t.Fatalf("DeleteGlobalRef kept global handle %#x alive", global)
+	}
+	runtime.cpu.X[0] = runtime.JNIEnvHandle()
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.ExceptionClear"); err != nil {
+		t.Fatal(err)
+	}
+	runtime.cpu.X[0] = runtime.JNIEnvHandle()
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.GetVersion"); err != nil || runtime.cpu.X[0] != 0x00010006 {
+		t.Fatalf("GetVersion after ExceptionClear=(%#x,%v), want JNI 1.6", runtime.cpu.X[0], err)
 	}
 }
 

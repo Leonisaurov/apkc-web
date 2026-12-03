@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 521 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 522 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -442,6 +442,11 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `NewObject` y `NewObjectV` al mismo puente DEX; registros ARM64 y `va_list` ya crean la misma
     instancia que `NewObjectA`. Tres DSOs independientes prueban las tres convenciones con
     `NativePayload(int)` y verifican `73` desde DEX. Evidencia: `docs/evidencia/152-jni-new-object-variadic.md`.
+    Actualización (§552, llamadas JNI con excepción pendiente, fecha 2026-12-03): el guest permite
+    solo las operaciones de recuperación que implementa (consulta/limpieza de excepción, borrado
+    de referencias y liberaciones JNI); otra llamada `JNIEnv` falla sin reemplazar la excepción.
+    Una DSO de APK recorre `ExceptionCheck`/`ExceptionClear`; Go/WASM/Node y Chromium pasan. Evidencia:
+    `docs/evidencia/153-jni-pending-exception-policy.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

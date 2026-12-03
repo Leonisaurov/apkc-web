@@ -944,6 +944,9 @@ func (r *Guest) registerImport(name string, addr uint64) {
 
 func (r *Guest) callImport(c *CPU, name string) error {
 	x0, x1, x2, x3, x4 := c.X[0], c.X[1], c.X[2], c.X[3], c.X[4]
+	if class, _, pending := r.PendingException(); pending && strings.HasPrefix(name, "JNIEnv.") && !jniAllowedWhileExceptionPending(name) {
+		return fmt.Errorf("JNI %s called while %s is pending", name, class)
+	}
 	if returnKind, ok := jniInstanceMethodReturnType(name); ok {
 		result, err := r.callInstanceMethod(c, name, x1, x2, x3)
 		if err != nil {
@@ -3097,6 +3100,22 @@ func writeJNIStaticMethodResult(c *CPU, variant string, result any, signature st
 	}
 	c.X[0] = uint64(uint32(value))
 	return nil
+}
+
+func jniAllowedWhileExceptionPending(name string) bool {
+	// These are the recovery calls whose semantics this guest currently implements.
+	switch name {
+	case "JNIEnv.DeleteGlobalRef", "JNIEnv.DeleteLocalRef", "JNIEnv.ExceptionCheck", "JNIEnv.ExceptionClear",
+		"JNIEnv.ExceptionOccurred", "JNIEnv.ReleasePrimitiveArrayCritical",
+		"JNIEnv.ReleaseStringChars", "JNIEnv.ReleaseStringCritical", "JNIEnv.ReleaseStringUTFChars":
+		return true
+	}
+	for _, arrayKind := range []string{"Boolean", "Byte", "Char", "Short", "Int", "Long", "Float", "Double"} {
+		if name == "JNIEnv.Release"+arrayKind+"ArrayElements" {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Guest) callInstanceMethod(c *CPU, variant string, receiverRef, methodRef, argumentPointer uint64) (any, error) {
