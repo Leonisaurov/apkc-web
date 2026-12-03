@@ -443,6 +443,9 @@ func (r *Guest) LoadELF(data []byte) (*Image, error) {
 }
 
 func supportedGuestImport(name string) bool {
+	if _, ok := jniInstanceMethodReturnType(name); ok {
+		return true
+	}
 	if _, ok := jniStaticPrimitiveMethodReturnType(name); ok {
 		return true
 	}
@@ -868,7 +871,6 @@ func (r *Guest) installJNITables() error {
 		24: "JNIEnv.IsSameObject", 25: "JNIEnv.NewLocalRef", 31: "JNIEnv.GetObjectClass",
 		33: "JNIEnv.GetMethodID", 113: "JNIEnv.GetStaticMethodID",
 		34: "JNIEnv.CallObjectMethod", 35: "JNIEnv.CallObjectMethodV", 36: "JNIEnv.CallObjectMethodA",
-		39: "JNIEnv.CallBooleanMethodA", 42: "JNIEnv.CallByteMethodA", 45: "JNIEnv.CallCharMethodA", 48: "JNIEnv.CallShortMethodA", 51: "JNIEnv.CallIntMethodA", 54: "JNIEnv.CallLongMethodA", 57: "JNIEnv.CallFloatMethodA", 60: "JNIEnv.CallDoubleMethodA", 63: "JNIEnv.CallVoidMethodA",
 		114: "JNIEnv.CallStaticObjectMethod", 115: "JNIEnv.CallStaticObjectMethodV",
 		116: "JNIEnv.CallStaticObjectMethodA",
 		94:  "JNIEnv.GetFieldID", 95: "JNIEnv.GetObjectField",
@@ -897,6 +899,12 @@ func (r *Guest) installJNITables() error {
 		213: "JNIEnv.SetFloatArrayRegion", 215: "JNIEnv.RegisterNatives",
 		222: "JNIEnv.GetPrimitiveArrayCritical", 223: "JNIEnv.ReleasePrimitiveArrayCritical",
 		228: "JNIEnv.ExceptionCheck",
+	}
+	for index, method := range []string{"Boolean", "Byte", "Char", "Short", "Int", "Long", "Float", "Double", "Void"} {
+		base := 37 + index*3
+		known[base] = "JNIEnv.Call" + method + "Method"
+		known[base+1] = "JNIEnv.Call" + method + "MethodV"
+		known[base+2] = "JNIEnv.Call" + method + "MethodA"
 	}
 	for index, method := range []string{"Boolean", "Byte", "Char", "Short", "Int", "Long", "Float", "Double", "Void"} {
 		base := 117 + index*3
@@ -931,6 +939,26 @@ func (r *Guest) registerImport(name string, addr uint64) {
 
 func (r *Guest) callImport(c *CPU, name string) error {
 	x0, x1, x2, x3, x4 := c.X[0], c.X[1], c.X[2], c.X[3], c.X[4]
+	if returnKind, ok := jniInstanceMethodReturnType(name); ok {
+		result, err := r.callInstanceMethod(c, name, x1, x2, x3)
+		if err != nil {
+			return err
+		}
+		if r.pendingException != nil {
+			c.X[0] = 0
+			return nil
+		}
+		if returnKind == "L" {
+			ref, err := r.newInstanceMethodObjectRef(result)
+			if err != nil {
+				return fmt.Errorf("JNI %s: %w", name, err)
+			}
+			c.X[0] = ref
+			return nil
+		}
+		staticVariant := strings.Replace(name, "JNIEnv.Call", "JNIEnv.CallStatic", 1)
+		return writeJNIStaticMethodResult(c, staticVariant, result, r.jniMethodIDs[x2].signature)
+	}
 	if _, ok := jniStaticPrimitiveMethodReturnType(name); ok {
 		result, err := r.callStaticPrimitiveMethod(c, name, x1, x2, x3)
 		if err != nil {
@@ -1334,81 +1362,6 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			break
 		}
 		c.X[0] = result
-	case "JNIEnv.CallObjectMethod", "JNIEnv.CallObjectMethodV", "JNIEnv.CallObjectMethodA",
-		"JNIEnv.CallBooleanMethodA", "JNIEnv.CallByteMethodA", "JNIEnv.CallCharMethodA", "JNIEnv.CallShortMethodA", "JNIEnv.CallIntMethodA", "JNIEnv.CallLongMethodA", "JNIEnv.CallFloatMethodA", "JNIEnv.CallDoubleMethodA", "JNIEnv.CallVoidMethodA":
-		result, err := r.callInstanceMethod(c, name, x1, x2, x3)
-		if err != nil {
-			return err
-		}
-		if r.pendingException != nil || name == "JNIEnv.CallVoidMethodA" {
-			c.X[0] = 0
-			break
-		}
-		if name == "JNIEnv.CallObjectMethod" || name == "JNIEnv.CallObjectMethodV" || name == "JNIEnv.CallObjectMethodA" {
-			ref, err := r.newInstanceMethodObjectRef(result)
-			if err != nil {
-				return fmt.Errorf("JNI %s: %w", name, err)
-			}
-			c.X[0] = ref
-			break
-		}
-		if name == "JNIEnv.CallBooleanMethodA" {
-			value, ok := jniInt32(result)
-			if !ok {
-				return fmt.Errorf("JNI %s returned %T for %s", name, result, r.jniMethodIDs[x2].signature)
-			}
-			if value != 0 {
-				c.X[0] = 1
-			} else {
-				c.X[0] = 0
-			}
-			break
-		}
-		if name == "JNIEnv.CallByteMethodA" || name == "JNIEnv.CallCharMethodA" || name == "JNIEnv.CallShortMethodA" {
-			value, ok := jniInt32(result)
-			if !ok {
-				return fmt.Errorf("JNI %s returned %T for %s", name, result, r.jniMethodIDs[x2].signature)
-			}
-			switch name {
-			case "JNIEnv.CallByteMethodA":
-				value = int32(int8(value))
-			case "JNIEnv.CallCharMethodA":
-				value = int32(uint16(value))
-			case "JNIEnv.CallShortMethodA":
-				value = int32(int16(value))
-			}
-			c.X[0] = uint64(uint32(value))
-			break
-		}
-		if name == "JNIEnv.CallLongMethodA" {
-			value, ok := jniInt64(result)
-			if !ok {
-				return fmt.Errorf("JNI %s returned %T for %s", name, result, r.jniMethodIDs[x2].signature)
-			}
-			c.X[0] = uint64(value)
-			break
-		}
-		if name == "JNIEnv.CallFloatMethodA" {
-			value, ok := jniFloat32(result)
-			if !ok {
-				return fmt.Errorf("JNI %s returned %T for %s", name, result, r.jniMethodIDs[x2].signature)
-			}
-			binary.LittleEndian.PutUint32(c.V[0][:4], math.Float32bits(value))
-			break
-		}
-		if name == "JNIEnv.CallDoubleMethodA" {
-			value, ok := jniFloat64(result)
-			if !ok {
-				return fmt.Errorf("JNI %s returned %T for %s", name, result, r.jniMethodIDs[x2].signature)
-			}
-			binary.LittleEndian.PutUint64(c.V[0][:8], math.Float64bits(value))
-			break
-		}
-		value, ok := jniInt32(result)
-		if !ok {
-			return fmt.Errorf("JNI %s returned %T for %s", name, result, r.jniMethodIDs[x2].signature)
-		}
-		c.X[0] = uint64(uint32(value))
 	case "JNIEnv.DeleteLocalRef":
 		r.DeleteLocalRef(x1)
 	case "JNIEnv.NewGlobalRef":
@@ -3161,18 +3114,18 @@ func (r *Guest) callInstanceMethod(c *CPU, variant string, receiverRef, methodRe
 		return nil, err
 	}
 	var words []uint64
-	switch variant {
-	case "JNIEnv.CallObjectMethodV":
+	switch jniInstanceMethodMode(variant) {
+	case 'V':
 		words, err = readJNIArgumentsFromVAList(c.Memory, argumentPointer, kinds)
-	case "JNIEnv.CallObjectMethod":
+	case 0:
 		words, err = readJNIArgumentsFromVariadicRegisters(c, kinds)
-	default:
+	case 'A':
 		words, err = readJNIArgumentsFromJValues(c.Memory, argumentPointer, kinds)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("JNI %s arguments: %w", variant, err)
 	}
-	if variant != "JNIEnv.CallObjectMethodA" {
+	if jniInstanceMethodMode(variant) != 'A' {
 		words = normalizeJNIVariadicArguments(kinds, words)
 	}
 	arguments, err := r.decodeJNIArguments(kinds, words)
@@ -3188,11 +3141,21 @@ func jniInstanceMethodReturnType(variant string) (string, bool) {
 		{"Int", "I"}, {"Long", "J"}, {"Float", "F"}, {"Double", "D"}, {"Void", "V"},
 	} {
 		prefix := "JNIEnv.Call" + method.name + "Method"
-		if variant == prefix+"A" || method.name == "Object" && (variant == prefix || variant == prefix+"V") {
+		if variant == prefix || variant == prefix+"V" || variant == prefix+"A" {
 			return method.descriptor, true
 		}
 	}
 	return "", false
+}
+
+func jniInstanceMethodMode(variant string) byte {
+	if strings.HasSuffix(variant, "MethodA") {
+		return 'A'
+	}
+	if strings.HasSuffix(variant, "MethodV") {
+		return 'V'
+	}
+	return 0
 }
 
 func (r *Guest) newInstanceMethodObjectRef(value any) (uint64, error) {

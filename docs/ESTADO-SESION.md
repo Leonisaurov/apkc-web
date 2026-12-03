@@ -7,7 +7,17 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §548 — callbacks DEX de objeto de instancia en sus tres formas
+### Entrega más reciente: §549 — callbacks DEX primitivos de instancia en sus tres formas
+
+Las nueve familias JNI primitivas de instancia aceptan `Method`, `MethodV` y `MethodA`. Las pruebas
+directas cubren los 27 slots, registros ARM64, `va_list`, promociones de `float`, valores estrechos,
+64 bits y retornos FP. La APK usa dos DSOs nuevos para recuperar `37` por `CallIntMethod` y
+`CallIntMethodV`; Chromium confirma **270/0**, 575 solicitudes y cero WebSockets. WASM:
+20.017.144 bytes (`38c6e47b…`); APK: 28.501 bytes (`26d73bb3…`). La suite raíz con seis exclusiones
+termina en 142.062 s y `nativearm64` en 0.122 s. Evidencia:
+`docs/evidencia/150-jni-instance-primitives-variadic.md`.
+
+### Entrega anterior: §548 — callbacks DEX de objeto de instancia en sus tres formas
 
 `CallObjectMethod`, `CallObjectMethodV` y `CallObjectMethodA` ejecutan métodos DEX de instancia con
 retorno objeto y conservan identidad. La prueba directa decodifica el mismo objeto argumento en las
@@ -110,9 +120,9 @@ termina `ok github.com/ajinasokan/apkc 142.059s`; `nativearm64` pasa en 0.063 s.
 La suite raíz termina en 141.420 s con seis exclusiones; Chromium 270/0 con 603 solicitudes locales
 y cero WebSockets. Evidencia: `docs/evidencia/139-jni-boolean-callbacks.md`.
 
-Los callbacks estáticos primitivos y de objeto, y los callbacks de objeto de instancia, cubren
-`Method`, `MethodV` y `MethodA`. Para instancia, las nueve familias primitivas siguen limitadas a
-`MethodA`. Siguen pendientes callbacks a APIs externas y la resolución completa de IDs.
+Los callbacks estáticos primitivos y de objeto, y todos los callbacks de instancia DEX medidos,
+cubren `Method`, `MethodV` y `MethodA`. Siguen pendientes callbacks a APIs Java externas y la
+resolución completa de IDs.
 
 ### Entrega anterior: §537 — retorno de objeto por callback JNI
 

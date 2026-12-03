@@ -1890,3 +1890,19 @@ termina **270/0**, con 592 solicitudes del mismo origen y cero WebSockets. El su
 instancia ocurren antes de `1099511627793`. La suite raíz con seis exclusiones termina en 146.081 s
 y `nativearm64` en 0.390 s. WASM: 20.024.654 bytes (`19b787f0…`); APK: 27.251 bytes (`8d8c3955…`).
 Evidencia: [`docs/evidencia/149-jni-instance-object-variadic.md`](evidencia/149-jni-instance-object-variadic.md).
+
+## §549 — las llamadas JNI primitivas de instancia cubren `Method`, `MethodV` y `MethodA`
+
+Las nueve familias primitivas de instancia ejecutan métodos DEX por las variantes base, `V` y `A`.
+El guest separa los bancos ARM64, decodifica el `va_list` AArch64 con promociones C y conserva los
+valores crudos de `jvalue[]`; valida el descriptor y normaliza `boolean`, `byte`, `char` y `short`.
+Los retornos `long`, `float`, `double` y `void` conservan el ancho y los registros JNI.
+
+Las pruebas directas cubren 27 slots y `(FDI)D` por las tres formas. La APK añade dos DSOs ARM64 que
+invocan `readNativeValue()I` por slots 49/50; DEX recupera `37` por `CallIntMethod` y
+`CallIntMethodV`, además del callback `A` anterior. Go nativo y WASM/Node pasan. Chromium termina
+**270/0**, con 575 solicitudes locales y cero WebSockets. La APK confirma
+`37, 37, 1, 0` tras los tres retornos objeto de instancia y las dos llamadas enteras. La suite raíz
+con seis exclusiones termina en 142.062 s y `nativearm64` en 0.122 s. WASM: 20.017.144 bytes
+(`38c6e47b…`); APK: 28.501 bytes (`26d73bb3…`); ambas DSOs: 4.928 bytes. Evidencia:
+[`docs/evidencia/150-jni-instance-primitives-variadic.md`](evidencia/150-jni-instance-primitives-variadic.md).

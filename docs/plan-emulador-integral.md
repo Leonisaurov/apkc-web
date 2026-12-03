@@ -88,9 +88,9 @@ ofrece Studio.
   llama a `readPayload()Ljava/lang/Object;`, retorna el mismo `jobject` al DEX y la APK confirma la
   identidad. §538 añade `CallBooleanMethodA` con argumento `int`, normaliza
   `isPositive(5)`/`isPositive(0)` a `1, 0` y lo confirma en Chromium. §548 completa las variantes
-  `CallObjectMethod` y `CallObjectMethodV`; siguen pendientes las variantes base/`V` de las familias
-  primitivas de instancia, callbacks a APIs Java externas, covarianza de retorno y resolución
-  completa de IDs. §539 añade `CallLongMethodA` con argumento y retorno de 64 bits: la APK verifica
+  `CallObjectMethod` y `CallObjectMethodV`; §549 completa `Method` y `MethodV` para las nueve
+  familias primitivas de instancia. Siguen pendientes callbacks a APIs Java externas, covarianza de
+  retorno y resolución completa de IDs. §539 añade `CallLongMethodA` con argumento y retorno de 64 bits: la APK verifica
   `1099511627786 + 7 = 1099511627793` en los tres targets. §540 añade `CallDoubleMethodA`, decodifica
   los bits IEEE-754 que DEX entrega por `return-wide` y retorna `3.125` en `D0`; §541 añade
   `CallFloatMethodA`, conserva `1.625` en los 32 bits de `S0` y valida el patrón DEX `return` en Go,
@@ -109,6 +109,9 @@ ofrece Studio.
   §548 completa `CallObjectMethod`, `CallObjectMethodV` y `CallObjectMethodA`: dos DSOs ejercitan
   los slots 34/35 y la APK verifica la identidad con el argumento DEX; pruebas directas cubren
   registros, `va_list`, descriptor, receptor y alcance de referencias locales.
+  §549 completa las variantes base y `V` de `CallBoolean/Byte/Char/Short/Int/Long/Float/Double/VoidMethod`;
+  pruebas directas cubren 27 slots, bancos ARM64, `va_list`, promoción `float` y retornos, y dos DSOs
+  verifican que DEX reciba `37` por `CallIntMethod` y `CallIntMethodV`.
   Strings fuera de las funciones
   medidas en §§518-519, matrices aparte de `float[]`,
   dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports ajenos a la

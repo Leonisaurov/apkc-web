@@ -1612,6 +1612,182 @@ func TestGuestJNIObjectMethodAReturnsHostIdentity(t *testing.T) {
 	}
 }
 
+func TestGuestJNIInstancePrimitiveMethodVariantsReturnDEXValues(t *testing.T) {
+	returnCases := []struct {
+		name, descriptor    string
+		slotIndex           int
+		result              any
+		wantInteger         uint64
+		wantFloat           uint64
+		floatingPointReturn bool
+	}{
+		{name: "Boolean", descriptor: "Z", slotIndex: 0, result: int32(0x101), wantInteger: 1},
+		{name: "Byte", descriptor: "B", slotIndex: 1, result: int32(0x123480), wantInteger: 0xffffff80},
+		{name: "Char", descriptor: "C", slotIndex: 2, result: int32(0x1234ffff), wantInteger: 65535},
+		{name: "Short", descriptor: "S", slotIndex: 3, result: int32(0x12348001), wantInteger: 0xffff8001},
+		{name: "Int", descriptor: "I", slotIndex: 4, result: int32(73), wantInteger: 73},
+		{name: "Long", descriptor: "J", slotIndex: 5, result: int64(0x7123456789abcde), wantInteger: 0x7123456789abcde},
+		{name: "Float", descriptor: "F", slotIndex: 6, result: int32(math.Float32bits(1.625)), wantFloat: uint64(math.Float32bits(1.625)), floatingPointReturn: true},
+		{name: "Double", descriptor: "D", slotIndex: 7, result: int64(math.Float64bits(3.125)), wantFloat: math.Float64bits(3.125), floatingPointReturn: true},
+		{name: "Void", descriptor: "V", slotIndex: 8, result: nil, wantInteger: 0},
+	}
+	for _, returnCase := range returnCases {
+		for _, suffix := range []string{"", "V", "A"} {
+			t.Run(returnCase.name+suffix, func(t *testing.T) {
+				runtime, err := NewGuest(34)
+				if err != nil {
+					t.Fatal(err)
+				}
+				receiver := &nativeObjectFixture{value: 7}
+				receiverRef, err := runtime.NewObjectRef(receiver, "fixture/Callback")
+				if err != nil {
+					t.Fatal(err)
+				}
+				methodName := "return" + returnCase.name
+				method, err := runtime.methodID("fixture/Callback", methodName, "()"+returnCase.descriptor, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				runtime.SetInstanceMethodInvoker(func(owner, name, signature string, actualReceiver any, args []any) (any, error) {
+					if owner != "fixture/Callback" || name != methodName || signature != "()"+returnCase.descriptor ||
+						actualReceiver != receiver || len(args) != 0 {
+						t.Fatalf("host callback=(%q,%q,%q,%T,%#v)", owner, name, signature, actualReceiver, args)
+					}
+					return returnCase.result, nil
+				})
+				argumentPointer := uint64(0)
+				modeOffset := 0
+				if suffix == "V" {
+					const vaList = probeHeap + 0x500
+					for offset, pointer := range map[uint64]uint64{
+						0: probeHeap + 0x600, 8: probeHeap + 0x600, 16: probeHeap + 0x600,
+					} {
+						if err := runtime.memory.WriteUint(vaList+offset, 8, pointer); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if err := runtime.memory.WriteUint(vaList+24, 4, 0); err != nil {
+						t.Fatal(err)
+					}
+					if err := runtime.memory.WriteUint(vaList+28, 4, 0); err != nil {
+						t.Fatal(err)
+					}
+					argumentPointer = vaList
+					modeOffset = 1
+				} else if suffix == "A" {
+					modeOffset = 2
+				}
+				baseSlot := 37 + returnCase.slotIndex*3
+				variant := "JNIEnv.Call" + returnCase.name + "Method" + suffix
+				function, err := runtime.memory.ReadUint(probeJNITable+uint64(baseSlot+modeOffset)*8, 8)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if function != runtime.stub(variant) {
+					t.Fatalf("JNIEnv slot %d=%#x, want %s at %#x", baseSlot+modeOffset, function, variant, runtime.stub(variant))
+				}
+				runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+					runtime.JNIEnvHandle(), receiverRef, method, argumentPointer
+				runtime.cpu.V[0] = Vector{}
+				if call := runtime.cpu.Imports[function]; call == nil {
+					t.Fatalf("JNIEnv slot %d has no import handler", baseSlot+modeOffset)
+				} else if err := call(runtime.cpu); err != nil {
+					t.Fatalf("%s: %v", variant, err)
+				}
+				if returnCase.floatingPointReturn {
+					got := binary.LittleEndian.Uint64(runtime.cpu.V[0][:8])
+					if got != returnCase.wantFloat {
+						t.Fatalf("%s returned FP bits %#x, want %#x", variant, got, returnCase.wantFloat)
+					}
+				} else if runtime.cpu.X[0] != returnCase.wantInteger {
+					t.Fatalf("%s returned %#x, want %#x", variant, runtime.cpu.X[0], returnCase.wantInteger)
+				}
+			})
+		}
+	}
+}
+
+func TestGuestJNIInstanceDoubleMethodVariantsDecodeArguments(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver := &nativeObjectFixture{value: 7}
+	receiverRef, err := runtime.NewObjectRef(receiver, "fixture/Callback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	method, err := runtime.methodID("fixture/Callback", "sumMixed", "(FDI)D", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.SetInstanceMethodInvoker(func(owner, name, signature string, actualReceiver any, args []any) (any, error) {
+		if owner != "fixture/Callback" || name != "sumMixed" || signature != "(FDI)D" || actualReceiver != receiver ||
+			!reflect.DeepEqual(args, []any{float64(1.5), float64(2.5), int32(7)}) {
+			t.Fatalf("instance mixed callback=(%q,%q,%q,%T,%#v)", owner, name, signature, actualReceiver, args)
+		}
+		return 10.75, nil
+	})
+	for _, variant := range []string{"JNIEnv.CallDoubleMethod", "JNIEnv.CallDoubleMethodV", "JNIEnv.CallDoubleMethodA"} {
+		t.Run(variant, func(t *testing.T) {
+			argumentPointer := uint64(0)
+			switch variant {
+			case "JNIEnv.CallDoubleMethod":
+				runtime.cpu.V[0] = Vector{}
+				runtime.cpu.V[1] = Vector{}
+				binary.LittleEndian.PutUint64(runtime.cpu.V[0][:8], math.Float64bits(1.5))
+				binary.LittleEndian.PutUint64(runtime.cpu.V[1][:8], math.Float64bits(2.5))
+				runtime.cpu.X[3] = 7
+			case "JNIEnv.CallDoubleMethodV":
+				const (
+					vaList = probeHeap + 0xb00
+					grBase = probeHeap + 0xc00
+					vrBase = probeHeap + 0xd00
+					stack  = probeHeap + 0xe00
+				)
+				for offset, pointer := range map[uint64]uint64{0: stack, 8: grBase + 64, 16: vrBase + 128} {
+					if err := runtime.memory.WriteUint(vaList+offset, 8, pointer); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := runtime.memory.WriteUint(vaList+24, 4, 0xfffffff8); err != nil {
+					t.Fatal(err)
+				}
+				if err := runtime.memory.WriteUint(vaList+28, 4, 0xffffff80); err != nil {
+					t.Fatal(err)
+				}
+				for offset, value := range map[uint64]uint64{0: math.Float64bits(1.5), 16: math.Float64bits(2.5)} {
+					if err := runtime.memory.WriteUint(vrBase+offset, 8, value); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := runtime.memory.WriteUint(grBase+56, 8, 7); err != nil {
+					t.Fatal(err)
+				}
+				argumentPointer = vaList
+			case "JNIEnv.CallDoubleMethodA":
+				const values = probeHeap + 0xf00
+				for index, value := range []uint64{uint64(math.Float32bits(1.5)), math.Float64bits(2.5), 7} {
+					if err := runtime.memory.WriteUint(values+uint64(index*8), 8, value); err != nil {
+						t.Fatal(err)
+					}
+				}
+				argumentPointer = values
+			}
+			runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2] = runtime.JNIEnvHandle(), receiverRef, method
+			if variant != "JNIEnv.CallDoubleMethod" {
+				runtime.cpu.X[3] = argumentPointer
+			}
+			if err := runtime.callImport(runtime.cpu, variant); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := binary.LittleEndian.Uint64(runtime.cpu.V[0][:8]), math.Float64bits(10.75); got != want {
+				t.Fatalf("%s returned D0 %#x, want %#x", variant, got, want)
+			}
+		})
+	}
+}
+
 func TestGuestJNIInstanceBooleanMethodANormalizesReturn(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {
