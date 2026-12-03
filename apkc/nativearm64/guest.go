@@ -107,7 +107,10 @@ type guestObjectRef struct {
 	class    string
 }
 
-type guestObjectArray struct{ values []any }
+type guestObjectArray struct {
+	values  []any
+	classes []string
+}
 
 func (a *guestObjectArray) JNIArrayLength() (int, error) {
 	if a == nil {
@@ -128,6 +131,10 @@ func (a *guestObjectArray) GetJNIObjectArrayElement(index int) (any, bool, error
 }
 
 func (a *guestObjectArray) SetJNIObjectArrayElement(index int, value any) error {
+	return a.SetElement(index, value, "")
+}
+
+func (a *guestObjectArray) SetElement(index int, value any, class string) error {
 	if a == nil || index < 0 || index >= len(a.values) {
 		length := 0
 		if a != nil {
@@ -136,6 +143,10 @@ func (a *guestObjectArray) SetJNIObjectArrayElement(index int, value any) error 
 		return fmt.Errorf("index %d outside array length %d", index, length)
 	}
 	a.values[index] = value
+	if len(a.classes) != len(a.values) {
+		a.classes = make([]string, len(a.values))
+	}
+	a.classes[index] = class
 	return nil
 }
 
@@ -175,6 +186,11 @@ type JNIObjectArrayField interface {
 	SetJNIObjectArrayElement(index int, value any) error
 }
 
+// JNIReferenceAssignability decides runtime assignment using DEX class metadata when available.
+// Inputs and outputs use JVM descriptors. A false known flag means the host lacks enough hierarchy
+// information, so the guest must fail closed instead of silently accepting or rejecting the value.
+type JNIReferenceAssignability func(target, source string) (assignable, known bool)
+
 func jniReferenceFieldSignature(signature string) bool {
 	return strings.HasPrefix(signature, "[") ||
 		(strings.HasPrefix(signature, "L") && strings.HasSuffix(signature, ";"))
@@ -210,6 +226,40 @@ func jniObjectReferenceDescriptor(class string) string {
 		return class
 	}
 	return "L" + class + ";"
+}
+
+func jniPrimitiveTypeDescriptor(descriptor string) bool {
+	return len(descriptor) == 1 && strings.ContainsRune("ZBCSIJFDV", rune(descriptor[0]))
+}
+
+func (r *Guest) referenceAssignable(target, source string) (bool, bool) {
+	if target == source {
+		return true, true
+	}
+	if target == "Ljava/lang/Object;" {
+		return true, true
+	}
+	targetArray, sourceArray := strings.HasPrefix(target, "["), strings.HasPrefix(source, "[")
+	if sourceArray {
+		if target == "Ljava/lang/Cloneable;" || target == "Ljava/io/Serializable;" {
+			return true, true
+		}
+		if !targetArray {
+			return false, true
+		}
+		targetComponent, sourceComponent := target[1:], source[1:]
+		if jniPrimitiveTypeDescriptor(targetComponent) || jniPrimitiveTypeDescriptor(sourceComponent) {
+			return targetComponent == sourceComponent, true
+		}
+		return r.referenceAssignable(targetComponent, sourceComponent)
+	}
+	if targetArray {
+		return false, true
+	}
+	if r.assignability != nil {
+		return r.assignability(target, source)
+	}
+	return false, false
 }
 
 type nativeMethodKey struct {
@@ -270,6 +320,7 @@ type Guest struct {
 	objectRefs        map[uint64]guestObjectRef
 	globalRefs        map[uint64]bool
 	staticFields      JNIStaticFieldAccess
+	assignability     JNIReferenceAssignability
 	deletedArrayRefs  map[uint64]bool
 	arrayRoots        map[uint64]uint64
 	localRefFrames    [][]uint64
@@ -1630,16 +1681,25 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			}
 			initial = object.identity
 			actualDescriptor := jniObjectReferenceDescriptor(object.class)
-			if componentDescriptor != "Ljava/lang/Object;" && actualDescriptor != componentDescriptor {
+			assignable, hierarchyKnown := r.referenceAssignable(componentDescriptor, actualDescriptor)
+			if !assignable {
+				if !hierarchyKnown {
+					return fmt.Errorf("JNI NewObjectArray cannot determine whether %s is assignable to %s",
+						actualDescriptor, componentDescriptor)
+				}
 				return fmt.Errorf("JNI NewObjectArray initial element %s is not assignable to %s",
 					actualDescriptor, componentDescriptor)
 			}
 		}
 		values := make([]any, int(length))
+		classes := make([]string, int(length))
 		for index := range values {
 			values[index] = initial
+			if x3 != 0 {
+				classes[index] = r.objectRefs[x3].class
+			}
 		}
-		array := &guestObjectArray{values: values}
+		array := &guestObjectArray{values: values, classes: classes}
 		ref, err := r.NewObjectRef(array, "["+componentDescriptor)
 		if err != nil {
 			return fmt.Errorf("JNI NewObjectArray: %w", err)
@@ -1710,7 +1770,11 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			break
 		}
 		identity, class := value, jniClassNameForField(object.class[1:])
-		if field, ok := value.(JNIObjectField); ok {
+		if guestArray, isGuestArray := object.identity.(*guestObjectArray); isGuestArray && int(index) < len(guestArray.classes) {
+			if guestArray.classes[index] != "" {
+				class = jniClassNameForField(guestArray.classes[index])
+			}
+		} else if field, ok := value.(JNIObjectField); ok {
 			identity, class, err = field.JNIObjectField()
 			if err != nil {
 				return fmt.Errorf("JNI GetObjectArrayElement %s[%d]: %w", object.class, index, err)
@@ -1741,15 +1805,32 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return fmt.Errorf("JNI SetObjectArrayElement received negative index %d", index)
 		}
 		var value any
+		var valueClass string
 		if x3 != 0 {
-			var found bool
-			value, found = r.ObjectRef(x3)
-			if !found || value == nil {
+			valueRef, found := r.objectRefs[x3]
+			if !found || valueRef.identity == nil {
 				return fmt.Errorf("JNI SetObjectArrayElement received unknown value reference %#x", x3)
 			}
+			value, valueClass = valueRef.identity, jniObjectReferenceDescriptor(valueRef.class)
+			componentDescriptor := object.class[1:]
+			assignable, hierarchyKnown := r.referenceAssignable(componentDescriptor, valueClass)
+			if !assignable {
+				if !hierarchyKnown {
+					return fmt.Errorf("JNI SetObjectArrayElement cannot determine whether %s is assignable to %s",
+						valueClass, componentDescriptor)
+				}
+				return fmt.Errorf("JNI SetObjectArrayElement value %s is not assignable to %s",
+					valueClass, componentDescriptor)
+			}
 		}
-		if err := array.SetJNIObjectArrayElement(int(index), value); err != nil {
-			return fmt.Errorf("JNI SetObjectArrayElement %s[%d]: %w", object.class, index, err)
+		var storeErr error
+		if guestArray, isGuestArray := object.identity.(*guestObjectArray); isGuestArray {
+			storeErr = guestArray.SetElement(int(index), value, valueClass)
+		} else {
+			storeErr = array.SetJNIObjectArrayElement(int(index), value)
+		}
+		if storeErr != nil {
+			return fmt.Errorf("JNI SetObjectArrayElement %s[%d]: %w", object.class, index, storeErr)
 		}
 	case "JNIEnv.GetIntArrayElements":
 		if r.deletedArrayRefs[x1] {
@@ -3274,6 +3355,11 @@ func (r *Guest) Image() *Image { return r.image }
 // SetStaticFieldAccess attaches the DEX storage adapter used by JNI static field slots.
 func (r *Guest) SetStaticFieldAccess(access JNIStaticFieldAccess) {
 	r.staticFields = access
+}
+
+// SetReferenceAssignability attaches the class hierarchy used by reference arrays and JNI stores.
+func (r *Guest) SetReferenceAssignability(check JNIReferenceAssignability) {
+	r.assignability = check
 }
 
 func (r *Guest) initializeJNIStaticField(field jniFieldID) error {

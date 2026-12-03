@@ -1689,3 +1689,23 @@ solicitudes locales y cero WebSockets. APK: 12.505 bytes (`380665f9…`); DSO: 4
 Esto cubre argumentos y retornos escalares `float`/`double` en la ruta medida, no las restantes
 operaciones JNI, callbacks, excepciones ART ni compatibilidad general de Bionic o de aplicaciones.
 F0 sigue abierto.
+
+
+## §534 — JNI valida asignabilidad dinámica de arrays de referencias
+
+El guest conserva el descriptor de runtime de cada elemento en arrays creados por JNI, y consulta
+la jerarquía de clases e interfaces del DEX antes de inicializar o mutar `Object[]`. También aplica
+covarianza recursiva de arrays, y reconoce `Object`, `Cloneable` y `Serializable` como padres de
+arrays. Si la metadata externa no alcanza para decidir, rechaza el store sin tocar el valor anterior.
+
+Una APK DEX/DSO ARM64 almacena `Child` en `Base[]` y en `Marker[]`; DEX confirma ambas escrituras.
+La misma prueba invoca JNI con `String[]` y un `Object`, y verifica error estable y slot intacto.
+`nativearm64` focal pasa en Go y WASM/Node; la APK DEX/DSO y la suite raíz (143.542 s, seis fixtures
+externas excluidas) pasan. WASM: 19.931.999 bytes (`7fc0fbba…`); APK: 13.245 bytes (`e2a65818…`);
+DSO: 4.928 bytes (`db8fce49…`). Chromium termina 270/0 con 602 solicitudes locales y cero
+WebSockets; el worker ejecuta la fixture sin error. Evidencia:
+[`docs/evidencia/135-jni-arrays-asignabilidad-runtime.md`](evidencia/135-jni-arrays-asignabilidad-runtime.md).
+
+El guest aún convierte un store inválido en error de ejecución en lugar de dejar una
+`ArrayStoreException` pendiente que DEX pueda capturar. Las relaciones que dependan de metadata
+externa incompleta se rechazan; ART/Bionic general y compatibilidad total permanecen pendientes.

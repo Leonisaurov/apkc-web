@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 503 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 504 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -365,6 +365,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     4.125` en Go, WASM/Node y Chromium; Chromium termina 270/0 con 597 solicitudes locales.
     WASM de producción: 19.922.115 bytes (`49cd4558…`). Evidencia:
     `docs/evidencia/134-jni-double-escalar.md`.
+    Actualización (§534, asignabilidad JNI de arrays de referencias, fecha 2026-12-02): el guest
+    conserva clases dinámicas, consulta superclases/interfaces DEX y aplica covarianza anidada.
+    APK/DSO escribe `Child` en `Base[]` y `Marker[]`; una escritura de `Object` en `String[]` se
+    rechaza sin mutar el slot. Suite raíz: 143.542 s con seis exclusiones externas; Chromium 270/0,
+    602 solicitudes y cero WebSockets. Queda pendiente `ArrayStoreException` que DEX pueda capturar.
+    Evidencia: `docs/evidencia/135-jni-arrays-asignabilidad-runtime.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

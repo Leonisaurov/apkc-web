@@ -1305,6 +1305,95 @@ func TestGuestJNINewObjectArrayPreservesTypeElementsAndLocalLifetime(t *testing.
 	}
 }
 
+func TestGuestJNIObjectArrayChecksRuntimeAssignability(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.SetReferenceAssignability(func(target, source string) (bool, bool) {
+		if target == "Lfixture/Base;" && source == "Lfixture/Child;" {
+			return true, true
+		}
+		if target == "Lfixture/Marker;" && source == "Lfixture/Child;" {
+			return true, true
+		}
+		return false, true
+	})
+	frame := runtime.BeginLocalRefFrame()
+	defer runtime.EndLocalRefFrame(frame)
+	callNew := func(length int, component, initial uint64) (uint64, error) {
+		t.Helper()
+		runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+			runtime.JNIEnvHandle(), uint64(length), component, initial
+		if err := runtime.callImport(runtime.cpu, "JNIEnv.NewObjectArray"); err != nil {
+			return 0, err
+		}
+		return runtime.cpu.X[0], nil
+	}
+	child := &nativeObjectFixture{value: 7}
+	childRef, err := runtime.NewObjectRef(child, "fixture/Child")
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseArray, err := callNew(1, runtime.EnsureClassRef("fixture/Base"), childRef)
+	if err != nil {
+		t.Fatalf("NewObjectArray rejected subtype initial value: %v", err)
+	}
+	_, values, ok := runtime.ObjectArray(baseArray)
+	if !ok || len(values) != 1 || values[0] != child {
+		t.Fatalf("base array lost subtype value: %#v, %t", values, ok)
+	}
+	markerArray, err := callNew(1, runtime.EnsureClassRef("fixture/Marker"), childRef)
+	if err != nil {
+		t.Fatalf("NewObjectArray rejected implemented interface initial value: %v", err)
+	}
+	if _, _, ok := runtime.ObjectArray(markerArray); !ok {
+		t.Fatal("interface array was not created")
+	}
+
+	unrelated, err := runtime.NewObjectRef(&nativeObjectFixture{value: 8}, "fixture/Other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+		runtime.JNIEnvHandle(), baseArray, 0, unrelated
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.SetObjectArrayElement"); err == nil {
+		t.Fatal("SetObjectArrayElement stored an unrelated runtime class")
+	}
+	_, values, ok = runtime.ObjectArray(baseArray)
+	if !ok || values[0] != child {
+		t.Fatalf("failed incompatible store mutated the array: %#v", values)
+	}
+
+	element := func(array uint64) uint64 {
+		t.Helper()
+		runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2] = runtime.JNIEnvHandle(), array, 0
+		if err := runtime.callImport(runtime.cpu, "JNIEnv.GetObjectArrayElement"); err != nil {
+			t.Fatal(err)
+		}
+		return runtime.cpu.X[0]
+	}
+	if got := runtime.objectRefs[element(baseArray)].class; got != "fixture/Child" {
+		t.Fatalf("GetObjectArrayElement lost runtime subtype: %q", got)
+	}
+
+	stringArray, err := callNew(1, runtime.EnsureClassRef("java/lang/String"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stringMatrix, err := callNew(1, runtime.EnsureClassRef("[Ljava/lang/String;"), stringArray)
+	if err != nil {
+		t.Fatalf("NewObjectArray rejected covariant String[][] value: %v", err)
+	}
+	objectMatrix, err := callNew(1, runtime.EnsureClassRef("[Ljava/lang/Object;"), stringMatrix)
+	if err != nil {
+		t.Fatalf("NewObjectArray rejected String[][] for Object[][]: %v", err)
+	}
+	if got := runtime.objectRefs[element(objectMatrix)].class; got != "[[Ljava/lang/String;" {
+		t.Fatalf("nested array element runtime class=%q, want [[Ljava/lang/String;", got)
+	}
+}
+
 func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

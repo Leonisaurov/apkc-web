@@ -76,8 +76,10 @@ ofrece Studio.
   elementos, regiones, acceso crítico y una APK que comprueba `4.0 → 2.0` al volver al DEX en los
   tres targets. §531 devuelve arrays primitivos creados por JNI; §532 devuelve `String[]` y conserva
   identidad; §533 transporta argumentos escalares `float`/`double` mezclados y retorna `double` desde
-  D0 en una APK/DSO. Siguen pendientes asignabilidad general, arrays anidados y `ArrayStoreException`,
-  semántica completa de excepciones e inicialización concurrente, validación ART de tipos/accesibilidad
+  D0 en una APK/DSO. §534 valida superclases e interfaces presentes en DEX, conserva clases dinámicas
+  de elementos y soporta covarianza de arrays anidados antes de escribirlos. Siguen pendientes
+  `ArrayStoreException` capturable por DEX, jerarquías externas incompletas, semántica completa de
+  excepciones e inicialización concurrente, validación ART de tipos/accesibilidad
   y JNI completo; tampoco equivale a ejecutar una app real completa. Strings fuera de las funciones
   medidas en §§518-519, matrices aparte de `float[]`,
   dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports ajenos a la
@@ -329,8 +331,9 @@ comportamiento; fallos con stack y método de DEX identificables.
    (slot 172) y el retorno de `String[]`: DEX confirma descriptor, longitud e identidad compartida
    entre elementos en Go, WASM/Node y Chromium. §533 transporta argumentos escalares `float`/`double`
    mezclados por V0–V7 y retorna `double` por D0; la APK fixture verifica `4.125` en los tres
-   targets. Siguen pendientes asignabilidad general de clases e interfaces, covarianza de retorno,
-   arrays anidados y `ArrayStoreException`,
+   targets. §534 conecta la asignabilidad de clases/interfaces del DEX con los arrays JNI y prueba
+   la covarianza `String[][]`→`Object[][]`; un store inválido se rechaza sin alterar el slot. Siguen
+   pendientes `ArrayStoreException` capturable por DEX y covarianza de retorno JNI,
    la cadena ART de errores de inicializador, otros objetos creados desde JNI y llamadas Java desde
    un `jmethodID`.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo

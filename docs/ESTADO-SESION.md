@@ -7,32 +7,41 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-02
 
-### Entrega más reciente: §533
+### Entrega más reciente: §534 — asignabilidad de arrays JNI
 
-### Entrega anterior: §532
+El guest conserva la clase dinámica de las referencias en arrays y consulta las superclases e
+interfaces del DEX antes de crear o mutar `Object[]`. La APK DEX/DSO escribe `Child` en `Base[]` y
+`Marker[]`; una escritura incompatible de `Object` en `String[]` falla sin mutar el slot. La
+covarianza anidada permite `String[][]` donde se requiere `Object[][]`. `nativearm64`, la APK y la
+suite raíz pasan en Go nativo; las pruebas focales de guest y APK pasan también en WASM/Node. La suite
+raíz termina `ok github.com/ajinasokan/apkc 143.542s`, con seis exclusiones por fixtures externos.
+Chromium: 270/0, 602 solicitudes locales y cero WebSockets. WASM: 19.931.999 bytes
+(`7fc0fbba…`); APK: 13.245 bytes (`e2a65818…`); DSO: 4.928 bytes (`db8fce49…`). Evidencia:
+`docs/evidencia/135-jni-arrays-asignabilidad-runtime.md`.
 
-`NewObjectArray` crea un array de referencias con tipo y longitud, propaga el elemento inicial y
-registra el handle en el frame local. Una APK DEX/DSO devuelve `String[]`; DEX verifica longitud 2 y
-la identidad compartida de sus elementos. `nativearm64` completo y la APK pasan en Go y WASM/Node; la
-suite raíz termina en 147.086 s con seis exclusiones por fixtures ausentes. Chromium termina 270/0,
-con 602 solicitudes locales y cero WebSockets. APK: 11.967 bytes (`489299cc…`); DSO: 4.928 bytes
-(`f4cc4218…`); WASM: 19.919.169 bytes (`f0bc6854…`). Evidencia:
-`docs/evidencia/133-jni-object-arrays-newobjectarray.md`.
+§534 está publicado en el emulador (`dcbfc39cbc9a516638eaadfaeb02f9649922a004`) y Studio
+(`a29772a12fd561bfd4677cc27ec368b5b9b55079`); el commit de este padre registra ese gitlink, la
+implementación Go y su evidencia. El siguiente corte implementará una excepción JNI pendiente que
+pueda viajar al DEX y ser capturada como `ArrayStoreException`; F0 permanece abierto.
 
-### Entrega §533: argumentos y retornos escalares JNI `double`
+### Entrega anterior: §533 — escalares JNI `float`/`double`
 
-AAPCS64 transporta argumentos `float`/`double` mezclados por V0–V7. La DSO de la APK recibe
-`1.5f` y `2.625`, retorna `4.125` en D0 y DEX verifica el resultado. `nativearm64` completo,
-la APK y la suite raíz con seis exclusiones por fixtures ausentes pasan en Go nativo; la APK pasa
-además en WASM/Node y Chromium. Chromium termina 270/0, con 597 solicitudes locales y cero
-WebSockets. WASM producción 19.922.115 bytes (`49cd4558…`); APK 12.505 bytes (`380665f9…`), DSO
-4.928 bytes (`a801e2b8…`). Evidencia: `docs/evidencia/134-jni-double-escalar.md`.
+AAPCS64 transporta argumentos `float`/`double` mezclados por V0–V7. La DSO recibe `1.5f` y `2.625`,
+retorna `4.125` en D0 y DEX verifica el resultado. `nativearm64`, la APK y la suite raíz con seis
+exclusiones pasan en Go; la APK también pasa en WASM/Node y Chromium. Chromium termina 270/0, 597
+solicitudes locales y cero WebSockets. WASM: 19.922.115 bytes (`49cd4558…`); APK: 12.505 bytes
+(`380665f9…`); DSO: 4.928 bytes (`a801e2b8…`). Evidencia:
+`docs/evidencia/134-jni-double-escalar.md`. Publicado en el emulador
+(`3da465aad8a5cb38b2acbbbeef13a9e666192df6`) y Studio (`3941b98644e895d7d913ad37fd4e88205a290b4c`),
+y en el padre (`a7f8489c34e16c79c1a83861a51b5d3e13f85ff3`).
 
-§532 está publicado en el emulador (`529f992…`), el gitlink de Studio (`6162ca2…`) y el padre
-(`27d2dad…`). §533 está publicado en el emulador (`3da465aad8a5cb38b2acbbbeef13a9e666192df6`)
-y Studio (`3941b98644e895d7d913ad37fd4e88205a290b4c`); este commit del padre registra el gitlink,
-la implementación, sus pruebas y evidencia. El siguiente corte seguirá con asignabilidad de arrays
-de referencias, `ArrayStoreException` y arrays anidados; F0 permanece abierto.
+### Entrega anterior: §532 — `NewObjectArray`
+
+`NewObjectArray` crea arrays con tipo y longitud, propaga el elemento inicial y registra el handle en
+el frame local. La APK DEX/DSO devuelve `String[]`; DEX verifica longitud 2 e identidad compartida.
+`nativearm64`, WASM/Node, suite raíz y Chromium pasan. Evidencia:
+`docs/evidencia/133-jni-object-arrays-newobjectarray.md`. Publicado en el emulador (`529f992…`),
+Studio (`6162ca2…`) y padre (`27d2dad…`).
 
 ### Entrega anterior: §529
 
