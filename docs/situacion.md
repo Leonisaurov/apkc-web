@@ -1736,6 +1736,17 @@ demás familias `Call*Method`, sus variantes `V`, llamadas a APIs Java externas 
 general de callbacks. Evidencia:
 [`docs/evidencia/137-jni-callbacks-java-desde-dso.md`](evidencia/137-jni-callbacks-java-desde-dso.md).
 
+## §537 — una DSO ARM64 retorna un objeto de un callback DEX
+
+`CallObjectMethodA` ejecuta `readPayload()Ljava/lang/Object;` y crea un handle local para el objeto
+retornado por DEX. La DSO devuelve ese `jobject` al método nativo y la APK compara la referencia con
+la instancia original; imprime `1`. Pasa en Go nativo, WASM/Node y Chromium; Chromium termina 270/0,
+595 solicitudes locales y cero WebSockets. WASM mide 20.281.274 bytes (`9469e2e4…`), APK 15.446
+bytes (`c77fa51b…`) y la nueva DSO 4.928 bytes (`9be4ac97…`). La suite raíz con seis exclusiones
+termina `ok github.com/ajinasokan/apkc 136.678s`. Las demás familias y variantes de callbacks JNI,
+APIs Java externas y resolución completa de IDs siguen pendientes. Evidencia:
+[`docs/evidencia/138-jni-object-callbacks.md`](evidencia/138-jni-object-callbacks.md).
+
 ## §536 — una DSO ARM64 llama métodos Java DEX por `jmethodID`
 
 Se implementan `CallVoidMethodA` y `CallIntMethodA` con `GetMethodID`. La APK fixture invoca

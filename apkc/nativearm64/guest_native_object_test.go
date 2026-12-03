@@ -13,6 +13,10 @@ type nativeObjectFixture struct {
 	fields map[string]any
 }
 
+func (o *nativeObjectFixture) JNIObjectField() (any, string, error) {
+	return o, "fixture/Payload", nil
+}
+
 type nativeStaticFieldFixture struct{ fields map[string]any }
 
 type nativeObjectArrayFixture struct{ values []any }
@@ -1523,6 +1527,50 @@ func TestGuestJNIInstanceMethodAUsesHostInvoker(t *testing.T) {
 	}
 	if runtime.cpu.X[0] != 73 {
 		t.Fatalf("CallIntMethodA returned %d, want 73", runtime.cpu.X[0])
+	}
+}
+
+func TestGuestJNIObjectMethodAReturnsHostIdentity(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver := &nativeObjectFixture{value: 7}
+	returned := &nativeObjectFixture{value: 19}
+	receiverRef, err := runtime.NewObjectRef(receiver, "fixture/Callback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	method, err := runtime.methodID("fixture/Callback", "payload", "()Lfixture/Payload;", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.SetInstanceMethodInvoker(func(owner, name, signature string, actualReceiver any, args []any) (any, error) {
+		if owner != "fixture/Callback" || name != "payload" || signature != "()Lfixture/Payload;" ||
+			actualReceiver != receiver || len(args) != 0 {
+			t.Fatalf("host object callback=(%q,%q,%q,%T,%#v)", owner, name, signature, actualReceiver, args)
+		}
+		return returned, nil
+	})
+	frame := runtime.BeginLocalRefFrame()
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+		runtime.JNIEnvHandle(), receiverRef, method, 0
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.CallObjectMethodA"); err != nil {
+		t.Fatal(err)
+	}
+	resultRef := runtime.cpu.X[0]
+	if resultRef == 0 {
+		t.Fatal("CallObjectMethodA returned null for a non-null object")
+	}
+	if got, ok := runtime.ObjectRef(resultRef); !ok || got != returned {
+		t.Fatalf("CallObjectMethodA identity=(%T,%v), want returned object %p", got, ok, returned)
+	}
+	if class := runtime.objectRefs[resultRef].class; class != "fixture/Payload" {
+		t.Fatalf("CallObjectMethodA class=%q, want fixture/Payload", class)
+	}
+	runtime.EndLocalRefFrame(frame)
+	if _, ok := runtime.ObjectRef(resultRef); ok {
+		t.Fatal("CallObjectMethodA result remained live after its local-reference frame")
 	}
 }
 

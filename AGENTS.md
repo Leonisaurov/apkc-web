@@ -381,6 +381,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `37, 37` en Go, WASM/Node y Chromium. Chromium 270/0, 571 solicitudes y cero WebSockets. Suite
     raíz: 138.477 s con seis exclusiones externas. Solo están cubiertos estos dos slots A y métodos DEX presentes; otras familias
     `Call*Method` siguen pendientes. Evidencia: `docs/evidencia/137-jni-callbacks-java-desde-dso.md`.
+    Actualización (§537, retorno de objeto desde callback DEX, fecha 2026-12-03):
+    `CallObjectMethodA` devuelve desde una DSO el objeto de `readPayload()` con la misma identidad;
+    DEX imprime `1`. Go nativo, WASM/Node, suite raíz (136.678 s con seis exclusiones) y Chromium
+    pasan; Chromium termina 270/0, 595 solicitudes locales y cero WebSockets. Solo se añade este
+    slot A; las demás familias/variantes JNI y callbacks a APIs externas siguen pendientes. Evidencia:
+    `docs/evidencia/138-jni-object-callbacks.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

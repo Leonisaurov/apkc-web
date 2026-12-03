@@ -1,13 +1,27 @@
-# ESTADO-SESION — traspaso para una sesión limpia (2026-12-02)
+# ESTADO-SESION — traspaso para una sesión limpia (2026-12-03)
 
 Este fichero no es una medición nueva: es el índice operativo de lo que ya está en disco y de lo que
  quedaba en marcha al cortar la sesión. Las cifras y los comandos de cada línea están en el `§` que se
  cita, en `docs/evidencia.md` y en `docs/evidencia/NN-*.md`; la tabla de fases vigente es `docs/plan.md`
  y el recap histórico, `docs/situacion.md`. Nada de aquí se da por verde por analogía (regla 11).
 
-## Actualización al 2026-12-02
+## Actualización al 2026-12-03
 
-### Entrega más reciente: §536 — callbacks Java desde DSO
+### Entrega más reciente: §537 — retorno de objeto por callback JNI
+
+Una DSO ARM64 obtiene `readPayload()Ljava/lang/Object;` mediante `GetMethodID`, invoca
+`CallObjectMethodA` y retorna el `jobject` al DEX. La APK confirma que conserva identidad (`1`). Pasa
+en Go, WASM/Node y Chromium; la matriz de Chromium termina **270/0**, con 595 solicitudes locales y
+cero WebSockets. WASM: 20.281.274 bytes (`9469e2e4…`); APK: 15.446 bytes (`c77fa51b…`); DSO:
+4.928 bytes (`9be4ac97…`). La suite raíz con seis exclusiones externas termina
+`ok github.com/ajinasokan/apkc 136.678s`; `nativearm64` pasa en 0.053 s. Evidencia:
+`docs/evidencia/138-jni-object-callbacks.md`.
+
+El subconjunto de callbacks cubre solo `CallObjectMethodA`, `CallVoidMethodA` y `CallIntMethodA`
+con métodos disponibles en DEX; las demás familias y variantes JNI, llamadas a APIs externas y
+resolución completa de IDs siguen pendientes.
+
+### Entrega anterior: §536 — callbacks Java desde DSO
 
 Una DSO ARM64 usa `GetObjectClass`/`GetMethodID`, invoca `recordNative(int)` por
 `CallVoidMethodA` y recupera el campo actualizado mediante `CallIntMethodA`. DEX y Chromium confirman

@@ -84,8 +84,10 @@ ofrece Studio.
   durante una excepción pendiente e inicialización concurrente, validación ART de tipos/accesibilidad
   y JNI completo; tampoco equivale a ejecutar una app real completa. §536 conecta `CallVoidMethodA`
   y `CallIntMethodA` con métodos de instancia DEX mediante `GetMethodID`, preserva el receptor y
-  convierte excepciones DEX en estado pendiente del guest. Quedan las demás familias `Call*Method`,
-  variantes `V`, callbacks a APIs Java externas y resolución completa de IDs. Strings fuera de las funciones
+  convierte excepciones DEX en estado pendiente del guest. §537 añade `CallObjectMethodA`: una DSO
+  llama a `readPayload()Ljava/lang/Object;`, retorna el mismo `jobject` al DEX y la APK confirma la
+  identidad. Quedan las demás familias `Call*Method`, variantes `V`, callbacks a APIs Java externas,
+  covarianza de retorno y resolución completa de IDs. Strings fuera de las funciones
   medidas en §§518-519, matrices aparte de `float[]`,
   dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports ajenos a la
   lista Go y otros ABI también siguen pendientes.
@@ -340,9 +342,10 @@ comportamiento; fallos con stack y método de DEX identificables.
    la covarianza `String[][]`→`Object[][]`; un store inválido se rechaza sin alterar el slot. §535
    instala `ArrayStoreException` JNI pendiente con observación/limpieza nativa y captura desde DEX.
    §536 conecta `CallVoidMethodA`/`CallIntMethodA` con métodos de instancia del DEX: la APK incrementa
-   un campo por callback JNI y recupera el valor mediante otra llamada. Siguen pendientes las demás
-   familias/variantes de llamada, callbacks a APIs Java externas, la política general JNI mientras
-   una excepción está pendiente y covarianza de retorno JNI,
+   un campo por callback JNI y recupera el valor mediante otra llamada. §537 conecta
+   `CallObjectMethodA` y conserva la identidad al volver un objeto DEX a través de la DSO. Siguen
+   pendientes las demás familias/variantes de llamada, callbacks a APIs Java externas, la política
+   general JNI mientras una excepción está pendiente y covarianza de retorno JNI,
    la cadena ART de errores de inicializador, otros objetos creados desde JNI y llamadas Java desde
    un `jmethodID`.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo
