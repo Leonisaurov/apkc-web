@@ -1814,3 +1814,19 @@ DSO con `sumStatic(II)I` del DEX. Los valores `11,31` viajan en `jvalue[]` y el 
 cero WebSockets. WASM: 20.311.303 bytes (`341b249d…`); APK: 20.637 bytes (`407d11c9…`); DSO:
 4.928 bytes (`3734a3cc…`). Suite raíz con seis exclusiones: 167.264 s. Evidencia:
 [`docs/evidencia/144-jni-static-int-callback.md`](evidencia/144-jni-static-int-callback.md).
+
+## §544 — callbacks estáticos JNI para los nueve retornos primitivos
+
+`GetStaticMethodID` se amplía con las variantes `A` de retorno `boolean`, `byte`, `char`, `short`,
+`int`, `long`, `float`, `double` y `void`, en los slots JNI 119, 122, 125, 128, 131, 134, 137, 140
+y 143. Cada llamada valida que el descriptor del método coincida con la familia y devuelve enteros
+en X0, `float` en S0 y `double` en D0; normaliza boolean, extiende byte/short con signo y char sin
+signo, y decodifica los bits raw de DEX para F/D.
+
+La APK fixture incluye tres DSOs ARM64 que llaman métodos estáticos DEX reales. La booleana retorna
+`1`, la doble retorna `2.875` y la llamada `void` cambia un campo estático a `9`. Las pruebas directas
+cubren los nueve tipos y comprueban que un descriptor incompatible no llega al host DEX. El corte
+pasa en Go nativo y WASM/Node; Chromium termina **270/0** con 602 solicitudes locales y cero
+WebSockets. WASM: 20.298.253 bytes (`bb581451…`); APK: 22.610 bytes (`3d1dcfbd…`); cada DSO:
+4.928 bytes. Evidencia:
+[`docs/evidencia/145-jni-static-primitive-callbacks.md`](evidencia/145-jni-static-primitive-callbacks.md).

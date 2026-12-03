@@ -7,14 +7,23 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §543 — callback DEX estático `int` desde una DSO
+### Entrega más reciente: §544 — callbacks DEX estáticos para los nueve retornos primitivos
+
+`GetStaticMethodID` se amplía a `CallStaticBoolean/Byte/Char/Short/Int/Long/Float/Double/VoidMethodA`
+(slots 119, 122, 125, 128, 131, 134, 137, 140 y 143). El guest valida el descriptor y escribe los retornos en X0, S0 o D0 con el ancho
+JNI correspondiente. Tres DSOs de la APK llaman métodos DEX reales y confirman `1`, `2.875` y la
+mutación estática `9`; las pruebas directas cubren los nueve tipos y rechazan un descriptor
+incompatible. Go nativo, WASM/Node y Chromium pasan. Chromium termina **270/0**, con 602 solicitudes
+locales y cero WebSockets. La suite raíz con seis exclusiones termina `ok github.com/ajinasokan/apkc
+142.058s`; `nativearm64` pasa en 0.111 s. WASM: 20.298.253 bytes (`bb581451…`); APK: 22.610 bytes
+(`3d1dcfbd…`); las tres DSOs: 4.928 bytes cada una. Evidencia:
+`docs/evidencia/145-jni-static-primitive-callbacks.md`.
+
+### Entrega anterior: §543 — callback DEX estático `int` desde una DSO
 
 `GetStaticMethodID` (slot 113) y `CallStaticIntMethodA` (slot 131) invocan `sumStatic(II)I` en DEX;
-el DSO pasa `11,31` en `jvalue[]` y recibe `42`. Pasa en Go nativo, WASM/Node y Chromium. Chromium
-termina **270/0**, con 602 solicitudes locales y cero WebSockets. WASM: 20.311.303 bytes
-(`341b249d…`); APK: 20.637 bytes (`407d11c9…`); DSO: 4.928 bytes (`3734a3cc…`). La suite raíz
-con seis exclusiones termina `ok github.com/ajinasokan/apkc 167.264s`. Evidencia:
-`docs/evidencia/144-jni-static-int-callback.md`.
+el DSO pasa `11,31` en `jvalue[]` y recibe `42`. Go nativo, WASM/Node y Chromium terminan bien.
+Evidencia: `docs/evidencia/144-jni-static-int-callback.md`.
 
 ### Entrega anterior: §542 — callbacks DEX `byte`, `char` y `short` desde DSO
 
@@ -59,9 +68,10 @@ termina `ok github.com/ajinasokan/apkc 142.059s`; `nativearm64` pasa en 0.063 s.
 La suite raíz termina en 141.420 s con seis exclusiones; Chromium 270/0 con 603 solicitudes locales
 y cero WebSockets. Evidencia: `docs/evidencia/139-jni-boolean-callbacks.md`.
 
-Los callbacks cubren solo `CallStaticIntMethodA`, `CallByteMethodA`, `CallCharMethodA`, `CallShortMethodA`, `CallFloatMethodA`, `CallDoubleMethodA`, `CallLongMethodA`, `CallBooleanMethodA`, `CallObjectMethodA`,
-`CallVoidMethodA` y `CallIntMethodA` con métodos disponibles en DEX; las demás familias y variantes
-JNI, llamadas a APIs externas y resolución completa de IDs siguen pendientes.
+Los callbacks cubren las nueve variantes estáticas `CallStatic*MethodA` primitivas y, para instancia,
+`CallByte/Char/Short/Float/Double/Long/Boolean/Object/Int/VoidMethodA` con métodos disponibles en
+DEX. Siguen pendientes retornos estáticos de objeto, las variantes `V` generales, callbacks a APIs
+externas y la resolución completa de IDs.
 
 ### Entrega anterior: §537 — retorno de objeto por callback JNI
 

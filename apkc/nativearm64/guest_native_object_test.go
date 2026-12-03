@@ -1798,6 +1798,99 @@ func TestGuestJNIStaticIntMethodAReturnsDEXResult(t *testing.T) {
 	}
 }
 
+func TestGuestJNIStaticPrimitiveMethodAResults(t *testing.T) {
+	intResult := func(value int32) uint64 { return uint64(uint32(value)) }
+	longResult := func(value int64) uint64 { return uint64(value) }
+	tests := []struct {
+		name      string
+		variant   string
+		signature string
+		result    any
+		wantX0    uint64
+		wantV0    []byte
+	}{
+		{name: "boolean normalized", variant: "JNIEnv.CallStaticBooleanMethodA", signature: "()Z", result: int32(-7), wantX0: 1},
+		{name: "byte sign extended", variant: "JNIEnv.CallStaticByteMethodA", signature: "()B", result: int32(0xff80), wantX0: intResult(-128)},
+		{name: "char zero extended", variant: "JNIEnv.CallStaticCharMethodA", signature: "()C", result: int32(-1), wantX0: 65535},
+		{name: "short sign extended", variant: "JNIEnv.CallStaticShortMethodA", signature: "()S", result: int32(0x8001), wantX0: intResult(-32767)},
+		{name: "int", variant: "JNIEnv.CallStaticIntMethodA", signature: "()I", result: int32(-42), wantX0: intResult(-42)},
+		{name: "long", variant: "JNIEnv.CallStaticLongMethodA", signature: "()J", result: int64(-0x123456789), wantX0: longResult(-0x123456789)},
+		{name: "float raw DEX bits", variant: "JNIEnv.CallStaticFloatMethodA", signature: "()F", result: int32(math.Float32bits(1.625)), wantV0: make([]byte, 4)},
+		{name: "double raw DEX bits", variant: "JNIEnv.CallStaticDoubleMethodA", signature: "()D", result: int64(math.Float64bits(2.875)), wantV0: make([]byte, 8)},
+		{name: "void", variant: "JNIEnv.CallStaticVoidMethodA", signature: "()V", result: nil, wantX0: 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime, err := NewGuest(34)
+			if err != nil {
+				t.Fatal(err)
+			}
+			classRef := runtime.EnsureClassRef("fixture/StaticCallback")
+			method, err := runtime.methodID("fixture/StaticCallback", tc.name, tc.signature, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			runtime.SetStaticMethodInvoker(func(owner, name, signature string, args []any) (any, error) {
+				calls++
+				if owner != "fixture/StaticCallback" || name != tc.name || signature != tc.signature || len(args) != 0 {
+					t.Fatalf("host static callback=(%q,%q,%q,%#v)", owner, name, signature, args)
+				}
+				return tc.result, nil
+			})
+			runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+				runtime.JNIEnvHandle(), classRef, method, 0
+			for i := range runtime.cpu.V[0] {
+				runtime.cpu.V[0][i] = 0xff
+			}
+			if err := runtime.callImport(runtime.cpu, tc.variant); err != nil {
+				t.Fatal(err)
+			}
+			if calls != 1 {
+				t.Fatalf("static DEX host called %d times, want 1", calls)
+			}
+			if runtime.cpu.X[0] != tc.wantX0 {
+				t.Fatalf("%s X0=%#x, want %#x", tc.variant, runtime.cpu.X[0], tc.wantX0)
+			}
+			if tc.wantV0 != nil {
+				if tc.variant == "JNIEnv.CallStaticFloatMethodA" {
+					binary.LittleEndian.PutUint32(tc.wantV0, math.Float32bits(1.625))
+				} else {
+					binary.LittleEndian.PutUint64(tc.wantV0, math.Float64bits(2.875))
+				}
+				if got := runtime.cpu.V[0][:len(tc.wantV0)]; !reflect.DeepEqual(got, tc.wantV0) {
+					t.Fatalf("%s V0=%x, want %x", tc.variant, got, tc.wantV0)
+				}
+			}
+		})
+	}
+}
+
+func TestGuestJNIStaticMethodARejectsMismatchedReturnType(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classRef := runtime.EnsureClassRef("fixture/StaticCallback")
+	method, err := runtime.methodID("fixture/StaticCallback", "doubleResult", "()D", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	runtime.SetStaticMethodInvoker(func(string, string, string, []any) (any, error) {
+		called = true
+		return float64(2.875), nil
+	})
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+		runtime.JNIEnvHandle(), classRef, method, 0
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.CallStaticIntMethodA"); err == nil {
+		t.Fatal("CallStaticIntMethodA accepted a method with return descriptor D")
+	}
+	if called {
+		t.Fatal("mismatched static callback reached the Java host")
+	}
+}
+
 func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

@@ -416,6 +416,15 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `sumStatic(II)I`. Go nativo, WASM/Node, suite raíz (167.264 s con seis exclusiones) y Chromium
     pasan; Chromium termina 270/0, 602 solicitudes locales y cero WebSockets. Evidencia:
     `docs/evidencia/144-jni-static-int-callback.md`.
+    Actualización (§544, callbacks estáticos DEX primitivos, fecha 2026-12-03): se implementan
+    `CallStaticBoolean/Byte/Char/Short/Int/Long/Float/Double/VoidMethodA` con descriptor exacto,
+    normalización de enteros estrechos y retornos ARM64 en X0/S0/D0. Tres DSOs verifican boolean,
+    double y void; las pruebas directas cubren las nueve variantes y un rechazo de descriptor. Go
+    nativo, WASM/Node y Chromium pasan; Chromium termina 270/0 con 602 solicitudes locales y cero
+    WebSockets. Suite raíz con las seis exclusiones externas: `ok github.com/ajinasokan/apkc
+    142.058s`; `nativearm64` termina en 0.111 s. WASM 20.298.253 bytes (`bb581451…`), APK
+    22.610 bytes (`3d1dcfbd…`), tres DSOs de 4.928 bytes cada una. Evidencia:
+    `docs/evidencia/145-jni-static-primitive-callbacks.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

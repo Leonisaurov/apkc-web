@@ -96,6 +96,8 @@ ofrece Studio.
   WASM/Node y Chromium. §542 añade `CallByteMethodA`, `CallCharMethodA` y `CallShortMethodA` con
   extensión de signo/ancho verificada por APK/DSO: `-128`, `65535` y `-32768`. §543 añade
   `GetStaticMethodID`/`CallStaticIntMethodA`: `sumStatic(11,31)` se ejecuta en DEX y devuelve `42`.
+  §544 extiende las llamadas estáticas `A` a los nueve retornos primitivos: DEX/DSO verifican
+  boolean, double y void; pruebas directas cubren también byte, char, short, int, long y float.
   Strings fuera de las funciones
   medidas en §§518-519, matrices aparte de `float[]`,
   dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports ajenos a la
@@ -358,8 +360,10 @@ comportamiento; fallos con stack y método de DEX identificables.
    §540 añade `CallDoubleMethodA` y conserva el resultado IEEE-754 de DEX a `D0`; §541 añade
    `CallFloatMethodA` y conserva el retorno IEEE-754 de DEX a `S0`; §542 añade los retornos JNI
    estrechos `B`, `C` y `S`, incluida la extensión correcta de `byte`, `char` y `short`; §543 conecta
-   `GetStaticMethodID`/`CallStaticIntMethodA` con un método estático DEX. Permanecen pendientes las
-   demás familias/variantes de llamada, callbacks a APIs Java externas, la política
+   `GetStaticMethodID`/`CallStaticIntMethodA` con un método estático DEX. §544 implementa los nueve
+   `CallStatic*MethodA` primitivos, con validación exacta del descriptor y registros de retorno
+   enteros/FP; la APK verifica `boolean`, `double` y `void`. Permanecen pendientes los retornos
+   estáticos de objeto, las demás variantes de llamada, callbacks a APIs Java externas, la política
    general JNI mientras una excepción está pendiente y covarianza de retorno JNI,
    la cadena ART de errores de inicializador, otros objetos creados desde JNI y llamadas Java desde
    un `jmethodID`.
