@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 501 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 502 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -351,8 +351,15 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     el handle tras copiar el contenido. La APK/DSO crea y devuelve `[D`; `nativearm64`, WASM/Node,
     la suite raíz con seis exclusiones por fixtures ausentes y Chromium pasan. Chromium termina
     270/0, con 632 solicitudes locales y cero WebSockets. WASM de producción: 19.898.926 bytes
-    (`4625a0cd…`). Siguen pendientes `NewObjectArray` y arrays de referencias. Evidencia:
+    (`4625a0cd…`). En ese corte seguían pendientes `NewObjectArray` y arrays de referencias. Evidencia:
     `docs/evidencia/132-jni-primitivas-creadas-retornadas.md`.
+    Actualización (§532, arrays de referencias creados por JNI, fecha 2026-12-02): `NewObjectArray`
+    usa el slot 172; conserva tipo, elemento inicial e identidad al volver a DEX. Una APK/DSO devuelve
+    `String[]`; Go, WASM/Node y Chromium pasan. Chromium termina 270/0, con 602 solicitudes locales y
+    cero WebSockets; la suite raíz pasa en 147.086 s con seis exclusiones por fixtures ausentes. El
+    WASM mide 19.919.169 bytes (`f0bc6854…`). Sigue pendiente asignabilidad general de clases,
+    covarianza, `ArrayStoreException` y arrays anidados. Evidencia:
+    `docs/evidencia/133-jni-object-arrays-newobjectarray.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

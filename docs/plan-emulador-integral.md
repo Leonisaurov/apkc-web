@@ -326,8 +326,10 @@ comportamiento; fallos con stack y método de DEX identificables.
    §530 añade `double[]` y verifica el intercambio IEEE-754 de 64 bits en APK/DSO. §531 hace que
    las ocho APIs `New*Array` creen referencias locales y convierte el array primitivo devuelto por
    JNI a un arreglo Dalvik con descriptor, signo y ancho preservados; una DSO crea `[D` y DEX
-   comprueba longitud y elementos en Go, WASM/Node y Chromium. Siguen pendientes `NewObjectArray`,
-   arrays de referencias creados/devueltos, asignabilidad de elementos y `ArrayStoreException`,
+   comprueba longitud y elementos en Go, WASM/Node y Chromium. §532 implementa `NewObjectArray`
+   (slot 172) y el retorno de `String[]`: DEX confirma descriptor, longitud e identidad compartida
+   entre elementos en Go, WASM/Node y Chromium. Siguen pendientes asignabilidad general de clases e
+   interfaces, covarianza de retorno, arrays anidados y `ArrayStoreException`,
    la cadena ART de errores de inicializador, otros objetos creados desde JNI y llamadas Java desde
    un `jmethodID`.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo

@@ -1238,6 +1238,73 @@ func TestGuestJNINewPrimitiveArraysSnapshotWithDalvikDescriptors(t *testing.T) {
 	}
 }
 
+func TestGuestJNINewObjectArrayPreservesTypeElementsAndLocalLifetime(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := runtime.memory.ReadUint(runtime.JNIEnvHandle(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(slot int, args ...uint64) uint64 {
+		t.Helper()
+		function, readErr := runtime.memory.ReadUint(table+uint64(slot*8), 8)
+		if readErr != nil || function == 0 {
+			t.Fatalf("JNIEnv slot %d missing: function=%#x error=%v", slot, function, readErr)
+		}
+		value, callErr := runtime.Call(function, args, nil)
+		if callErr != nil {
+			t.Fatalf("JNIEnv slot %d: %v", slot, callErr)
+		}
+		return value
+	}
+	frame := runtime.BeginLocalRefFrame()
+	value, err := runtime.NewStringRef("shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	class := runtime.EnsureClassRef("java/lang/String")
+	array := call(172, runtime.JNIEnvHandle(), 2, class, value)
+	descriptor, values, ok := runtime.ObjectArray(array)
+	if !ok || descriptor != "[Ljava/lang/String;" || len(values) != 2 || values[0] != values[1] {
+		t.Fatalf("ObjectArray=(%q,%#v,%t), want String[2] with a shared element identity", descriptor, values, ok)
+	}
+	if got := call(171, runtime.JNIEnvHandle(), array); got != 2 {
+		t.Fatalf("GetArrayLength(NewObjectArray)=%d, want 2", got)
+	}
+	first := call(173, runtime.JNIEnvHandle(), array, 0)
+	second := call(173, runtime.JNIEnvHandle(), array, 1)
+	if !runtime.IsSameObject(first, second) || !runtime.IsSameObject(first, value) {
+		t.Fatalf("NewObjectArray elements lost JNI identity: first=%#x second=%#x initial=%#x", first, second, value)
+	}
+	call(174, runtime.JNIEnvHandle(), array, 1, 0)
+	_, values, ok = runtime.ObjectArray(array)
+	if !ok || len(values) != 2 || values[0] == nil || values[1] != nil ||
+		call(173, runtime.JNIEnvHandle(), array, 1) != 0 {
+		t.Fatalf("SetObjectArrayElement(null) did not update the native-created array: %#v", values)
+	}
+	if got := call(172, runtime.JNIEnvHandle(), 0, class, 0); got == 0 {
+		t.Fatal("NewObjectArray returned null for a valid empty array")
+	}
+
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+		runtime.JNIEnvHandle(), uint64(uint32(0xffffffff)), class, 0
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.NewObjectArray"); err == nil {
+		t.Fatal("NewObjectArray accepted a negative jint length")
+	}
+	other := runtime.EnsureClassRef("example/NotString")
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+		runtime.JNIEnvHandle(), 1, other, value
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.NewObjectArray"); err == nil {
+		t.Fatal("NewObjectArray accepted an initial String in an unrelated reference array")
+	}
+	runtime.EndLocalRefFrame(frame)
+	if _, _, ok := runtime.ObjectArray(array); ok {
+		t.Fatalf("EndLocalRefFrame left NewObjectArray reference %#x live", array)
+	}
+}
+
 func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

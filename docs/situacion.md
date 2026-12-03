@@ -1650,3 +1650,24 @@ Siguen pendientes `NewObjectArray` y arrays de referencias creados/devueltos por
 con argumentos o retorno escalar `double`, asignabilidad y `ArrayStoreException`, errores/callbacks
 ART y compatibilidad general de Bionic. Esta APK fixture verifica una ruta, no compatibilidad de
 todas las apps.
+
+## §532 — JNI crea y devuelve arrays de referencias
+
+`JNIEnv.NewObjectArray` (slot 172) crea una referencia local con el descriptor de componente, la
+longitud pedida y el elemento inicial en cada posición. El guest permite consultar longitud y
+elementos o reemplazarlos. Al volver de JNI, el preview copia el array como `arregloDalvik`, valida
+el descriptor declarado y conserva la identidad de los elementos repetidos al envolver Strings y
+Bitmaps.
+
+El test directo comprueba creación de `String[2]`, identidad JNI, cambio de un elemento a `null`,
+longitud negativa, tipo inicial incompatible y limpieza del frame. La APK DEX/DSO obtiene
+`java/lang/String` con `GetObjectClass`, llama a `NewObjectArray` y devuelve el resultado; DEX
+observa longitud 2 y que los dos slots son la misma referencia. `nativearm64` completo pasa en Go y
+WASM/Node; la suite raíz termina `ok github.com/ajinasokan/apkc 147.086s` con seis exclusiones por
+fixtures ausentes. Chromium: 270/0, 602 solicitudes locales, cero WebSockets. WASM: 19.919.169 bytes
+(`f0bc6854…`); APK: 11.967 bytes (`489299cc…`); DSO: 4.928 bytes (`f4cc4218…`). Evidencia:
+[`docs/evidencia/133-jni-object-arrays-newobjectarray.md`](evidencia/133-jni-object-arrays-newobjectarray.md).
+
+Siguen pendientes asignabilidad general de clases/interfaces, covarianza de retorno, arrays
+anidados creados en JNI, `ArrayStoreException`, excepciones JNI y semántica ART completa. La
+integración solo verifica una ruta `String[]` y no afirma compatibilidad general de apps.

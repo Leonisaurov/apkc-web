@@ -107,6 +107,38 @@ type guestObjectRef struct {
 	class    string
 }
 
+type guestObjectArray struct{ values []any }
+
+func (a *guestObjectArray) JNIArrayLength() (int, error) {
+	if a == nil {
+		return 0, fmt.Errorf("JNI object array is nil")
+	}
+	return len(a.values), nil
+}
+
+func (a *guestObjectArray) GetJNIObjectArrayElement(index int) (any, bool, error) {
+	if a == nil || index < 0 || index >= len(a.values) {
+		length := 0
+		if a != nil {
+			length = len(a.values)
+		}
+		return nil, false, fmt.Errorf("index %d outside array length %d", index, length)
+	}
+	return a.values[index], true, nil
+}
+
+func (a *guestObjectArray) SetJNIObjectArrayElement(index int, value any) error {
+	if a == nil || index < 0 || index >= len(a.values) {
+		length := 0
+		if a != nil {
+			length = len(a.values)
+		}
+		return fmt.Errorf("index %d outside array length %d", index, length)
+	}
+	a.values[index] = value
+	return nil
+}
+
 // JNIFieldAccess lets the DEX host expose fields on an object passed to native code.
 type JNIFieldAccess interface {
 	GetJNIField(owner, name, signature string) (any, bool, error)
@@ -153,6 +185,31 @@ func jniClassNameForField(signature string) string {
 		return strings.TrimSuffix(strings.TrimPrefix(signature, "L"), ";")
 	}
 	return signature
+}
+
+func jniObjectArrayComponentDescriptor(class string) (string, error) {
+	switch {
+	case class == "" || class == "V":
+		return "", fmt.Errorf("invalid component class")
+	case strings.HasPrefix(class, "["):
+		return class, nil
+	case strings.HasPrefix(class, "L"):
+		if !strings.HasSuffix(class, ";") || len(class) < 3 || strings.Contains(class[1:len(class)-1], ";") {
+			return "", fmt.Errorf("invalid class descriptor")
+		}
+		return class, nil
+	case strings.ContainsAny(class, ".;["):
+		return "", fmt.Errorf("expected a JVM internal class name")
+	default:
+		return "L" + class + ";", nil
+	}
+}
+
+func jniObjectReferenceDescriptor(class string) string {
+	if strings.HasPrefix(class, "[") || (strings.HasPrefix(class, "L") && strings.HasSuffix(class, ";")) {
+		return class
+	}
+	return "L" + class + ";"
 }
 
 type nativeMethodKey struct {
@@ -339,7 +396,7 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.SetStaticIntField", "JNIEnv.SetStaticLongField", "JNIEnv.SetStaticFloatField",
 		"JNIEnv.SetStaticDoubleField",
 		"JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength", "JNIEnv.GetObjectArrayElement",
-		"JNIEnv.SetObjectArrayElement", "JNIEnv.NewBooleanArray", "JNIEnv.NewByteArray", "JNIEnv.NewCharArray", "JNIEnv.NewShortArray", "JNIEnv.NewIntArray", "JNIEnv.NewLongArray", "JNIEnv.NewFloatArray", "JNIEnv.NewDoubleArray",
+		"JNIEnv.SetObjectArrayElement", "JNIEnv.NewObjectArray", "JNIEnv.NewBooleanArray", "JNIEnv.NewByteArray", "JNIEnv.NewCharArray", "JNIEnv.NewShortArray", "JNIEnv.NewIntArray", "JNIEnv.NewLongArray", "JNIEnv.NewFloatArray", "JNIEnv.NewDoubleArray",
 		"JNIEnv.NewString", "JNIEnv.GetStringLength", "JNIEnv.GetStringChars", "JNIEnv.ReleaseStringChars",
 		"JNIEnv.NewStringUTF", "JNIEnv.GetStringUTFLength", "JNIEnv.GetStringUTFChars", "JNIEnv.ReleaseStringUTFChars",
 		"JNIEnv.GetStringCritical", "JNIEnv.ReleaseStringCritical",
@@ -752,7 +809,7 @@ func (r *Guest) installJNITables() error {
 		154: "JNIEnv.SetStaticObjectField", 155: "JNIEnv.SetStaticBooleanField", 156: "JNIEnv.SetStaticByteField", 157: "JNIEnv.SetStaticCharField",
 		158: "JNIEnv.SetStaticShortField", 159: "JNIEnv.SetStaticIntField", 160: "JNIEnv.SetStaticLongField", 161: "JNIEnv.SetStaticFloatField", 162: "JNIEnv.SetStaticDoubleField",
 		171: "JNIEnv.GetArrayLength", 173: "JNIEnv.GetObjectArrayElement",
-		174: "JNIEnv.SetObjectArrayElement", 175: "JNIEnv.NewBooleanArray", 176: "JNIEnv.NewByteArray", 177: "JNIEnv.NewCharArray", 178: "JNIEnv.NewShortArray", 179: "JNIEnv.NewIntArray",
+		172: "JNIEnv.NewObjectArray", 174: "JNIEnv.SetObjectArrayElement", 175: "JNIEnv.NewBooleanArray", 176: "JNIEnv.NewByteArray", 177: "JNIEnv.NewCharArray", 178: "JNIEnv.NewShortArray", 179: "JNIEnv.NewIntArray",
 		180: "JNIEnv.NewLongArray", 181: "JNIEnv.NewFloatArray", 182: "JNIEnv.NewDoubleArray",
 		163: "JNIEnv.NewString", 164: "JNIEnv.GetStringLength", 165: "JNIEnv.GetStringChars",
 		166: "JNIEnv.ReleaseStringChars", 167: "JNIEnv.NewStringUTF", 168: "JNIEnv.GetStringUTFLength",
@@ -1550,6 +1607,42 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		ref := r.newFloatArray(make([]float32, int(length)))
 		if err := r.trackNewArrayRef(ref); err != nil {
 			return err
+		}
+		c.X[0] = ref
+	case "JNIEnv.NewObjectArray":
+		length := int64(int32(uint32(x1)))
+		if length < 0 || uint64(length) > probeHeapSize/16 {
+			return fmt.Errorf("JNI NewObjectArray length %d is outside the guest limit", length)
+		}
+		componentClass, knownClass := r.classes[x2]
+		if !knownClass {
+			return fmt.Errorf("JNI NewObjectArray received unknown class reference %#x", x2)
+		}
+		componentDescriptor, err := jniObjectArrayComponentDescriptor(componentClass)
+		if err != nil {
+			return fmt.Errorf("JNI NewObjectArray class %q: %w", componentClass, err)
+		}
+		var initial any
+		if x3 != 0 {
+			object, knownObject := r.objectRefs[x3]
+			if !knownObject {
+				return fmt.Errorf("JNI NewObjectArray received unknown initial element reference %#x", x3)
+			}
+			initial = object.identity
+			actualDescriptor := jniObjectReferenceDescriptor(object.class)
+			if componentDescriptor != "Ljava/lang/Object;" && actualDescriptor != componentDescriptor {
+				return fmt.Errorf("JNI NewObjectArray initial element %s is not assignable to %s",
+					actualDescriptor, componentDescriptor)
+			}
+		}
+		values := make([]any, int(length))
+		for index := range values {
+			values[index] = initial
+		}
+		array := &guestObjectArray{values: values}
+		ref, err := r.NewObjectRef(array, "["+componentDescriptor)
+		if err != nil {
+			return fmt.Errorf("JNI NewObjectArray: %w", err)
 		}
 		c.X[0] = ref
 	case "JNIEnv.GetArrayLength":
@@ -4668,6 +4761,22 @@ func (r *Guest) PrimitiveArray(ref uint64) (string, []any, bool) {
 		return "", nil, false
 	}
 	return object.class, values, true
+}
+
+// ObjectArray snapshots a JNI-created reference array using its runtime array descriptor.
+func (r *Guest) ObjectArray(ref uint64) (string, []any, bool) {
+	if ref == 0 {
+		return "", nil, false
+	}
+	object, ok := r.objectRefs[ref]
+	if !ok || (!strings.HasPrefix(object.class, "[L") && !strings.HasPrefix(object.class, "[[")) {
+		return "", nil, false
+	}
+	array, ok := object.identity.(*guestObjectArray)
+	if !ok || array == nil {
+		return "", nil, false
+	}
+	return object.class, append([]any(nil), array.values...), true
 }
 
 // SetDoubleArray updates all aliases and any pinned guest-memory copy.

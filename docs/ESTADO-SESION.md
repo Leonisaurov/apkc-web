@@ -1,25 +1,25 @@
-# ESTADO-SESION — traspaso para una sesión limpia (2026-12-03)
+# ESTADO-SESION — traspaso para una sesión limpia (2026-12-02)
 
 Este fichero no es una medición nueva: es el índice operativo de lo que ya está en disco y de lo que
  quedaba en marcha al cortar la sesión. Las cifras y los comandos de cada línea están en el `§` que se
  cita, en `docs/evidencia.md` y en `docs/evidencia/NN-*.md`; la tabla de fases vigente es `docs/plan.md`
  y el recap histórico, `docs/situacion.md`. Nada de aquí se da por verde por analogía (regla 11).
 
-## Actualización al 2026-12-03
+## Actualización al 2026-12-02
 
-### Entrega más reciente: §531
+### Entrega más reciente: §532
 
-Los ocho slots `New*Array` convierten arrays JNI en arreglos Dalvik con descriptor, ancho y signo
-preservados; los handles se registran en el frame local y se liberan tras retornar. Una APK DEX/DSO
-crea `[D`, escribe `{0.0, 2.0}` y la devuelve; DEX verifica longitud y ambos elementos. `nativearm64`
-completo y la APK integrada pasan en Go nativo y WASM/Node. La suite raíz pasa en 150.133 s con seis
-exclusiones por fixtures ausentes. Chromium termina 270/0 con 632 solicitudes locales y cero
-WebSockets. APK: 11.368 bytes (`dd7ce906…`); DSO: 4.928 bytes (`e2fdaa5f…`); WASM: 19.898.926 bytes
-(`4625a0cd…`). Evidencia: `docs/evidencia/132-jni-primitivas-creadas-retornadas.md`.
+`NewObjectArray` crea un array de referencias con tipo y longitud, propaga el elemento inicial y
+registra el handle en el frame local. Una APK DEX/DSO devuelve `String[]`; DEX verifica longitud 2 y
+la identidad compartida de sus elementos. `nativearm64` completo y la APK pasan en Go y WASM/Node; la
+suite raíz termina en 147.086 s con seis exclusiones por fixtures ausentes. Chromium termina 270/0,
+con 602 solicitudes locales y cero WebSockets. APK: 11.967 bytes (`489299cc…`); DSO: 4.928 bytes
+(`f4cc4218…`); WASM: 19.919.169 bytes (`f0bc6854…`). Evidencia:
+`docs/evidencia/133-jni-object-arrays-newobjectarray.md`.
 
-§531 está pendiente de publicar en los tres repositorios. El siguiente corte abordará `NewObjectArray`
-y arrays de referencias creados/devueltos por JNI; después quedan los escalares `double` de método
-JNI, semántica de errores y callbacks. F0 permanece abierto.
+§532 está pendiente de publicar en los tres repositorios. El siguiente corte abordará asignabilidad
+de clases/interfaces y arrays anidados; después quedan covarianza de retornos JNI, `ArrayStoreException`,
+argumentos/retornos escalares `double`, semántica de errores y callbacks ART. F0 permanece abierto.
 
 ### Entrega anterior: §529
 
