@@ -1722,6 +1722,48 @@ func TestGuestJNIInstanceFloatMethodAReturnsInS0(t *testing.T) {
 	}
 }
 
+func TestGuestJNINarrowMethodAReturnsNormalizeWidth(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver := &nativeObjectFixture{value: 7}
+	receiverRef, err := runtime.NewObjectRef(receiver, "fixture/Callback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		variant, name, signature string
+		result, want             int32
+	}{
+		{variant: "JNIEnv.CallByteMethodA", name: "readCallbackByte", signature: "()B", result: 0x123480, want: -128},
+		{variant: "JNIEnv.CallCharMethodA", name: "readCallbackChar", signature: "()C", result: 0x1234ffff, want: 65535},
+		{variant: "JNIEnv.CallShortMethodA", name: "readCallbackShort", signature: "()S", result: 0x12348001, want: -32767},
+	} {
+		t.Run(tc.variant, func(t *testing.T) {
+			method, err := runtime.methodID("fixture/Callback", tc.name, tc.signature, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runtime.SetInstanceMethodInvoker(func(owner, name, signature string, actualReceiver any, args []any) (any, error) {
+				if owner != "fixture/Callback" || name != tc.name || signature != tc.signature ||
+					actualReceiver != receiver || len(args) != 0 {
+					t.Fatalf("host narrow callback=(%q,%q,%q,%T,%#v), want %s%s", owner, name, signature, actualReceiver, args, tc.name, tc.signature)
+				}
+				return tc.result, nil
+			})
+			runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+				runtime.JNIEnvHandle(), receiverRef, method, 0
+			if err := runtime.callImport(runtime.cpu, tc.variant); err != nil {
+				t.Fatal(err)
+			}
+			if got := int32(uint32(runtime.cpu.X[0])); got != tc.want {
+				t.Fatalf("%s returned %d, want Java-width result %d", tc.variant, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

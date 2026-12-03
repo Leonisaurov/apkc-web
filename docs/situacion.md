@@ -1795,3 +1795,13 @@ una DSO ARM64. Go nativo, WASM/Node y Chromium pasan; Chromium termina 270/0 con
 locales y cero WebSockets. WASM: 20.291.735 bytes (`24b22b77…`); APK: 18.048 bytes (`75b2ced6…`);
 DSO: 4.928 bytes (`9d661489…`). La suite raíz con seis exclusiones termina en 155.725 s. Evidencia:
 [`docs/evidencia/142-jni-float-callbacks.md`](evidencia/142-jni-float-callbacks.md).
+
+## §542 — una DSO ARM64 recibe `byte`, `char` y `short` desde callbacks DEX
+
+Se añaden `CallByteMethodA` (slot 42), `CallCharMethodA` (slot 45) y `CallShortMethodA` (slot 48),
+con descriptor exacto y extensión correcta: `byte`/`short` con signo, `char` sin signo. La APK
+fixture confirma `-128`, `65535` y `-32768` entre DEX y tres DSOs ARM64. Go nativo, WASM/Node y
+Chromium pasan; Chromium termina 270/0 con 602 solicitudes locales y cero WebSockets. WASM:
+20.296.507 bytes (`8a2ff2f9…`); APK: 19.951 bytes (`5e80bd0c…`); las DSOs son de 4.928 bytes.
+Suite raíz con seis exclusiones: 155.133 s. Evidencia:
+[`docs/evidencia/143-jni-byte-char-short-callbacks.md`](evidencia/143-jni-byte-char-short-callbacks.md).

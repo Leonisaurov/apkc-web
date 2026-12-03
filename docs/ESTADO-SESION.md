@@ -7,7 +7,17 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §541 — callback DEX `float` desde una DSO
+### Entrega más reciente: §542 — callbacks DEX `byte`, `char` y `short` desde DSO
+
+`CallByteMethodA` (slot 42), `CallCharMethodA` (slot 45) y `CallShortMethodA` (slot 48) validan sus
+descriptores y aplican extensión con signo para `byte`/`short` y sin signo para `char`. DEX entrega
+`-128`, `65535` y `-32768`. Pasa en Go nativo, WASM/Node y Chromium. Chromium termina **270/0**, con
+602 solicitudes locales y cero WebSockets. WASM: 20.296.507 bytes (`8a2ff2f9…`); APK: 19.951 bytes
+(`5e80bd0c…`); cada DSO: 4.928 bytes. La suite raíz con seis exclusiones termina
+`ok github.com/ajinasokan/apkc 155.133s`. Evidencia:
+`docs/evidencia/143-jni-byte-char-short-callbacks.md`.
+
+### Entrega anterior: §541 — callback DEX `float` desde una DSO
 
 `CallFloatMethodA` (slot 57) invoca `readCallbackFloat()F` y retorna `1.625` en `S0`, interpretando
 los bits IEEE-754 de 32 bits de `return`. Pasa en Go nativo, WASM/Node y Chromium. Chromium termina
@@ -40,7 +50,7 @@ termina `ok github.com/ajinasokan/apkc 142.059s`; `nativearm64` pasa en 0.063 s.
 La suite raíz termina en 141.420 s con seis exclusiones; Chromium 270/0 con 603 solicitudes locales
 y cero WebSockets. Evidencia: `docs/evidencia/139-jni-boolean-callbacks.md`.
 
-Los callbacks cubren solo `CallFloatMethodA`, `CallDoubleMethodA`, `CallLongMethodA`, `CallBooleanMethodA`, `CallObjectMethodA`,
+Los callbacks cubren solo `CallByteMethodA`, `CallCharMethodA`, `CallShortMethodA`, `CallFloatMethodA`, `CallDoubleMethodA`, `CallLongMethodA`, `CallBooleanMethodA`, `CallObjectMethodA`,
 `CallVoidMethodA` y `CallIntMethodA` con métodos disponibles en DEX; las demás familias y variantes
 JNI, llamadas a APIs externas y resolución completa de IDs siguen pendientes.
 
