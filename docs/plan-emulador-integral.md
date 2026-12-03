@@ -94,7 +94,9 @@ ofrece Studio.
   los bits IEEE-754 que DEX entrega por `return-wide` y retorna `3.125` en `D0`; §541 añade
   `CallFloatMethodA`, conserva `1.625` en los 32 bits de `S0` y valida el patrón DEX `return` en Go,
   WASM/Node y Chromium. §542 añade `CallByteMethodA`, `CallCharMethodA` y `CallShortMethodA` con
-  extensión de signo/ancho verificada por APK/DSO: `-128`, `65535` y `-32768`. Strings fuera de las funciones
+  extensión de signo/ancho verificada por APK/DSO: `-128`, `65535` y `-32768`. §543 añade
+  `GetStaticMethodID`/`CallStaticIntMethodA`: `sumStatic(11,31)` se ejecuta en DEX y devuelve `42`.
+  Strings fuera de las funciones
   medidas en §§518-519, matrices aparte de `float[]`,
   dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports ajenos a la
   lista Go y otros ABI también siguen pendientes.
@@ -355,8 +357,9 @@ comportamiento; fallos con stack y método de DEX identificables.
    §539 implementa `CallLongMethodA` para `jvalue.j` y conserva los 64 bits de extremo a extremo;
    §540 añade `CallDoubleMethodA` y conserva el resultado IEEE-754 de DEX a `D0`; §541 añade
    `CallFloatMethodA` y conserva el retorno IEEE-754 de DEX a `S0`; §542 añade los retornos JNI
-   estrechos `B`, `C` y `S`, incluida la extensión correcta de `byte`, `char` y `short`. Permanecen
-   pendientes las demás familias/variantes de llamada, callbacks a APIs Java externas, la política
+   estrechos `B`, `C` y `S`, incluida la extensión correcta de `byte`, `char` y `short`; §543 conecta
+   `GetStaticMethodID`/`CallStaticIntMethodA` con un método estático DEX. Permanecen pendientes las
+   demás familias/variantes de llamada, callbacks a APIs Java externas, la política
    general JNI mientras una excepción está pendiente y covarianza de retorno JNI,
    la cadena ART de errores de inicializador, otros objetos creados desde JNI y llamadas Java desde
    un `jmethodID`.

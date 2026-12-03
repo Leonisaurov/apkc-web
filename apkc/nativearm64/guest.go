@@ -199,6 +199,9 @@ type JNIReferenceAssignability func(target, source string) (assignable, known bo
 // JNIInstanceMethodInvoker synchronously dispatches an instance method ID into the Java host model.
 type JNIInstanceMethodInvoker func(owner, name, signature string, receiver any, arguments []any) (any, error)
 
+// JNIStaticMethodInvoker synchronously dispatches a static method ID into the Java host model.
+type JNIStaticMethodInvoker func(owner, name, signature string, arguments []any) (any, error)
+
 func jniReferenceFieldSignature(signature string) bool {
 	return strings.HasPrefix(signature, "[") ||
 		(strings.HasPrefix(signature, "L") && strings.HasSuffix(signature, ";"))
@@ -330,6 +333,7 @@ type Guest struct {
 	staticFields          JNIStaticFieldAccess
 	assignability         JNIReferenceAssignability
 	instanceMethodInvoker JNIInstanceMethodInvoker
+	staticMethodInvoker   JNIStaticMethodInvoker
 	pendingException      *guestPendingException
 	deletedArrayRefs      map[uint64]bool
 	arrayRoots            map[uint64]uint64
@@ -474,7 +478,7 @@ func supportedGuestImport(name string) bool {
 		"__android_log_print", "calloc", "memcpy", "memmove", "memset", "memcmp",
 		"realloc", "strlen", "strcmp", "strncmp",
 		"pthread_mutex_init", "pthread_mutex_destroy", "pthread_mutex_lock", "pthread_mutex_unlock",
-		"JNIEnv.CallStaticObjectMethod", "JNIEnv.CallStaticObjectMethodV", "JNIEnv.CallStaticObjectMethodA",
+		"JNIEnv.CallStaticObjectMethod", "JNIEnv.CallStaticObjectMethodV", "JNIEnv.CallStaticObjectMethodA", "JNIEnv.CallStaticIntMethodA",
 		"JNIEnv.CallObjectMethodA", "JNIEnv.CallBooleanMethodA", "JNIEnv.CallByteMethodA", "JNIEnv.CallCharMethodA", "JNIEnv.CallShortMethodA", "JNIEnv.CallIntMethodA", "JNIEnv.CallLongMethodA", "JNIEnv.CallFloatMethodA", "JNIEnv.CallDoubleMethodA", "JNIEnv.CallVoidMethodA",
 		"AndroidBitmap_getInfo", "AndroidBitmap_lockPixels", "AndroidBitmap_unlockPixels",
 		"JNIEnv.GetFloatArrayElements", "JNIEnv.GetPrimitiveArrayCritical",
@@ -861,8 +865,8 @@ func (r *Guest) installJNITables() error {
 		33: "JNIEnv.GetMethodID", 113: "JNIEnv.GetStaticMethodID",
 		36: "JNIEnv.CallObjectMethodA", 39: "JNIEnv.CallBooleanMethodA", 42: "JNIEnv.CallByteMethodA", 45: "JNIEnv.CallCharMethodA", 48: "JNIEnv.CallShortMethodA", 51: "JNIEnv.CallIntMethodA", 54: "JNIEnv.CallLongMethodA", 57: "JNIEnv.CallFloatMethodA", 60: "JNIEnv.CallDoubleMethodA", 63: "JNIEnv.CallVoidMethodA",
 		114: "JNIEnv.CallStaticObjectMethod", 115: "JNIEnv.CallStaticObjectMethodV",
-		116: "JNIEnv.CallStaticObjectMethodA",
-		94:  "JNIEnv.GetFieldID", 95: "JNIEnv.GetObjectField",
+		116: "JNIEnv.CallStaticObjectMethodA", 131: "JNIEnv.CallStaticIntMethodA",
+		94: "JNIEnv.GetFieldID", 95: "JNIEnv.GetObjectField",
 		96: "JNIEnv.GetBooleanField", 97: "JNIEnv.GetByteField", 98: "JNIEnv.GetCharField", 99: "JNIEnv.GetShortField",
 		100: "JNIEnv.GetIntField", 101: "JNIEnv.GetLongField", 102: "JNIEnv.GetFloatField", 103: "JNIEnv.GetDoubleField",
 		104: "JNIEnv.SetObjectField", 105: "JNIEnv.SetBooleanField", 106: "JNIEnv.SetByteField", 107: "JNIEnv.SetCharField",
@@ -1304,6 +1308,20 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = result
+	case "JNIEnv.CallStaticIntMethodA":
+		result, err := r.callStaticMethodA(c, name, x1, x2, x3)
+		if err != nil {
+			return err
+		}
+		if r.pendingException != nil {
+			c.X[0] = 0
+			break
+		}
+		value, ok := jniInt32(result)
+		if !ok {
+			return fmt.Errorf("JNI %s returned %T for %s", name, result, r.jniMethodIDs[x2].signature)
+		}
+		c.X[0] = uint64(uint32(value))
 	case "JNIEnv.CallObjectMethodA", "JNIEnv.CallBooleanMethodA", "JNIEnv.CallByteMethodA", "JNIEnv.CallCharMethodA", "JNIEnv.CallShortMethodA", "JNIEnv.CallIntMethodA", "JNIEnv.CallLongMethodA", "JNIEnv.CallFloatMethodA", "JNIEnv.CallDoubleMethodA", "JNIEnv.CallVoidMethodA":
 		result, err := r.callInstanceMethodA(c, name, x1, x2, x3)
 		if err != nil {
@@ -2910,6 +2928,37 @@ func (r *Guest) callStaticObjectMethod(c *CPU, variant string, classRef, methodR
 	return r.NewObjectRef(bitmap, "android/graphics/Bitmap")
 }
 
+func (r *Guest) callStaticMethodA(c *CPU, variant string, classRef, methodRef, argumentPointer uint64) (any, error) {
+	method, ok := r.jniMethodIDs[methodRef]
+	if !ok || !method.static {
+		return nil, fmt.Errorf("JNI %s received unknown or non-static method ID %#x", variant, methodRef)
+	}
+	class := r.classes[classRef]
+	if class == "" || class != method.class {
+		return nil, fmt.Errorf("JNI %s class reference %q does not match method owner %q", variant, class, method.class)
+	}
+	close := strings.IndexByte(method.signature, ')')
+	if close < 0 || method.signature[close+1:] != "I" {
+		return nil, fmt.Errorf("JNI %s cannot call method with return type %q", variant, method.signature)
+	}
+	if r.staticMethodInvoker == nil {
+		return nil, fmt.Errorf("JNI %s has no Java static-method host", variant)
+	}
+	kinds, err := jniParameterKinds(method.signature)
+	if err != nil {
+		return nil, err
+	}
+	words, err := readJNIArgumentsFromJValues(c.Memory, argumentPointer, kinds)
+	if err != nil {
+		return nil, fmt.Errorf("JNI %s %s.%s%s arguments: %w", variant, method.class, method.name, method.signature, err)
+	}
+	arguments, err := r.decodeJNIArguments(kinds, words)
+	if err != nil {
+		return nil, fmt.Errorf("JNI %s %s.%s%s arguments: %w", variant, method.class, method.name, method.signature, err)
+	}
+	return r.staticMethodInvoker(method.class, method.name, method.signature, arguments)
+}
+
 func (r *Guest) callInstanceMethodA(c *CPU, variant string, receiverRef, methodRef, argumentPointer uint64) (any, error) {
 	method, ok := r.jniMethodIDs[methodRef]
 	if !ok || method.static {
@@ -3621,6 +3670,11 @@ func (r *Guest) SetReferenceAssignability(check JNIReferenceAssignability) {
 // SetInstanceMethodInvoker connects supported JNI instance calls to the host Java interpreter.
 func (r *Guest) SetInstanceMethodInvoker(invoke JNIInstanceMethodInvoker) {
 	r.instanceMethodInvoker = invoke
+}
+
+// SetStaticMethodInvoker connects static JNI calls to methods in the Java host model.
+func (r *Guest) SetStaticMethodInvoker(invoke JNIStaticMethodInvoker) {
+	r.staticMethodInvoker = invoke
 }
 
 // SetPendingException records the first exception raised during a native call, as JNI does.

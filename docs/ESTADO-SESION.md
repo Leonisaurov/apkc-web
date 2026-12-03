@@ -7,7 +7,16 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §542 — callbacks DEX `byte`, `char` y `short` desde DSO
+### Entrega más reciente: §543 — callback DEX estático `int` desde una DSO
+
+`GetStaticMethodID` (slot 113) y `CallStaticIntMethodA` (slot 131) invocan `sumStatic(II)I` en DEX;
+el DSO pasa `11,31` en `jvalue[]` y recibe `42`. Pasa en Go nativo, WASM/Node y Chromium. Chromium
+termina **270/0**, con 602 solicitudes locales y cero WebSockets. WASM: 20.311.303 bytes
+(`341b249d…`); APK: 20.637 bytes (`407d11c9…`); DSO: 4.928 bytes (`3734a3cc…`). La suite raíz
+con seis exclusiones termina `ok github.com/ajinasokan/apkc 167.264s`. Evidencia:
+`docs/evidencia/144-jni-static-int-callback.md`.
+
+### Entrega anterior: §542 — callbacks DEX `byte`, `char` y `short` desde DSO
 
 `CallByteMethodA` (slot 42), `CallCharMethodA` (slot 45) y `CallShortMethodA` (slot 48) validan sus
 descriptores y aplican extensión con signo para `byte`/`short` y sin signo para `char`. DEX entrega
@@ -50,7 +59,7 @@ termina `ok github.com/ajinasokan/apkc 142.059s`; `nativearm64` pasa en 0.063 s.
 La suite raíz termina en 141.420 s con seis exclusiones; Chromium 270/0 con 603 solicitudes locales
 y cero WebSockets. Evidencia: `docs/evidencia/139-jni-boolean-callbacks.md`.
 
-Los callbacks cubren solo `CallByteMethodA`, `CallCharMethodA`, `CallShortMethodA`, `CallFloatMethodA`, `CallDoubleMethodA`, `CallLongMethodA`, `CallBooleanMethodA`, `CallObjectMethodA`,
+Los callbacks cubren solo `CallStaticIntMethodA`, `CallByteMethodA`, `CallCharMethodA`, `CallShortMethodA`, `CallFloatMethodA`, `CallDoubleMethodA`, `CallLongMethodA`, `CallBooleanMethodA`, `CallObjectMethodA`,
 `CallVoidMethodA` y `CallIntMethodA` con métodos disponibles en DEX; las demás familias y variantes
 JNI, llamadas a APIs externas y resolución completa de IDs siguen pendientes.
 

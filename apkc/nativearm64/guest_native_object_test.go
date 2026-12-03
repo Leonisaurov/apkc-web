@@ -1764,6 +1764,40 @@ func TestGuestJNINarrowMethodAReturnsNormalizeWidth(t *testing.T) {
 	}
 }
 
+func TestGuestJNIStaticIntMethodAReturnsDEXResult(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classRef := runtime.EnsureClassRef("fixture/Callback")
+	method, err := runtime.methodID("fixture/Callback", "sumStatic", "(II)I", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const argumentAddress = probeHeap + 0x700
+	if err := runtime.memory.WriteUint(argumentAddress, 8, 11); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.memory.WriteUint(argumentAddress+8, 8, 31); err != nil {
+		t.Fatal(err)
+	}
+	runtime.SetStaticMethodInvoker(func(owner, name, signature string, args []any) (any, error) {
+		if owner != "fixture/Callback" || name != "sumStatic" || signature != "(II)I" ||
+			!reflect.DeepEqual(args, []any{int32(11), int32(31)}) {
+			t.Fatalf("host static callback=(%q,%q,%q,%#v)", owner, name, signature, args)
+		}
+		return int32(args[0].(int32) + args[1].(int32)), nil
+	})
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+		runtime.JNIEnvHandle(), classRef, method, argumentAddress
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.CallStaticIntMethodA"); err != nil {
+		t.Fatal(err)
+	}
+	if got := runtime.cpu.X[0]; got != 42 {
+		t.Fatalf("CallStaticIntMethodA returned %d, want 42", got)
+	}
+}
+
 func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

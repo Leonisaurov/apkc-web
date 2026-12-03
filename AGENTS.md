@@ -411,6 +411,11 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     la APK devuelve `-128`, `65535` y `-32768`. Go nativo, WASM/Node, suite raíz (155.133 s con seis
     exclusiones) y Chromium pasan; Chromium termina 270/0, 602 solicitudes locales y cero WebSockets.
     Evidencia: `docs/evidencia/143-jni-byte-char-short-callbacks.md`.
+    Actualización (§543, callback estático DEX `int`, fecha 2026-12-03): una DSO usa
+    `GetStaticMethodID`/`CallStaticIntMethodA`, pasa `11,31` en `jvalue[]` y recibe `42` de
+    `sumStatic(II)I`. Go nativo, WASM/Node, suite raíz (167.264 s con seis exclusiones) y Chromium
+    pasan; Chromium termina 270/0, 602 solicitudes locales y cero WebSockets. Evidencia:
+    `docs/evidencia/144-jni-static-int-callback.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

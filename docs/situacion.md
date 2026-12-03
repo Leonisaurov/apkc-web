@@ -1805,3 +1805,12 @@ Chromium pasan; Chromium termina 270/0 con 602 solicitudes locales y cero WebSoc
 20.296.507 bytes (`8a2ff2f9…`); APK: 19.951 bytes (`5e80bd0c…`); las DSOs son de 4.928 bytes.
 Suite raíz con seis exclusiones: 155.133 s. Evidencia:
 [`docs/evidencia/143-jni-byte-char-short-callbacks.md`](evidencia/143-jni-byte-char-short-callbacks.md).
+
+## §543 — una DSO ARM64 invoca un método estático DEX con retorno `int`
+
+`GetStaticMethodID` (slot 113) y `CallStaticIntMethodA` (slot 131) conectan una llamada desde la
+DSO con `sumStatic(II)I` del DEX. Los valores `11,31` viajan en `jvalue[]` y el método devuelve
+`42`. Go nativo, WASM/Node y Chromium pasan; Chromium termina 270/0 con 602 solicitudes locales y
+cero WebSockets. WASM: 20.311.303 bytes (`341b249d…`); APK: 20.637 bytes (`407d11c9…`); DSO:
+4.928 bytes (`3734a3cc…`). Suite raíz con seis exclusiones: 167.264 s. Evidencia:
+[`docs/evidencia/144-jni-static-int-callback.md`](evidencia/144-jni-static-int-callback.md).
