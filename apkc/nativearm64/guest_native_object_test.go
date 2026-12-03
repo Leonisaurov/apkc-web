@@ -730,6 +730,124 @@ func TestGuestJNILongArrayElementsRegionsAndCritical(t *testing.T) {
 	}
 }
 
+func TestGuestJNIBooleanArrayElementsRegionsAndCritical(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := runtime.memory.ReadUint(runtime.JNIEnvHandle(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(slot int, args ...uint64) uint64 {
+		t.Helper()
+		function, readErr := runtime.memory.ReadUint(table+uint64(slot*8), 8)
+		if readErr != nil || function == 0 {
+			t.Fatalf("JNIEnv slot %d missing: function=%#x error=%v", slot, function, readErr)
+		}
+		value, callErr := runtime.Call(function, args, nil)
+		if callErr != nil {
+			t.Fatalf("JNIEnv slot %d: %v", slot, callErr)
+		}
+		return value
+	}
+	env := runtime.JNIEnvHandle()
+	array := call(175, env, 3)
+	if err := runtime.SetBooleanArray(array, []byte{0, 7, 0}); err != nil {
+		t.Fatal(err)
+	}
+	if got := runtime.BooleanArray(array); !reflect.DeepEqual(got, []byte{0, 1, 0}) {
+		t.Fatalf("New/SetBooleanArray did not normalize to JNI_FALSE/TRUE: %v", got)
+	}
+	if got := call(171, env, array); got != 3 {
+		t.Fatalf("GetArrayLength(boolean[])=%d, want 3", got)
+	}
+	copyFlag, err := runtime.allocate(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ptr := call(183, env, array, copyFlag)
+	if ptr == 0 {
+		t.Fatal("GetBooleanArrayElements returned a null pointer")
+	}
+	if got, err := runtime.memory.ReadUint(ptr+1, 1); err != nil || got != 1 {
+		t.Fatalf("boolean[] pinned data[1]=%d error=%v, want JNI_TRUE", got, err)
+	}
+	if err := runtime.memory.WriteUint(ptr, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	call(191, env, array, ptr, 2)
+	if got := runtime.BooleanArray(array); !reflect.DeepEqual(got, []byte{0, 1, 0}) {
+		t.Fatalf("JNI_ABORT changed boolean[]: %v", got)
+	}
+	ptr = call(183, env, array, copyFlag)
+	if err := runtime.memory.WriteUint(ptr, 1, 0xff); err != nil {
+		t.Fatal(err)
+	}
+	call(191, env, array, ptr, 1)
+	if got := runtime.BooleanArray(array); !reflect.DeepEqual(got, []byte{1, 1, 0}) {
+		t.Fatalf("JNI_COMMIT did not normalize/copy boolean[]: %v", got)
+	}
+	call(191, env, array, ptr, 0)
+	region, err := runtime.allocate(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(199, env, array, 0, 2, region)
+	first, err := runtime.memory.ReadUint(region, 1)
+	second, secondErr := runtime.memory.ReadUint(region+1, 1)
+	if err != nil || secondErr != nil || first != 1 || second != 1 {
+		t.Fatalf("GetBooleanArrayRegion=[%d,%d], errors=%v/%v", first, second, err, secondErr)
+	}
+	if err := runtime.memory.WriteUint(region, 1, 0xff); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.memory.WriteUint(region+1, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	call(207, env, array, 1, 2, region)
+	if got := runtime.BooleanArray(array); !reflect.DeepEqual(got, []byte{1, 1, 0}) {
+		t.Fatalf("SetBooleanArrayRegion did not normalize values: %v", got)
+	}
+	critical := call(222, env, array, copyFlag)
+	if err := runtime.memory.WriteUint(critical+2, 1, 0xff); err != nil {
+		t.Fatal(err)
+	}
+	call(223, env, array, critical, 0)
+	if got := runtime.BooleanArray(array); !reflect.DeepEqual(got, []byte{1, 1, 1}) {
+		t.Fatalf("ReleasePrimitiveArrayCritical(boolean[])=%v", got)
+	}
+	local, err := runtime.NewLocalRef(array)
+	if err != nil {
+		t.Fatal(err)
+	}
+	global, err := runtime.NewGlobalRef(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.DeleteLocalRef(local)
+	if got := call(171, env, global); got != 3 {
+		t.Fatalf("global boolean[] length=%d, want 3", got)
+	}
+	runtime.DeleteGlobalRef(global)
+	byteArray, err := runtime.NewByteArray([]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1] = env, byteArray
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.GetBooleanArrayElements"); err == nil {
+		t.Fatal("GetBooleanArrayElements accepted byte[]")
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1] = env, array
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.GetByteArrayElements"); err == nil {
+		t.Fatal("GetByteArrayElements accepted boolean[]")
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1] = env, uint64(uint32(0xffffffff))
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.NewBooleanArray"); err == nil {
+		t.Fatal("NewBooleanArray accepted a negative jint length")
+	}
+}
+
 func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

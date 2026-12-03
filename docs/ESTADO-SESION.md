@@ -7,7 +7,24 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §527
+### Entrega más reciente: §528
+
+El guest implementa creación, elementos, regiones y acceso crítico de `boolean[]`. Usa el descriptor
+`[Z` para separarlo de `byte[]` y normaliza cualquier valor no cero a `JNI_TRUE`. La prueba directa
+cubre abort, commit, regiones, acceso crítico, referencias local/global y tipos/rangos inválidos.
+Una APK DEX envía `{false,false,true}` a una DSO ARM64, que copia el tercer booleano al primero y
+devuelve `1`; DEX confirma ambos resultados. Las suites focales pasan en Go nativo y WASM/Node, y
+Chromium ejecuta la APK en el worker WASM con 270/0, 602 solicitudes locales y cero WebSockets. APK: 8.843 bytes
+(SHA-256 `acd8ec1a83a6cb4039d9f297056489bc6a51911413c692f59dc312029c8ae838`); WASM: 20.049.778
+bytes (SHA-256 `74b14156d3f79e32444215f68b37980a4576e102e2ff296579bacd8189ff4a04`). Faltan
+`char[]`, `short[]`, `double[]`, arrays creados/devueltos por JNI y excepciones ART. Evidencia:
+`docs/evidencia/129-jni-boolean-arrays.md`.
+
+§528 está publicado en el emulador (`43afc1ecc4faa5bb145229c3c588c99153304f4f`) y en el gitlink de
+Studio (`4d6b4fad83375aeb1c93b8a7364212cabef1ee86`). El siguiente corte implementa `char[]` y
+`short[]` con sus anchos y extensiones de signo correctos; F0 permanece abierto.
+
+### Entrega anterior: §527
 
 El guest implementa creación, elementos, regiones y acceso crítico de `long[]`; el puente DEX
 mantiene la identidad y copia de vuelta sus cambios. Una APK fixture envía `{4,1099511627786,2}` a
@@ -20,9 +37,7 @@ arreglos primitivos, arrays creados/devueltos desde JNI y excepciones ART. Evide
 `docs/evidencia/128-jni-long-arrays.md`.
 
 §527 está publicado en el emulador (`e458564fe15fd1ffef77a31171982049cd54c5e5`) y en el gitlink de
-Studio (`1fca2d945b32fb3fb830733e060172346bf94f10`). El siguiente corte de F6 completa
-`boolean[]`, `char[]`, `short[]` y `double[]`; F0 permanece abierto y no se afirma soporte general
-por nombre de app.
+Studio (`1fca2d945b32fb3fb830733e060172346bf94f10`).
 
 ### Entrega anterior: §526
 

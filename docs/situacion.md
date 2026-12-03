@@ -1576,3 +1576,19 @@ y cero WebSockets. APK: 8.208 bytes (`1412e24c…`); WASM: 20.026.189 bytes (`99
 integración todavía no cubre `boolean[]`, `char[]`, `short[]` ni `double[]`; tampoco arrays creados o
 devueltos por JNI ni excepciones ART. La DSO sintética no demuestra Bionic general ni una app real
 completa. Evidencia: [`docs/evidencia/128-jni-long-arrays.md`](evidencia/128-jni-long-arrays.md).
+
+## §528 — JNI normaliza `boolean[]` y devuelve cambios al DEX
+
+El guest añade creación, elementos, regiones y acceso crítico para el descriptor `[Z`, que distingue
+`boolean[]` de `byte[]` aunque ambos usen un byte por elemento. Cualquier valor JNI distinto de
+cero se normaliza a `JNI_TRUE`; cero permanece en `JNI_FALSE`. La prueba directa verifica
+`JNI_ABORT`, `JNI_COMMIT`, lectura/escritura de regiones, acceso crítico, referencias local/global,
+longitud inválida y rechazo cruzado entre `boolean[]` y `byte[]`.
+
+Una APK fixture crea `{false,false,true}` y llama una DSO ARM64 que lee el tercer elemento, lo copia
+al primero y devuelve `1`. DEX imprime el retorno y confirma que el primer elemento quedó en
+`true`. La suite `nativearm64` pasa completa en Go nativo y WASM/Node; la APK integrada también pasa
+en ambos. Chromium termina 270/0 con 602 solicitudes locales y cero WebSockets, con la APK JNI en el worker. APK: 8.843 bytes (`acd8ec1a…`); WASM:
+20.049.778 bytes (`74b14156…`). Siguen pendientes `char[]`, `short[]`, `double[]`, arrays creados o
+devueltos por JNI y excepciones ART. La DSO sintética no prueba Bionic general. Evidencia:
+[`docs/evidencia/129-jni-boolean-arrays.md`](evidencia/129-jni-boolean-arrays.md).
