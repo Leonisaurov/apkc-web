@@ -7,28 +7,28 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-02
 
-### Entrega más reciente: §514
+### Entrega más reciente: §515
 
-El guest ARM64 ahora resuelve desde la APK el grafo recursivo `DT_NEEDED`, rechaza dependencia,
-símbolo o basename ambiguos/ausentes y enlaza una importación `R_AARCH64_JUMP_SLOT` entre dos DSO.
-El test ejecuta el código proveedor por `LDR` literal y `BLR`; la APK sintética captura `42` en CLI,
-Go nativo, Go/WASM/Node y Chromium. Chromium terminó con 270 comprobaciones, 0 fallos, 544
-solicitudes del mismo origen y cero WebSockets. WASM: 19.624.902 bytes, SHA-256
-`76b242c7f68d4e8304899061dc9f5df1129228e7dc923931b7c4b86e97e094b4`; evidencia:
-`docs/evidencia/115-jni-needed-transitive.md`.
+El guest ARM64 carga una DSO real `libglide-webp.so` extraída de `watch-base-runtime.apk`, ejecuta
+constructores y `JNI_OnLoad` (`0x00010004`), y registra diez métodos nativos, entre ellos
+`nativeDecodeByteArray`. JNI añade referencias globales y method IDs estables; pthread keys se
+modelan para el único hilo invitado. La CPU ejecuta la selección condicional ARM64 de la DSO. Una
+APK/Dex fixture carga la biblioteca por `System.loadLibrary` y captura `JNI_OK` en Go nativo,
+Go/WASM/Node y Chromium. Chromium pasó 270 comprobaciones, 0 fallos, 601 solicitudes del mismo
+origen y cero WebSockets. WASM: 19.661.239 bytes, SHA-256
+`22297be9dc18be8c7b05f1fce65d3042fd833ca19fd0bbd6dd85c3e5d653d1d1`; evidencia:
+`docs/evidencia/116-glide-webp-jni-real.md`.
 
-La suite Go amplia pasó en 119.514 s con seis casos que necesitan fixtures externos ausentes
-excluidos; `nativearm64` completo pasó en Go nativo, los casos focales de dependencias pasan en Go
-nativo y Go/WASM/Node, y la DSO AndroidX ejecutó sus resultados esperados por ambas rutas. Esto aún
-es un linker parcial: faltan APS2/RELR, TLS, versiones y namespaces de Bionic,
-stubs de sistema amplios, APIs JNI comunes, ART, y cobertura de Termux/Godot/juegos. Próximo frente:
-añadir compatibilidad JNI y Bionic guiada por un `.so` ARM64 real que falle por un símbolo concreto,
-con límite de memoria y regresión WASM antes de ampliar la tabla de stubs.
+La suite Go amplia pasó en 130.363 s con seis casos que necesitan fixtures externos ausentes
+excluidos; `nativearm64` completo y las pruebas focales pasan, incluso con las DSO reales AndroidX
+y Glide habilitadas. Esto solo valida carga e inicialización de Glide: no ejecuta el decode ni crea
+un bitmap. Siguen pendientes AndroidBitmap, arrays JNI de bytes, threads, Bionic general, ART,
+Termux, Godot y juegos. Próximo frente: invocar `nativeDecodeByteArray` con bytes WebP reales y
+añadir el puente seguro de bytes/bitmap antes de ampliar más stubs.
 
-Pines locales de §514: emulador
-`3cfddb450e8e1d327df189796841b449e125cd92`, Studio
-`b8f58891ce1d2b21fb36afb80e222a68611b99c3`; el gitlink de Studio apunta al SHA del emulador.
-El commit raíz y el estado remoto se completan después de cerrar esta evidencia.
+Pins verificados de §515: emulador `940ca328292100c2c9e0e5a71975ecade8cfcaf0`; gitlink de
+Studio `40a468762f9a2b8d6abf24e70032687de849ee55`, cuyo árbol apunta al mismo SHA del emulador.
+Falta verificar el push en los tres remotos.
 
 ## Actualizaciones anteriores al 2026-12-01
 

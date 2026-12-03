@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 484 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 485 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -255,6 +255,11 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `b8f58891ce1d2b21fb36afb80e222a68611b99c3`; los de §503 quedan como registros históricos. La
     suite amplia Go, el build WASM y Chromium pasan; seis pruebas externas se excluyeron. Evidencia:
     `docs/evidencia/115-jni-needed-transitive.md`.
+    Actualización (§515, JNI_OnLoad de Glide WebP real, fecha 2026-12-02): el pin del emulador es
+    `940ca328292100c2c9e0e5a71975ecade8cfcaf0` y el gitlink `HEAD:studio` es
+    `40a468762f9a2b8d6abf24e70032687de849ee55`; los de §514 quedan como registros históricos. La
+    suite amplia, el build WASM y Chromium pasan; seis pruebas externas se excluyeron. Evidencia:
+    `docs/evidencia/116-glide-webp-jni-real.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

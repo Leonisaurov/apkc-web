@@ -79,6 +79,100 @@ func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime.EndLocalRefFrame(newMark)
 }
 
+func TestGuestGlobalReferencesOutliveLocalFrames(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := runtime.BeginLocalRefFrame()
+	identity := &nativeObjectFixture{value: 4}
+	local, err := runtime.NewObjectRef(identity, "fixture/NativeBridge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	global, err := runtime.NewGlobalRef(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if global == local || !runtime.IsSameObject(local, global) {
+		t.Fatalf("global ref %#x did not alias local ref %#x", global, local)
+	}
+	runtime.DeleteLocalRef(global)
+	if _, ok := runtime.ObjectRef(global); !ok {
+		t.Fatal("DeleteLocalRef incorrectly deleted a global reference")
+	}
+	runtime.EndLocalRefFrame(mark)
+	if _, ok := runtime.ObjectRef(local); ok {
+		t.Fatal("local source survived its frame")
+	}
+	resolved, ok := runtime.ObjectRef(global)
+	if !ok || resolved != identity {
+		t.Fatalf("global reference lost identity across frame: %#v, %v", resolved, ok)
+	}
+	localAlias, err := runtime.NewLocalRef(global)
+	if err != nil || !runtime.IsSameObject(global, localAlias) {
+		t.Fatalf("NewLocalRef from global=%#x error=%v", localAlias, err)
+	}
+	runtime.DeleteGlobalRef(global)
+	if _, ok := runtime.ObjectRef(global); ok {
+		t.Fatal("DeleteGlobalRef left the global handle live")
+	}
+	if _, ok := runtime.ObjectRef(localAlias); !ok {
+		t.Fatal("deleting the global handle invalidated its local alias")
+	}
+	runtime.DeleteLocalRef(localAlias)
+	array := runtime.NewFloatArray([]float32{1, 2, 3})
+	globalArray, err := runtime.NewGlobalRef(array)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.DeleteFloatArray(array)
+	if values := runtime.FloatArray(globalArray); len(values) != 3 || values[0] != 1 || values[2] != 3 {
+		t.Fatalf("global float[] did not survive source disposal: %v", values)
+	}
+	runtime.DeleteGlobalRef(globalArray)
+}
+
+func TestGuestGetMethodIDReturnsStableOpaqueHandle(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classRef := runtime.EnsureClassRef("android/graphics/Bitmap")
+	methodAddress, err := runtime.allocate(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signatureAddress := methodAddress + 16
+	if err := writeCString(runtime.memory, methodAddress, "getWidth"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCString(runtime.memory, signatureAddress, "()I"); err != nil {
+		t.Fatal(err)
+	}
+	c := runtime.cpu
+	c.X[0], c.X[1], c.X[2], c.X[3] = probeJNIEnv, classRef, methodAddress, signatureAddress
+	if err := runtime.callImport(c, "JNIEnv.GetMethodID"); err != nil {
+		t.Fatal(err)
+	}
+	first := c.X[0]
+	if first == 0 || runtime.jniMethodIDs[first] != (jniMethodID{class: "android/graphics/Bitmap", name: "getWidth", signature: "()I", static: false}) {
+		t.Fatalf("GetMethodID returned %#x, details=%+v", first, runtime.jniMethodIDs[first])
+	}
+	c.X[0], c.X[1], c.X[2], c.X[3] = probeJNIEnv, classRef, methodAddress, signatureAddress
+	if err := runtime.callImport(c, "JNIEnv.GetMethodID"); err != nil || c.X[0] != first {
+		t.Fatalf("repeated GetMethodID=%#x error=%v, want stable %#x", c.X[0], err, first)
+	}
+	c.X[0], c.X[1], c.X[2], c.X[3] = probeJNIEnv, classRef, methodAddress, signatureAddress
+	if err := runtime.callImport(c, "JNIEnv.GetStaticMethodID"); err != nil {
+		t.Fatal(err)
+	}
+	static := c.X[0]
+	if static == 0 || static == first || !runtime.jniMethodIDs[static].static {
+		t.Fatalf("GetStaticMethodID returned %#x, details=%+v", static, runtime.jniMethodIDs[static])
+	}
+}
+
 func TestGuestJNIObjectImportsUseTheInstalledTable(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {
@@ -115,6 +209,21 @@ func TestGuestJNIObjectImportsUseTheInstalledTable(t *testing.T) {
 	if classRef != runtime.ClassRef("fixture/NativeBridge") {
 		t.Fatalf("GetObjectClass import returned %#x", classRef)
 	}
+	c.X[0], c.X[1] = probeJNIEnv, first
+	if err := runtime.callImport(c, "JNIEnv.NewGlobalRef"); err != nil {
+		t.Fatal(err)
+	}
+	global := c.X[0]
+	if global == 0 || global == first || !runtime.IsSameObject(global, first) {
+		t.Fatalf("NewGlobalRef import returned %#x", global)
+	}
+	c.X[0], c.X[1] = probeJNIEnv, global
+	if err := runtime.callImport(c, "JNIEnv.DeleteGlobalRef"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := runtime.ObjectRef(global); ok {
+		t.Fatal("DeleteGlobalRef import left its handle live")
+	}
 	c.X[0], c.X[1] = probeJNIEnv, alias
 	if err := runtime.callImport(c, "JNIEnv.DeleteLocalRef"); err != nil {
 		t.Fatal(err)
@@ -123,6 +232,51 @@ func TestGuestJNIObjectImportsUseTheInstalledTable(t *testing.T) {
 		t.Fatal("DeleteLocalRef import left its handle live")
 	}
 	runtime.EndLocalRefFrame(mark)
+}
+
+func TestGuestPthreadSpecificKeysHaveBoundedSingleThreadState(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyAddress, err := runtime.allocate(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := runtime.Call(runtime.stub("pthread_key_create"), []uint64{keyAddress, 0}, nil); err != nil || result != 0 {
+		t.Fatalf("pthread_key_create result=%d error=%v", result, err)
+	}
+	keyValue, err := runtime.memory.ReadUint(keyAddress, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := uint32(keyValue)
+	if key == 0 {
+		t.Fatal("pthread_key_create returned the reserved key zero")
+	}
+	const value = uint64(0x12345678)
+	if result, err := runtime.Call(runtime.stub("pthread_setspecific"), []uint64{uint64(key), value}, nil); err != nil || result != 0 {
+		t.Fatalf("pthread_setspecific result=%d error=%v", result, err)
+	}
+	if result, err := runtime.Call(runtime.stub("pthread_getspecific"), []uint64{uint64(key)}, nil); err != nil || result != value {
+		t.Fatalf("pthread_getspecific result=%#x error=%v, want %#x", result, err, value)
+	}
+	if result, err := runtime.Call(runtime.stub("pthread_key_delete"), []uint64{uint64(key)}, nil); err != nil || result != 0 {
+		t.Fatalf("pthread_key_delete result=%d error=%v", result, err)
+	}
+	if result, err := runtime.Call(runtime.stub("pthread_setspecific"), []uint64{uint64(key), value}, nil); err != nil || result != 22 {
+		t.Fatalf("pthread_setspecific on deleted key result=%d error=%v, want EINVAL", result, err)
+	}
+	if result, err := runtime.Call(runtime.stub("pthread_key_create"), []uint64{keyAddress, 0}, nil); err != nil || result != 0 {
+		t.Fatalf("pthread_key_create after delete result=%d error=%v", result, err)
+	}
+	reused, err := runtime.memory.ReadUint(keyAddress, 4)
+	if err != nil || uint32(reused) != key {
+		t.Fatalf("pthread key reuse=%d error=%v, want %d", reused, err, key)
+	}
+	if result, err := runtime.Call(runtime.stub("pthread_getspecific"), []uint64{uint64(key)}, nil); err != nil || result != 0 {
+		t.Fatalf("reused pthread key retained prior value %#x, error=%v", result, err)
+	}
 }
 
 func TestGuestObjectLocalReferenceLimitIsBounded(t *testing.T) {

@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§514` (484 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§515` (485 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -529,6 +529,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §512 | Una APK con ELF ARM64 sin `JNI_OnLoad` llama `Java_*`, devuelve `42` en Go nativo, Go/WASM y Chromium; los overloads usan el símbolo largo y las búsquedas JNI cachean la resolución | [113-jni-exported-symbol-fallback.md](evidencia/113-jni-exported-symbol-fallback.md) |
 | §513 | Métodos JNI de instancia reciben `jobject`; referencias locales preservan identidad, alias de objetos y `float[]`, incluida la eliminación dentro del frame | [114-jni-instance-object-refs.md](evidencia/114-jni-instance-object-refs.md) |
 | §514 | El linker Go carga la cadena `DT_NEEDED` empaquetada, reubica un símbolo entre dos DSO y lo ejecuta en APK/DEX/Chromium Go/WASM; la fixture imprime `42` | [115-jni-needed-transitive.md](evidencia/115-jni-needed-transitive.md) |
+| §515 | La DSO ARM64 real Glide WebP ejecuta constructores y `JNI_OnLoad`, registra diez natives en un APK fixture y carga desde el worker Go/WASM de Chromium | [116-glide-webp-jni-real.md](evidencia/116-glide-webp-jni-real.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

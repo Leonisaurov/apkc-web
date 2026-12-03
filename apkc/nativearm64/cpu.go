@@ -607,6 +607,25 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		}
 		return true, nil
 	}
+	if w&0x1fe00800 == 0x1a800000 { // CSEL / CSINC / CSINV / CSNEG and their CSET aliases
+		cond := uint8((w >> 12) & 15)
+		value := readX(rn)
+		if !c.condition(cond) {
+			value = readX(rm)
+			incrementOrNegate := w&(1<<10) != 0
+			invertOrNegate := w&(1<<30) != 0
+			switch {
+			case !invertOrNegate && incrementOrNegate:
+				value++
+			case invertOrNegate && !incrementOrNegate:
+				value = ^value
+			case invertOrNegate && incrementOrNegate:
+				value = -value
+			}
+		}
+		write(rd, value, width)
+		return true, nil
+	}
 
 	// Loads, stores, and register pairs, including the scalar and vector forms in Android JNI code.
 	if w&0x3f000000 == 0x18000000 { // LDR literal, LDRSW literal, and the PRFM hint

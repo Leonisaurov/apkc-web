@@ -25,9 +25,12 @@ const (
 	probeStack                 = uint64(0x23000000)
 	probeHeap                  = uint64(0x24000000)
 	probeTLS                   = uint64(0x25000000)
+	probeMethodIDBase          = uint64(0x26000000)
 	probeHeapSize              = uint64(1 << 20)
 	maxGuestImageMemory uint64 = 128 << 20
 	maxGuestLocalRefs          = 4096
+	maxGuestGlobalRefs         = 4096
+	maxGuestPthreadKeys uint32 = 1024
 )
 
 // NativeMethod is a native function resolved through RegisterNatives or a Java_* ELF export.
@@ -52,6 +55,15 @@ type nativeMethodKey struct {
 	FirstSymbol, SecondSymbol string
 }
 
+type jniMethodKey struct {
+	class, name, signature string
+	static                 bool
+}
+type jniMethodID struct {
+	class, name, signature string
+	static                 bool
+}
+
 // GuestLibraryResolver returns bytes for one APK-packaged DSO. Missing system libraries should
 // wrap fs.ErrNotExist so the guest can distinguish them from unavailable packaged dependencies.
 type GuestLibraryResolver func(name string) ([]byte, error)
@@ -67,8 +79,14 @@ type Guest struct {
 	jniLoaded         map[string]bool
 	initDone          map[string]bool
 	libraryNeeded     map[string][]string
+	pthreadKeys       map[uint32]uint64
+	pthreadValues     map[uint32]uint64
+	nextPthreadKey    uint32
+	freePthreadKeys   []uint32
 	nativeSymbols     map[string][]loadedNativeSymbol
 	nativeMethodCache map[nativeMethodKey]NativeMethod
+	jniMethodIDs      map[uint64]jniMethodID
+	jniMethodByKey    map[jniMethodKey]uint64
 	nextBase          uint64
 	memory            *Memory
 	cpu               *CPU
@@ -76,6 +94,7 @@ type Guest struct {
 	classes           map[uint64]string
 	classRefs         map[string]uint64
 	objectRefs        map[uint64]guestObjectRef
+	globalRefs        map[uint64]bool
 	deletedArrayRefs  map[uint64]bool
 	arrayRoots        map[uint64]uint64
 	localRefFrames    [][]uint64
@@ -101,14 +120,16 @@ type localRefPosition struct{ frame, index int }
 func NewGuest(api int) (*Guest, error) {
 	r := &Guest{
 		stubs:   map[string]uint64{},
-		classes: map[uint64]string{}, classRefs: map[string]uint64{}, objectRefs: map[uint64]guestObjectRef{},
+		classes: map[uint64]string{}, classRefs: map[string]uint64{}, objectRefs: map[uint64]guestObjectRef{}, globalRefs: map[uint64]bool{},
 		deletedArrayRefs: map[uint64]bool{},
 		arrayRoots:       map[uint64]uint64{}, localRefFrames: [][]uint64{{}},
 		localRefPositions: map[uint64]localRefPosition{}, localRefLive: map[uint64]bool{},
 		arrays: map[uint64][]float32{}, arrayData: map[uint64]uint64{},
 		loaded: map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{},
 		jniLoaded: map[string]bool{}, initDone: map[string]bool{}, libraryNeeded: map[string][]string{},
+		pthreadKeys: map[uint32]uint64{}, pthreadValues: map[uint32]uint64{}, nextPthreadKey: 1,
 		nativeSymbols: map[string][]loadedNativeSymbol{}, nativeMethodCache: map[nativeMethodKey]NativeMethod{},
+		jniMethodIDs: map[uint64]jniMethodID{}, jniMethodByKey: map[jniMethodKey]uint64{},
 		nextRef:  probeRefs,
 		heapNext: probeHeap, heapLimit: probeHeap + probeHeapSize, heapAllocs: map[uint64]uint64{}, nextBase: imageBase, api: api,
 	}
@@ -150,7 +171,7 @@ func (r *Guest) stub(name string) uint64 {
 // LoadELF maps an ELF shared object without calling its constructors or JNI_OnLoad.
 func (r *Guest) LoadELF(data []byte) (*Image, error) {
 	img, err := LoadAt(data, r.nextBase, func(name string) (uint64, bool) {
-		if !supportedGuestImport(name) {
+		if !resolvableGuestImport(name) {
 			return 0, false
 		}
 		return r.stub(name), true
@@ -175,16 +196,43 @@ func supportedGuestImport(name string) bool {
 	switch name {
 	case "JavaVM.GetEnv", "JNIEnv.GetVersion", "JNIEnv.FindClass", "JNIEnv.IsSameObject",
 		"JNIEnv.NewLocalRef", "JNIEnv.GetObjectClass", "JNIEnv.DeleteLocalRef",
+		"JNIEnv.NewGlobalRef", "JNIEnv.DeleteGlobalRef",
+		"JNIEnv.GetMethodID", "JNIEnv.GetStaticMethodID",
 		"JNIEnv.GetFieldID", "JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength",
 		"JNIEnv.GetFloatArrayElements", "JNIEnv.GetPrimitiveArrayCritical",
 		"JNIEnv.ReleaseFloatArrayElements", "JNIEnv.ReleasePrimitiveArrayCritical",
 		"JNIEnv.GetFloatArrayRegion", "JNIEnv.SetFloatArrayRegion",
+		"pthread_getspecific", "pthread_key_create", "pthread_key_delete", "pthread_setspecific",
 		"__system_property_get", "atoi", "malloc", "free", "__cxa_atexit",
 		"__cxa_finalize", "__stack_chk_fail":
 		return true
 	default:
 		return false
 	}
+}
+
+// deferredGuestImport binds a known Bionic API to a guest trap. Linkers resolve an ELF import
+// before knowing whether an app calls it; keeping these imports bindable lets unrelated methods
+// run, while callImport reports the exact unsupported API if execution reaches the trap.
+func deferredGuestImport(name string) bool {
+	switch name {
+	case "AndroidBitmap_getInfo", "AndroidBitmap_lockPixels", "AndroidBitmap_unlockPixels",
+		"__android_log_print", "__google_potentially_blocking_region_begin",
+		"__google_potentially_blocking_region_end", "__sF", "abort", "calloc", "dl_iterate_phdr",
+		"fputc", "fputs", "fwrite", "memcmp", "memcpy", "memmove", "memset", "pthread_cond_destroy",
+		"pthread_cond_init", "pthread_cond_signal", "pthread_cond_wait", "pthread_create",
+		"pthread_join",
+		"pthread_mutex_destroy", "pthread_mutex_init", "pthread_mutex_lock", "pthread_mutex_unlock",
+		"pthread_once", "pthread_setspecific", "realloc", "sprintf", "strerror", "strcmp", "strlen",
+		"strncmp", "syscall", "vsnprintf", "write":
+		return true
+	default:
+		return false
+	}
+}
+
+func resolvableGuestImport(name string) bool {
+	return supportedGuestImport(name) || deferredGuestImport(name)
 }
 
 // LoadLibrary loads one root DSO and its APK-packaged dependencies, runs constructors, then calls
@@ -370,7 +418,7 @@ func neededLibraries(data []byte) ([]string, error) {
 
 func isGuestSystemLibrary(name string) bool {
 	switch name {
-	case "libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so", "libz.so",
+	case "libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so", "libz.so", "libstdc++.so",
 		"libEGL.so", "libGLESv1_CM.so", "libGLESv2.so", "libGLESv3.so", "libOpenSLES.so",
 		"libjnigraphics.so", "libvulkan.so", "libmediandk.so", "libnativewindow.so":
 		return true
@@ -422,7 +470,7 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, symbol string
 	if len(matches) == 1 {
 		return matches[0], true, nil
 	}
-	if supportedGuestImport(symbol) {
+	if resolvableGuestImport(symbol) {
 		return r.stub(symbol), true, nil
 	}
 	return 0, false, nil
@@ -531,8 +579,10 @@ func (r *Guest) installJNITables() error {
 		return err
 	}
 	known := map[int]string{
-		4: "JNIEnv.GetVersion", 6: "JNIEnv.FindClass", 23: "JNIEnv.DeleteLocalRef",
+		4: "JNIEnv.GetVersion", 6: "JNIEnv.FindClass", 21: "JNIEnv.NewGlobalRef", 22: "JNIEnv.DeleteGlobalRef",
+		23: "JNIEnv.DeleteLocalRef",
 		24: "JNIEnv.IsSameObject", 25: "JNIEnv.NewLocalRef", 31: "JNIEnv.GetObjectClass",
+		33: "JNIEnv.GetMethodID", 113: "JNIEnv.GetStaticMethodID",
 		94: "JNIEnv.GetFieldID", 171: "JNIEnv.GetArrayLength", 189: "JNIEnv.GetFloatArrayElements",
 		197: "JNIEnv.ReleaseFloatArrayElements", 205: "JNIEnv.GetFloatArrayRegion",
 		213: "JNIEnv.SetFloatArrayRegion", 215: "JNIEnv.RegisterNatives",
@@ -597,8 +647,28 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = ref
+	case "JNIEnv.GetMethodID":
+		id, err := r.jniMethodIDFromCall(c, x1, x2, x3, false)
+		if err != nil {
+			return err
+		}
+		c.X[0] = id
+	case "JNIEnv.GetStaticMethodID":
+		id, err := r.jniMethodIDFromCall(c, x1, x2, x3, true)
+		if err != nil {
+			return err
+		}
+		c.X[0] = id
 	case "JNIEnv.DeleteLocalRef":
 		r.DeleteLocalRef(x1)
+	case "JNIEnv.NewGlobalRef":
+		ref, err := r.NewGlobalRef(x1)
+		if err != nil {
+			return err
+		}
+		c.X[0] = ref
+	case "JNIEnv.DeleteGlobalRef":
+		r.DeleteGlobalRef(x1)
 	case "__cxa_finalize":
 	case "free":
 		if x0 != 0 {
@@ -750,6 +820,48 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		c.X[0] = ptr
 	case "__cxa_atexit":
 		c.X[0] = 0
+	case "pthread_key_create":
+		var key uint32
+		if count := len(r.freePthreadKeys); count > 0 {
+			key = r.freePthreadKeys[count-1]
+			r.freePthreadKeys = r.freePthreadKeys[:count-1]
+		} else if r.nextPthreadKey == 0 || r.nextPthreadKey > maxGuestPthreadKeys {
+			c.X[0] = 11 // EAGAIN: the bounded guest key table is exhausted.
+			break
+		} else {
+			key = r.nextPthreadKey
+			r.nextPthreadKey++
+		}
+		if err := c.Memory.WriteUint(x0, 4, uint64(key)); err != nil {
+			return fmt.Errorf("pthread_key_create output: %w", err)
+		}
+		r.pthreadKeys[key] = x1
+		c.X[0] = 0
+	case "pthread_getspecific":
+		key := uint32(x0)
+		if _, ok := r.pthreadKeys[key]; !ok {
+			c.X[0] = 0
+			break
+		}
+		c.X[0] = r.pthreadValues[key]
+	case "pthread_setspecific":
+		key := uint32(x0)
+		if _, ok := r.pthreadKeys[key]; !ok {
+			c.X[0] = 22 // EINVAL
+			break
+		}
+		r.pthreadValues[key] = x1
+		c.X[0] = 0
+	case "pthread_key_delete":
+		key := uint32(x0)
+		if _, ok := r.pthreadKeys[key]; !ok {
+			c.X[0] = 22 // EINVAL
+			break
+		}
+		delete(r.pthreadKeys, key)
+		delete(r.pthreadValues, key)
+		r.freePthreadKeys = append(r.freePthreadKeys, key)
+		c.X[0] = 0
 	case "__stack_chk_fail":
 		return fmt.Errorf("guest stack protector rejected the call")
 	default:
@@ -819,6 +931,10 @@ func (r *Guest) DeleteFloatArray(ref uint64) {
 	}
 	for alias, root := range r.arrayRoots {
 		if root == ref {
+			if r.globalRefs[alias] {
+				r.arrayRoots[alias] = alias
+				continue
+			}
 			delete(r.arrays, alias)
 			delete(r.objectRefs, alias)
 			delete(r.arrayRoots, alias)
@@ -941,6 +1057,39 @@ func (r *Guest) Image() *Image { return r.image }
 // RegisteredMethods returns a copy of the methods recorded by JNI RegisterNatives.
 func (r *Guest) RegisteredMethods() []NativeMethod {
 	return append([]NativeMethod(nil), r.registered...)
+}
+
+func (r *Guest) jniMethodIDFromCall(c *CPU, classRef, nameAddress, signatureAddress uint64, static bool) (uint64, error) {
+	class := r.classes[classRef]
+	if class == "" {
+		return 0, fmt.Errorf("JNI GetMethodID received unknown class reference %#x", classRef)
+	}
+	name, err := readCString(c.Memory, nameAddress)
+	if err != nil {
+		return 0, fmt.Errorf("JNI GetMethodID method name: %w", err)
+	}
+	signature, err := readCString(c.Memory, signatureAddress)
+	if err != nil {
+		return 0, fmt.Errorf("JNI GetMethodID signature: %w", err)
+	}
+	if name == "" || signature == "" {
+		return 0, fmt.Errorf("JNI GetMethodID received an empty name or signature")
+	}
+	return r.methodID(class, name, signature, static)
+}
+
+func (r *Guest) methodID(class, name, signature string, static bool) (uint64, error) {
+	key := jniMethodKey{class: class, name: name, signature: signature, static: static}
+	if id := r.jniMethodByKey[key]; id != 0 {
+		return id, nil
+	}
+	if len(r.jniMethodIDs) >= 4096 {
+		return 0, fmt.Errorf("JNI method ID limit exceeded (4096)")
+	}
+	id := probeMethodIDBase + uint64(len(r.jniMethodIDs))*0x10
+	r.jniMethodIDs[id] = jniMethodID{class: class, name: name, signature: signature, static: static}
+	r.jniMethodByKey[key] = id
+	return id, nil
 }
 
 // RegisteredMethod looks up one exact RegisterNatives tuple.
@@ -1155,6 +1304,58 @@ func (r *Guest) NewLocalRef(ref uint64) (uint64, error) {
 	return 0, fmt.Errorf("JNI NewLocalRef received unknown reference %#x", ref)
 }
 
+// NewGlobalRef creates a bounded object handle that survives native local-reference frames.
+func (r *Guest) NewGlobalRef(ref uint64) (uint64, error) {
+	if ref == 0 {
+		return 0, nil
+	}
+	if r.deletedArrayRefs[ref] {
+		return 0, fmt.Errorf("JNI NewGlobalRef received deleted array reference %#x", ref)
+	}
+	_, isArray := r.arrays[ref]
+	_, isObject := r.objectRefs[ref]
+	_, isClass := r.classes[ref]
+	if !isArray && !isObject && !isClass {
+		return 0, fmt.Errorf("JNI NewGlobalRef received unknown reference %#x", ref)
+	}
+	if len(r.globalRefs) >= maxGuestGlobalRefs {
+		return 0, fmt.Errorf("JNI global reference limit exceeded (%d)", maxGuestGlobalRefs)
+	}
+	global, err := r.newGlobalRefID()
+	if err != nil {
+		return 0, err
+	}
+	if values, isArray := r.arrays[ref]; isArray {
+		root := r.arrayRoots[ref]
+		if root == 0 {
+			root = ref
+			r.arrayRoots[ref] = root
+		}
+		r.arrays[global] = values
+		r.arrayRoots[global] = root
+		if object, ok := r.objectRefs[ref]; ok {
+			r.objectRefs[global] = object
+		} else {
+			r.objectRefs[global] = guestObjectRef{identity: ref, class: "[F"}
+		}
+	} else if object, ok := r.objectRefs[ref]; ok {
+		r.objectRefs[global] = object
+	} else if class, ok := r.classes[ref]; ok {
+		r.classes[global] = class
+	}
+	r.globalRefs[global] = true
+	return global, nil
+}
+
+func (r *Guest) newGlobalRefID() (uint64, error) {
+	if r.nextRef > ^uint64(0)-0x100 {
+		return 0, fmt.Errorf("JNI reference handle space exhausted")
+	}
+	ref := r.nextRef
+	r.nextRef += 0x100
+	return ref, nil
+}
+
 // GetObjectClass returns the class handle for a live object. A jclass is itself an instance of
 // java.lang.Class and therefore maps to the stable Class class handle.
 func (r *Guest) GetObjectClass(ref uint64) (uint64, error) {
@@ -1173,6 +1374,9 @@ func (r *Guest) GetObjectClass(ref uint64) (uint64, error) {
 // DeleteLocalRef invalidates a local object/class handle; interned jclass handles stay alive.
 func (r *Guest) DeleteLocalRef(ref uint64) {
 	if ref == 0 {
+		return
+	}
+	if r.globalRefs[ref] {
 		return
 	}
 	_, wasLocal := r.localRefLive[ref]
@@ -1197,6 +1401,28 @@ func (r *Guest) DeleteLocalRef(ref uint64) {
 		} else {
 			r.deletedArrayRefs[ref] = true
 		}
+		return
+	}
+	delete(r.objectRefs, ref)
+	if class, ok := r.classes[ref]; ok && r.classRefs[class] != ref {
+		delete(r.classes, ref)
+	}
+}
+
+// DeleteGlobalRef releases a global alias while leaving its source local reference untouched.
+func (r *Guest) DeleteGlobalRef(ref uint64) {
+	if ref == 0 || !r.globalRefs[ref] {
+		return
+	}
+	delete(r.globalRefs, ref)
+	if _, isArray := r.arrays[ref]; isArray {
+		if ptr := r.arrayData[ref]; ptr != 0 {
+			r.release(ptr)
+		}
+		delete(r.arrays, ref)
+		delete(r.arrayRoots, ref)
+		delete(r.arrayData, ref)
+		delete(r.objectRefs, ref)
 		return
 	}
 	delete(r.objectRefs, ref)

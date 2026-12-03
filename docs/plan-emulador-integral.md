@@ -272,21 +272,25 @@ comportamiento; fallos con stack y método de DEX identificables.
    capturan `2` y `1.6`. §512 agrega resolución JNI por símbolo para una APK fixture cuyo ELF ARM64
    no contiene `JNI_OnLoad`: el DEX compila `ACC_NATIVE`, `Java_*` devuelve `42` en Go nativo y en el
    worker de Chromium; la prueba también corre con Go/WASM/Node.
-7. **Implementado parcialmente en §513.** Métodos nativos de instancia reciben `jobject`; los handles
-   opacos mantienen identidad de objeto, alias local y ciclo de vida de `float[]`. Una APK sintética
-   valida `IsSameObject`, `GetObjectClass`, `NewLocalRef`, `DeleteLocalRef` y retorno del receptor.
-   No implementa todavía campos, objetos creados en JNI, referencias globales, strings, `double` ni
-   otros arreglos primitivos.
-8. **Implementado parcialmente en §514.** El resolver de la APK busca nombres exactos bajo
+7. **Implementado parcialmente en §515.** Métodos nativos de instancia reciben `jobject`; los handles
+   opacos mantienen identidad de objeto y referencias locales/globales, y los method IDs son handles
+   estables. La APK sintética de §513 valida `IsSameObject`, `GetObjectClass`, `NewLocalRef`,
+   `DeleteLocalRef` y retorno del receptor. `JNI_OnLoad` de Glide real obtiene method IDs y registra
+   diez métodos en §515. Siguen pendientes campos JNI, objetos creados desde JNI, strings, `double`,
+   otros arreglos primitivos y llamadas Java desde un `jmethodID`.
+8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo
    `lib/arm64-v8a/`, rechaza basenames duplicados y carga el grafo `DT_NEEDED` de forma recursiva.
    Primero prepara y reubica todas las ELF; luego mapea, registra símbolos y corre constructores en
    orden de dependencia. Los imports se buscan solo en las dependencias de cada DSO o en stubs Go
    explícitos; faltantes, ciclos, símbolos sin proveedor y proveedores ambiguos dan error. La APK
    fixture llama desde un método JNI exportado al símbolo de la DSO proveedora y obtiene `42` en Go,
-   WASM/Node y Chromium. La CPU suma `LDR` literal y `LDRSW` literal, comunes en código ARM64.
-   Siguen pendientes el linker Android general, las dependencias de sistema no modeladas, símbolos
-   versionados, APS2/RELR, ELF sin section headers, TLS y selección de ABI. La ruta sigue siendo un
-   subconjunto ARM64 con límites explícitos.
+   WASM/Node y Chromium (§514). §515 además carga una DSO real de Glide WebP desde una APK fixture,
+   corre su `.init_array` y `JNI_OnLoad` bajo Go nativo, Go/WASM/Node y Chromium, y registra diez
+   natives. Las claves pthread representan un solo hilo; los imports conocidos sin semántica fallan
+   con un trap al ejecutarse. La CPU suma `LDR`/`LDRSW` literal y selección condicional, usada por la
+   DSO real. Siguen pendientes el linker Android general, la mayoría de APIs Bionic, concurrencia,
+   decodificación de bitmap, símbolos versionados, APS2/RELR, ELF sin section headers, TLS general y
+   selección de ABI. La ruta sigue siendo un subconjunto ARM64 con límites explícitos.
 9. Resolver señales, syscalls, memoria y concurrencia por hitos explícitos. Probar x86_64 después de
    ARM64; Godot y un juego son pruebas de estrés. Termux requiere además shell, pseudo terminal y
    filesystem. El host no tiene ART, adb, emulator ni KVM.

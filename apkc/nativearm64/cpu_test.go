@@ -65,6 +65,45 @@ func TestAArch64PCRelativeLiteralLoads(t *testing.T) {
 	}
 }
 
+func TestAArch64ConditionalSelectAndCSet(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		compare  uint32
+		selectOp uint32
+		args     []uint64
+		want     uint64
+	}{
+		{name: "csel_true", compare: 0xeb00001f, selectOp: 0x1a830040, args: []uint64{7, 7, 40, 99}, want: 40},
+		{name: "csel_false", compare: 0xeb01001f, selectOp: 0x1a830040, args: []uint64{7, 8, 40, 99}, want: 99},
+		{name: "cset_eq", compare: 0xeb00001f, selectOp: 0x1a9f17e0, args: []uint64{7}, want: 1},
+		{name: "cset_eq_false", compare: 0xeb01001f, selectOp: 0x1a9f17e0, args: []uint64{7, 8}, want: 0},
+		{name: "cset_ne", compare: 0xeb01001f, selectOp: 0x1a9f07e0, args: []uint64{7, 8}, want: 1},
+		{name: "cset_ne_false", compare: 0xeb00001f, selectOp: 0x1a9f07e0, args: []uint64{7}, want: 0},
+		{name: "csinc", compare: 0xeb01001f, selectOp: 0x1a820420, args: []uint64{7, 8, 40}, want: 41},
+		{name: "csinv", compare: 0xeb01001f, selectOp: 0x5a830040, args: []uint64{7, 8, 40, 99}, want: 0xffffff9c},
+		{name: "csneg", compare: 0xeb01001f, selectOp: 0x5a830440, args: []uint64{7, 8, 40, 99}, want: 0xffffff9d},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			memory := NewMemory()
+			code := make([]byte, 12)
+			binary.LittleEndian.PutUint32(code, test.compare)
+			binary.LittleEndian.PutUint32(code[4:], test.selectOp)
+			binary.LittleEndian.PutUint32(code[8:], 0xd65f03c0)
+			if err := memory.Map(0x1000, code); err != nil {
+				t.Fatal(err)
+			}
+			cpu := NewCPU(memory)
+			got, err := cpu.Call(0x1000, 0x2000, 0x4000, test.args, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Fatalf("conditional select=%d, want %d", got, test.want)
+			}
+		})
+	}
+}
+
 func TestAArch64ScalarFloatImmediateExpansion(t *testing.T) {
 	for _, tc := range []struct {
 		imm  uint32
