@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 505 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 506 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -376,6 +376,11 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     ARM64 pasa Go, WASM/Node y Chromium 270/0 (597 solicitudes, cero WebSockets), con marcador
     explícito de captura DEX; la suite raíz pasa en 137.487 s con seis exclusiones externas. No equivale a toda la política de excepciones JNI/ART.
     Evidencia: `docs/evidencia/136-jni-excepciones-pendientes-arraystore.md`.
+    Actualización (§536, callbacks DEX desde JNI, fecha 2026-12-02): la DSO ARM64 invoca
+    `recordNative(int)` por `CallVoidMethodA` y consulta el campo con `CallIntMethodA`; la APK imprime
+    `37, 37` en Go, WASM/Node y Chromium. Chromium 270/0, 571 solicitudes y cero WebSockets. Suite
+    raíz: 138.477 s con seis exclusiones externas. Solo están cubiertos estos dos slots A y métodos DEX presentes; otras familias
+    `Call*Method` siguen pendientes. Evidencia: `docs/evidencia/137-jni-callbacks-java-desde-dso.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

@@ -1722,3 +1722,29 @@ exclusiones de fixtures externas termina `ok github.com/ajinasokan/apkc 137.487s
 general de excepciones JNI/ART y la política para seguir usando JNI mientras hay una excepción
 pendiente siguen abiertas. Evidencia:
 [`docs/evidencia/136-jni-excepciones-pendientes-arraystore.md`](evidencia/136-jni-excepciones-pendientes-arraystore.md).
+
+## §536 — una DSO ARM64 llama métodos Java DEX por `jmethodID`
+
+Se implementan `CallVoidMethodA` y `CallIntMethodA` con `GetMethodID`. La APK fixture invoca
+`recordNative(int)` desde la DSO, modifica el objeto DEX y consulta el campo con una segunda llamada;
+DEX recibe `37` en el retorno y `37` en el campo. La salida termina también con el marcador de captura
+`ArrayStoreException caught by DEX`. Go nativo y WASM/Node pasan las pruebas focales; Chromium
+termina 270/0 con 571 solicitudes locales y cero WebSockets. WASM mide 20.277.138 bytes
+(`f8a8d555…`), APK 14.790 bytes (`928017b9…`), DSO 4.928 bytes (`8f9a143b…`). La suite raíz con
+seis exclusiones externas termina `ok github.com/ajinasokan/apkc 138.477s`. No están cubiertas las
+demás familias `Call*Method`, sus variantes `V`, llamadas a APIs Java externas ni la resolución
+general de callbacks. Evidencia:
+[`docs/evidencia/137-jni-callbacks-java-desde-dso.md`](evidencia/137-jni-callbacks-java-desde-dso.md).
+
+## §536 — una DSO ARM64 llama métodos Java DEX por `jmethodID`
+
+Se implementan `CallVoidMethodA` y `CallIntMethodA` con `GetMethodID`. La APK fixture invoca
+`recordNative(int)` desde la DSO, modifica el objeto DEX y consulta el campo con una segunda llamada;
+DEX recibe `37` en el retorno y `37` en el campo. La salida termina también con el marcador de captura
+`ArrayStoreException caught by DEX`. Go nativo y WASM/Node pasan las pruebas focales; Chromium
+termina 270/0 con 571 solicitudes locales y cero WebSockets. WASM mide 20.277.138 bytes
+(`f8a8d555…`), APK 14.790 bytes (`928017b9…`), DSO 4.928 bytes (`8f9a143b…`). La suite raíz con
+seis exclusiones externas termina `ok github.com/ajinasokan/apkc 138.477s`. No están cubiertas las
+demás familias `Call*Method`, sus variantes `V`, llamadas a APIs Java externas ni la resolución
+general de callbacks. Evidencia:
+[`docs/evidencia/137-jni-callbacks-java-desde-dso.md`](evidencia/137-jni-callbacks-java-desde-dso.md).

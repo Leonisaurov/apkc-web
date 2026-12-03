@@ -7,7 +7,22 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-02
 
-### Entrega más reciente: §535 — excepciones JNI pendientes
+### Entrega más reciente: §536 — callbacks Java desde DSO
+
+Una DSO ARM64 usa `GetObjectClass`/`GetMethodID`, invoca `recordNative(int)` por
+`CallVoidMethodA` y recupera el campo actualizado mediante `CallIntMethodA`. DEX y Chromium confirman
+`37, 37`; la APK termina además en `ArrayStoreException caught by DEX`. La prueba focal DEX/DSO pasa
+en Go, WASM/Node y Chromium 270/0, con 571 solicitudes locales y cero WebSockets. WASM:
+20.277.138 bytes (`f8a8d555…`); APK: 14.790 bytes (`928017b9…`); DSO callback: 4.928 bytes
+(`8f9a143b…`). La suite raíz con seis exclusiones externas termina
+`ok github.com/ajinasokan/apkc 138.477s`; `nativearm64` pasa en 0.060 s. Evidencia:
+`docs/evidencia/137-jni-callbacks-java-desde-dso.md`.
+
+Límite: solo se implementan `CallVoidMethodA` y `CallIntMethodA` para métodos disponibles en DEX y
+receptores `objetoDalvik`; las otras familias `Call*Method`, variantes V y APIs externas siguen
+pendientes.
+
+### Entrega anterior: §535 — excepciones JNI pendientes
 
 El guest guarda `ArrayStoreException` cuando una escritura JNI en `Object[]` no es asignable.
 `ExceptionCheck`, `ExceptionOccurred` y `ExceptionClear` exponen y limpian el estado; `Throw` y

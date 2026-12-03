@@ -1464,6 +1464,68 @@ func TestGuestJNIExceptionPendingCanBeObservedClearedAndThrown(t *testing.T) {
 	}
 }
 
+func TestGuestJNIInstanceMethodAUsesHostInvoker(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver := &nativeObjectFixture{value: 7}
+	receiverRef, err := runtime.NewObjectRef(receiver, "fixture/Callback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeMethod, err := runtime.methodID("fixture/Callback", "write", "(I)V", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readMethod, err := runtime.methodID("fixture/Callback", "read", "()I", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got any
+	runtime.SetInstanceMethodInvoker(func(owner, name, signature string, actualReceiver any, args []any) (any, error) {
+		if owner != "fixture/Callback" || actualReceiver != receiver {
+			t.Fatalf("host callback owner=%q receiver=%T(%p), want fixture receiver %p", owner, actualReceiver, actualReceiver, receiver)
+		}
+		switch name {
+		case "write":
+			if signature != "(I)V" || len(args) != 1 || args[0] != int32(42) {
+				t.Fatalf("write callback signature=%q args=%#v", signature, args)
+			}
+			got = args[0]
+			return nil, nil
+		case "read":
+			if signature != "()I" || len(args) != 0 {
+				t.Fatalf("read callback signature=%q args=%#v", signature, args)
+			}
+			return int32(73), nil
+		default:
+			t.Fatalf("unexpected callback %s%s", name, signature)
+			return nil, nil
+		}
+	})
+	valuesAddress := probeHeap + 0x400
+	if err := runtime.memory.WriteUint(valuesAddress, 8, 42); err != nil {
+		t.Fatal(err)
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+		runtime.JNIEnvHandle(), receiverRef, writeMethod, valuesAddress
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.CallVoidMethodA"); err != nil {
+		t.Fatal(err)
+	}
+	if got != int32(42) {
+		t.Fatalf("void callback stored argument %#v, want int32(42)", got)
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+		runtime.JNIEnvHandle(), receiverRef, readMethod, 0
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.CallIntMethodA"); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.cpu.X[0] != 73 {
+		t.Fatalf("CallIntMethodA returned %d, want 73", runtime.cpu.X[0])
+	}
+}
+
 func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

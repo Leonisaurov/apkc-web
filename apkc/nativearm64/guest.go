@@ -196,6 +196,9 @@ type JNIObjectArrayField interface {
 // information, so the guest must fail closed instead of silently accepting or rejecting the value.
 type JNIReferenceAssignability func(target, source string) (assignable, known bool)
 
+// JNIInstanceMethodInvoker synchronously dispatches an instance method ID into the Java host model.
+type JNIInstanceMethodInvoker func(owner, name, signature string, receiver any, arguments []any) (any, error)
+
 func jniReferenceFieldSignature(signature string) bool {
 	return strings.HasPrefix(signature, "[") ||
 		(strings.HasPrefix(signature, "L") && strings.HasSuffix(signature, ";"))
@@ -297,58 +300,59 @@ type GuestLibraryResolver func(name string) ([]byte, error)
 // Guest is a bounded Go-only ARM64 process with a small JNI/Bionic host surface. It is an execution
 // layer for native DSO work; callers still need to adapt their Java object model to JNI handles.
 type Guest struct {
-	image             *Image
-	imageBytes        uint64
-	loaded            map[string]*Image
-	loadErrors        map[string]error
-	loadVersions      map[string]uint32
-	jniLoaded         map[string]bool
-	initDone          map[string]bool
-	libraryNeeded     map[string][]string
-	pthreadKeys       map[uint32]uint64
-	pthreadValues     map[uint32]uint64
-	nextPthreadKey    uint32
-	freePthreadKeys   []uint32
-	pthreadMutexes    map[uint64]bool
-	nativeSymbols     map[string][]loadedNativeSymbol
-	nativeMethodCache map[nativeMethodKey]NativeMethod
-	jniMethodIDs      map[uint64]jniMethodID
-	jniMethodByKey    map[jniMethodKey]uint64
-	jniFieldIDs       map[uint64]jniFieldID
-	jniFieldByKey     map[jniFieldKey]uint64
-	nextBase          uint64
-	memory            *Memory
-	cpu               *CPU
-	stubs             map[string]uint64
-	classes           map[uint64]string
-	classRefs         map[string]uint64
-	objectRefs        map[uint64]guestObjectRef
-	globalRefs        map[uint64]bool
-	staticFields      JNIStaticFieldAccess
-	assignability     JNIReferenceAssignability
-	pendingException  *guestPendingException
-	deletedArrayRefs  map[uint64]bool
-	arrayRoots        map[uint64]uint64
-	localRefFrames    [][]uint64
-	localRefPositions map[uint64]localRefPosition
-	localRefLive      map[uint64]bool
-	arrays            map[uint64][]float32
-	byteArrays        map[uint64][]byte
-	intArrays         map[uint64][]int32
-	longArrays        map[uint64][]int64
-	shortArrays       map[uint64][]uint16
-	doubleArrays      map[uint64][]float64
-	arrayData         map[uint64]uint64
-	stringBuffers     map[uint64]any
-	registered        []NativeMethod
-	logs              []GuestLog
-	nextRef           uint64
-	freeRefs          []uint64
-	heapNext          uint64
-	heapLimit         uint64
-	freeHeap          []heapBlock
-	heapAllocs        map[uint64]uint64
-	api               int
+	image                 *Image
+	imageBytes            uint64
+	loaded                map[string]*Image
+	loadErrors            map[string]error
+	loadVersions          map[string]uint32
+	jniLoaded             map[string]bool
+	initDone              map[string]bool
+	libraryNeeded         map[string][]string
+	pthreadKeys           map[uint32]uint64
+	pthreadValues         map[uint32]uint64
+	nextPthreadKey        uint32
+	freePthreadKeys       []uint32
+	pthreadMutexes        map[uint64]bool
+	nativeSymbols         map[string][]loadedNativeSymbol
+	nativeMethodCache     map[nativeMethodKey]NativeMethod
+	jniMethodIDs          map[uint64]jniMethodID
+	jniMethodByKey        map[jniMethodKey]uint64
+	jniFieldIDs           map[uint64]jniFieldID
+	jniFieldByKey         map[jniFieldKey]uint64
+	nextBase              uint64
+	memory                *Memory
+	cpu                   *CPU
+	stubs                 map[string]uint64
+	classes               map[uint64]string
+	classRefs             map[string]uint64
+	objectRefs            map[uint64]guestObjectRef
+	globalRefs            map[uint64]bool
+	staticFields          JNIStaticFieldAccess
+	assignability         JNIReferenceAssignability
+	instanceMethodInvoker JNIInstanceMethodInvoker
+	pendingException      *guestPendingException
+	deletedArrayRefs      map[uint64]bool
+	arrayRoots            map[uint64]uint64
+	localRefFrames        [][]uint64
+	localRefPositions     map[uint64]localRefPosition
+	localRefLive          map[uint64]bool
+	arrays                map[uint64][]float32
+	byteArrays            map[uint64][]byte
+	intArrays             map[uint64][]int32
+	longArrays            map[uint64][]int64
+	shortArrays           map[uint64][]uint16
+	doubleArrays          map[uint64][]float64
+	arrayData             map[uint64]uint64
+	stringBuffers         map[uint64]any
+	registered            []NativeMethod
+	logs                  []GuestLog
+	nextRef               uint64
+	freeRefs              []uint64
+	heapNext              uint64
+	heapLimit             uint64
+	freeHeap              []heapBlock
+	heapAllocs            map[uint64]uint64
+	api                   int
 }
 
 type heapBlock struct{ base, size uint64 }
@@ -471,6 +475,7 @@ func supportedGuestImport(name string) bool {
 		"realloc", "strlen", "strcmp", "strncmp",
 		"pthread_mutex_init", "pthread_mutex_destroy", "pthread_mutex_lock", "pthread_mutex_unlock",
 		"JNIEnv.CallStaticObjectMethod", "JNIEnv.CallStaticObjectMethodV", "JNIEnv.CallStaticObjectMethodA",
+		"JNIEnv.CallIntMethodA", "JNIEnv.CallVoidMethodA",
 		"AndroidBitmap_getInfo", "AndroidBitmap_lockPixels", "AndroidBitmap_unlockPixels",
 		"JNIEnv.GetFloatArrayElements", "JNIEnv.GetPrimitiveArrayCritical",
 		"JNIEnv.ReleaseFloatArrayElements", "JNIEnv.ReleasePrimitiveArrayCritical",
@@ -854,6 +859,7 @@ func (r *Guest) installJNITables() error {
 		23: "JNIEnv.DeleteLocalRef",
 		24: "JNIEnv.IsSameObject", 25: "JNIEnv.NewLocalRef", 31: "JNIEnv.GetObjectClass",
 		33: "JNIEnv.GetMethodID", 113: "JNIEnv.GetStaticMethodID",
+		51: "JNIEnv.CallIntMethodA", 63: "JNIEnv.CallVoidMethodA",
 		114: "JNIEnv.CallStaticObjectMethod", 115: "JNIEnv.CallStaticObjectMethodV",
 		116: "JNIEnv.CallStaticObjectMethodA",
 		94:  "JNIEnv.GetFieldID", 95: "JNIEnv.GetObjectField",
@@ -1298,6 +1304,20 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = result
+	case "JNIEnv.CallIntMethodA", "JNIEnv.CallVoidMethodA":
+		result, err := r.callInstanceMethodA(c, name, x1, x2, x3)
+		if err != nil {
+			return err
+		}
+		if r.pendingException != nil || name == "JNIEnv.CallVoidMethodA" {
+			c.X[0] = 0
+			break
+		}
+		value, ok := jniInt32(result)
+		if !ok {
+			return fmt.Errorf("JNI %s returned %T for %s", name, result, r.jniMethodIDs[x2].signature)
+		}
+		c.X[0] = uint64(uint32(value))
 	case "JNIEnv.DeleteLocalRef":
 		r.DeleteLocalRef(x1)
 	case "JNIEnv.NewGlobalRef":
@@ -2830,6 +2850,89 @@ func (r *Guest) callStaticObjectMethod(c *CPU, variant string, classRef, methodR
 	return r.NewObjectRef(bitmap, "android/graphics/Bitmap")
 }
 
+func (r *Guest) callInstanceMethodA(c *CPU, variant string, receiverRef, methodRef, argumentPointer uint64) (any, error) {
+	method, ok := r.jniMethodIDs[methodRef]
+	if !ok || method.static {
+		return nil, fmt.Errorf("JNI %s received unknown or static method ID %#x", variant, methodRef)
+	}
+	close := strings.IndexByte(method.signature, ')')
+	if close < 0 {
+		return nil, fmt.Errorf("JNI %s received invalid signature %q", variant, method.signature)
+	}
+	returnKind := method.signature[close+1:]
+	if variant == "JNIEnv.CallVoidMethodA" && returnKind != "V" {
+		return nil, fmt.Errorf("JNI %s cannot call method with return type %q", variant, returnKind)
+	}
+	if variant == "JNIEnv.CallIntMethodA" && returnKind != "I" {
+		return nil, fmt.Errorf("JNI %s cannot call method with return type %q", variant, returnKind)
+	}
+	if r.instanceMethodInvoker == nil {
+		return nil, fmt.Errorf("JNI %s has no Java instance-method host", variant)
+	}
+	receiver, ok := r.objectRefs[receiverRef]
+	if receiverRef == 0 || !ok || receiver.identity == nil {
+		return nil, fmt.Errorf("JNI %s received null or unknown receiver %#x", variant, receiverRef)
+	}
+	kinds, err := jniParameterKinds(method.signature)
+	if err != nil {
+		return nil, err
+	}
+	words, err := readJNIArgumentsFromJValues(c.Memory, argumentPointer, kinds)
+	if err != nil {
+		return nil, fmt.Errorf("JNI %s arguments: %w", variant, err)
+	}
+	arguments, err := r.decodeJNIArguments(kinds, words)
+	if err != nil {
+		return nil, fmt.Errorf("JNI %s arguments: %w", variant, err)
+	}
+	return r.instanceMethodInvoker(method.class, method.name, method.signature, receiver.identity, arguments)
+}
+
+func (r *Guest) decodeJNIArguments(kinds []string, words []uint64) ([]any, error) {
+	if len(kinds) != len(words) {
+		return nil, fmt.Errorf("JNI argument count mismatch: %d kinds, %d values", len(kinds), len(words))
+	}
+	arguments := make([]any, len(kinds))
+	for i, kind := range kinds {
+		value := words[i]
+		switch kind {
+		case "L":
+			if value == 0 {
+				arguments[i] = nil
+				continue
+			}
+			object, ok := r.objectRefs[value]
+			if !ok || object.identity == nil {
+				return nil, fmt.Errorf("unknown object reference %#x at parameter %d", value, i)
+			}
+			arguments[i] = object.identity
+		case "Z":
+			if value == 0 {
+				arguments[i] = int32(0)
+			} else {
+				arguments[i] = int32(1)
+			}
+		case "B":
+			arguments[i] = int32(int8(uint8(value)))
+		case "C":
+			arguments[i] = int32(uint16(value))
+		case "S":
+			arguments[i] = int32(int16(uint16(value)))
+		case "I":
+			arguments[i] = int32(uint32(value))
+		case "J":
+			arguments[i] = int64(value)
+		case "F":
+			arguments[i] = float64(math.Float32frombits(uint32(value)))
+		case "D":
+			arguments[i] = math.Float64frombits(value)
+		default:
+			return nil, fmt.Errorf("unsupported JNI parameter kind %q", kind)
+		}
+	}
+	return arguments, nil
+}
+
 func jniParameterKinds(signature string) ([]string, error) {
 	start := strings.IndexByte(signature, '(')
 	end := strings.IndexByte(signature, ')')
@@ -3408,6 +3511,11 @@ func (r *Guest) SetStaticFieldAccess(access JNIStaticFieldAccess) {
 // SetReferenceAssignability attaches the class hierarchy used by reference arrays and JNI stores.
 func (r *Guest) SetReferenceAssignability(check JNIReferenceAssignability) {
 	r.assignability = check
+}
+
+// SetInstanceMethodInvoker connects supported JNI instance calls to the host Java interpreter.
+func (r *Guest) SetInstanceMethodInvoker(invoke JNIInstanceMethodInvoker) {
+	r.instanceMethodInvoker = invoke
 }
 
 // SetPendingException records the first exception raised during a native call, as JNI does.
