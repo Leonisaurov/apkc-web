@@ -1511,5 +1511,22 @@ WebSockets. La suite Go amplia con seis fixtures externas ausentes excluidas ter
 sin exclusiones faltaron `APK_FDROID` y `preview-post.json`, por lo que esa corrida completa no se
 marca verde. El APK mide 5.625 bytes (`cec80697…`), y el WASM mide 19.907.976 bytes
 (`f8fe6d6c…`). El acceso de elemento cubre arrays de referencias; no se implementan aquí los accesos
-tipados para arrays primitivos, asignabilidad/`ArrayStoreException`, excepciones JNI pendientes,
-`<clinit>` ni semántica general ART. Evidencia: [`docs/evidencia/124-jni-campos-arrays.md`](evidencia/124-jni-campos-arrays.md).
+tipados para arrays primitivos, asignabilidad/`ArrayStoreException` ni excepciones JNI pendientes.
+La inicialización de clase ante campos estáticos se mide en §524, sin equivalencia general con ART.
+Evidencia: [`docs/evidencia/124-jni-campos-arrays.md`](evidencia/124-jni-campos-arrays.md).
+
+## §524 — JNI inicializa la clase antes del acceso estático
+
+El guest llama al hook de inicialización en `GetStaticFieldID` y antes de leer o escribir el campo.
+`maquinaDalvik` lo conecta con el estado DEX de `<clinit>`, inicializa la jerarquía de clases y
+reconoce un estático restaurado que ya cambió frente al valor inicial. La APK fixture tiene una
+clase que calcula `initialized=39` desde un método DEX y cuenta `runs`; la DSO usa `FindClass`,
+`GetStaticFieldID` y `GetStaticIntField`. Dos llamadas nativas y la lectura DEX final muestran
+`39, 39, 39, 1`, con una sola ejecución del inicializador.
+
+Pasa en Go nativo, WASM/Node y Chromium; `prueba-pestana.js` termina 270/0, con 602 solicitudes
+locales y cero WebSockets. La suite Go amplia pasa en 146.922 s con seis pruebas de artefactos
+externos ausentes excluidas. El WASM mide 19.915.024 bytes (`f3212a6e…`); la APK mide 6.362 bytes
+(`d98609b6…`). La inicialización cubierta depende de que el DEX y las APIs invocadas sean
+interpretables; concurrencia, verificación/acceso ART y la cadena completa de errores de
+inicializador siguen fuera. Evidencia: [`docs/evidencia/125-jni-inicializacion-clase.md`](evidencia/125-jni-inicializacion-clase.md).

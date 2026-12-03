@@ -7,25 +7,24 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §523
+### Entrega más reciente: §524
 
-El guest ARM64 añade descriptores de array a los campos JNI de objeto y conecta `GetArrayLength`,
-`GetObjectArrayElement` y `SetObjectArrayElement` con los arreglos DEX. La APK de prueba contiene
-una DSO ARM64 sintética que lee y modifica un `Object[]`; el DEX confirma que JNI preserva la
-identidad del objeto y la salida añade `2, 1` a los resultados anteriores. La prueba directa de
-slots cubre también el arreglo en un campo estático. Go nativo y WASM/Node pasan, y Chromium termina
-270/0, 602 solicitudes del mismo origen y cero WebSockets. El WASM mide 19.907.976 bytes (SHA-256
-`f8fe6d6ccf1ccda7cc98db5c32c87184ed76d3104ead82252bf4b7d42dd0d401`); la APK mide 5.625 bytes
-(SHA-256 `cec806971ddf36809fff2ecf35082942339d255b30512f860f5e4445adbe2a7f`). La suite Go amplia
-pasó en 138.053 s con seis pruebas externas omitidas. La corrida sin exclusiones falla por falta de
-`APK_FDROID` y `preview-post.json`; no se cuenta como verde. Los accesos a elementos implementan
-arrays de referencias, no las APIs tipadas de arrays primitivos ni la semántica ART de
-asignabilidad/excepciones. Evidencia: `docs/evidencia/124-jni-campos-arrays.md`.
+El guest inicializa la clase DEX al resolver `GetStaticFieldID` y vuelve a comprobarlo antes de
+leer/escribir campos estáticos; `maquinaDalvik` ejecuta `<clinit>` con el estado y la jerarquía que
+ya usa el intérprete. La APK fixture incluye una DSO ARM64 que encuentra `StaticFields`, obtiene un
+field ID y lee un valor calculado por DEX. Dos llamadas nativas muestran `39, 39`; el DEX vuelve a
+leer `39` y confirma `runs=1`. Go nativo y WASM/Node pasan, y Chromium termina 270/0, 602 solicitudes
+del mismo origen y cero WebSockets. El WASM mide 19.915.024 bytes (SHA-256
+`f3212a6ec38c39c41b725db0d1a6a2f617f56d394076591aa69b4e182894a97f`); la APK mide 6.362 bytes
+(SHA-256 `d98609b67ca6ba09c585d1139d2a8fa41a61d32a0484e3be1d71e8e164ae97f8`). La suite Go amplia
+pasó en 146.922 s con seis pruebas externas omitidas. La inicialización medida se limita a una
+clase y un `<clinit>` interpretable; ART, concurrencia y su cadena completa de errores siguen
+pendientes. Evidencia: `docs/evidencia/125-jni-inicializacion-clase.md`.
 
-La implementación §523 está publicada en el emulador (`e5143df1154ed18432474273d7e922d971b9006c`)
-y en su gitlink de Studio (`6baa18f999c1dddd7d6362a04b8064c60f679056`). Próximo frente de F6: que la
-resolución JNI de campos estáticos respete inicialización de clase y el orden de `<clinit>`; F0 sigue
-abierto y no se declara soporte general por nombre de app.
+§524 está publicado en el emulador (`ecab155325d41d2afc215b2b0b5937785b707833`) y en el gitlink de
+Studio (`634f8b644b94688fda6296aaef09638151db6c03`). Próximo frente de F6: completar los otros tipos
+primitivos de campo JNI y validar sus conversiones Dalvik/ARM64; F0 sigue abierto y no se declara
+soporte general por nombre de app.
 
 ## Actualizaciones anteriores al 2026-12-01
 

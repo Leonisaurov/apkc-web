@@ -306,6 +306,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     16 líneas en Chromium/WASM (270/0, 602 solicitudes locales, 0 WebSockets). WASM de producción:
     19.907.976 bytes (`f8fe6d6c…`); suite Go amplia 138.053 s con seis fixtures externas excluidas.
     Evidencia: `docs/evidencia/124-jni-campos-arrays.md`.
+    Actualización (§524, inicialización de clase por JNI, fecha 2026-12-03): `GetStaticFieldID` y
+    los accesos static llaman al inicializador de clase DEX. La APK con DSO ARM64 confirma
+    `39, 39, 39, 1`: dos lecturas nativas y una ejecución de `<clinit>`. Chromium termina 270/0,
+    602 solicitudes locales y cero WebSockets; suite Go amplia 146.922 s con seis fixtures externas
+    excluidas. WASM: 19.915.024 bytes (`f3212a6e…`). Evidencia:
+    `docs/evidencia/125-jni-inicializacion-clase.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

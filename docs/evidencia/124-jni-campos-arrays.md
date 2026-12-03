@@ -69,7 +69,8 @@ CHROME_BIN=/usr/bin/chromium node studio/prueba-pestana.js
 La ejecución end-to-end cubre un campo de instancia `Object[]`; la ruta de campo estático se cubre
 en la prueba directa de slots. El acceso de elementos solo cubre arreglos de referencias DEX; los
 arreglos primitivos requieren sus funciones JNI tipadas y no se generalizan aquí. No se verifica
-asignabilidad del elemento ni se simulan `ArrayStoreException`, excepciones JNI pendientes, permisos
-de acceso o inicialización `<clinit>` como ART. La DSO es sintética y usa ARM64; la prueba confirma
+asignabilidad del elemento ni se simulan `ArrayStoreException`, excepciones JNI pendientes o permisos
+de acceso. La inicialización de campos estáticos DEX se amplía en §524; aquí no se reproduce su
+semántica completa de ART. La DSO es sintética y usa ARM64; la prueba confirma
 esta ruta del guest Go/WASM, no compatibilidad general con APKs, Bionic, ART, Compose, Termux o
 Godot. Evidencia de pasos previos: §521-§522.

@@ -119,6 +119,12 @@ type JNIStaticFieldAccess interface {
 	SetJNIStaticField(owner, name, signature string, value any) error
 }
 
+// JNIStaticFieldInitializer initializes a declaring class before its first active JNI access to a
+// static field. Hosts without class-initialization semantics can omit this optional interface.
+type JNIStaticFieldInitializer interface {
+	InitializeJNIStaticField(owner, name, signature string) error
+}
+
 // JNIObjectField identifies an object value exposed by a host field adapter. The returned identity
 // must be a non-nil pointer and class must be an internal JVM name, such as java/lang/Object.
 type JNIObjectField interface {
@@ -1144,6 +1150,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		if err != nil {
 			return err
 		}
+		field := r.jniFieldIDs[id]
+		if err := r.initializeJNIStaticField(field); err != nil {
+			return fmt.Errorf("JNI GetStaticFieldID %s.%s: %w", field.class, field.name, err)
+		}
 		c.X[0] = id
 	case "JNIEnv.GetObjectField":
 		field, ok := r.jniFieldIDs[x2]
@@ -1185,6 +1195,9 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		if r.classes[x1] == "" || r.staticFields == nil {
 			return fmt.Errorf("JNI GetStaticObjectField has no DEX static-field adapter for class reference %#x", x1)
+		}
+		if err := r.initializeJNIStaticField(field); err != nil {
+			return fmt.Errorf("JNI GetStaticObjectField %s.%s: %w", field.class, field.name, err)
 		}
 		value, found, err := r.staticFields.GetJNIStaticField(field.class, field.name, field.signature)
 		if err != nil {
@@ -1326,6 +1339,9 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		if r.classes[x1] == "" || r.staticFields == nil {
 			return fmt.Errorf("JNI %s has no DEX static-field adapter for class reference %#x", name, x1)
 		}
+		if err := r.initializeJNIStaticField(field); err != nil {
+			return fmt.Errorf("JNI %s %s.%s: %w", name, field.class, field.name, err)
+		}
 		value, found, err := r.staticFields.GetJNIStaticField(field.class, field.name, field.signature)
 		if err != nil {
 			return fmt.Errorf("JNI %s %s.%s: %w", name, field.class, field.name, err)
@@ -1361,6 +1377,9 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		if r.classes[x1] == "" || r.staticFields == nil {
 			return fmt.Errorf("JNI %s has no DEX static-field adapter for class reference %#x", name, x1)
 		}
+		if err := r.initializeJNIStaticField(field); err != nil {
+			return fmt.Errorf("JNI %s %s.%s: %w", name, field.class, field.name, err)
+		}
 		if err := r.staticFields.SetJNIStaticField(field.class, field.name, field.signature, value); err != nil {
 			return fmt.Errorf("JNI %s %s.%s: %w", name, field.class, field.name, err)
 		}
@@ -1371,6 +1390,9 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		if r.classes[x1] == "" || r.staticFields == nil {
 			return fmt.Errorf("JNI SetStaticObjectField has no DEX static-field adapter for class reference %#x", x1)
+		}
+		if err := r.initializeJNIStaticField(field); err != nil {
+			return fmt.Errorf("JNI SetStaticObjectField %s.%s: %w", field.class, field.name, err)
 		}
 		var value any
 		if x3 != 0 {
@@ -2281,6 +2303,14 @@ func (r *Guest) Image() *Image { return r.image }
 // SetStaticFieldAccess attaches the DEX storage adapter used by JNI static field slots.
 func (r *Guest) SetStaticFieldAccess(access JNIStaticFieldAccess) {
 	r.staticFields = access
+}
+
+func (r *Guest) initializeJNIStaticField(field jniFieldID) error {
+	initializer, ok := r.staticFields.(JNIStaticFieldInitializer)
+	if !ok {
+		return nil
+	}
+	return initializer.InitializeJNIStaticField(field.class, field.name, field.signature)
 }
 
 // RegisteredMethods returns a copy of the methods recorded by JNI RegisterNatives.
