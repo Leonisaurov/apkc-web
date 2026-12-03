@@ -1777,3 +1777,12 @@ Chromium termina 270/0, 588 solicitudes locales y cero WebSockets. WASM: 20.284.
 (`0c4ea5c9…`); APK: 16.739 bytes (`e6b4ebeb…`); DSO: 4.928 bytes (`f36d179c…`). La suite raíz
 con seis exclusiones termina en 142.059 s. Evidencia:
 [`docs/evidencia/140-jni-long-callbacks.md`](evidencia/140-jni-long-callbacks.md).
+
+## §540 — una DSO ARM64 recibe un `double` desde callback DEX
+
+`CallDoubleMethodA` (slot 60) invoca `readCallbackDouble()D`, lee `return-wide` como bits IEEE-754 y
+entrega `3.125` en `D0`. El test directo comprueba los 64 bits y la APK valida el cruce completo con
+una DSO ARM64. Go nativo, WASM/Node y Chromium pasan; Chromium termina 270/0 con 583 solicitudes
+locales y cero WebSockets. WASM: 20.288.673 bytes (`016d8616…`); APK: 17.389 bytes (`9946e254…`);
+DSO: 4.928 bytes (`43ce93b8…`). La suite raíz con seis exclusiones termina en 150.317 s. Evidencia:
+[`docs/evidencia/141-jni-double-callbacks.md`](evidencia/141-jni-double-callbacks.md).

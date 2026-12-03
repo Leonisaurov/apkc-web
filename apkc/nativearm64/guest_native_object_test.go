@@ -1658,6 +1658,38 @@ func TestGuestJNIInstanceLongMethodAPreserves64Bits(t *testing.T) {
 	}
 }
 
+func TestGuestJNIInstanceDoubleMethodAReturnsInD0(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver := &nativeObjectFixture{value: 7}
+	receiverRef, err := runtime.NewObjectRef(receiver, "fixture/Callback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	method, err := runtime.methodID("fixture/Callback", "readCallbackDouble", "()D", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const result = 3.125
+	runtime.SetInstanceMethodInvoker(func(owner, name, signature string, actualReceiver any, args []any) (any, error) {
+		if owner != "fixture/Callback" || name != "readCallbackDouble" || signature != "()D" ||
+			actualReceiver != receiver || len(args) != 0 {
+			t.Fatalf("host double callback=(%q,%q,%q,%T,%#v), want readCallbackDouble()D", owner, name, signature, actualReceiver, args)
+		}
+		return int64(math.Float64bits(result)), nil
+	})
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+		runtime.JNIEnvHandle(), receiverRef, method, 0
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.CallDoubleMethodA"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := binary.LittleEndian.Uint64(runtime.cpu.V[0][:8]), math.Float64bits(result); got != want {
+		t.Fatalf("CallDoubleMethodA returned D0 bits %#x, want %#x", got, want)
+	}
+}
+
 func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

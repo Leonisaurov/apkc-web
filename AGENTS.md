@@ -397,6 +397,11 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     raíz (142.059 s con seis exclusiones) y Chromium pasan; Chromium termina 270/0, 588 solicitudes
     locales y cero WebSockets. Las demás firmas/familias JNI y APIs externas siguen pendientes.
     Evidencia: `docs/evidencia/140-jni-long-callbacks.md`.
+    Actualización (§540, callback DEX `double`, fecha 2026-12-03): `CallDoubleMethodA` usa el slot
+    60, convierte el patrón IEEE-754 del `return-wide` DEX y entrega `3.125` en D0. Go nativo,
+    WASM/Node, suite raíz (150.317 s con seis exclusiones) y Chromium pasan; Chromium termina 270/0,
+    583 solicitudes locales y cero WebSockets. Evidencia:
+    `docs/evidencia/141-jni-double-callbacks.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

@@ -7,7 +7,16 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §539 — callback DEX `long` desde una DSO
+### Entrega más reciente: §540 — callback DEX `double` desde una DSO
+
+`CallDoubleMethodA` (slot 60) invoca `readCallbackDouble()D` y retorna `3.125` en `D0`. El puente
+interpreta el patrón IEEE-754 que DEX devuelve por `return-wide` como `int64`. Pasa en Go nativo,
+WASM/Node y Chromium. Chromium termina **270/0**, con 583 solicitudes locales y cero WebSockets.
+WASM: 20.288.673 bytes (`016d8616…`); APK: 17.389 bytes (`9946e254…`); DSO: 4.928 bytes
+(`43ce93b8…`). La suite raíz con seis exclusiones externas termina `ok github.com/ajinasokan/apkc
+150.317s`. Evidencia: `docs/evidencia/141-jni-double-callbacks.md`.
+
+### Entrega anterior: §539 — callback DEX `long` desde una DSO
 
 `CallLongMethodA` pasa `1099511627786` en `jvalue.j`; DEX suma 7 y retorna `1099511627793` sin
 truncarlo. Pasa en Go, WASM/Node y Chromium. La matriz de Chromium termina **270/0**, con 588
@@ -22,7 +31,7 @@ termina `ok github.com/ajinasokan/apkc 142.059s`; `nativearm64` pasa en 0.063 s.
 La suite raíz termina en 141.420 s con seis exclusiones; Chromium 270/0 con 603 solicitudes locales
 y cero WebSockets. Evidencia: `docs/evidencia/139-jni-boolean-callbacks.md`.
 
-Los callbacks cubren solo `CallLongMethodA`, `CallBooleanMethodA`, `CallObjectMethodA`,
+Los callbacks cubren solo `CallDoubleMethodA`, `CallLongMethodA`, `CallBooleanMethodA`, `CallObjectMethodA`,
 `CallVoidMethodA` y `CallIntMethodA` con métodos disponibles en DEX; las demás familias y variantes
 JNI, llamadas a APIs externas y resolución completa de IDs siguen pendientes.
 

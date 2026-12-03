@@ -475,7 +475,7 @@ func supportedGuestImport(name string) bool {
 		"realloc", "strlen", "strcmp", "strncmp",
 		"pthread_mutex_init", "pthread_mutex_destroy", "pthread_mutex_lock", "pthread_mutex_unlock",
 		"JNIEnv.CallStaticObjectMethod", "JNIEnv.CallStaticObjectMethodV", "JNIEnv.CallStaticObjectMethodA",
-		"JNIEnv.CallObjectMethodA", "JNIEnv.CallBooleanMethodA", "JNIEnv.CallIntMethodA", "JNIEnv.CallLongMethodA", "JNIEnv.CallVoidMethodA",
+		"JNIEnv.CallObjectMethodA", "JNIEnv.CallBooleanMethodA", "JNIEnv.CallIntMethodA", "JNIEnv.CallLongMethodA", "JNIEnv.CallDoubleMethodA", "JNIEnv.CallVoidMethodA",
 		"AndroidBitmap_getInfo", "AndroidBitmap_lockPixels", "AndroidBitmap_unlockPixels",
 		"JNIEnv.GetFloatArrayElements", "JNIEnv.GetPrimitiveArrayCritical",
 		"JNIEnv.ReleaseFloatArrayElements", "JNIEnv.ReleasePrimitiveArrayCritical",
@@ -859,7 +859,7 @@ func (r *Guest) installJNITables() error {
 		23: "JNIEnv.DeleteLocalRef",
 		24: "JNIEnv.IsSameObject", 25: "JNIEnv.NewLocalRef", 31: "JNIEnv.GetObjectClass",
 		33: "JNIEnv.GetMethodID", 113: "JNIEnv.GetStaticMethodID",
-		36: "JNIEnv.CallObjectMethodA", 39: "JNIEnv.CallBooleanMethodA", 51: "JNIEnv.CallIntMethodA", 54: "JNIEnv.CallLongMethodA", 63: "JNIEnv.CallVoidMethodA",
+		36: "JNIEnv.CallObjectMethodA", 39: "JNIEnv.CallBooleanMethodA", 51: "JNIEnv.CallIntMethodA", 54: "JNIEnv.CallLongMethodA", 60: "JNIEnv.CallDoubleMethodA", 63: "JNIEnv.CallVoidMethodA",
 		114: "JNIEnv.CallStaticObjectMethod", 115: "JNIEnv.CallStaticObjectMethodV",
 		116: "JNIEnv.CallStaticObjectMethodA",
 		94:  "JNIEnv.GetFieldID", 95: "JNIEnv.GetObjectField",
@@ -1304,7 +1304,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = result
-	case "JNIEnv.CallObjectMethodA", "JNIEnv.CallBooleanMethodA", "JNIEnv.CallIntMethodA", "JNIEnv.CallLongMethodA", "JNIEnv.CallVoidMethodA":
+	case "JNIEnv.CallObjectMethodA", "JNIEnv.CallBooleanMethodA", "JNIEnv.CallIntMethodA", "JNIEnv.CallLongMethodA", "JNIEnv.CallDoubleMethodA", "JNIEnv.CallVoidMethodA":
 		result, err := r.callInstanceMethodA(c, name, x1, x2, x3)
 		if err != nil {
 			return err
@@ -1339,6 +1339,14 @@ func (r *Guest) callImport(c *CPU, name string) error {
 				return fmt.Errorf("JNI %s returned %T for %s", name, result, r.jniMethodIDs[x2].signature)
 			}
 			c.X[0] = uint64(value)
+			break
+		}
+		if name == "JNIEnv.CallDoubleMethodA" {
+			value, ok := jniFloat64(result)
+			if !ok {
+				return fmt.Errorf("JNI %s returned %T for %s", name, result, r.jniMethodIDs[x2].signature)
+			}
+			binary.LittleEndian.PutUint64(c.V[0][:8], math.Float64bits(value))
 			break
 		}
 		value, ok := jniInt32(result)
@@ -2900,6 +2908,9 @@ func (r *Guest) callInstanceMethodA(c *CPU, variant string, receiverRef, methodR
 	if variant == "JNIEnv.CallLongMethodA" && returnKind != "J" {
 		return nil, fmt.Errorf("JNI %s cannot call method with return type %q", variant, returnKind)
 	}
+	if variant == "JNIEnv.CallDoubleMethodA" && returnKind != "D" {
+		return nil, fmt.Errorf("JNI %s cannot call method with return type %q", variant, returnKind)
+	}
 	if variant == "JNIEnv.CallObjectMethodA" && !jniReferenceFieldSignature(returnKind) {
 		return nil, fmt.Errorf("JNI %s cannot call method with return type %q", variant, returnKind)
 	}
@@ -3767,6 +3778,9 @@ func jniFloat64(value any) (float64, bool) {
 		return number, true
 	case float32:
 		return float64(number), true
+	case int64:
+		// A DEX return-wide carries the raw IEEE-754 bits for a declared double.
+		return math.Float64frombits(uint64(number)), true
 	default:
 		return 0, false
 	}

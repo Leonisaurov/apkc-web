@@ -90,7 +90,9 @@ ofrece Studio.
   `isPositive(5)`/`isPositive(0)` a `1, 0` y lo confirma en Chromium. Quedan las demás familias
   `Call*Method`, variantes `V`, callbacks a APIs Java externas, covarianza de retorno y resolución
   completa de IDs. §539 añade `CallLongMethodA` con argumento y retorno de 64 bits: la APK verifica
-  `1099511627786 + 7 = 1099511627793` en los tres targets. Strings fuera de las funciones
+  `1099511627786 + 7 = 1099511627793` en los tres targets. §540 añade `CallDoubleMethodA`, decodifica
+  los bits IEEE-754 que DEX entrega por `return-wide` y retorna `3.125` en `D0` en Go, WASM/Node y
+  Chromium. Strings fuera de las funciones
   medidas en §§518-519, matrices aparte de `float[]`,
   dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports ajenos a la
   lista Go y otros ABI también siguen pendientes.
@@ -348,8 +350,9 @@ comportamiento; fallos con stack y método de DEX identificables.
    un campo por callback JNI y recupera el valor mediante otra llamada. §537 conecta
    `CallObjectMethodA` y conserva la identidad al volver un objeto DEX a través de la DSO. §538
    implementa `CallBooleanMethodA` con argumentos `jvalue.i` y normaliza el retorno DEX a `jboolean`;
-   §539 implementa `CallLongMethodA` para `jvalue.j` y conserva los 64 bits de extremo a extremo.
-   Permanecen pendientes las demás familias/variantes de llamada, callbacks a APIs Java externas, la política
+   §539 implementa `CallLongMethodA` para `jvalue.j` y conserva los 64 bits de extremo a extremo;
+   §540 añade `CallDoubleMethodA` y conserva el resultado IEEE-754 de DEX a `D0`. Permanecen
+   pendientes las demás familias/variantes de llamada, callbacks a APIs Java externas, la política
    general JNI mientras una excepción está pendiente y covarianza de retorno JNI,
    la cadena ART de errores de inicializador, otros objetos creados desde JNI y llamadas Java desde
    un `jmethodID`.
