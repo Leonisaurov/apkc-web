@@ -2063,3 +2063,14 @@ de callbacks String pasan en WASM/Node (1.595 s); suite amplia 131.828 s con sei
 Chromium **270/0**, 602 solicitudes locales y cero WebSockets. APK 2.143 B (`68efdff4…`), DSO
 4.928 B (`9aedf7ae…`) y WASM 20.073.871 B (`77bd2d20…`); gzip servido 4.960.284 B (`6cdd6ad1…`).
 Evidencia: [`docs/evidencia/161-jni-string-substring-object-callback.md`](evidencia/161-jni-string-substring-object-callback.md).
+
+## §561 — callback JNI a `String.concat(String)` con retorno de objeto
+
+El stub Java concatena el receptor y el argumento String; null lanza `NullPointerException`. Una
+DSO ARM64 ejecuta `GetMethodID`/`CallObjectMethodA`, pasa el segundo `jstring` en `jvalue.l` y
+devuelve el resultado como referencia `GuestString` que vuelve a DEX. `equals` valida `Hola ñ`,
+`A😀` y concatenación con receptor vacío (`1,1,1`). Focal nativa 0.029 s y WASM/Node 2.088 s;
+suite amplia 129.664 s con seis exclusiones; Chromium **270/0**, 596 solicitudes locales y cero
+WebSockets. APK 2.154 B (`8931f46a…`), DSO 4.928 B (`983439e1…`) y WASM 20.076.370 B
+(`7ae72f49…`); gzip servido 4.961.153 B (`172ceff2…`). Evidencia:
+[`docs/evidencia/162-jni-string-concat-callback.md`](evidencia/162-jni-string-concat-callback.md).

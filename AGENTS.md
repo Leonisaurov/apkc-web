@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 530 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 531 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -494,6 +494,14 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     suite amplia 131.828 s con seis exclusiones; Chromium 270/0, 602 solicitudes locales y cero
     WebSockets. APK `68efdff4…`, DSO `9aedf7ae…`, WASM `77bd2d20…`. Evidencia:
     `docs/evidencia/161-jni-string-substring-object-callback.md`.
+    Actualización (§561, callback JNI a `String.concat(String)`, fecha 2026-12-03): pin vigente del
+    emulador `fbaaaf8b277c7291eb8a7ed76d93c8883272a3b1`, gitlink vigente de Studio
+    `d205476da18a7fb8a43e5163962547641ba01fc9`; las guardias deben coincidir. Se valida un
+    argumento `jstring` y un retorno String como referencia DEX (`1,1,1`); el test directo comprueba
+    Unicode, cadena vacía y NPE de null. Focal nativa 0.029 s y WASM/Node 2.088 s; suite amplia
+    129.664 s con seis exclusiones; Chromium 270/0, 596 solicitudes locales y cero WebSockets.
+    APK `8931f46a…`, DSO `983439e1…`, WASM `7ae72f49…`. Evidencia:
+    `docs/evidencia/162-jni-string-concat-callback.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

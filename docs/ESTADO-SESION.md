@@ -7,15 +7,20 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §560 — retorno objeto String por JNI
+### Entrega más reciente: §561 — callback JNI a `String.concat(String)`
 
-Una DSO ARM64 usa `CallObjectMethodA` para ejecutar `String.substring(I)String`. El resultado del
-stub se convierte a referencia `GuestString`, vuelve a DEX y se valida con `equals` para `ñ`, un
-emoji y una cadena vacía (`1,1,1`). La focal nativa, callbacks String en WASM/Node, suite amplia,
-build WASM, `node prueba.js` y Chromium pasan. La suite termina en 131.828 s con seis exclusiones;
-Chromium da 270/270, 602 solicitudes locales y cero WebSockets. El emulador está fijado en
-`25b45688ddca38dcfa3c96e1ebb8441e3bafce33`; el gitlink de Studio en
-`84a40756981ec44126eb4d72446aed4b1a9d3086`. Detalles y hashes:
+Una DSO ARM64 pasa un `jstring` a `String.concat(String)` por `CallObjectMethodA`; el objeto devuelto
+regresa a DEX y `equals` valida concatenación con ñ, emoji y receptor vacío (`1,1,1`). Go nativo,
+callbacks String en WASM/Node, suite amplia, build WASM, `node prueba.js` y Chromium pasan. La suite
+termina en 129.664 s con seis exclusiones; Chromium da 270/270, 596 solicitudes locales y cero
+WebSockets. El emulador está fijado en `fbaaaf8b277c7291eb8a7ed76d93c8883272a3b1`; el gitlink de
+Studio en `d205476da18a7fb8a43e5163962547641ba01fc9`. Detalles y hashes:
+[`docs/evidencia/162-jni-string-concat-callback.md`](evidencia/162-jni-string-concat-callback.md).
+
+### Entrega anterior: §560 — retorno objeto String por JNI
+
+Focal WASM/Node 1.595 s; suite amplia 131.828 s; Chromium 270/0, 602 solicitudes locales y cero
+WebSockets. Evidencia:
 [`docs/evidencia/161-jni-string-substring-object-callback.md`](evidencia/161-jni-string-substring-object-callback.md).
 
 ### Entrega anterior: §559 — callback JNI a `String.indexOf(String)`
