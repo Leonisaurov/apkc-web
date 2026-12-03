@@ -7,7 +7,9 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-02
 
-### Entrega más reciente: §532
+### Entrega más reciente: §533
+
+### Entrega anterior: §532
 
 `NewObjectArray` crea un array de referencias con tipo y longitud, propaga el elemento inicial y
 registra el handle en el frame local. Una APK DEX/DSO devuelve `String[]`; DEX verifica longitud 2 y
@@ -17,9 +19,20 @@ con 602 solicitudes locales y cero WebSockets. APK: 11.967 bytes (`489299cc…`)
 (`f4cc4218…`); WASM: 19.919.169 bytes (`f0bc6854…`). Evidencia:
 `docs/evidencia/133-jni-object-arrays-newobjectarray.md`.
 
-§532 está pendiente de publicar en los tres repositorios. El siguiente corte abordará asignabilidad
-de clases/interfaces y arrays anidados; después quedan covarianza de retornos JNI, `ArrayStoreException`,
-argumentos/retornos escalares `double`, semántica de errores y callbacks ART. F0 permanece abierto.
+### Entrega §533: argumentos y retornos escalares JNI `double`
+
+AAPCS64 transporta argumentos `float`/`double` mezclados por V0–V7. La DSO de la APK recibe
+`1.5f` y `2.625`, retorna `4.125` en D0 y DEX verifica el resultado. `nativearm64` completo,
+la APK y la suite raíz con seis exclusiones por fixtures ausentes pasan en Go nativo; la APK pasa
+además en WASM/Node y Chromium. Chromium termina 270/0, con 597 solicitudes locales y cero
+WebSockets. WASM producción 19.922.115 bytes (`49cd4558…`); APK 12.505 bytes (`380665f9…`), DSO
+4.928 bytes (`a801e2b8…`). Evidencia: `docs/evidencia/134-jni-double-escalar.md`.
+
+§532 está publicado en el emulador (`529f992…`), el gitlink de Studio (`6162ca2…`) y el padre
+(`27d2dad…`). §533 está publicado en el emulador (`3da465aad8a5cb38b2acbbbeef13a9e666192df6`)
+y Studio (`3941b98644e895d7d913ad37fd4e88205a290b4c`); este commit del padre registra el gitlink,
+la implementación, sus pruebas y evidencia. El siguiente corte seguirá con asignabilidad de arrays
+de referencias, `ArrayStoreException` y arrays anidados; F0 permanece abierto.
 
 ### Entrega anterior: §529
 

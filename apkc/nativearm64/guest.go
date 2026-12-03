@@ -3248,6 +3248,26 @@ func (r *Guest) CallFloat32(entry uint64, args []uint64, floats []float32) (floa
 	return r.callFloat32(entry, args, floats)
 }
 
+// CallWithFP executes guest code with mixed scalar float/double arguments and returns both x0 and
+// the low 64 bits of v0. JNI uses the latter for float and double method results.
+func (r *Guest) CallWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgument) (uint64, uint64, error) {
+	integer, fp, err := r.cpu.CallWithFP(entry, probeStop, probeStack+0x100000-0x100, args, fpArgs)
+	if err != nil {
+		return 0, 0, fmt.Errorf("%w (pc=%#x x0=%#x sp=%#x)", err, r.cpu.PC, r.cpu.X[0], r.cpu.SP)
+	}
+	return integer, fp, nil
+}
+
+// CallFloat64 invokes guest code with double-precision arguments and returns scalar d0.
+func (r *Guest) CallFloat64(entry uint64, args []uint64, floats []float64) (float64, error) {
+	fpArgs := make([]ScalarFloatArgument, len(floats))
+	for i, value := range floats {
+		fpArgs[i] = Float64Argument(value)
+	}
+	_, bits, err := r.CallWithFP(entry, args, fpArgs)
+	return math.Float64frombits(bits), err
+}
+
 // Image returns the most recently loaded ELF image.
 func (r *Guest) Image() *Image { return r.image }
 

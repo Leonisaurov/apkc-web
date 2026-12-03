@@ -74,13 +74,12 @@ ofrece Studio.
   compartido de 16 bits, pero descriptor, signo y API host diferenciados; una APK DEX/DSO confirma
   `65537, 1, -32750, -32750` en Go nativo, WASM/Node y Chromium. §530 implementa `double[]` con
   elementos, regiones, acceso crítico y una APK que comprueba `4.0 → 2.0` al volver al DEX en los
-  tres targets. Siguen pendientes arrays creados/devueltos por JNI, argumentos/retornos escalares
-  `double` en métodos JNI, la
-  asignabilidad de elementos, semántica completa de excepciones e inicialización concurrente,
-  validación
-  ART de tipos/accesibilidad y JNI completo; tampoco equivale a ejecutar una app real completa.
-  Strings fuera de las funciones medidas en §§518-519, `double` en argumentos/retorno de métodos JNI,
-  matrices aparte de `float[]`,
+  tres targets. §531 devuelve arrays primitivos creados por JNI; §532 devuelve `String[]` y conserva
+  identidad; §533 transporta argumentos escalares `float`/`double` mezclados y retorna `double` desde
+  D0 en una APK/DSO. Siguen pendientes asignabilidad general, arrays anidados y `ArrayStoreException`,
+  semántica completa de excepciones e inicialización concurrente, validación ART de tipos/accesibilidad
+  y JNI completo; tampoco equivale a ejecutar una app real completa. Strings fuera de las funciones
+  medidas en §§518-519, matrices aparte de `float[]`,
   dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports ajenos a la
   lista Go y otros ABI también siguen pendientes.
 - **AAB:** se puede construir, firmar y verificar. Aún no se genera un APK desde un AAB de entrada,
@@ -328,8 +327,10 @@ comportamiento; fallos con stack y método de DEX identificables.
    JNI a un arreglo Dalvik con descriptor, signo y ancho preservados; una DSO crea `[D` y DEX
    comprueba longitud y elementos en Go, WASM/Node y Chromium. §532 implementa `NewObjectArray`
    (slot 172) y el retorno de `String[]`: DEX confirma descriptor, longitud e identidad compartida
-   entre elementos en Go, WASM/Node y Chromium. Siguen pendientes asignabilidad general de clases e
-   interfaces, covarianza de retorno, arrays anidados y `ArrayStoreException`,
+   entre elementos en Go, WASM/Node y Chromium. §533 transporta argumentos escalares `float`/`double`
+   mezclados por V0–V7 y retorna `double` por D0; la APK fixture verifica `4.125` en los tres
+   targets. Siguen pendientes asignabilidad general de clases e interfaces, covarianza de retorno,
+   arrays anidados y `ArrayStoreException`,
    la cadena ART de errores de inicializador, otros objetos creados desde JNI y llamadas Java desde
    un `jmethodID`.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo

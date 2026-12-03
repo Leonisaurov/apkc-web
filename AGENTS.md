@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 502 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 503 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -360,6 +360,11 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     WASM mide 19.919.169 bytes (`f0bc6854…`). Sigue pendiente asignabilidad general de clases,
     covarianza, `ArrayStoreException` y arrays anidados. Evidencia:
     `docs/evidencia/133-jni-object-arrays-newobjectarray.md`.
+    Actualización (§533, escalares JNI `float`/`double`, fecha 2026-12-02): argumentos mezclados
+    viajan en V0–V7 de AAPCS64 y `double` retorna por D0. Una APK/DSO calcula `1.5f + 2.625 =
+    4.125` en Go, WASM/Node y Chromium; Chromium termina 270/0 con 597 solicitudes locales.
+    WASM de producción: 19.922.115 bytes (`49cd4558…`). Evidencia:
+    `docs/evidencia/134-jni-double-escalar.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

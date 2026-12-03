@@ -1671,3 +1671,21 @@ fixtures ausentes. Chromium: 270/0, 602 solicitudes locales, cero WebSockets. WA
 Siguen pendientes asignabilidad general de clases/interfaces, covarianza de retorno, arrays
 anidados creados en JNI, `ArrayStoreException`, excepciones JNI y semántica ART completa. La
 integración solo verifica una ruta `String[]` y no afirma compatibilidad general de apps.
+
+
+## §533 — JNI transporta argumentos y retornos escalares `double`
+
+El guest Go acepta argumentos `float` y `double` mezclados en V0–V7 de AAPCS64 y devuelve el
+valor escalar desde los 64 bits inferiores de V0. El puente JNI asigna `D` a los registros FP,
+acepta `D` como descriptor de retorno y lo copia a DEX.
+
+Una APK DEX/DSO comprueba `NativeBridge.mixDouble(float, double)`: `1.5f + 2.625` devuelve `4.125`.
+La prueba de CPU ejecuta instrucciones ARM64 con S0, D1 y D0. `nativearm64`, la APK y la suite raíz
+(con seis exclusiones por fixtures ausentes) pasan en Go nativo; la ruta integrada también pasa en
+WASM/Node. WASM de producción: 19.922.115 bytes (`49cd4558…`). Chromium termina 270/0, con 597
+solicitudes locales y cero WebSockets. APK: 12.505 bytes (`380665f9…`); DSO: 4.928 bytes
+(`a801e2b8…`). Evidencia: [`docs/evidencia/134-jni-double-escalar.md`](evidencia/134-jni-double-escalar.md).
+
+Esto cubre argumentos y retornos escalares `float`/`double` en la ruta medida, no las restantes
+operaciones JNI, callbacks, excepciones ART ni compatibilidad general de Bionic o de aplicaciones.
+F0 sigue abierto.

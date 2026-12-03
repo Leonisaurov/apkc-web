@@ -190,6 +190,35 @@ func TestAArch64ScalarFloatWidthConversions(t *testing.T) {
 	})
 }
 
+func TestAArch64CallWithMixedFloatAndDoubleArgumentsReturnsDouble(t *testing.T) {
+	memory := NewMemory()
+	words := []uint32{
+		0x1e22c002, // fcvt d2, s0
+		0x1e612840, // fadd d0, d2, d1
+		0xd2800540, // movz x0, #42
+		0xd65f03c0, // ret
+	}
+	code := make([]byte, len(words)*4)
+	for i, word := range words {
+		binary.LittleEndian.PutUint32(code[i*4:], word)
+	}
+	if err := memory.Map(0x1000, code); err != nil {
+		t.Fatal(err)
+	}
+	cpu := NewCPU(memory)
+	integer, result, err := cpu.CallWithFP(0x1000, 0x2000, 0x4000, nil,
+		[]ScalarFloatArgument{Float32Argument(1.5), Float64Argument(2.5)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if integer != 42 {
+		t.Fatalf("integer return=%d, want 42", integer)
+	}
+	if got := math.Float64frombits(result); got != 4.0 {
+		t.Fatalf("double return=%v, want 4.0", got)
+	}
+}
+
 func TestAArch64MultiplyAccumulateAndMulAlias(t *testing.T) {
 	for _, test := range []struct {
 		name string

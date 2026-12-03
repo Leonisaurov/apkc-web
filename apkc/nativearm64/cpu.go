@@ -148,6 +148,22 @@ type CPU struct {
 	decoded        map[uint64]decodedInstruction
 }
 
+// ScalarFloatArgument is one AAPCS64 scalar argument in the SIMD/FP register bank.
+type ScalarFloatArgument struct {
+	bits  uint64
+	width uint8
+}
+
+// Float32Argument constructs a single-precision AAPCS64 argument.
+func Float32Argument(value float32) ScalarFloatArgument {
+	return ScalarFloatArgument{bits: uint64(math.Float32bits(value)), width: 4}
+}
+
+// Float64Argument constructs a double-precision AAPCS64 argument.
+func Float64Argument(value float64) ScalarFloatArgument {
+	return ScalarFloatArgument{bits: math.Float64bits(value), width: 8}
+}
+
 func NewCPU(memory *Memory) *CPU {
 	return &CPU{Memory: memory, Imports: make(map[uint64]ImportFunc), MaxSteps: 2_000_000,
 		decoded: make(map[uint64]decodedInstruction)}
@@ -156,18 +172,28 @@ func NewCPU(memory *Memory) *CPU {
 // Call invokes guest code using the AAPCS64 integer argument registers and a caller-owned stack.
 // fpArgs supplies the first scalar float arguments in s0-s7. Return is in x0.
 func (c *CPU) Call(entry, stop, stackTop uint64, args []uint64, fpArgs []float32) (uint64, error) {
-	value, _, err := c.call(entry, stop, stackTop, args, fpArgs)
+	values := make([]ScalarFloatArgument, len(fpArgs))
+	for i, value := range fpArgs {
+		values[i] = Float32Argument(value)
+	}
+	value, _, err := c.CallWithFP(entry, stop, stackTop, args, values)
 	return value, err
 }
 
 // CallFloat32 invokes guest code and returns the scalar result from s0. Integer arguments still
 // use x0-x7 and float arguments use s0-s7 according to AAPCS64.
 func (c *CPU) CallFloat32(entry, stop, stackTop uint64, args []uint64, fpArgs []float32) (float32, error) {
-	_, value, err := c.call(entry, stop, stackTop, args, fpArgs)
-	return value, err
+	values := make([]ScalarFloatArgument, len(fpArgs))
+	for i, value := range fpArgs {
+		values[i] = Float32Argument(value)
+	}
+	_, bits, err := c.CallWithFP(entry, stop, stackTop, args, values)
+	return math.Float32frombits(uint32(bits)), err
 }
 
-func (c *CPU) call(entry, stop, stackTop uint64, args []uint64, fpArgs []float32) (uint64, float32, error) {
+// CallWithFP invokes guest code with mixed single- and double-precision AAPCS64 arguments and
+// returns x0 plus the low 64 bits of v0, which hold scalar float/double results.
+func (c *CPU) CallWithFP(entry, stop, stackTop uint64, args []uint64, fpArgs []ScalarFloatArgument) (uint64, uint64, error) {
 	if c.Memory == nil {
 		return 0, 0, fmt.Errorf("AArch64 CPU has no guest memory")
 	}
@@ -185,12 +211,19 @@ func (c *CPU) call(entry, stop, stackTop uint64, args []uint64, fpArgs []float32
 		c.X[i] = v
 	}
 	for i, v := range fpArgs {
-		binary.LittleEndian.PutUint32(c.V[i][:4], math.Float32bits(v))
+		switch v.width {
+		case 4:
+			binary.LittleEndian.PutUint32(c.V[i][:4], uint32(v.bits))
+		case 8:
+			binary.LittleEndian.PutUint64(c.V[i][:8], v.bits)
+		default:
+			return 0, 0, fmt.Errorf("invalid scalar FP argument width %d", v.width)
+		}
 	}
 	c.SP, c.PC, c.X[30], c.Steps = stackTop, entry, stop, 0
 	for c.Steps < c.MaxSteps {
 		if c.PC == stop {
-			return c.X[0], math.Float32frombits(binary.LittleEndian.Uint32(c.V[0][:4])), nil
+			return c.X[0], binary.LittleEndian.Uint64(c.V[0][:8]), nil
 		}
 		if fn := c.Imports[c.PC]; fn != nil {
 			if err := fn(c); err != nil {
