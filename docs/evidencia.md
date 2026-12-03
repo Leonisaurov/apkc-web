@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§553` (523 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§555` (525 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -569,6 +569,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §552 | El guest limita las llamadas JNI mientras una excepción está pendiente y mantiene las operaciones de recuperación | [153-jni-pending-exception-policy.md](evidencia/153-jni-pending-exception-policy.md) |
 | §553 | Las llamadas JNI de objeto validan el tipo dinámico contra el descriptor de retorno | [154-jni-object-return-assignability.md](evidencia/154-jni-object-return-assignability.md) |
 | §554 | `<clinit>` conserva la cadena `ExceptionInInitializerError` → `NoClassDefFoundError` por JNI, DEX y WASM | [155-jni-clinit-error-chain.md](evidencia/155-jni-clinit-error-chain.md) |
+| §555 | Una DSO ARM64 llama `String.length()` por `GetMethodID` y `CallIntMethodA`, con longitud UTF-16 | [156-jni-string-method-callback.md](evidencia/156-jni-string-method-callback.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

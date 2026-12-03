@@ -1994,3 +1994,18 @@ interno del intérprete sin objeto `Throwable` Java conserva el fallback toleran
 puede provenir de una API de framework aún no modelada. No se afirma equivalencia completa con ART,
 ni cobertura de clases externas ausentes. Comandos, fixture y hashes completos:
 [`docs/evidencia/155-jni-clinit-error-chain.md`](evidencia/155-jni-clinit-error-chain.md).
+
+## §555 — callbacks JNI a métodos modelados de `String`
+
+El callback de instancia JNI adapta un receptor `jstring` al objeto de cadena del intérprete y
+despacha por los stubs de `String` ya modelados. La prueba end to end cubre `String.length()I`:
+una DSO ARM64 ejecuta `GetObjectClass`, `GetMethodID` y `CallIntMethodA` para `"Hola ñ"` y `"A😀"`;
+DEX observa `6` y `3`, las longitudes UTF-16 correctas.
+
+La focal Go y la suite amplia pasan (`132.734s`, con seis exclusiones de fixtures externos); el build
+WASM de producción termina bien. Chromium termina **270/0**, 570 solicitudes locales y cero
+WebSockets. APK: 2.027 bytes (`3ef4a23b…`); DSO: 4.928 bytes (`79dfed3a…`); WASM:
+20.069.625 bytes (`ae906682…`). La fixture prueba una llamada `length()` concreta. Los otros métodos
+de `String` solo quedan disponibles en la medida en que ya tengan stub compatible; la resolución de
+APIs externas en general sigue pendiente. Evidencia:
+[`docs/evidencia/156-jni-string-method-callback.md`](evidencia/156-jni-string-method-callback.md).

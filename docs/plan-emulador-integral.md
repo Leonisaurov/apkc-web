@@ -393,8 +393,11 @@ comportamiento; fallos con stack y método de DEX identificables.
   despacho virtual. §554 implementa la cadena de fallo de `<clinit>` para excepciones Java: primer
   acceso `ExceptionInInitializerError`, accesos posteriores `NoClassDefFoundError`, jerarquía
   `LinkageError` y causa preservada por JNI/DEX/WASM y al restaurar el estado. La APK fixture con
-  DSO verifica la causa aritmética en Chromium. Siguen pendientes callbacks a APIs Java externas y
-  su resolución completa desde `jmethodID`, además de la equivalencia de inicialización con ART.
+  DSO verifica la causa aritmética en Chromium. §555 abre un callback a una API Java externa acotada:
+  `GetMethodID` y `CallIntMethodA` llevan `String.length()` al stub existente, y DEX valida longitudes
+  UTF-16 de una cadena acentuada y otra con emoji en Chromium. El siguiente corte prueba una segunda
+  firma de `String` con retorno `char`; siguen pendientes la resolución completa de métodos externos
+  y la equivalencia de inicialización con ART.
   Los fallos internos sin `Throwable` Java conservan el fallback tolerante del preview para no romper apps que
   llaman APIs de framework aún no modeladas.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo

@@ -7,7 +7,7 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §554 — cadena de errores de `<clinit>` por JNI
+### Entrega anterior: §554 — cadena de errores de `<clinit>` por JNI
 
 El primer fallo Java de un inicializador ahora sale como `ExceptionInInitializerError`, con la causa
 original preservada; los accesos siguientes producen `NoClassDefFoundError`. El guest ARM64 instala
@@ -19,6 +19,16 @@ solicitudes locales y cero WebSockets. WASM: 20.064.569 bytes (`1dc49091…`); A
 (`60af732f…`). Esto no certifica la máquina de estados completa de ART; errores internos del
 intérprete sin `Throwable` Java conservan el fallback tolerante del preview. Evidencia:
 `docs/evidencia/155-jni-clinit-error-chain.md`.
+
+### Entrega más reciente: §555 — callback JNI a `String.length()` externa
+
+El guest adapta un `jstring` al modelo de cadenas y despacha el método Java ya modelado desde una
+DSO ARM64. La APK fixture usa `GetObjectClass` → `GetMethodID` → `CallIntMethodA`; DEX verifica
+`"Hola ñ"` = `6` y `"A😀"` = `3` unidades UTF-16. La suite amplia Go pasa en 132.734 s con seis
+exclusiones externas; el WASM de producción compila y Chromium termina **270/0**, con 570 solicitudes
+locales y cero WebSockets. APK 2.027 B, DSO 4.928 B y WASM 20.069.625 B. Solo está probada
+`String.length()` y los demás métodos externos requieren stub existente. Evidencia:
+`docs/evidencia/156-jni-string-method-callback.md`.
 
 ### Entrega anterior: §553 — asignabilidad de retornos de objeto JNI
 
@@ -738,8 +748,10 @@ Actualización (§493, dependencias y símbolos ELF acotados): el pin pasó a
 Actualización (§495, benchmark del parser ELF): el pin pasó a
 `a7220d3f545726db9c9199c897bd82cf2180802f`, con gitlink de Studio `25183109dffc2cefb14018f01f3fe3ef1cfe0766` y guardia `git -C studio rev-parse HEAD:apkc-emulador`
 → el mismo SHA.
-**Pin vigente al 2026-12-01**: `a7220d3f545726db9c9199c897bd82cf2180802f` (`AGENTS.md`, regla 14),
-con el gitlink `HEAD:studio` `25183109dffc2cefb14018f01f3fe3ef1cfe0766`. El pin anterior
+**Pin vigente al 2026-12-03**: `c2ae849225a1fc1a382a42bda4c01a9e47975a3f` (`AGENTS.md`, regla 14),
+con el gitlink `HEAD:studio` `a38a1d3ce861946a0a742d835d7595397f5ea8c7`. El pin del corte anterior
+§554 `fdce39180acc13fa2a21c458aa2199a778a7bc88` y su gitlink `71b5d2fc0dd05075e8d767edb5c7417791385858`, junto con los siguientes pines anteriores,
+quedan como registro histórico. El pin anterior
 `35cbd831267ae78637428b4438c9000d88969d8b` y el gitlink `6fdeebb4fdfa2d382ece5c8cb2e5195ee303e774`, el pin anterior
 `8202ce261b4da3d5f6219962ddae11ab72f7232f` y el gitlink `11d5920a4d25d4c0a6e625574d75989b9303b2c4`, el pin anterior
 `5ac7cb16432d0f0cd4368e9711a6a683fe07dee9` y el gitlink `b2593aa975b2d799f891a8379105e57c93e050e5`, el pin anterior
@@ -748,7 +760,7 @@ el pin anterior `a28d627b0d7ce47ce888bd55a7ef0fa2411eefc7` y el gitlink `bce5022
 `3914ef110e559ff742e5684f6de69021bc463f38` y `1f8b7910a0d3c3e600f32bf7707bf6296e6690cc`, los pins `6c1e1acd6a9f98297da5a6dcb6b1b79ee117a0bc` y `379d97f9d0f23cbc4ec6a7b2b3403f4513269f64`, y el gitlink `aa63368b1807ece46fb91311819a0bf3f653369f`
 quedan como registro histórico fechado, no como estado vigente.
 El gitlink anidado de `studio` es el único sitio donde vive; el padre no guarda pin espejo. Los tres rangos empujados en §358 quedan como registro del
-push anterior. En esta sesión **no hay push**: cualquier push necesita autorización expresa, y el
+push anterior. Al corte de esta nota del 2026-12-01 no había push nuevo, y el
 recuento de `ahead` lo da `git status -sb` al leer este fichero (antes del commit documental de
 §368 era `[ahead 6]` y sube con cada commit local).
 

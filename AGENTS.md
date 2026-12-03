@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 524 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 525 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -129,13 +129,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
      paralelo**: mantén la cola llena con trabajo independiente; el límite lo marca esa autorización,
      no la prudencia de tokens.
 14. **El único emulador es el submódulo `studio/apkc-emulador` (§357).** El padre ya no guarda pin
-    espejo: el gitlink anidado de `studio` apunta a
-    `7230530011a2a595eaf44e2fe7124464fbfc16d1` y el `HEAD` de `studio` es el gitlink `HEAD:studio` del padre,
-    `10c37cb97454b611fa14aa107af6cbc63fb3467a`. Ejecuta la
-    guardia al cerrar cada fase:
-    `git -C studio rev-parse HEAD:apkc-emulador` debe dar
-    `7230530011a2a595eaf44e2fe7124464fbfc16d1` (y `git -C . rev-parse HEAD:studio`,
-    `10c37cb97454b611fa14aa107af6cbc63fb3467a`); si no, es un fallo, no un aviso.
+    espejo. Los SHAs iniciales `7230530011a2a595eaf44e2fe7124464fbfc16d1` y
+    `10c37cb97454b611fa14aa107af6cbc63fb3467a` son históricos; las guardias vigentes están en la
+    última actualización de esta regla. Al cerrar cada fase, comprueba que
+    `git -C studio rev-parse HEAD:apkc-emulador` coincide con el pin vigente documentado al final de
+    esta regla y que `git -C . rev-parse HEAD:studio` coincide con `git -C studio rev-parse HEAD`.
+    Cualquier diferencia es un fallo, no un aviso.
     Actualización (getParentFile, fecha 2026-11-28): el pin pasó a
     `e65f98c7607390a7e1c1f0f89c6111d471023fa0`, hoy registro histórico fechado;
     `037948bb243577630003e1cefbaa90251f4d3e23` queda como registro histórico fechado.
@@ -452,6 +451,16 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     jerarquías desconocidas fallan sin filtrar referencias locales. DEX/DSO valida callbacks de
     instancia y estáticos en Go, WASM/Node y Chromium. Evidencia:
     `docs/evidencia/154-jni-object-return-assignability.md`.
+    Actualización (§554, cadena de errores de `<clinit>` por JNI, fecha 2026-12-03): el pin del
+    emulador fue `fdce39180acc13fa2a21c458aa2199a778a7bc88`, con gitlink de Studio
+    `71b5d2fc0dd05075e8d767edb5c7417791385858`. Actualización (§555, callback JNI a
+    `String.length()`, fecha 2026-12-03): pin vigente del emulador
+    `c2ae849225a1fc1a382a42bda4c01a9e47975a3f`, gitlink vigente de Studio
+    `a38a1d3ce861946a0a742d835d7595397f5ea8c7`; las dos guardias de arriba deben coincidir. La APK
+    fixture prueba `GetObjectClass` → `GetMethodID` → `CallIntMethodA` y devuelve longitudes UTF-16
+    `6`/`3` desde `String.length()`. Suite Go amplia 132.734 s con seis exclusiones externas;
+    Chromium 270/0, 570 solicitudes locales, cero WebSockets. Evidencia:
+    `docs/evidencia/156-jni-string-method-callback.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
