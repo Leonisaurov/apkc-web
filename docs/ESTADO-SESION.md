@@ -7,7 +7,18 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §546 — llamadas JNI estáticas primitivas en sus tres formas
+### Entrega más reciente: §547 — callbacks estáticos DEX de objeto en sus tres formas
+
+`CallStaticObjectMethod`, `CallStaticObjectMethodV` y `CallStaticObjectMethodA` ejecutan métodos
+DEX de retorno objeto y conservan la identidad al volver a la DSO. La prueba directa pasa el objeto
+por las tres convenciones; la APK usa dos DSOs y confirma `==` para los tres resultados. El modelo
+especial de `Bitmap.createBitmap` conserva su Bitmap 3×2. Go nativo y WASM/Node pasan. Chromium
+termina **270/0**, 581 solicitudes locales y cero WebSockets. WASM: 20.025.648 bytes
+(`7708c63d…`); APK: 25.953 bytes (`867a7181…`). Evidencia:
+`docs/evidencia/148-jni-static-object-variadic.md`. La suite raíz con seis exclusiones termina
+en 148.075 s; `nativearm64` pasa en 0.167 s.
+
+### Entrega anterior: §546 — llamadas JNI estáticas primitivas en sus tres formas
 
 Las nueve familias `CallStatic*Method`, `CallStatic*MethodV` y `CallStatic*MethodA` validan el
 retorno DEX y respetan los bancos ARM64 separados, la promoción C de `float` y la estructura AArch64
@@ -89,11 +100,11 @@ termina `ok github.com/ajinasokan/apkc 142.059s`; `nativearm64` pasa en 0.063 s.
 La suite raíz termina en 141.420 s con seis exclusiones; Chromium 270/0 con 603 solicitudes locales
 y cero WebSockets. Evidencia: `docs/evidencia/139-jni-boolean-callbacks.md`.
 
-Los callbacks estáticos primitivos cubren `Method`, `MethodV` y `MethodA`; los retornos de objeto
-DEX continúan limitados a `CallStaticObjectMethodA`. Para instancia hay
+Los callbacks estáticos primitivos y los callbacks de objeto cubren `Method`, `MethodV` y `MethodA`.
+Para instancia hay
 `CallByte/Char/Short/Float/Double/Long/Boolean/Object/Int/VoidMethodA` con métodos DEX. Siguen
-pendientes las variantes `V` de objeto/instancia, callbacks a APIs externas y la resolución completa
-de IDs.
+pendientes las variantes `V` de objeto de instancia, callbacks a APIs externas y la resolución
+completa de IDs.
 
 ### Entrega anterior: §537 — retorno de objeto por callback JNI
 

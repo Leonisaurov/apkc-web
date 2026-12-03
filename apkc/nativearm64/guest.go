@@ -2916,10 +2916,7 @@ func (r *Guest) callStaticObjectMethod(c *CPU, variant string, classRef, methodR
 	bitmapFactory := method.class == "android/graphics/Bitmap" ||
 		method.class == "com/bumptech/glide/integration/webp/WebpBitmapFactory"
 	if !bitmapFactory || method.name != "createBitmap" {
-		if variant != "JNIEnv.CallStaticObjectMethodA" {
-			return 0, fmt.Errorf("JNI %s only dispatches DEX static objects through the A variant", variant)
-		}
-		return r.callStaticObjectMethodA(c, variant, method, argumentPointer)
+		return r.callStaticObjectMethodDEX(c, variant, method, argumentPointer)
 	}
 	kinds, err := jniParameterKinds(method.signature)
 	if err != nil {
@@ -2951,7 +2948,7 @@ func (r *Guest) callStaticObjectMethod(c *CPU, variant string, classRef, methodR
 	return r.NewObjectRef(bitmap, "android/graphics/Bitmap")
 }
 
-func (r *Guest) callStaticObjectMethodA(c *CPU, variant string, method jniMethodID, argumentPointer uint64) (uint64, error) {
+func (r *Guest) callStaticObjectMethodDEX(c *CPU, variant string, method jniMethodID, argumentPointer uint64) (uint64, error) {
 	if r.staticMethodInvoker == nil {
 		return 0, fmt.Errorf("JNI %s has no Java static-method host", variant)
 	}
@@ -2959,9 +2956,22 @@ func (r *Guest) callStaticObjectMethodA(c *CPU, variant string, method jniMethod
 	if err != nil {
 		return 0, err
 	}
-	words, err := readJNIArgumentsFromJValues(c.Memory, argumentPointer, kinds)
+	var words []uint64
+	switch variant {
+	case "JNIEnv.CallStaticObjectMethodA":
+		words, err = readJNIArgumentsFromJValues(c.Memory, argumentPointer, kinds)
+	case "JNIEnv.CallStaticObjectMethodV":
+		words, err = readJNIArgumentsFromVAList(c.Memory, argumentPointer, kinds)
+	case "JNIEnv.CallStaticObjectMethod":
+		words, err = readJNIArgumentsFromVariadicRegisters(c, kinds)
+	default:
+		return 0, fmt.Errorf("JNI %s is unsupported", variant)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("JNI %s %s.%s%s arguments: %w", variant, method.class, method.name, method.signature, err)
+	}
+	if variant != "JNIEnv.CallStaticObjectMethodA" {
+		words = normalizeJNIVariadicArguments(kinds, words)
 	}
 	arguments, err := r.decodeJNIArguments(kinds, words)
 	if err != nil {

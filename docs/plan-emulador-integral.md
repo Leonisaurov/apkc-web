@@ -103,6 +103,8 @@ ofrece Studio.
   §546 completa las nueve familias estáticas primitivas en `Method`, `MethodV` y `MethodA`: pruebas
   directas verifican los bancos ARM64 y `va_list`, y dos DSOs recuperan `42` por las variantes sin
   sufijo y `V` desde DEX en Go, WASM/Node y Chromium.
+  §547 extiende los retornos estáticos de objeto a `Method` y `MethodV`; pruebas directas y dos DSOs
+  confirman el round trip y la misma identidad DEX. `Bitmap.createBitmap` conserva su modelo.
   Strings fuera de las funciones
   medidas en §§518-519, matrices aparte de `float[]`,
   dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports ajenos a la
@@ -369,10 +371,11 @@ comportamiento; fallos con stack y método de DEX identificables.
    `CallStatic*MethodA` primitivos, con validación exacta del descriptor y registros de retorno
   enteros/FP; la APK verifica `boolean`, `double` y `void`. §545 conecta `CallStaticObjectMethodA`
   con métodos DEX y conserva identidad de objeto. §546 implementa las variantes `Method`, `MethodV`
-  y `MethodA` de las nueve familias primitivas estáticas; la APK ejercita `CallStaticIntMethod` y
+  y `MethodA` de las nueve familias primitivas estáticas; §547 añade esas tres formas para callbacks
+  estáticos DEX con retorno de objeto. Las APK ejercitan `CallStaticIntMethod` y
   `CallStaticIntMethodV`, y las pruebas directas cubren bancos ARM64 mixtos, promociones `float` a
-  `double`, `va_list` y spills a la pila. Siguen pendientes callbacks a APIs Java externas, la
-  política general JNI mientras una excepción está pendiente y covarianza de retorno JNI,
+  `double`, `va_list`, spills a la pila y retorno de referencia. Siguen pendientes callbacks a APIs
+  Java externas, la política general JNI mientras una excepción está pendiente y covarianza de retorno JNI,
    la cadena ART de errores de inicializador, otros objetos creados desde JNI y llamadas Java desde
    un `jmethodID`.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo

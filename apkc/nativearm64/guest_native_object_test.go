@@ -2015,6 +2015,41 @@ func TestGuestJNIStaticObjectMethodAUsesDEXHostAndPreservesIdentity(t *testing.T
 	if ref := runtime.objectRefs[runtime.cpu.X[0]]; ref.class != "fixture/Payload" || ref.identity != value {
 		t.Fatalf("returned reference=%#v, want same fixture/Payload object", ref)
 	}
+	for index, variant := range []string{"JNIEnv.CallStaticObjectMethod", "JNIEnv.CallStaticObjectMethodV"} {
+		argumentPointer := argumentRef
+		if variant == "JNIEnv.CallStaticObjectMethodV" {
+			const (
+				vaList = probeHeap + 0xa00
+				grBase = probeHeap + 0xb00
+				stack  = probeHeap + 0xc00
+			)
+			for offset, pointer := range map[uint64]uint64{
+				0: stack, 8: grBase + 64, 16: grBase + 64,
+			} {
+				if err := runtime.memory.WriteUint(vaList+offset, 8, pointer); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := runtime.memory.WriteUint(vaList+24, 4, 0xfffffff8); err != nil {
+				t.Fatal(err)
+			}
+			if err := runtime.memory.WriteUint(vaList+28, 4, 0xffffff80); err != nil {
+				t.Fatal(err)
+			}
+			if err := runtime.memory.WriteUint(grBase+56, 8, argumentRef); err != nil {
+				t.Fatal(err)
+			}
+			argumentPointer = vaList
+		}
+		runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+			runtime.JNIEnvHandle(), classRef, method, argumentPointer
+		if err := runtime.callImport(runtime.cpu, variant); err != nil {
+			t.Fatalf("%s: %v", variant, err)
+		}
+		if calls != index+2 || !runtime.IsSameObject(runtime.cpu.X[0], argumentRef) {
+			t.Fatalf("%s calls=%d ref=%#x, want identity %#x", variant, calls, runtime.cpu.X[0], argumentRef)
+		}
+	}
 
 	nullMethod, err := runtime.methodID("fixture/StaticCallback", "nullStatic", "()Ljava/lang/Object;", true)
 	if err != nil {

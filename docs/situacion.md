@@ -1858,3 +1858,19 @@ WebSockets; el sufijo de la APK es `42, 42, 42, 1, 1, 2.875, 9, ArrayStoreExcept
 La suite raíz con seis exclusiones termina en 152.690 s y `nativearm64` en 0.123 s. WASM:
 20.024.106 bytes (`c7931276…`); APK: 24.594 bytes (`f07575a3…`); las dos DSOs: 4.928 bytes cada
 una. Evidencia: [`docs/evidencia/147-jni-static-primitive-variadic.md`](evidencia/147-jni-static-primitive-variadic.md).
+
+## §547 — los callbacks estáticos DEX de objeto cubren `Method`, `MethodV` y `MethodA`
+
+`CallStaticObjectMethod`, `CallStaticObjectMethodV` y `CallStaticObjectMethodA` llaman métodos DEX
+con retorno de objeto. La ruta base lee registros variádicos; `V` decodifica el `va_list` AArch64 y
+`A` conserva `jvalue[]`. Las tres rutas mantienen identidad JNI, y el retorno null sigue siendo cero.
+La prueba directa pasa el mismo objeto como argumento por las tres formas y verifica identidad; el
+caso especializado de `Bitmap.createBitmap` conserva el Bitmap 3×2.
+
+La APK añade dos DSOs ARM64 y recupera el mismo objeto estático por `CallStaticObjectMethod` y
+`CallStaticObjectMethodV`; DEX confirma `==` en esas dos rutas y la ruta `A` anterior. Go nativo y
+WASM/Node pasan. Chromium termina **270/0**, con 581 solicitudes locales y cero WebSockets. El
+sufijo de la APK es `42, 42, 42, 1, 1, 1, 1, 2.875, 9, ArrayStoreException caught by DEX`. La
+suite raíz con seis exclusiones termina en 148.075 s y `nativearm64` en 0.167 s. WASM: 20.025.648
+bytes (`7708c63d…`); APK: 25.953 bytes (`867a7181…`); las dos DSOs: 4.928 bytes cada una.
+Evidencia: [`docs/evidencia/148-jni-static-object-variadic.md`](evidencia/148-jni-static-object-variadic.md).
