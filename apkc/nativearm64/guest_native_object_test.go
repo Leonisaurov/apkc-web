@@ -1025,6 +1025,137 @@ func TestGuestJNICharShortArrayElementsRegionsAndCritical(t *testing.T) {
 	}
 }
 
+func TestGuestJNIDoubleArrayElementsRegionsCriticalAndReferences(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := runtime.memory.ReadUint(runtime.JNIEnvHandle(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(slot int, args ...uint64) uint64 {
+		t.Helper()
+		function, readErr := runtime.memory.ReadUint(table+uint64(slot*8), 8)
+		if readErr != nil || function == 0 {
+			t.Fatalf("JNIEnv slot %d missing: function=%#x error=%v", slot, function, readErr)
+		}
+		value, callErr := runtime.Call(function, args, nil)
+		if callErr != nil {
+			t.Fatalf("JNIEnv slot %d: %v", slot, callErr)
+		}
+		return value
+	}
+	env := runtime.JNIEnvHandle()
+	array := call(182, env, 4)
+	if err := runtime.SetDoubleArray(array, []float64{1.25, 4.0, -8.5, math.Inf(1)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := call(171, env, array); got != 4 {
+		t.Fatalf("GetArrayLength(double[])=%d, want 4", got)
+	}
+	copyFlag, err := runtime.allocate(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ptr := call(190, env, array, copyFlag)
+	if got, err := runtime.memory.ReadUint(ptr+8, 8); err != nil || got != math.Float64bits(4.0) {
+		t.Fatalf("double[] pinned element bits=%#x error=%v, want %#x", got, err, math.Float64bits(4.0))
+	}
+	if err := runtime.memory.WriteUint(ptr, 8, math.Float64bits(77.0)); err != nil {
+		t.Fatal(err)
+	}
+	call(198, env, array, ptr, 2) // JNI_ABORT must discard edits.
+	if got := runtime.DoubleArray(array)[0]; got != 1.25 {
+		t.Fatalf("JNI_ABORT changed double[] element to %v", got)
+	}
+	ptr = call(190, env, array, copyFlag)
+	if err := runtime.memory.WriteUint(ptr+8, 8, math.Float64bits(12.5)); err != nil {
+		t.Fatal(err)
+	}
+	call(198, env, array, ptr, 1) // JNI_COMMIT copies but leaves the buffer active.
+	if got := runtime.DoubleArray(array)[1]; got != 12.5 {
+		t.Fatalf("JNI_COMMIT double[] element=%v, want 12.5", got)
+	}
+	call(198, env, array, ptr, 0)
+
+	region, err := runtime.allocate(16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(206, env, array, 1, 2, region)
+	if got, err := runtime.memory.ReadUint(region, 8); err != nil || got != math.Float64bits(12.5) {
+		t.Fatalf("GetDoubleArrayRegion bits=%#x error=%v", got, err)
+	}
+	if err := runtime.memory.WriteUint(region+8, 8, math.Float64bits(-19.75)); err != nil {
+		t.Fatal(err)
+	}
+	call(214, env, array, 2, 1, region+8)
+	if got := runtime.DoubleArray(array)[2]; got != -19.75 {
+		t.Fatalf("SetDoubleArrayRegion value=%v, want -19.75", got)
+	}
+
+	critical := call(222, env, array, copyFlag)
+	if err := runtime.memory.WriteUint(critical+24, 8, math.Float64bits(99.0)); err != nil {
+		t.Fatal(err)
+	}
+	call(223, env, array, critical, 0)
+	if got := runtime.DoubleArray(array)[3]; got != 99.0 {
+		t.Fatalf("ReleasePrimitiveArrayCritical(double[])=%v, want 99", got)
+	}
+
+	local, err := runtime.NewLocalRef(array)
+	if err != nil {
+		t.Fatal(err)
+	}
+	global, err := runtime.NewGlobalRef(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.DeleteLocalRef(local)
+	if got := call(171, env, global); got != 4 {
+		t.Fatalf("global double[] length=%d, want 4", got)
+	}
+	if class, classErr := runtime.GetObjectClass(global); classErr != nil || class != runtime.ClassRef("[D") {
+		t.Fatalf("global double[] class handle=%#x want %#x error=%v", class, runtime.ClassRef("[D"), classErr)
+	}
+	if err := runtime.SetDoubleArray(global, []float64{2, 3, 4, 5}); err != nil {
+		t.Fatal(err)
+	}
+	if got := runtime.DoubleArray(array); !reflect.DeepEqual(got, []float64{2, 3, 4, 5}) {
+		t.Fatalf("global alias update=%v, want [2 3 4 5]", got)
+	}
+	if got, err := runtime.memory.ReadUint(critical, 8); err != nil || got != math.Float64bits(2) {
+		t.Fatalf("SetDoubleArray did not update the pinned buffer: bits=%#x error=%v", got, err)
+	}
+	runtime.DeleteGlobalRef(global)
+	if got := runtime.DoubleArray(array); !reflect.DeepEqual(got, []float64{2, 3, 4, 5}) {
+		t.Fatalf("DeleteGlobalRef removed its source array: %v", got)
+	}
+
+	runtime.cpu.X[0], runtime.cpu.X[1] = env, uint64(uint32(0xffffffff))
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.NewDoubleArray"); err == nil {
+		t.Fatal("NewDoubleArray accepted a negative jint length")
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3], runtime.cpu.X[4] = env, array, 3, 2, region
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.GetDoubleArrayRegion"); err == nil {
+		t.Fatal("GetDoubleArrayRegion accepted an out-of-range region")
+	}
+
+	shortArray, err := runtime.NewShortArray([]int16{7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1] = env, shortArray
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.GetDoubleArrayElements"); err == nil {
+		t.Fatal("GetDoubleArrayElements accepted short[]")
+	}
+	runtime.DeleteDoubleArray(array)
+	if _, live := runtime.doubleArrays[array]; live {
+		t.Fatalf("DeleteDoubleArray left handle %#x live", array)
+	}
+}
+
 func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

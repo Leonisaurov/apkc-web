@@ -7,24 +7,30 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §529
+### Entrega más reciente: §530
 
-El guest implementa creación, elementos, regiones y acceso crítico para `char[]` (`[C`) y
-`short[]` (`[S`). Comparten palabras de 16 bits, pero `char` conserva valor sin signo y `short`
-extiende el signo al volver al DEX. La prueba directa verifica abort/commit, regiones, acceso crítico,
-referencias local/global, tipos cruzados y límites. La APK DEX/DSO modifica `65530` a `1` y retorna
-`65537` para `char[]`; con `short[]`, `ldrsh` convierte `-32760` y la DEX observa `-32750` en retorno
-y arreglo. `nativearm64` completo y la integración pasan en Go nativo y WASM/Node; Chromium termina
-270/0, 632 solicitudes locales y cero WebSockets. APK: 10.075 bytes (`eb397294…`); WASM:
-19.833.632 bytes (`bac11c68…`). La suite nativa de raíz pasa en 133.661 s al excluir seis pruebas
-que requieren `android-stub-34-full.jar`, `APK_FDROID` o `preview-post.json`; sin excluirlas falla
-por dichos artefactos ausentes. La suite de raíz bajo WASM incluye pruebas host-only que usan pipes
-de `os/exec`; `nativearm64` y el test DEX focal sí pasan en WASM/Node. Evidencia:
-`docs/evidencia/130-jni-char-short-arrays.md`.
+El guest implementa `double[]` (`[D`) con creación, elementos, regiones, acceso crítico y referencias
+locales/globales. Conserva los bits IEEE-754 de 64 bits y sincroniza las mutaciones al arreglo Dalvik.
+La prueba directa cubre abort/commit, regiones, acceso crítico, clase, alias y límites. Una APK
+DEX/DSO ARM64 cambia `4.0` a `2.0`; DEX comprueba el retorno y el valor mutado. `nativearm64` y la
+integración pasan en Go nativo; el test directo e integrado también pasan en WASM/Node. Chromium
+termina 270/0 con 648 solicitudes locales y cero WebSockets, y el fixture JNI confirma la DSO cargada,
+error vacío y ambos valores observados por DEX. APK: 10.722 bytes (`cb616645…`); DSO: 4.928 bytes
+(`d3010b66…`); WASM: 19.880.287 bytes (`8f70a478…`). La suite de raíz pasa en 146.749 s al excluir
+seis pruebas que requieren `android-stub-34-full.jar`, `APK_FDROID` o `preview-post.json`. Evidencia:
+`docs/evidencia/131-jni-double-arrays.md`.
 
-§529 está publicado en el emulador (`7230530011a2a595eaf44e2fe7124464fbfc16d1`) y en el gitlink de
-Studio (`10c37cb97454b611fa14aa107af6cbc63fb3467a`). El siguiente corte aborda `double[]`, seguido
-por arreglos creados/devueltos por JNI; F0 permanece abierto.
+§530 está publicado en el emulador (`bbaa1f93d4c8bd45752aaa0944f0e83d267dac35`) y en el gitlink
+de Studio (`8a2b64ce0f6a002e819981381e110d37ca0edb33`). El siguiente corte abordará arrays
+creados/devueltos por JNI; después quedan los escalares `double` de método JNI, semántica de errores
+y callbacks. F0 permanece abierto.
+
+### Entrega anterior: §529
+
+`char[]` conserva valor sin signo y `short[]` extiende el signo al volver al DEX; la APK verifica
+`65537, 1, -32750, -32750`. Véase `docs/evidencia/130-jni-char-short-arrays.md`. §529 está publicado
+en el emulador (`7230530011a2a595eaf44e2fe7124464fbfc16d1`) y en el gitlink de Studio
+(`10c37cb97454b611fa14aa107af6cbc63fb3467a`).
 
 ### Entrega anterior: §528
 

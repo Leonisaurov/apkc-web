@@ -1613,3 +1613,24 @@ Sin exclusiones, la suite falla por esos artefactos ausentes. Bajo WASM, la suit
 incluye pruebas host-only que fallan al abrir pipes de `os/exec`; el paquete `nativearm64` y la
 prueba DEX focal sí pasan en ese target. Siguen pendientes `double[]`, arrays creados/devueltos por
 JNI y excepciones ART.
+
+## §530 — JNI crea y modifica `double[]` entre DEX y ARM64
+
+El guest Go añade `NewDoubleArray`, elementos, regiones y acceso crítico, con descriptor `[D`,
+aliases locales/globales y transferencia de bits IEEE-754 de 64 bits. Una APK DEX/DSO ARM64 entrega
+`{1.0, 4.0, 8.0}`; el `.so` obtiene el buffer por los slots JNI 190/198, modifica `4.0` a `2.0` con
+operaciones sobre sus bits y lo libera. DEX verifica retorno `1` y el elemento actualizado `2.0`.
+
+La prueba directa cubre abort/commit, regiones, acceso crítico, referencias, actualización de alias
+y rechazo de longitud/rango inválidos. `nativearm64` completo pasa en Go nativo; la prueba directa y
+la APK integrada pasan también en WASM/Node. La suite de raíz termina `ok github.com/ajinasokan/apkc
+146.749s` con las seis pruebas dependientes de `android-stub-34-full.jar`, `APK_FDROID` y
+`preview-post.json` excluidas. Chromium, con SDK 34, termina **270 comprobaciones bien, 0 mal**, 648
+solicitudes del mismo origen y cero WebSockets; el worker carga `libnative_double_array_fixture.so`
+y DEX recupera el valor modificado. APK: 10.722 bytes (`cb616645…`); DSO: 4.928 bytes
+(`d3010b66…`); WASM: 19.880.287 bytes (`8f70a478…`). Evidencia:
+[`docs/evidencia/131-jni-double-arrays.md`](evidencia/131-jni-double-arrays.md).
+
+Siguen pendientes arrays creados/devueltos por JNI, argumentos/retornos escalares `double` de
+métodos JNI, excepciones/callbacks ART y compatibilidad general de Bionic. La fixture demuestra una
+ruta concreta, no compatibilidad de todas las apps.

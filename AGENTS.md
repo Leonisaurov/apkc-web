@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 499 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 500 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -340,6 +340,14 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     19.833.632 bytes (`bac11c68…`). La suite de raíz requiere seis pruebas excluidas por recursos
     externos; la corrida completa WASM también tropieza con pruebas host-only que usan `os/exec`.
     Evidencia: `docs/evidencia/130-jni-char-short-arrays.md`.
+
+    Actualización (§530, JNI `double[]`, fecha 2026-12-03): creación, elementos, regiones, acceso
+    crítico y referencias locales/globales preservan bits IEEE-754; la APK DEX/DSO cambia `4.0` a
+    `2.0` y Dalvik comprueba retorno y mutación en Go, WASM/Node y Chromium. `nativearm64` y la suite
+    raíz (con las seis exclusiones de fixtures externas) pasan. WASM de producción: 19.880.287
+    bytes (`8f70a478…`). En Chromium el escenario JNI pasa; una corrida completa con `android.jar`
+    está verificándose para documentar también el gate del navegador. Evidencia:
+    `docs/evidencia/131-jni-double-arrays.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

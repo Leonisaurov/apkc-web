@@ -72,8 +72,10 @@ ofrece Studio.
   §528 añade `boolean[]` con descriptor `[Z`, distinto de `[B`; la APK verifica normalización de
   valores JNI y copia del booleano de vuelta al DEX. §529 añade `char[]` y `short[]` con almacenamiento
   compartido de 16 bits, pero descriptor, signo y API host diferenciados; una APK DEX/DSO confirma
-  `65537, 1, -32750, -32750` en Go nativo, WASM/Node y Chromium. Sigue pendiente `double[]`
-  y arrays creados/devueltos por JNI, la
+  `65537, 1, -32750, -32750` en Go nativo, WASM/Node y Chromium. §530 implementa `double[]` con
+  elementos, regiones, acceso crítico y una APK que comprueba `4.0 → 2.0` al volver al DEX en los
+  tres targets. Siguen pendientes arrays creados/devueltos por JNI, argumentos/retornos escalares
+  `double` en métodos JNI, la
   asignabilidad de elementos, semántica completa de excepciones e inicialización concurrente,
   validación
   ART de tipos/accesibilidad y JNI completo; tampoco equivale a ejecutar una app real completa.
@@ -321,7 +323,8 @@ comportamiento; fallos con stack y método de DEX identificables.
    `int[]`; §527 las añade para `long[]` y la APK prueba el retorno exacto de 64 bits al DEX.
    §528 añade los elementos, regiones y acceso crítico para `boolean[]`; una DSO modifica un slot y
    DEX observa el booleano normalizado. §529 cubre `char[]`/`short[]` y sus reglas de signo en la APK.
-   Siguen pendientes `double[]` y APIs JNI para arrays
+   §530 añade `double[]` y verifica el intercambio IEEE-754 de 64 bits en APK/DSO. Siguen pendientes
+   APIs JNI para arrays
    creados/devueltos,
    asignabilidad/`ArrayStoreException`,
    la cadena ART de errores de inicializador, otros objetos creados desde JNI y llamadas Java desde
