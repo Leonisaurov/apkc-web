@@ -1621,6 +1621,43 @@ func TestGuestJNIInstanceBooleanMethodANormalizesReturn(t *testing.T) {
 	call(0, 0)
 }
 
+func TestGuestJNIInstanceLongMethodAPreserves64Bits(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver := &nativeObjectFixture{value: 7}
+	receiverRef, err := runtime.NewObjectRef(receiver, "fixture/Callback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	method, err := runtime.methodID("fixture/Callback", "addSeven", "(J)J", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const argument int64 = 0x102030405060708
+	const result int64 = 0x7123456789abcde
+	runtime.SetInstanceMethodInvoker(func(owner, name, signature string, actualReceiver any, args []any) (any, error) {
+		if owner != "fixture/Callback" || name != "addSeven" || signature != "(J)J" ||
+			actualReceiver != receiver || len(args) != 1 || args[0] != argument {
+			t.Fatalf("host long callback=(%q,%q,%q,%T,%#v), want jlong %#x", owner, name, signature, actualReceiver, args, argument)
+		}
+		return result, nil
+	})
+	argumentAddress := probeHeap + 0x600
+	if err := runtime.memory.WriteUint(argumentAddress, 8, uint64(argument)); err != nil {
+		t.Fatal(err)
+	}
+	runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] =
+		runtime.JNIEnvHandle(), receiverRef, method, argumentAddress
+	if err := runtime.callImport(runtime.cpu, "JNIEnv.CallLongMethodA"); err != nil {
+		t.Fatal(err)
+	}
+	if got := runtime.cpu.X[0]; got != uint64(result) {
+		t.Fatalf("CallLongMethodA returned %#x, want all 64 bits %#x", got, uint64(result))
+	}
+}
+
 func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

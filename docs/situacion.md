@@ -1768,3 +1768,12 @@ nativo, WASM/Node y Chromium pasan; Chromium termina 270/0 con 603 solicitudes l
 WebSockets. WASM: 20.283.193 bytes (`0f404451…`); APK: 16.096 bytes (`86d1b95b…`); DSO: 4.928
 bytes (`036b3974…`). Suite raíz: 141.420 s con seis exclusiones externas. Evidencia:
 [`docs/evidencia/139-jni-boolean-callbacks.md`](evidencia/139-jni-boolean-callbacks.md).
+
+## §539 — una DSO ARM64 pasa argumentos y retorna `long` por callback DEX
+
+`CallLongMethodA` pasa `1099511627786` como `jvalue.j`; `addSeven(long)` en DEX suma 7 y la DSO
+retorna `1099511627793`, sin truncamiento de 32 bits. Go nativo, WASM/Node y Chromium pasan;
+Chromium termina 270/0, 588 solicitudes locales y cero WebSockets. WASM: 20.284.943 bytes
+(`0c4ea5c9…`); APK: 16.739 bytes (`e6b4ebeb…`); DSO: 4.928 bytes (`f36d179c…`). La suite raíz
+con seis exclusiones termina en 142.059 s. Evidencia:
+[`docs/evidencia/140-jni-long-callbacks.md`](evidencia/140-jni-long-callbacks.md).

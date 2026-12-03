@@ -7,18 +7,24 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §538 — retorno booleano por callback JNI
+### Entrega más reciente: §539 — callback DEX `long` desde una DSO
 
-Una DSO ARM64 invoca `isPositive(int)` en DEX mediante `CallBooleanMethodA`; la APK verifica `1` y
-`0`. La prueba integrada pasa en Go, WASM/Node y Chromium. La matriz de Chromium termina **270/0**,
-con 603 solicitudes locales y cero WebSockets. WASM: 20.283.193 bytes (`0f404451…`); APK: 16.096
-bytes (`86d1b95b…`); DSO: 4.928 bytes (`036b3974…`). La suite raíz con seis exclusiones externas
-termina `ok github.com/ajinasokan/apkc 141.420s`; `nativearm64` pasa en 0.032 s. Evidencia:
-`docs/evidencia/139-jni-boolean-callbacks.md`.
+`CallLongMethodA` pasa `1099511627786` en `jvalue.j`; DEX suma 7 y retorna `1099511627793` sin
+truncarlo. Pasa en Go, WASM/Node y Chromium. La matriz de Chromium termina **270/0**, con 588
+solicitudes locales y cero WebSockets. WASM: 20.284.943 bytes (`0c4ea5c9…`); APK: 16.739 bytes
+(`e6b4ebeb…`); DSO: 4.928 bytes (`f36d179c…`). La suite raíz con seis exclusiones externas
+termina `ok github.com/ajinasokan/apkc 142.059s`; `nativearm64` pasa en 0.063 s. Evidencia:
+`docs/evidencia/140-jni-long-callbacks.md`.
 
-Los callbacks cubren solo `CallBooleanMethodA`, `CallObjectMethodA`, `CallVoidMethodA` y
-`CallIntMethodA` con métodos disponibles en DEX; las demás familias y variantes JNI, llamadas a APIs
-externas y resolución completa de IDs siguen pendientes.
+### Entrega anterior: §538 — retorno booleano por callback JNI
+
+`CallBooleanMethodA` invoca `isPositive(int)` en DEX y confirma `1, 0` para entradas positiva y cero.
+La suite raíz termina en 141.420 s con seis exclusiones; Chromium 270/0 con 603 solicitudes locales
+y cero WebSockets. Evidencia: `docs/evidencia/139-jni-boolean-callbacks.md`.
+
+Los callbacks cubren solo `CallLongMethodA`, `CallBooleanMethodA`, `CallObjectMethodA`,
+`CallVoidMethodA` y `CallIntMethodA` con métodos disponibles en DEX; las demás familias y variantes
+JNI, llamadas a APIs externas y resolución completa de IDs siguen pendientes.
 
 ### Entrega anterior: §537 — retorno de objeto por callback JNI
 
