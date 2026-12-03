@@ -1445,4 +1445,18 @@ APK ejercita `GetStringUTFLength`, no las funciones nuevas de §519. WASM mide 1
 SHA `4b4b93f7…`; APK fixture SHA `0172849e…`. No se implementa el manejo de excepciones JNI como
 ART, y las regiones/string-critical de arreglos quedan aparte. Evidencia:
 [`docs/evidencia/120-jni-critical-y-regiones.md`](evidencia/120-jni-critical-y-regiones.md). El
-índice actual contiene 489 entradas (490 filas con cabecera).
+índice actual contiene 490 entradas (491 filas con cabecera).
+
+## §520 — campos de instancia JNI `int` y `long`
+
+El 2026-12-02, `GetFieldID` dejó de devolver el ID fijo y cachea handles por clase, nombre y firma.
+JNI lee y escribe campos de instancia `int` y `long` mediante la identidad del objeto Dalvik; el
+`long` conserva 64 bits con signo. Una APK fixture con DEX y dos `.so` ARM64 invoca ambas parejas
+`Get/Set*Field`, incrementa cada campo dos veces y produce `7, 0, 1, 2, 1, 2`. El caso pasa en Go
+nativo y WASM/Node; Chromium/WASM termina 270/0, con 595 solicitudes del mismo origen y cero
+WebSockets. La suite amplia Go pasó en 139.427 s excluyendo seis pruebas que requieren fixtures
+locales ausentes. APK: 3.069 bytes, SHA `40e34877…`; WASM: 19.839.584 bytes, SHA `4a1cde93…`.
+La corrida completa sin exclusiones falló en tres pruebas al no encontrar `APK_FDROID` y
+`preview-post.json`. No cubre campos estáticos, otros tipos, JNI completo ni ART/Bionic; las dos
+DSO de campos son ARM64 sintéticas. Evidencia y comandos:
+[`docs/evidencia/121-jni-campos-instancia-int-long.md`](evidencia/121-jni-campos-instancia-int-long.md).

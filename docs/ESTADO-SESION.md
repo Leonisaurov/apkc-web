@@ -7,28 +7,23 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-02
 
-### Entrega más reciente: §515
+### Entrega más reciente: §520
 
-El guest ARM64 carga una DSO real `libglide-webp.so` extraída de `watch-base-runtime.apk`, ejecuta
-constructores y `JNI_OnLoad` (`0x00010004`), y registra diez métodos nativos, entre ellos
-`nativeDecodeByteArray`. JNI añade referencias globales y method IDs estables; pthread keys se
-modelan para el único hilo invitado. La CPU ejecuta la selección condicional ARM64 de la DSO. Una
-APK/Dex fixture carga la biblioteca por `System.loadLibrary` y captura `JNI_OK` en Go nativo,
-Go/WASM/Node y Chromium. Chromium pasó 270 comprobaciones, 0 fallos, 601 solicitudes del mismo
-origen y cero WebSockets. WASM: 19.661.239 bytes, SHA-256
-`22297be9dc18be8c7b05f1fce65d3042fd833ca19fd0bbd6dd85c3e5d653d1d1`; evidencia:
-`docs/evidencia/116-glide-webp-jni-real.md`.
+`GetFieldID` ahora cachea IDs por clase/nombre/firma y el guest ARM64 comparte `int`/`long` de
+instancia con el mapa de campos Dalvik. Una APK fixture incluye tres DSO ARM64 y produce
+`7, 0, 1, 2, 1, 2`: Go nativo y WASM/Node pasan; Chromium ejecuta la APK en el worker Go/WASM y
+termina 270/0, 595 solicitudes del mismo origen y cero WebSockets. El WASM mide 19.839.584 bytes
+(SHA-256 `4a1cde931881fcd7640357279c56c18986dd6d6c1458d6d87192985c05d5efc3`); la APK mide 3.069
+bytes (SHA-256 `40e3487734e85e94b01a2af1429bb455dc91d1ad852c0117aae7e689903d9ae6`). La suite Go
+amplia pasó en 139.427 s con seis pruebas externas omitidas. Sin exclusiones, tres pruebas fallan
+por `APK_FDROID` y `preview-post.json` ausentes. Campos estáticos, referencias y tipos JNI
+adicionales, callbacks, ART y Bionic general siguen pendientes. Evidencia:
+`docs/evidencia/121-jni-campos-instancia-int-long.md`.
 
-La suite Go amplia pasó en 130.363 s con seis casos que necesitan fixtures externos ausentes
-excluidos; `nativearm64` completo y las pruebas focales pasan, incluso con las DSO reales AndroidX
-y Glide habilitadas. Esto solo valida carga e inicialización de Glide: no ejecuta el decode ni crea
-un bitmap. Siguen pendientes AndroidBitmap, arrays JNI de bytes, threads, Bionic general, ART,
-Termux, Godot y juegos. Próximo frente: invocar `nativeDecodeByteArray` con bytes WebP reales y
-añadir el puente seguro de bytes/bitmap antes de ampliar más stubs.
-
-Pins verificados de §515: emulador `940ca328292100c2c9e0e5a71975ecade8cfcaf0`; gitlink de
-Studio `40a468762f9a2b8d6abf24e70032687de849ee55`, cuyo árbol apunta al mismo SHA del emulador.
-Falta verificar el push en los tres remotos.
+Pins publicados y verificados: emulador `8df6ac58efad0a4ec5f271cd50e70738d4bad89a`, Studio
+`b28e8841a2b9a967df4536c55ee8ac9531cc7ec3` (su gitlink apunta al mismo SHA del emulador). Próximo
+frente de F6: modelar campos JNI de referencia manteniendo identidad entre guest y Dalvik; F0 sigue
+abierto y no se declara soporte general por nombre de app.
 
 ## Actualizaciones anteriores al 2026-12-01
 

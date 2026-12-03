@@ -5,7 +5,111 @@ import (
 	"testing"
 )
 
-type nativeObjectFixture struct{ value int }
+type nativeObjectFixture struct {
+	value  int
+	fields map[string]any
+}
+
+func (o *nativeObjectFixture) GetJNIField(owner, name, signature string) (any, bool, error) {
+	value, ok := o.fields[owner+"."+name]
+	return value, ok, nil
+}
+
+func (o *nativeObjectFixture) SetJNIField(owner, name, signature string, value any) error {
+	if o.fields == nil {
+		o.fields = map[string]any{}
+	}
+	o.fields[owner+"."+name] = value
+	return nil
+}
+
+func TestGuestJNIFieldIDsAndIntLongFieldAccess(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	allocCString := func(value string) uint64 {
+		t.Helper()
+		data := append([]byte(value), 0)
+		pointer, allocErr := runtime.allocate(uint64(len(data)))
+		if allocErr != nil {
+			t.Fatal(allocErr)
+		}
+		if writeErr := runtime.memory.Write(pointer, data); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+		return pointer
+	}
+	table, err := runtime.memory.ReadUint(runtime.JNIEnvHandle(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(slot int, name string, args ...uint64) uint64 {
+		t.Helper()
+		function, readErr := runtime.memory.ReadUint(table+uint64(slot*8), 8)
+		if readErr != nil {
+			t.Fatalf("JNIEnv slot %d: %v", slot, readErr)
+		}
+		result, callErr := runtime.Call(function, args, nil)
+		if callErr != nil {
+			t.Fatalf("%s: %v", name, callErr)
+		}
+		return result
+	}
+
+	classRef := runtime.EnsureClassRef("fixture/NativeBridge")
+	fieldName, fieldType := allocCString("count"), allocCString("I")
+	env := runtime.JNIEnvHandle()
+	fieldID := call(94, "JNIEnv.GetFieldID", env, classRef, fieldName, fieldType)
+	if fieldID == 0 || call(94, "JNIEnv.GetFieldID", env, classRef, fieldName, fieldType) != fieldID {
+		t.Fatalf("GetFieldID was not stable: %#x", fieldID)
+	}
+	otherID := call(94, "JNIEnv.GetFieldID", env, classRef, allocCString("other"), allocCString("Ljava/lang/Object;"))
+	if otherID == fieldID {
+		t.Fatalf("different fields share JNI ID %#x", fieldID)
+	}
+	longFieldID := call(94, "JNIEnv.GetFieldID", env, classRef, allocCString("ticks"), allocCString("J"))
+	if longFieldID == 0 || longFieldID == fieldID || longFieldID == otherID {
+		t.Fatalf("long field received invalid or aliased JNI ID %#x", longFieldID)
+	}
+
+	object := &nativeObjectFixture{fields: map[string]any{
+		"Lfixture/NativeBridge;.count": int32(37),
+		"Lfixture/NativeBridge;.ticks": int64(1 << 40),
+	}}
+	objectRef, err := runtime.NewObjectRef(object, "fixture/NativeBridge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := call(100, "JNIEnv.GetIntField", env, objectRef, fieldID); got != 37 {
+		t.Fatalf("GetIntField=%d, want 37", got)
+	}
+	call(109, "JNIEnv.SetIntField", env, objectRef, fieldID, 42)
+	if got := object.fields["Lfixture/NativeBridge;.count"]; got != int32(42) {
+		t.Fatalf("SetIntField stored %T %#v, want int32(42)", got, got)
+	}
+	if got := call(100, "JNIEnv.GetIntField", env, objectRef, fieldID); got != 42 {
+		t.Fatalf("GetIntField after set=%d, want 42", got)
+	}
+	if got := call(101, "JNIEnv.GetLongField", env, objectRef, longFieldID); got != uint64(1<<40) {
+		t.Fatalf("GetLongField=%d, want %d", got, uint64(1<<40))
+	}
+	longValue := int64(-0x123456789)
+	call(110, "JNIEnv.SetLongField", env, objectRef, longFieldID, uint64(longValue))
+	if got := object.fields["Lfixture/NativeBridge;.ticks"]; got != longValue {
+		t.Fatalf("SetLongField stored %T %#v, want int64(%d)", got, got, longValue)
+	}
+	if got := call(101, "JNIEnv.GetLongField", env, objectRef, longFieldID); got != uint64(longValue) {
+		t.Fatalf("GetLongField after set=%#x, want %#x", got, uint64(longValue))
+	}
+	if _, err := runtime.Call(runtime.stub("JNIEnv.GetIntField"), []uint64{env, objectRef, otherID}, nil); err == nil {
+		t.Fatal("GetIntField accepted a non-int field ID")
+	}
+	if _, err := runtime.Call(runtime.stub("JNIEnv.GetLongField"), []uint64{env, objectRef, fieldID}, nil); err == nil {
+		t.Fatal("GetLongField accepted a non-long field ID")
+	}
+}
 
 func TestGuestObjectReferencesPreserveIdentityAndClass(t *testing.T) {
 	runtime, err := NewGuest(34)

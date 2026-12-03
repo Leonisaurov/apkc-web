@@ -27,6 +27,7 @@ const (
 	probeHeap                      = uint64(0x24000000)
 	probeTLS                       = uint64(0x25000000)
 	probeMethodIDBase              = uint64(0x26000000)
+	probeFieldIDBase               = uint64(0x27000000)
 	probeHeapSize                  = uint64(1 << 20)
 	maxGuestImageMemory     uint64 = 128 << 20
 	maxGuestLocalRefs              = 4096
@@ -106,6 +107,12 @@ type guestObjectRef struct {
 	class    string
 }
 
+// JNIFieldAccess lets the DEX host expose fields on an object passed to native code.
+type JNIFieldAccess interface {
+	GetJNIField(owner, name, signature string) (any, bool, error)
+	SetJNIField(owner, name, signature string, value any) error
+}
+
 type nativeMethodKey struct {
 	Class, Name, Signature    string
 	FirstSymbol, SecondSymbol string
@@ -119,6 +126,9 @@ type jniMethodID struct {
 	class, name, signature string
 	static                 bool
 }
+
+type jniFieldKey struct{ class, name, signature string }
+type jniFieldID struct{ class, name, signature string }
 
 // GuestLibraryResolver returns bytes for one APK-packaged DSO. Missing system libraries should
 // wrap fs.ErrNotExist so the guest can distinguish them from unavailable packaged dependencies.
@@ -144,6 +154,8 @@ type Guest struct {
 	nativeMethodCache map[nativeMethodKey]NativeMethod
 	jniMethodIDs      map[uint64]jniMethodID
 	jniMethodByKey    map[jniMethodKey]uint64
+	jniFieldIDs       map[uint64]jniFieldID
+	jniFieldByKey     map[jniFieldKey]uint64
 	nextBase          uint64
 	memory            *Memory
 	cpu               *CPU
@@ -192,6 +204,7 @@ func NewGuest(api int) (*Guest, error) {
 		pthreadMutexes: map[uint64]bool{},
 		nativeSymbols:  map[string][]loadedNativeSymbol{}, nativeMethodCache: map[nativeMethodKey]NativeMethod{},
 		jniMethodIDs: map[uint64]jniMethodID{}, jniMethodByKey: map[jniMethodKey]uint64{},
+		jniFieldIDs: map[uint64]jniFieldID{}, jniFieldByKey: map[jniFieldKey]uint64{},
 		nextRef:  probeRefs,
 		heapNext: probeHeap, heapLimit: probeHeap + probeHeapSize, heapAllocs: map[uint64]uint64{}, nextBase: imageBase, api: api,
 	}
@@ -260,7 +273,9 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.NewLocalRef", "JNIEnv.GetObjectClass", "JNIEnv.DeleteLocalRef",
 		"JNIEnv.NewGlobalRef", "JNIEnv.DeleteGlobalRef",
 		"JNIEnv.GetMethodID", "JNIEnv.GetStaticMethodID",
-		"JNIEnv.GetFieldID", "JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength", "JNIEnv.NewByteArray",
+		"JNIEnv.GetFieldID", "JNIEnv.GetIntField", "JNIEnv.GetLongField",
+		"JNIEnv.SetIntField", "JNIEnv.SetLongField",
+		"JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength", "JNIEnv.NewByteArray",
 		"JNIEnv.NewString", "JNIEnv.GetStringLength", "JNIEnv.GetStringChars", "JNIEnv.ReleaseStringChars",
 		"JNIEnv.NewStringUTF", "JNIEnv.GetStringUTFLength", "JNIEnv.GetStringUTFChars", "JNIEnv.ReleaseStringUTFChars",
 		"JNIEnv.GetStringCritical", "JNIEnv.ReleaseStringCritical",
@@ -656,7 +671,9 @@ func (r *Guest) installJNITables() error {
 		33: "JNIEnv.GetMethodID", 113: "JNIEnv.GetStaticMethodID",
 		114: "JNIEnv.CallStaticObjectMethod", 115: "JNIEnv.CallStaticObjectMethodV",
 		116: "JNIEnv.CallStaticObjectMethodA",
-		94:  "JNIEnv.GetFieldID", 171: "JNIEnv.GetArrayLength", 176: "JNIEnv.NewByteArray",
+		94:  "JNIEnv.GetFieldID", 100: "JNIEnv.GetIntField", 101: "JNIEnv.GetLongField",
+		109: "JNIEnv.SetIntField", 110: "JNIEnv.SetLongField",
+		171: "JNIEnv.GetArrayLength", 176: "JNIEnv.NewByteArray",
 		163: "JNIEnv.NewString", 164: "JNIEnv.GetStringLength", 165: "JNIEnv.GetStringChars",
 		166: "JNIEnv.ReleaseStringChars", 167: "JNIEnv.NewStringUTF", 168: "JNIEnv.GetStringUTFLength",
 		169: "JNIEnv.GetStringUTFChars", 170: "JNIEnv.ReleaseStringUTFChars",
@@ -1065,7 +1082,95 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			r.release(x0)
 		}
 	case "JNIEnv.GetFieldID":
-		c.X[0] = 0x22020000
+		id, err := r.jniFieldIDFromCall(c, x1, x2, x3)
+		if err != nil {
+			return err
+		}
+		c.X[0] = id
+	case "JNIEnv.GetIntField":
+		field, ok := r.jniFieldIDs[x2]
+		if !ok || field.signature != "I" {
+			return fmt.Errorf("JNI GetIntField received unknown or non-int field ID %#x", x2)
+		}
+		identity, ok := r.ObjectRef(x1)
+		if !ok || identity == nil {
+			return fmt.Errorf("JNI GetIntField received unknown object reference %#x", x1)
+		}
+		fields, ok := identity.(JNIFieldAccess)
+		if !ok {
+			return fmt.Errorf("JNI GetIntField object %T does not expose fields", identity)
+		}
+		value, found, err := fields.GetJNIField(field.class, field.name, field.signature)
+		if err != nil {
+			return fmt.Errorf("JNI GetIntField %s.%s: %w", field.class, field.name, err)
+		}
+		if !found {
+			c.X[0] = 0
+			break
+		}
+		number, ok := jniInt32(value)
+		if !ok {
+			return fmt.Errorf("JNI GetIntField %s.%s has value %T, not an int", field.class, field.name, value)
+		}
+		c.X[0] = uint64(uint32(number))
+	case "JNIEnv.SetIntField":
+		field, ok := r.jniFieldIDs[x2]
+		if !ok || field.signature != "I" {
+			return fmt.Errorf("JNI SetIntField received unknown or non-int field ID %#x", x2)
+		}
+		identity, ok := r.ObjectRef(x1)
+		if !ok || identity == nil {
+			return fmt.Errorf("JNI SetIntField received unknown object reference %#x", x1)
+		}
+		fields, ok := identity.(JNIFieldAccess)
+		if !ok {
+			return fmt.Errorf("JNI SetIntField object %T does not expose fields", identity)
+		}
+		if err := fields.SetJNIField(field.class, field.name, field.signature, int32(uint32(x3))); err != nil {
+			return fmt.Errorf("JNI SetIntField %s.%s: %w", field.class, field.name, err)
+		}
+	case "JNIEnv.GetLongField":
+		field, ok := r.jniFieldIDs[x2]
+		if !ok || field.signature != "J" {
+			return fmt.Errorf("JNI GetLongField received unknown or non-long field ID %#x", x2)
+		}
+		identity, ok := r.ObjectRef(x1)
+		if !ok || identity == nil {
+			return fmt.Errorf("JNI GetLongField received unknown object reference %#x", x1)
+		}
+		fields, ok := identity.(JNIFieldAccess)
+		if !ok {
+			return fmt.Errorf("JNI GetLongField object %T does not expose fields", identity)
+		}
+		value, found, err := fields.GetJNIField(field.class, field.name, field.signature)
+		if err != nil {
+			return fmt.Errorf("JNI GetLongField %s.%s: %w", field.class, field.name, err)
+		}
+		if !found {
+			c.X[0] = 0
+			break
+		}
+		number, ok := jniInt64(value)
+		if !ok {
+			return fmt.Errorf("JNI GetLongField %s.%s has value %T, not a long", field.class, field.name, value)
+		}
+		c.X[0] = uint64(number)
+	case "JNIEnv.SetLongField":
+		field, ok := r.jniFieldIDs[x2]
+		if !ok || field.signature != "J" {
+			return fmt.Errorf("JNI SetLongField received unknown or non-long field ID %#x", x2)
+		}
+		identity, ok := r.ObjectRef(x1)
+		if !ok || identity == nil {
+			return fmt.Errorf("JNI SetLongField received unknown object reference %#x", x1)
+		}
+		fields, ok := identity.(JNIFieldAccess)
+		if !ok {
+			return fmt.Errorf("JNI SetLongField object %T does not expose fields", identity)
+		}
+		if err := fields.SetJNIField(field.class, field.name, field.signature, int64(x3)); err != nil {
+			return fmt.Errorf("JNI SetLongField %s.%s: %w", field.class, field.name, err)
+		}
 	case "JNIEnv.RegisterNatives":
 		class := r.classes[x1]
 		count := int(x3)
@@ -1902,6 +2007,72 @@ func (r *Guest) jniMethodIDFromCall(c *CPU, classRef, nameAddress, signatureAddr
 		return 0, fmt.Errorf("JNI GetMethodID received an empty name or signature")
 	}
 	return r.methodID(class, name, signature, static)
+}
+
+func (r *Guest) jniFieldIDFromCall(c *CPU, classRef, nameAddress, signatureAddress uint64) (uint64, error) {
+	class := r.classes[classRef]
+	if class == "" {
+		return 0, fmt.Errorf("JNI GetFieldID received unknown class reference %#x", classRef)
+	}
+	if !strings.HasPrefix(class, "[") && !(strings.HasPrefix(class, "L") && strings.HasSuffix(class, ";")) {
+		class = "L" + class + ";"
+	}
+	name, err := readCString(c.Memory, nameAddress)
+	if err != nil {
+		return 0, fmt.Errorf("JNI GetFieldID field name: %w", err)
+	}
+	signature, err := readCString(c.Memory, signatureAddress)
+	if err != nil {
+		return 0, fmt.Errorf("JNI GetFieldID signature: %w", err)
+	}
+	if name == "" || signature == "" {
+		return 0, fmt.Errorf("JNI GetFieldID received an empty field name or signature")
+	}
+	key := jniFieldKey{class: class, name: name, signature: signature}
+	if id := r.jniFieldByKey[key]; id != 0 {
+		return id, nil
+	}
+	if len(r.jniFieldIDs) >= 4096 {
+		return 0, fmt.Errorf("JNI field ID limit exceeded (4096)")
+	}
+	id := probeFieldIDBase + uint64(len(r.jniFieldIDs))*0x10
+	r.jniFieldIDs[id] = jniFieldID{class: class, name: name, signature: signature}
+	r.jniFieldByKey[key] = id
+	return id, nil
+}
+
+func jniInt32(value any) (int32, bool) {
+	switch number := value.(type) {
+	case int32:
+		return number, true
+	case int:
+		return int32(number), true
+	case int64:
+		return int32(number), true
+	case uint32:
+		return int32(number), true
+	case uint64:
+		return int32(number), true
+	default:
+		return 0, false
+	}
+}
+
+func jniInt64(value any) (int64, bool) {
+	switch number := value.(type) {
+	case int64:
+		return number, true
+	case int32:
+		return int64(number), true
+	case int:
+		return int64(number), true
+	case uint32:
+		return int64(number), true
+	case uint64:
+		return int64(number), true
+	default:
+		return 0, false
+	}
 }
 
 func (r *Guest) methodID(class, name, signature string, static bool) (uint64, error) {

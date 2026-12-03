@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§519` (489 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§520` (490 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -534,6 +534,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §517 | La Bitmap WebP real llega por `setImageBitmap` al `ImageView` del preview; Go/WASM y Chromium publican sus píxeles | [118-glide-bitmap-imageview-preview.md](evidencia/118-glide-bitmap-imageview-preview.md) |
 | §518 | JNI crea, mide y expone strings UTF-16/modified-UTF-8; una APK con `.so` ARM64 consulta `GetStringUTFLength` en Chromium/WASM | [119-jni-string-apis-go-wasm.md](evidencia/119-jni-string-apis-go-wasm.md) |
 | §519 | JNI expone copias UTF-16 por `GetStringCritical` y extrae regiones UTF-16/modified-UTF-8 con límites validados | [120-jni-critical-y-regiones.md](evidencia/120-jni-critical-y-regiones.md) |
+| §520 | JNI cachea IDs de campo y una APK con dos `.so` ARM64 lee y muta campos de instancia `int` y `long` en Go/WASM/Chromium | [121-jni-campos-instancia-int-long.md](evidencia/121-jni-campos-instancia-int-long.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

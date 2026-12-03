@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 489 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 490 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -284,6 +284,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `8e13fbb86e6b9e526a28002afe0048b70042da80`. `GetStringCritical`/`ReleaseStringCritical` y las
     regiones UTF-16/modified-UTF-8 pasan en Go nativo y WASM/Node; suite Go amplia 138.154 s y Chromium
     270 comprobaciones/0 fallos. Evidencia: `docs/evidencia/120-jni-critical-y-regiones.md`.
+    Actualización (§520, campos JNI de instancia `int`/`long`, fecha 2026-12-02): emulador
+    `8df6ac58efad0a4ec5f271cd50e70738d4bad89a`, gitlink de Studio
+    `b28e8841a2b9a967df4536c55ee8ac9531cc7ec3`; la APK de tres DSO entrega `7, 0, 1, 2, 1, 2`
+    en Chromium/WASM (270 comprobaciones, 0 fallos). Suite Go amplia 139.427 s, con seis pruebas
+    externas excluidas; la corrida sin excluir fixtures falta `APK_FDROID` y `preview-post.json`.
+    Evidencia: `docs/evidencia/121-jni-campos-instancia-int-long.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
