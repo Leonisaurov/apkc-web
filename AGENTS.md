@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 491 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 492 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -295,6 +295,11 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     Go nativo y WASM/Node pasan; Chromium termina 270/0, 595 solicitudes locales y cero WebSockets.
     Suite Go amplia 138.013 s con seis pruebas de fixtures ausentes excluidas. Evidencia:
     `docs/evidencia/122-jni-campos-referencia-instancia.md`.
+    Actualización (§522, campos estáticos JNI, fecha 2026-12-02): `GetStaticFieldID` y
+    `Get/SetStatic*Field` conectan `int`, `long` y objeto con los estáticos DEX. La APK con seis DSO
+    produce catorce líneas en Chromium/WASM (270/0, 600 solicitudes locales, 0 WebSockets); la
+    suite Go amplia pasa en 144.239 s con seis pruebas externas omitidas. Evidencia:
+    `docs/evidencia/123-jni-campos-estaticos.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

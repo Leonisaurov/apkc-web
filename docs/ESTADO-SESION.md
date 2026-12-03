@@ -7,24 +7,24 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-02
 
-### Entrega más reciente: §521
+### Entrega más reciente: §522
 
-`GetFieldID` cachea IDs por clase/nombre/firma y el guest ARM64 comparte campos Dalvik de instancia
-`int`, `long` y referencias `L...;`. `Get/SetObjectField` conserva la identidad del objeto a través
-de JNI y permite escribir `null`. La APK fixture incluye cuatro DSO ARM64 y produce
-`7, 0, 1, 2, 1, 2, 1, 1`: Go nativo y WASM/Node pasan; Chromium ejecuta la APK en el worker Go/WASM y
-termina 270/0, con 595 solicitudes del mismo origen y cero WebSockets. El WASM mide 19.858.792 bytes
-(SHA-256 `b74d2beb440fe8c5d7d5eac263b0c9d5906a8e7ae6ad14b0da366c2daf19cca4`); la APK mide 3.720
-bytes (SHA-256 `3f26f0e698007f0e439f18026a72bc63394c88f448247da019079e0aac35d13e`). La suite Go
-amplia pasó en 138.013 s con seis pruebas externas omitidas. Sin exclusiones, tres pruebas fallan
-por `APK_FDROID` y `preview-post.json` ausentes. Campos estáticos, descriptores de array, otros
-tipos JNI, callbacks, ART y Bionic general siguen pendientes. Evidencia:
-`docs/evidencia/122-jni-campos-referencia-instancia.md`.
+El guest ARM64 cachea IDs JNI estáticos por separado de los de instancia y conecta
+`Get/SetStatic*Field` con el mapa estático del DEX para `int`, `long` y referencias `L...;`. La APK
+fixture incluye seis DSO ARM64 y produce `7, 0, 1, 2, 1, 2, 1, 1, 1, 2, 2, 1, 2, 2`; el DEX lee
+después los valores que escribieron las DSO. Go nativo y WASM/Node pasan, y Chromium termina 270/0,
+600 solicitudes del mismo origen y cero WebSockets. El WASM mide 19.886.047 bytes (SHA-256
+`2d327041eebc249c164f62f880029522dcf5daf53f4f43453b70091dfbe51f5d`); la APK mide 4.916 bytes
+(SHA-256 `a7da268ea9ba48d1a53009094e5025f33856fbe29b5f12192db66e7b9c9a347b`). La suite Go amplia
+pasó en 144.239 s con seis pruebas externas omitidas. Los slots de objeto estático pasan la prueba
+directa de Go/WASM, pero no se ejercitaron desde una DSO en Chromium. Las consultas JNI no ejecutan
+`<clinit>`; arrays, otros primitivos, callbacks, ART y Bionic general siguen pendientes. Evidencia:
+`docs/evidencia/123-jni-campos-estaticos.md`.
 
-La implementación §521 está publicada en el repositorio del emulador (`cd40b7571ec85eaff6cce70ca377101d9220a160`)
-y en el gitlink de Studio (`8ed76aad34136bddded13f7354918711925efcdc`). Próximo frente de F6:
-arrays en campos JNI y campos estáticos; F0 sigue abierto y no se declara soporte general por nombre
-de app.
+La implementación §522 está publicada en el emulador (`0804aad8efaaf213b0703817ec24fd5a89a65ff2`)
+y en su gitlink de Studio (`a3b008e9e60d2a583e585ae88bb9634608eb627f`). Próximo frente de F6:
+arrays en campos JNI y la semántica de inicialización estática; F0 sigue abierto y no se declara
+soporte general por nombre de app.
 
 ## Actualizaciones anteriores al 2026-12-01
 

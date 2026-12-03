@@ -1479,3 +1479,21 @@ La APK mide 3.720 bytes (`3f26f0e6…`) y el WASM 19.858.792 bytes (`b74d2beb…
 array, los estáticos, la validación de tipo y las excepciones JNI siguen fuera; la DSO es sintética,
 así que no implica soporte general de bibliotecas nativas. Evidencia:
 [`docs/evidencia/122-jni-campos-referencia-instancia.md`](evidencia/122-jni-campos-referencia-instancia.md).
+
+## §522 — campos estáticos JNI compartidos con DEX
+
+El guest implementa `GetStaticFieldID` y `Get/SetStaticObjectField`, `Get/SetStaticIntField` y
+`Get/SetStaticLongField`. Los IDs de campo distinguen si son estáticos y conservan la caché por
+clase/nombre/firma; el adaptador de la máquina lee y escribe `claseDalvik.estaticos`. La APK fixture
+incluye dos DSO ARM64 que incrementan campos `int` y `long` dos veces. El DEX imprime los resultados
+de JNI y vuelve a leer ambos campos, confirmando que los dos lados comparten almacenamiento; la
+salida de catorce valores es `7, 0, 1, 2, 1, 2, 1, 1, 1, 2, 2, 1, 2, 2`. Los tests de slots además
+cubren campos estáticos de objeto, identidad, `null` y rechazo cruzado entre IDs estáticos y de
+instancia.
+
+La APK pasa en Go nativo, WASM/Node y Chromium. `prueba-pestana.js` termina 270/0 con 600 solicitudes
+locales y cero WebSockets; la suite Go amplia terminó en 144.239 s con seis pruebas que requieren
+fixtures ausentes excluidas. APK: 4.916 bytes (`a7da268e…`); WASM: 19.886.047 bytes (`2d327041…`).
+La ruta solo cubre estáticos `int`, `long` y clase `L...;`. La consulta nativa no ejecuta `<clinit>`;
+los arrays, otros primitivos y la semántica ART de asignabilidad/acceso/excepciones siguen abiertos.
+Evidencia: [`docs/evidencia/123-jni-campos-estaticos.md`](evidencia/123-jni-campos-estaticos.md).

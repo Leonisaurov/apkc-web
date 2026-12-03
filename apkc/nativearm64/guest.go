@@ -113,6 +113,12 @@ type JNIFieldAccess interface {
 	SetJNIField(owner, name, signature string, value any) error
 }
 
+// JNIStaticFieldAccess lets the DEX host expose static fields declared by loaded classes.
+type JNIStaticFieldAccess interface {
+	GetJNIStaticField(owner, name, signature string) (any, bool, error)
+	SetJNIStaticField(owner, name, signature string, value any) error
+}
+
 // JNIObjectField identifies an object value exposed by a host field adapter. The returned identity
 // must be a non-nil pointer and class must be an internal JVM name, such as java/lang/Object.
 type JNIObjectField interface {
@@ -133,8 +139,14 @@ type jniMethodID struct {
 	static                 bool
 }
 
-type jniFieldKey struct{ class, name, signature string }
-type jniFieldID struct{ class, name, signature string }
+type jniFieldKey struct {
+	class, name, signature string
+	static                 bool
+}
+type jniFieldID struct {
+	class, name, signature string
+	static                 bool
+}
 
 // GuestLibraryResolver returns bytes for one APK-packaged DSO. Missing system libraries should
 // wrap fs.ErrNotExist so the guest can distinguish them from unavailable packaged dependencies.
@@ -170,6 +182,7 @@ type Guest struct {
 	classRefs         map[string]uint64
 	objectRefs        map[uint64]guestObjectRef
 	globalRefs        map[uint64]bool
+	staticFields      JNIStaticFieldAccess
 	deletedArrayRefs  map[uint64]bool
 	arrayRoots        map[uint64]uint64
 	localRefFrames    [][]uint64
@@ -280,8 +293,10 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.NewGlobalRef", "JNIEnv.DeleteGlobalRef",
 		"JNIEnv.GetMethodID", "JNIEnv.GetStaticMethodID",
 		"JNIEnv.GetFieldID", "JNIEnv.GetObjectField", "JNIEnv.GetIntField", "JNIEnv.GetLongField",
-		"JNIEnv.SetIntField", "JNIEnv.SetLongField",
-		"JNIEnv.SetObjectField",
+		"JNIEnv.SetIntField", "JNIEnv.SetLongField", "JNIEnv.SetObjectField",
+		"JNIEnv.GetStaticFieldID", "JNIEnv.GetStaticObjectField", "JNIEnv.GetStaticIntField",
+		"JNIEnv.GetStaticLongField", "JNIEnv.SetStaticObjectField", "JNIEnv.SetStaticIntField",
+		"JNIEnv.SetStaticLongField",
 		"JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength", "JNIEnv.NewByteArray",
 		"JNIEnv.NewString", "JNIEnv.GetStringLength", "JNIEnv.GetStringChars", "JNIEnv.ReleaseStringChars",
 		"JNIEnv.NewStringUTF", "JNIEnv.GetStringUTFLength", "JNIEnv.GetStringUTFChars", "JNIEnv.ReleaseStringUTFChars",
@@ -681,6 +696,9 @@ func (r *Guest) installJNITables() error {
 		94:  "JNIEnv.GetFieldID", 95: "JNIEnv.GetObjectField",
 		100: "JNIEnv.GetIntField", 101: "JNIEnv.GetLongField",
 		104: "JNIEnv.SetObjectField", 109: "JNIEnv.SetIntField", 110: "JNIEnv.SetLongField",
+		144: "JNIEnv.GetStaticFieldID", 145: "JNIEnv.GetStaticObjectField",
+		150: "JNIEnv.GetStaticIntField", 151: "JNIEnv.GetStaticLongField",
+		154: "JNIEnv.SetStaticObjectField", 159: "JNIEnv.SetStaticIntField", 160: "JNIEnv.SetStaticLongField",
 		171: "JNIEnv.GetArrayLength", 176: "JNIEnv.NewByteArray",
 		163: "JNIEnv.NewString", 164: "JNIEnv.GetStringLength", 165: "JNIEnv.GetStringChars",
 		166: "JNIEnv.ReleaseStringChars", 167: "JNIEnv.NewStringUTF", 168: "JNIEnv.GetStringUTFLength",
@@ -1090,14 +1108,20 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			r.release(x0)
 		}
 	case "JNIEnv.GetFieldID":
-		id, err := r.jniFieldIDFromCall(c, x1, x2, x3)
+		id, err := r.jniFieldIDFromCall(c, x1, x2, x3, false)
+		if err != nil {
+			return err
+		}
+		c.X[0] = id
+	case "JNIEnv.GetStaticFieldID":
+		id, err := r.jniFieldIDFromCall(c, x1, x2, x3, true)
 		if err != nil {
 			return err
 		}
 		c.X[0] = id
 	case "JNIEnv.GetObjectField":
 		field, ok := r.jniFieldIDs[x2]
-		if !ok || !strings.HasPrefix(field.signature, "L") || !strings.HasSuffix(field.signature, ";") {
+		if !ok || field.static || !strings.HasPrefix(field.signature, "L") || !strings.HasSuffix(field.signature, ";") {
 			return fmt.Errorf("JNI GetObjectField received unknown or non-object field ID %#x", x2)
 		}
 		identity, ok := r.ObjectRef(x1)
@@ -1128,9 +1152,37 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return fmt.Errorf("JNI GetObjectField %s.%s: %w", field.class, field.name, err)
 		}
 		c.X[0] = ref
+	case "JNIEnv.GetStaticObjectField":
+		field, ok := r.jniFieldIDs[x2]
+		if !ok || !field.static || !strings.HasPrefix(field.signature, "L") || !strings.HasSuffix(field.signature, ";") {
+			return fmt.Errorf("JNI GetStaticObjectField received unknown or non-object static field ID %#x", x2)
+		}
+		if r.classes[x1] == "" || r.staticFields == nil {
+			return fmt.Errorf("JNI GetStaticObjectField has no DEX static-field adapter for class reference %#x", x1)
+		}
+		value, found, err := r.staticFields.GetJNIStaticField(field.class, field.name, field.signature)
+		if err != nil {
+			return fmt.Errorf("JNI GetStaticObjectField %s.%s: %w", field.class, field.name, err)
+		}
+		if !found || value == nil {
+			c.X[0] = 0
+			break
+		}
+		objectIdentity, class := value, strings.TrimSuffix(strings.TrimPrefix(field.signature, "L"), ";")
+		if object, ok := value.(JNIObjectField); ok {
+			objectIdentity, class, err = object.JNIObjectField()
+			if err != nil {
+				return fmt.Errorf("JNI GetStaticObjectField %s.%s: %w", field.class, field.name, err)
+			}
+		}
+		ref, err := r.NewObjectRef(objectIdentity, class)
+		if err != nil {
+			return fmt.Errorf("JNI GetStaticObjectField %s.%s: %w", field.class, field.name, err)
+		}
+		c.X[0] = ref
 	case "JNIEnv.GetIntField":
 		field, ok := r.jniFieldIDs[x2]
-		if !ok || field.signature != "I" {
+		if !ok || field.static || field.signature != "I" {
 			return fmt.Errorf("JNI GetIntField received unknown or non-int field ID %#x", x2)
 		}
 		identity, ok := r.ObjectRef(x1)
@@ -1156,7 +1208,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		c.X[0] = uint64(uint32(number))
 	case "JNIEnv.SetIntField":
 		field, ok := r.jniFieldIDs[x2]
-		if !ok || field.signature != "I" {
+		if !ok || field.static || field.signature != "I" {
 			return fmt.Errorf("JNI SetIntField received unknown or non-int field ID %#x", x2)
 		}
 		identity, ok := r.ObjectRef(x1)
@@ -1172,7 +1224,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 	case "JNIEnv.SetObjectField":
 		field, ok := r.jniFieldIDs[x2]
-		if !ok || !strings.HasPrefix(field.signature, "L") || !strings.HasSuffix(field.signature, ";") {
+		if !ok || field.static || !strings.HasPrefix(field.signature, "L") || !strings.HasSuffix(field.signature, ";") {
 			return fmt.Errorf("JNI SetObjectField received unknown or non-object field ID %#x", x2)
 		}
 		identity, ok := r.ObjectRef(x1)
@@ -1196,7 +1248,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 	case "JNIEnv.GetLongField":
 		field, ok := r.jniFieldIDs[x2]
-		if !ok || field.signature != "J" {
+		if !ok || field.static || field.signature != "J" {
 			return fmt.Errorf("JNI GetLongField received unknown or non-long field ID %#x", x2)
 		}
 		identity, ok := r.ObjectRef(x1)
@@ -1222,7 +1274,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		c.X[0] = uint64(number)
 	case "JNIEnv.SetLongField":
 		field, ok := r.jniFieldIDs[x2]
-		if !ok || field.signature != "J" {
+		if !ok || field.static || field.signature != "J" {
 			return fmt.Errorf("JNI SetLongField received unknown or non-long field ID %#x", x2)
 		}
 		identity, ok := r.ObjectRef(x1)
@@ -1235,6 +1287,75 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		if err := fields.SetJNIField(field.class, field.name, field.signature, int64(x3)); err != nil {
 			return fmt.Errorf("JNI SetLongField %s.%s: %w", field.class, field.name, err)
+		}
+	case "JNIEnv.GetStaticIntField", "JNIEnv.GetStaticLongField":
+		field, ok := r.jniFieldIDs[x2]
+		want := "I"
+		if name == "JNIEnv.GetStaticLongField" {
+			want = "J"
+		}
+		if !ok || !field.static || field.signature != want {
+			return fmt.Errorf("JNI %s received unknown or mismatched static field ID %#x", name, x2)
+		}
+		if r.classes[x1] == "" || r.staticFields == nil {
+			return fmt.Errorf("JNI %s has no DEX static-field adapter for class reference %#x", name, x1)
+		}
+		value, found, err := r.staticFields.GetJNIStaticField(field.class, field.name, field.signature)
+		if err != nil {
+			return fmt.Errorf("JNI %s %s.%s: %w", name, field.class, field.name, err)
+		}
+		if !found || value == nil {
+			c.X[0] = 0
+			break
+		}
+		if want == "I" {
+			number, ok := jniInt32(value)
+			if !ok {
+				return fmt.Errorf("JNI %s %s.%s has value %T, not an int", name, field.class, field.name, value)
+			}
+			c.X[0] = uint64(uint32(number))
+		} else {
+			number, ok := jniInt64(value)
+			if !ok {
+				return fmt.Errorf("JNI %s %s.%s has value %T, not a long", name, field.class, field.name, value)
+			}
+			c.X[0] = uint64(number)
+		}
+	case "JNIEnv.SetStaticIntField", "JNIEnv.SetStaticLongField":
+		field, ok := r.jniFieldIDs[x2]
+		want := "I"
+		value := any(int32(uint32(x3)))
+		if name == "JNIEnv.SetStaticLongField" {
+			want = "J"
+			value = int64(x3)
+		}
+		if !ok || !field.static || field.signature != want {
+			return fmt.Errorf("JNI %s received unknown or mismatched static field ID %#x", name, x2)
+		}
+		if r.classes[x1] == "" || r.staticFields == nil {
+			return fmt.Errorf("JNI %s has no DEX static-field adapter for class reference %#x", name, x1)
+		}
+		if err := r.staticFields.SetJNIStaticField(field.class, field.name, field.signature, value); err != nil {
+			return fmt.Errorf("JNI %s %s.%s: %w", name, field.class, field.name, err)
+		}
+	case "JNIEnv.SetStaticObjectField":
+		field, ok := r.jniFieldIDs[x2]
+		if !ok || !field.static || !strings.HasPrefix(field.signature, "L") || !strings.HasSuffix(field.signature, ";") {
+			return fmt.Errorf("JNI SetStaticObjectField received unknown or non-object static field ID %#x", x2)
+		}
+		if r.classes[x1] == "" || r.staticFields == nil {
+			return fmt.Errorf("JNI SetStaticObjectField has no DEX static-field adapter for class reference %#x", x1)
+		}
+		var value any
+		if x3 != 0 {
+			var found bool
+			value, found = r.ObjectRef(x3)
+			if !found || value == nil {
+				return fmt.Errorf("JNI SetStaticObjectField received unknown value reference %#x", x3)
+			}
+		}
+		if err := r.staticFields.SetJNIStaticField(field.class, field.name, field.signature, value); err != nil {
+			return fmt.Errorf("JNI SetStaticObjectField %s.%s: %w", field.class, field.name, err)
 		}
 	case "JNIEnv.RegisterNatives":
 		class := r.classes[x1]
@@ -2047,6 +2168,11 @@ func (r *Guest) CallFloat32(entry uint64, args []uint64, floats []float32) (floa
 // Image returns the most recently loaded ELF image.
 func (r *Guest) Image() *Image { return r.image }
 
+// SetStaticFieldAccess attaches the DEX storage adapter used by JNI static field slots.
+func (r *Guest) SetStaticFieldAccess(access JNIStaticFieldAccess) {
+	r.staticFields = access
+}
+
 // RegisteredMethods returns a copy of the methods recorded by JNI RegisterNatives.
 func (r *Guest) RegisteredMethods() []NativeMethod {
 	return append([]NativeMethod(nil), r.registered...)
@@ -2074,26 +2200,30 @@ func (r *Guest) jniMethodIDFromCall(c *CPU, classRef, nameAddress, signatureAddr
 	return r.methodID(class, name, signature, static)
 }
 
-func (r *Guest) jniFieldIDFromCall(c *CPU, classRef, nameAddress, signatureAddress uint64) (uint64, error) {
+func (r *Guest) jniFieldIDFromCall(c *CPU, classRef, nameAddress, signatureAddress uint64, static bool) (uint64, error) {
+	operation := "GetFieldID"
+	if static {
+		operation = "GetStaticFieldID"
+	}
 	class := r.classes[classRef]
 	if class == "" {
-		return 0, fmt.Errorf("JNI GetFieldID received unknown class reference %#x", classRef)
+		return 0, fmt.Errorf("JNI %s received unknown class reference %#x", operation, classRef)
 	}
 	if !strings.HasPrefix(class, "[") && !(strings.HasPrefix(class, "L") && strings.HasSuffix(class, ";")) {
 		class = "L" + class + ";"
 	}
 	name, err := readCString(c.Memory, nameAddress)
 	if err != nil {
-		return 0, fmt.Errorf("JNI GetFieldID field name: %w", err)
+		return 0, fmt.Errorf("JNI %s field name: %w", operation, err)
 	}
 	signature, err := readCString(c.Memory, signatureAddress)
 	if err != nil {
-		return 0, fmt.Errorf("JNI GetFieldID signature: %w", err)
+		return 0, fmt.Errorf("JNI %s signature: %w", operation, err)
 	}
 	if name == "" || signature == "" {
-		return 0, fmt.Errorf("JNI GetFieldID received an empty field name or signature")
+		return 0, fmt.Errorf("JNI %s received an empty field name or signature", operation)
 	}
-	key := jniFieldKey{class: class, name: name, signature: signature}
+	key := jniFieldKey{class: class, name: name, signature: signature, static: static}
 	if id := r.jniFieldByKey[key]; id != 0 {
 		return id, nil
 	}
@@ -2101,7 +2231,7 @@ func (r *Guest) jniFieldIDFromCall(c *CPU, classRef, nameAddress, signatureAddre
 		return 0, fmt.Errorf("JNI field ID limit exceeded (4096)")
 	}
 	id := probeFieldIDBase + uint64(len(r.jniFieldIDs))*0x10
-	r.jniFieldIDs[id] = jniFieldID{class: class, name: name, signature: signature}
+	r.jniFieldIDs[id] = jniFieldID{class: class, name: name, signature: signature, static: static}
 	r.jniFieldByKey[key] = id
 	return id, nil
 }

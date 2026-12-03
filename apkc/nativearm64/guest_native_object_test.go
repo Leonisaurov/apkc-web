@@ -10,6 +10,21 @@ type nativeObjectFixture struct {
 	fields map[string]any
 }
 
+type nativeStaticFieldFixture struct{ fields map[string]any }
+
+func (f *nativeStaticFieldFixture) GetJNIStaticField(owner, name, signature string) (any, bool, error) {
+	value, ok := f.fields[owner+"."+name]
+	return value, ok, nil
+}
+
+func (f *nativeStaticFieldFixture) SetJNIStaticField(owner, name, signature string, value any) error {
+	if f.fields == nil {
+		f.fields = map[string]any{}
+	}
+	f.fields[owner+"."+name] = value
+	return nil
+}
+
 func (o *nativeObjectFixture) GetJNIField(owner, name, signature string) (any, bool, error) {
 	value, ok := o.fields[owner+"."+name]
 	return value, ok, nil
@@ -78,8 +93,29 @@ func TestGuestJNIFieldIDsAndIntLongFieldAccess(t *testing.T) {
 	if objectFieldID == 0 || objectFieldID == fieldID || objectFieldID == longFieldID {
 		t.Fatalf("object field received invalid or aliased JNI ID %#x", objectFieldID)
 	}
-
+	staticIntID := call(144, "JNIEnv.GetStaticFieldID", env, classRef,
+		allocCString("staticCount"), allocCString("I"))
+	staticLongID := call(144, "JNIEnv.GetStaticFieldID", env, classRef,
+		allocCString("staticTicks"), allocCString("J"))
+	staticObjectID := call(144, "JNIEnv.GetStaticFieldID", env, classRef,
+		allocCString("staticPayload"), allocCString("Lfixture/Payload;"))
+	if staticIntID == 0 || staticIntID == fieldID || staticLongID == longFieldID || staticObjectID == objectFieldID ||
+		staticIntID == staticLongID || staticIntID == staticObjectID || staticLongID == staticObjectID {
+		t.Fatalf("static field IDs were missing or aliased instance fields: int=%#x long=%#x object=%#x",
+			staticIntID, staticLongID, staticObjectID)
+	}
+	if again := call(144, "JNIEnv.GetStaticFieldID", env, classRef,
+		allocCString("staticCount"), allocCString("I")); again != staticIntID {
+		t.Fatalf("GetStaticFieldID was not stable: first=%#x again=%#x", staticIntID, again)
+	}
 	peer := &nativeObjectFixture{value: 73}
+	staticFields := &nativeStaticFieldFixture{fields: map[string]any{
+		"Lfixture/NativeBridge;.staticCount":   int32(7),
+		"Lfixture/NativeBridge;.staticTicks":   int64(1 << 40),
+		"Lfixture/NativeBridge;.staticPayload": peer,
+	}}
+	runtime.SetStaticFieldAccess(staticFields)
+
 	object := &nativeObjectFixture{fields: map[string]any{
 		"Lfixture/NativeBridge;.count":   int32(37),
 		"Lfixture/NativeBridge;.ticks":   int64(1 << 40),
@@ -134,6 +170,57 @@ func TestGuestJNIFieldIDsAndIntLongFieldAccess(t *testing.T) {
 	call(104, "JNIEnv.SetObjectField", env, objectRef, objectFieldID, 0)
 	if got := call(95, "JNIEnv.GetObjectField", env, objectRef, objectFieldID); got != 0 {
 		t.Fatalf("null SetObjectField left a live value %#x", got)
+	}
+	if got := call(150, "JNIEnv.GetStaticIntField", env, classRef, staticIntID); got != 7 {
+		t.Fatalf("GetStaticIntField=%d, want 7", got)
+	}
+	call(159, "JNIEnv.SetStaticIntField", env, classRef, staticIntID, 51)
+	if got := staticFields.fields["Lfixture/NativeBridge;.staticCount"]; got != int32(51) {
+		t.Fatalf("SetStaticIntField stored %T %#v, want int32(51)", got, got)
+	}
+	if got := call(150, "JNIEnv.GetStaticIntField", env, classRef, staticIntID); got != 51 {
+		t.Fatalf("GetStaticIntField after set=%d, want 51", got)
+	}
+	if got := call(151, "JNIEnv.GetStaticLongField", env, classRef, staticLongID); got != uint64(1<<40) {
+		t.Fatalf("GetStaticLongField=%#x, want %#x", got, uint64(1<<40))
+	}
+	call(160, "JNIEnv.SetStaticLongField", env, classRef, staticLongID, uint64(longValue))
+	if got := staticFields.fields["Lfixture/NativeBridge;.staticTicks"]; got != longValue {
+		t.Fatalf("SetStaticLongField stored %T %#v, want int64(%d)", got, got, longValue)
+	}
+	if got := call(151, "JNIEnv.GetStaticLongField", env, classRef, staticLongID); got != uint64(longValue) {
+		t.Fatalf("GetStaticLongField after set=%#x, want %#x", got, uint64(longValue))
+	}
+	staticPeerRef, err := runtime.NewObjectRef(peer, "fixture/Payload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	staticFieldRef := call(145, "JNIEnv.GetStaticObjectField", env, classRef, staticObjectID)
+	if staticFieldRef == 0 || call(24, "JNIEnv.IsSameObject", env, staticFieldRef, staticPeerRef) != 1 {
+		t.Fatalf("GetStaticObjectField did not preserve identity: ref=%#x", staticFieldRef)
+	}
+	staticReplacement := &nativeObjectFixture{value: 92}
+	staticReplacementRef, err := runtime.NewObjectRef(staticReplacement, "fixture/Payload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(154, "JNIEnv.SetStaticObjectField", env, classRef, staticObjectID, staticReplacementRef)
+	if got := staticFields.fields["Lfixture/NativeBridge;.staticPayload"]; got != staticReplacement {
+		t.Fatalf("SetStaticObjectField stored %T %#v, want replacement identity %p", got, got, staticReplacement)
+	}
+	staticFieldRef = call(145, "JNIEnv.GetStaticObjectField", env, classRef, staticObjectID)
+	if staticFieldRef == 0 || call(24, "JNIEnv.IsSameObject", env, staticFieldRef, staticReplacementRef) != 1 {
+		t.Fatalf("GetStaticObjectField after set did not preserve identity: ref=%#x", staticFieldRef)
+	}
+	call(154, "JNIEnv.SetStaticObjectField", env, classRef, staticObjectID, 0)
+	if got := call(145, "JNIEnv.GetStaticObjectField", env, classRef, staticObjectID); got != 0 {
+		t.Fatalf("null SetStaticObjectField left a live value %#x", got)
+	}
+	if _, err := runtime.Call(runtime.stub("JNIEnv.GetIntField"), []uint64{env, objectRef, staticIntID}, nil); err == nil {
+		t.Fatal("GetIntField accepted a static field ID")
+	}
+	if _, err := runtime.Call(runtime.stub("JNIEnv.GetStaticIntField"), []uint64{env, classRef, fieldID}, nil); err == nil {
+		t.Fatal("GetStaticIntField accepted an instance field ID")
 	}
 	if _, err := runtime.Call(runtime.stub("JNIEnv.GetIntField"), []uint64{env, objectRef, otherID}, nil); err == nil {
 		t.Fatal("GetIntField accepted a non-int field ID")
