@@ -125,6 +125,30 @@ type JNIObjectField interface {
 	JNIObjectField() (identity any, class string, err error)
 }
 
+// JNIArrayField exposes the length of a DEX array passed through a JNI object handle.
+type JNIArrayField interface {
+	JNIArrayLength() (int, error)
+}
+
+// JNIObjectArrayField adds element access for reference arrays; primitive elements need typed JNI APIs.
+type JNIObjectArrayField interface {
+	JNIArrayField
+	GetJNIObjectArrayElement(index int) (any, bool, error)
+	SetJNIObjectArrayElement(index int, value any) error
+}
+
+func jniReferenceFieldSignature(signature string) bool {
+	return strings.HasPrefix(signature, "[") ||
+		(strings.HasPrefix(signature, "L") && strings.HasSuffix(signature, ";"))
+}
+
+func jniClassNameForField(signature string) string {
+	if strings.HasPrefix(signature, "L") && strings.HasSuffix(signature, ";") {
+		return strings.TrimSuffix(strings.TrimPrefix(signature, "L"), ";")
+	}
+	return signature
+}
+
 type nativeMethodKey struct {
 	Class, Name, Signature    string
 	FirstSymbol, SecondSymbol string
@@ -297,7 +321,8 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.GetStaticFieldID", "JNIEnv.GetStaticObjectField", "JNIEnv.GetStaticIntField",
 		"JNIEnv.GetStaticLongField", "JNIEnv.SetStaticObjectField", "JNIEnv.SetStaticIntField",
 		"JNIEnv.SetStaticLongField",
-		"JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength", "JNIEnv.NewByteArray",
+		"JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength", "JNIEnv.GetObjectArrayElement",
+		"JNIEnv.SetObjectArrayElement", "JNIEnv.NewByteArray",
 		"JNIEnv.NewString", "JNIEnv.GetStringLength", "JNIEnv.GetStringChars", "JNIEnv.ReleaseStringChars",
 		"JNIEnv.NewStringUTF", "JNIEnv.GetStringUTFLength", "JNIEnv.GetStringUTFChars", "JNIEnv.ReleaseStringUTFChars",
 		"JNIEnv.GetStringCritical", "JNIEnv.ReleaseStringCritical",
@@ -699,7 +724,8 @@ func (r *Guest) installJNITables() error {
 		144: "JNIEnv.GetStaticFieldID", 145: "JNIEnv.GetStaticObjectField",
 		150: "JNIEnv.GetStaticIntField", 151: "JNIEnv.GetStaticLongField",
 		154: "JNIEnv.SetStaticObjectField", 159: "JNIEnv.SetStaticIntField", 160: "JNIEnv.SetStaticLongField",
-		171: "JNIEnv.GetArrayLength", 176: "JNIEnv.NewByteArray",
+		171: "JNIEnv.GetArrayLength", 173: "JNIEnv.GetObjectArrayElement",
+		174: "JNIEnv.SetObjectArrayElement", 176: "JNIEnv.NewByteArray",
 		163: "JNIEnv.NewString", 164: "JNIEnv.GetStringLength", 165: "JNIEnv.GetStringChars",
 		166: "JNIEnv.ReleaseStringChars", 167: "JNIEnv.NewStringUTF", 168: "JNIEnv.GetStringUTFLength",
 		169: "JNIEnv.GetStringUTFChars", 170: "JNIEnv.ReleaseStringUTFChars",
@@ -1121,8 +1147,8 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		c.X[0] = id
 	case "JNIEnv.GetObjectField":
 		field, ok := r.jniFieldIDs[x2]
-		if !ok || field.static || !strings.HasPrefix(field.signature, "L") || !strings.HasSuffix(field.signature, ";") {
-			return fmt.Errorf("JNI GetObjectField received unknown or non-object field ID %#x", x2)
+		if !ok || field.static || !jniReferenceFieldSignature(field.signature) {
+			return fmt.Errorf("JNI GetObjectField received unknown or non-reference field ID %#x", x2)
 		}
 		identity, ok := r.ObjectRef(x1)
 		if !ok || identity == nil {
@@ -1140,7 +1166,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			c.X[0] = 0
 			break
 		}
-		objectIdentity, class := value, strings.TrimSuffix(strings.TrimPrefix(field.signature, "L"), ";")
+		objectIdentity, class := value, jniClassNameForField(field.signature)
 		if object, ok := value.(JNIObjectField); ok {
 			objectIdentity, class, err = object.JNIObjectField()
 			if err != nil {
@@ -1154,8 +1180,8 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		c.X[0] = ref
 	case "JNIEnv.GetStaticObjectField":
 		field, ok := r.jniFieldIDs[x2]
-		if !ok || !field.static || !strings.HasPrefix(field.signature, "L") || !strings.HasSuffix(field.signature, ";") {
-			return fmt.Errorf("JNI GetStaticObjectField received unknown or non-object static field ID %#x", x2)
+		if !ok || !field.static || !jniReferenceFieldSignature(field.signature) {
+			return fmt.Errorf("JNI GetStaticObjectField received unknown or non-reference static field ID %#x", x2)
 		}
 		if r.classes[x1] == "" || r.staticFields == nil {
 			return fmt.Errorf("JNI GetStaticObjectField has no DEX static-field adapter for class reference %#x", x1)
@@ -1168,7 +1194,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			c.X[0] = 0
 			break
 		}
-		objectIdentity, class := value, strings.TrimSuffix(strings.TrimPrefix(field.signature, "L"), ";")
+		objectIdentity, class := value, jniClassNameForField(field.signature)
 		if object, ok := value.(JNIObjectField); ok {
 			objectIdentity, class, err = object.JNIObjectField()
 			if err != nil {
@@ -1224,8 +1250,8 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 	case "JNIEnv.SetObjectField":
 		field, ok := r.jniFieldIDs[x2]
-		if !ok || field.static || !strings.HasPrefix(field.signature, "L") || !strings.HasSuffix(field.signature, ";") {
-			return fmt.Errorf("JNI SetObjectField received unknown or non-object field ID %#x", x2)
+		if !ok || field.static || !jniReferenceFieldSignature(field.signature) {
+			return fmt.Errorf("JNI SetObjectField received unknown or non-reference field ID %#x", x2)
 		}
 		identity, ok := r.ObjectRef(x1)
 		if !ok || identity == nil {
@@ -1340,8 +1366,8 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 	case "JNIEnv.SetStaticObjectField":
 		field, ok := r.jniFieldIDs[x2]
-		if !ok || !field.static || !strings.HasPrefix(field.signature, "L") || !strings.HasSuffix(field.signature, ";") {
-			return fmt.Errorf("JNI SetStaticObjectField received unknown or non-object static field ID %#x", x2)
+		if !ok || !field.static || !jniReferenceFieldSignature(field.signature) {
+			return fmt.Errorf("JNI SetStaticObjectField received unknown or non-reference static field ID %#x", x2)
 		}
 		if r.classes[x1] == "" || r.staticFields == nil {
 			return fmt.Errorf("JNI SetStaticObjectField has no DEX static-field adapter for class reference %#x", x1)
@@ -1408,9 +1434,93 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			c.X[0] = uint64(len(values))
 		} else {
 			if object, known := r.objectRefs[x1]; known {
+				if strings.HasPrefix(object.class, "[") {
+					array, ok := object.identity.(JNIArrayField)
+					if !ok {
+						return fmt.Errorf("JNI GetArrayLength %s does not expose array length", object.class)
+					}
+					length, err := array.JNIArrayLength()
+					if err != nil {
+						return fmt.Errorf("JNI GetArrayLength %s: %w", object.class, err)
+					}
+					if length < 0 || uint64(length) > math.MaxInt32 {
+						return fmt.Errorf("JNI GetArrayLength %s returned invalid length %d", object.class, length)
+					}
+					c.X[0] = uint64(uint32(length))
+					break
+				}
 				return fmt.Errorf("JNI GetArrayLength does not support %s", object.class)
 			}
 			return fmt.Errorf("JNI GetArrayLength received unknown array reference %#x", x1)
+		}
+	case "JNIEnv.GetObjectArrayElement":
+		if x1 == 0 {
+			return fmt.Errorf("JNI GetObjectArrayElement received null array")
+		}
+		object, known := r.objectRefs[x1]
+		if !known || !strings.HasPrefix(object.class, "[") {
+			return fmt.Errorf("JNI GetObjectArrayElement received unknown or non-array reference %#x", x1)
+		}
+		if !strings.HasPrefix(object.class, "[L") && !strings.HasPrefix(object.class, "[[") {
+			return fmt.Errorf("JNI GetObjectArrayElement expects an object array, got %s", object.class)
+		}
+		array, ok := object.identity.(JNIObjectArrayField)
+		if !ok {
+			return fmt.Errorf("JNI GetObjectArrayElement %s does not expose object elements", object.class)
+		}
+		index := int32(uint32(x2))
+		if index < 0 {
+			return fmt.Errorf("JNI GetObjectArrayElement received negative index %d", index)
+		}
+		value, found, err := array.GetJNIObjectArrayElement(int(index))
+		if err != nil {
+			return fmt.Errorf("JNI GetObjectArrayElement %s[%d]: %w", object.class, index, err)
+		}
+		if !found || value == nil {
+			c.X[0] = 0
+			break
+		}
+		identity, class := value, jniClassNameForField(object.class[1:])
+		if field, ok := value.(JNIObjectField); ok {
+			identity, class, err = field.JNIObjectField()
+			if err != nil {
+				return fmt.Errorf("JNI GetObjectArrayElement %s[%d]: %w", object.class, index, err)
+			}
+		}
+		ref, err := r.NewObjectRef(identity, class)
+		if err != nil {
+			return fmt.Errorf("JNI GetObjectArrayElement %s[%d]: %w", object.class, index, err)
+		}
+		c.X[0] = ref
+	case "JNIEnv.SetObjectArrayElement":
+		if x1 == 0 {
+			return fmt.Errorf("JNI SetObjectArrayElement received null array")
+		}
+		object, known := r.objectRefs[x1]
+		if !known || !strings.HasPrefix(object.class, "[") {
+			return fmt.Errorf("JNI SetObjectArrayElement received unknown or non-array reference %#x", x1)
+		}
+		if !strings.HasPrefix(object.class, "[L") && !strings.HasPrefix(object.class, "[[") {
+			return fmt.Errorf("JNI SetObjectArrayElement expects an object array, got %s", object.class)
+		}
+		array, ok := object.identity.(JNIObjectArrayField)
+		if !ok {
+			return fmt.Errorf("JNI SetObjectArrayElement %s does not expose object elements", object.class)
+		}
+		index := int32(uint32(x2))
+		if index < 0 {
+			return fmt.Errorf("JNI SetObjectArrayElement received negative index %d", index)
+		}
+		var value any
+		if x3 != 0 {
+			var found bool
+			value, found = r.ObjectRef(x3)
+			if !found || value == nil {
+				return fmt.Errorf("JNI SetObjectArrayElement received unknown value reference %#x", x3)
+			}
+		}
+		if err := array.SetJNIObjectArrayElement(int(index), value); err != nil {
+			return fmt.Errorf("JNI SetObjectArrayElement %s[%d]: %w", object.class, index, err)
 		}
 	case "JNIEnv.GetByteArrayElements":
 		if r.deletedArrayRefs[x1] {

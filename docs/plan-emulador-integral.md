@@ -59,9 +59,11 @@ ofrece Studio.
   `SetObjectField` para campos `L...;`; una APK con cuatro DSO comprueba escritura, lectura e
   identidad Dalvik en Go, WASM/Node y Chromium, con salida `7, 0, 1, 2, 1, 2, 1, 1`.
   §522 añade los slots `Get/SetStatic*Field` para `int`, `long` y objetos `L...;`, conectados al
-  mapa estático DEX; la APK confirma en Chromium que `sget` lee lo que escribió JNI. No ejecuta
-  `<clinit>` desde la consulta JNI. Siguen pendientes otros campos estáticos, descriptores de array
-  en estos slots, otros tipos JNI, validación
+  mapa estático DEX; la APK confirma en Chromium que `sget` lee lo que escribió JNI. §523 admite
+  arrays de referencias en campos JNI y los slots 171/173/174 consultan la longitud y leen/escriben
+  elementos de `Object[]`; el DEX observa la misma identidad después de la DSO. Las consultas JNI no
+  ejecutan `<clinit>`. Siguen pendientes los otros tipos JNI, la asignabilidad de elementos,
+  semántica de excepciones, validación
   ART de tipos/accesibilidad y JNI completo; tampoco equivale a ejecutar una app real completa.
   Strings fuera de las funciones medidas en §§518-519, `double`, matrices aparte de `float[]`,
   dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports ajenos a la
@@ -292,13 +294,16 @@ comportamiento; fallos con stack y método de DEX identificables.
    §518 implementa `NewString`, `NewStringUTF`, longitudes UTF-16/modified-UTF-8 y las vistas
    `GetString*Chars` con liberación; la APK fixture consulta `GetStringUTFLength` desde una DSO en
    Chromium. §519 añade `GetStringCritical`/`ReleaseStringCritical` y las dos regiones de strings.
-   §§520-522 implementan `GetFieldID` cacheado, acceso a campos de instancia `int`/`long` y
+   §§520-523 implementan `GetFieldID` cacheado, acceso a campos de instancia `int`/`long` y
    referencias `L...;` mediante `Get/SetObjectField`; una APK con cuatro `.so` ARM64 verifica
    cambios de valores e identidad de objeto en Chromium. §522 conecta campos estáticos `int`, `long`
-   y objeto; una APK con dos DSO verifica cambios `int`/`long` visibles desde DEX en Chromium.
+   y objeto; una APK con dos DSO verifica cambios `int`/`long` visibles desde DEX en Chromium. §523
+   añade `Get/SetObjectArrayElement` y `GetArrayLength`: una APK con una DSO comprueba que un
+   elemento de `Object[]` escrito por JNI conserva identidad al volver al DEX, también en Chromium.
    Siguen pendientes `<clinit>` desde JNI, campos estáticos boolean/byte/char/short/float/double,
-   descriptores de array en estos slots, otros tipos JNI de campo, otros objetos creados desde JNI,
-   `double`, otros arreglos primitivos y llamadas Java desde un `jmethodID`.
+   APIs tipadas de elementos para arreglos primitivos, asignabilidad/`ArrayStoreException`, otros
+   tipos JNI de campo, otros objetos creados desde JNI, `double` y llamadas Java desde un
+   `jmethodID`.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo
    `lib/arm64-v8a/`, rechaza basenames duplicados y carga el grafo `DT_NEEDED` de forma recursiva.
    Primero prepara y reubica todas las ELF; luego mapea, registra símbolos y corre constructores en

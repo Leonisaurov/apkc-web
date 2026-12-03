@@ -1,6 +1,7 @@
 package nativearm64
 
 import (
+	"fmt"
 	"math"
 	"testing"
 )
@@ -11,6 +12,29 @@ type nativeObjectFixture struct {
 }
 
 type nativeStaticFieldFixture struct{ fields map[string]any }
+
+type nativeObjectArrayFixture struct{ values []any }
+
+func (a *nativeObjectArrayFixture) JNIObjectField() (any, string, error) {
+	return a, "[Ljava/lang/Object;", nil
+}
+
+func (a *nativeObjectArrayFixture) JNIArrayLength() (int, error) { return len(a.values), nil }
+
+func (a *nativeObjectArrayFixture) GetJNIObjectArrayElement(index int) (any, bool, error) {
+	if index < 0 || index >= len(a.values) {
+		return nil, false, fmt.Errorf("index %d outside length %d", index, len(a.values))
+	}
+	return a.values[index], true, nil
+}
+
+func (a *nativeObjectArrayFixture) SetJNIObjectArrayElement(index int, value any) error {
+	if index < 0 || index >= len(a.values) {
+		return fmt.Errorf("index %d outside length %d", index, len(a.values))
+	}
+	a.values[index] = value
+	return nil
+}
 
 func (f *nativeStaticFieldFixture) GetJNIStaticField(owner, name, signature string) (any, bool, error) {
 	value, ok := f.fields[owner+"."+name]
@@ -90,6 +114,8 @@ func TestGuestJNIFieldIDsAndIntLongFieldAccess(t *testing.T) {
 	}
 	objectFieldID := call(94, "JNIEnv.GetFieldID", env, classRef,
 		allocCString("payload"), allocCString("Lfixture/Payload;"))
+	arrayFieldID := call(94, "JNIEnv.GetFieldID", env, classRef,
+		allocCString("items"), allocCString("[Ljava/lang/Object;"))
 	if objectFieldID == 0 || objectFieldID == fieldID || objectFieldID == longFieldID {
 		t.Fatalf("object field received invalid or aliased JNI ID %#x", objectFieldID)
 	}
@@ -99,8 +125,11 @@ func TestGuestJNIFieldIDsAndIntLongFieldAccess(t *testing.T) {
 		allocCString("staticTicks"), allocCString("J"))
 	staticObjectID := call(144, "JNIEnv.GetStaticFieldID", env, classRef,
 		allocCString("staticPayload"), allocCString("Lfixture/Payload;"))
+	staticArrayID := call(144, "JNIEnv.GetStaticFieldID", env, classRef,
+		allocCString("staticItems"), allocCString("[Ljava/lang/Object;"))
 	if staticIntID == 0 || staticIntID == fieldID || staticLongID == longFieldID || staticObjectID == objectFieldID ||
-		staticIntID == staticLongID || staticIntID == staticObjectID || staticLongID == staticObjectID {
+		staticIntID == staticLongID || staticIntID == staticObjectID || staticLongID == staticObjectID ||
+		staticArrayID == 0 || staticArrayID == arrayFieldID || staticArrayID == staticObjectID {
 		t.Fatalf("static field IDs were missing or aliased instance fields: int=%#x long=%#x object=%#x",
 			staticIntID, staticLongID, staticObjectID)
 	}
@@ -109,17 +138,22 @@ func TestGuestJNIFieldIDsAndIntLongFieldAccess(t *testing.T) {
 		t.Fatalf("GetStaticFieldID was not stable: first=%#x again=%#x", staticIntID, again)
 	}
 	peer := &nativeObjectFixture{value: 73}
+	staticArray := &nativeObjectArrayFixture{values: []any{peer, nil}}
 	staticFields := &nativeStaticFieldFixture{fields: map[string]any{
 		"Lfixture/NativeBridge;.staticCount":   int32(7),
 		"Lfixture/NativeBridge;.staticTicks":   int64(1 << 40),
 		"Lfixture/NativeBridge;.staticPayload": peer,
+		"Lfixture/NativeBridge;.staticItems":   staticArray,
 	}}
 	runtime.SetStaticFieldAccess(staticFields)
+	arrayPeer := &nativeObjectFixture{value: 74}
+	array := &nativeObjectArrayFixture{values: []any{arrayPeer, nil}}
 
 	object := &nativeObjectFixture{fields: map[string]any{
 		"Lfixture/NativeBridge;.count":   int32(37),
 		"Lfixture/NativeBridge;.ticks":   int64(1 << 40),
 		"Lfixture/NativeBridge;.payload": peer,
+		"Lfixture/NativeBridge;.items":   array,
 	}}
 	objectRef, err := runtime.NewObjectRef(object, "fixture/NativeBridge")
 	if err != nil {
@@ -134,6 +168,35 @@ func TestGuestJNIFieldIDsAndIntLongFieldAccess(t *testing.T) {
 	}
 	if got := call(100, "JNIEnv.GetIntField", env, objectRef, fieldID); got != 42 {
 		t.Fatalf("GetIntField after set=%d, want 42", got)
+	}
+	arrayRef := call(95, "JNIEnv.GetObjectField", env, objectRef, arrayFieldID)
+	if arrayRef == 0 || call(171, "JNIEnv.GetArrayLength", env, arrayRef) != 2 {
+		t.Fatalf("GetObjectField/GetArrayLength did not expose DEX array: ref=%#x", arrayRef)
+	}
+	arrayPeerRef, err := runtime.NewObjectRef(arrayPeer, "fixture/Payload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	arrayElementRef := call(173, "JNIEnv.GetObjectArrayElement", env, arrayRef, 0)
+	if arrayElementRef == 0 || call(24, "JNIEnv.IsSameObject", env, arrayElementRef, arrayPeerRef) != 1 {
+		t.Fatalf("GetObjectArrayElement did not preserve element identity: ref=%#x", arrayElementRef)
+	}
+	arrayReplacement := &nativeObjectFixture{value: 93}
+	arrayReplacementRef, err := runtime.NewObjectRef(arrayReplacement, "fixture/Payload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(174, "JNIEnv.SetObjectArrayElement", env, arrayRef, 1, arrayReplacementRef)
+	if got := array.values[1]; got != arrayReplacement {
+		t.Fatalf("SetObjectArrayElement stored %T %#v, want replacement identity %p", got, got, arrayReplacement)
+	}
+	arrayElementRef = call(173, "JNIEnv.GetObjectArrayElement", env, arrayRef, 1)
+	if arrayElementRef == 0 || call(24, "JNIEnv.IsSameObject", env, arrayElementRef, arrayReplacementRef) != 1 {
+		t.Fatalf("GetObjectArrayElement after set did not preserve identity: ref=%#x", arrayElementRef)
+	}
+	call(174, "JNIEnv.SetObjectArrayElement", env, arrayRef, 1, 0)
+	if got := call(173, "JNIEnv.GetObjectArrayElement", env, arrayRef, 1); got != 0 {
+		t.Fatalf("null SetObjectArrayElement left a live reference %#x", got)
 	}
 	if got := call(101, "JNIEnv.GetLongField", env, objectRef, longFieldID); got != uint64(1<<40) {
 		t.Fatalf("GetLongField=%d, want %d", got, uint64(1<<40))
@@ -215,6 +278,18 @@ func TestGuestJNIFieldIDsAndIntLongFieldAccess(t *testing.T) {
 	call(154, "JNIEnv.SetStaticObjectField", env, classRef, staticObjectID, 0)
 	if got := call(145, "JNIEnv.GetStaticObjectField", env, classRef, staticObjectID); got != 0 {
 		t.Fatalf("null SetStaticObjectField left a live value %#x", got)
+	}
+	staticArrayRef := call(145, "JNIEnv.GetStaticObjectField", env, classRef, staticArrayID)
+	if staticArrayRef == 0 || call(171, "JNIEnv.GetArrayLength", env, staticArrayRef) != 2 {
+		t.Fatalf("GetStaticObjectField/GetArrayLength did not expose DEX array: ref=%#x", staticArrayRef)
+	}
+	staticArrayElementRef := call(173, "JNIEnv.GetObjectArrayElement", env, staticArrayRef, 0)
+	if staticArrayElementRef == 0 || call(24, "JNIEnv.IsSameObject", env, staticArrayElementRef, staticPeerRef) != 1 {
+		t.Fatalf("static GetObjectArrayElement did not preserve element identity: ref=%#x", staticArrayElementRef)
+	}
+	call(174, "JNIEnv.SetObjectArrayElement", env, staticArrayRef, 1, staticPeerRef)
+	if got := staticArray.values[1]; got != peer {
+		t.Fatalf("static SetObjectArrayElement stored %T %#v, want payload identity %p", got, got, peer)
 	}
 	if _, err := runtime.Call(runtime.stub("JNIEnv.GetIntField"), []uint64{env, objectRef, staticIntID}, nil); err == nil {
 		t.Fatal("GetIntField accepted a static field ID")

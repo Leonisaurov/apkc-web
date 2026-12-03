@@ -1,30 +1,31 @@
-# ESTADO-SESION — traspaso para una sesión limpia (2026-12-02)
+# ESTADO-SESION — traspaso para una sesión limpia (2026-12-03)
 
 Este fichero no es una medición nueva: es el índice operativo de lo que ya está en disco y de lo que
  quedaba en marcha al cortar la sesión. Las cifras y los comandos de cada línea están en el `§` que se
  cita, en `docs/evidencia.md` y en `docs/evidencia/NN-*.md`; la tabla de fases vigente es `docs/plan.md`
  y el recap histórico, `docs/situacion.md`. Nada de aquí se da por verde por analogía (regla 11).
 
-## Actualización al 2026-12-02
+## Actualización al 2026-12-03
 
-### Entrega más reciente: §522
+### Entrega más reciente: §523
 
-El guest ARM64 cachea IDs JNI estáticos por separado de los de instancia y conecta
-`Get/SetStatic*Field` con el mapa estático del DEX para `int`, `long` y referencias `L...;`. La APK
-fixture incluye seis DSO ARM64 y produce `7, 0, 1, 2, 1, 2, 1, 1, 1, 2, 2, 1, 2, 2`; el DEX lee
-después los valores que escribieron las DSO. Go nativo y WASM/Node pasan, y Chromium termina 270/0,
-600 solicitudes del mismo origen y cero WebSockets. El WASM mide 19.886.047 bytes (SHA-256
-`2d327041eebc249c164f62f880029522dcf5daf53f4f43453b70091dfbe51f5d`); la APK mide 4.916 bytes
-(SHA-256 `a7da268ea9ba48d1a53009094e5025f33856fbe29b5f12192db66e7b9c9a347b`). La suite Go amplia
-pasó en 144.239 s con seis pruebas externas omitidas. Los slots de objeto estático pasan la prueba
-directa de Go/WASM, pero no se ejercitaron desde una DSO en Chromium. Las consultas JNI no ejecutan
-`<clinit>`; arrays, otros primitivos, callbacks, ART y Bionic general siguen pendientes. Evidencia:
-`docs/evidencia/123-jni-campos-estaticos.md`.
+El guest ARM64 añade descriptores de array a los campos JNI de objeto y conecta `GetArrayLength`,
+`GetObjectArrayElement` y `SetObjectArrayElement` con los arreglos DEX. La APK de prueba contiene
+una DSO ARM64 sintética que lee y modifica un `Object[]`; el DEX confirma que JNI preserva la
+identidad del objeto y la salida añade `2, 1` a los resultados anteriores. La prueba directa de
+slots cubre también el arreglo en un campo estático. Go nativo y WASM/Node pasan, y Chromium termina
+270/0, 602 solicitudes del mismo origen y cero WebSockets. El WASM mide 19.907.976 bytes (SHA-256
+`f8fe6d6ccf1ccda7cc98db5c32c87184ed76d3104ead82252bf4b7d42dd0d401`); la APK mide 5.625 bytes
+(SHA-256 `cec806971ddf36809fff2ecf35082942339d255b30512f860f5e4445adbe2a7f`). La suite Go amplia
+pasó en 138.053 s con seis pruebas externas omitidas. La corrida sin exclusiones falla por falta de
+`APK_FDROID` y `preview-post.json`; no se cuenta como verde. Los accesos a elementos implementan
+arrays de referencias, no las APIs tipadas de arrays primitivos ni la semántica ART de
+asignabilidad/excepciones. Evidencia: `docs/evidencia/124-jni-campos-arrays.md`.
 
-La implementación §522 está publicada en el emulador (`0804aad8efaaf213b0703817ec24fd5a89a65ff2`)
-y en su gitlink de Studio (`a3b008e9e60d2a583e585ae88bb9634608eb627f`). Próximo frente de F6:
-arrays en campos JNI y la semántica de inicialización estática; F0 sigue abierto y no se declara
-soporte general por nombre de app.
+La implementación §523 está publicada en el emulador (`e5143df1154ed18432474273d7e922d971b9006c`)
+y en su gitlink de Studio (`6baa18f999c1dddd7d6362a04b8064c60f679056`). Próximo frente de F6: que la
+resolución JNI de campos estáticos respete inicialización de clase y el orden de `<clinit>`; F0 sigue
+abierto y no se declara soporte general por nombre de app.
 
 ## Actualizaciones anteriores al 2026-12-01
 

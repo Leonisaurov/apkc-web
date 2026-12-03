@@ -1497,3 +1497,19 @@ fixtures ausentes excluidas. APK: 4.916 bytes (`a7da268e…`); WASM: 19.886.047 
 La ruta solo cubre estáticos `int`, `long` y clase `L...;`. La consulta nativa no ejecuta `<clinit>`;
 los arrays, otros primitivos y la semántica ART de asignabilidad/acceso/excepciones siguen abiertos.
 Evidencia: [`docs/evidencia/123-jni-campos-estaticos.md`](evidencia/123-jni-campos-estaticos.md).
+
+## §523 — campos JNI con arreglos de referencias
+
+Los getters y setters JNI de campos ahora aceptan firmas de arrays DEX tanto de instancia como
+estáticos. `GetArrayLength`, `GetObjectArrayElement` y `SetObjectArrayElement` consultan y mutan el
+`arregloDalvik` manteniendo handles e identidad. La APK fixture usa una DSO ARM64 sintética para
+cambiar `Object[] items`; luego el DEX confirma que el elemento escrito es el mismo objeto y emite
+`2, 1`. Los slots prueban también un campo estático `Object[]` directamente.
+
+El APK pasa en Go nativo y Go/WASM/Node; Chromium pasa 270/0, con 602 solicitudes locales y cero
+WebSockets. La suite Go amplia con seis fixtures externas ausentes excluidas terminó en 138.053 s;
+sin exclusiones faltaron `APK_FDROID` y `preview-post.json`, por lo que esa corrida completa no se
+marca verde. El APK mide 5.625 bytes (`cec80697…`), y el WASM mide 19.907.976 bytes
+(`f8fe6d6c…`). El acceso de elemento cubre arrays de referencias; no se implementan aquí los accesos
+tipados para arrays primitivos, asignabilidad/`ArrayStoreException`, excepciones JNI pendientes,
+`<clinit>` ni semántica general ART. Evidencia: [`docs/evidencia/124-jni-campos-arrays.md`](evidencia/124-jni-campos-arrays.md).

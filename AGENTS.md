@@ -300,6 +300,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     produce catorce líneas en Chromium/WASM (270/0, 600 solicitudes locales, 0 WebSockets); la
     suite Go amplia pasa en 144.239 s con seis pruebas externas omitidas. Evidencia:
     `docs/evidencia/123-jni-campos-estaticos.md`.
+    Actualización (§523, campos JNI con arrays de referencias, fecha 2026-12-03): los campos de
+    instancia/estáticos aceptan descriptores de array; `GetArrayLength` y slots 173/174 leen y
+    escriben `Object[]`. La APK con DSO ARM64 confirma identidad al escribir el elemento y devuelve
+    16 líneas en Chromium/WASM (270/0, 602 solicitudes locales, 0 WebSockets). WASM de producción:
+    19.907.976 bytes (`f8fe6d6c…`); suite Go amplia 138.053 s con seis fixtures externas excluidas.
+    Evidencia: `docs/evidencia/124-jni-campos-arrays.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
