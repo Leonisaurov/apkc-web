@@ -63,11 +63,15 @@ ofrece Studio.
   arrays de referencias en campos JNI y los slots 171/173/174 consultan la longitud y leen/escriben
   elementos de `Object[]`; el DEX observa la misma identidad después de la DSO. §524 conecta el
   acceso de campo estático JNI con `<clinit>` y la jerarquía DEX: la APK mide que una clase calcula
-  un entero una vez antes de que una DSO lo lea. Siguen pendientes los otros tipos JNI, la
+  un entero una vez antes de que una DSO lo lea. §525 implementa los accesores de campos `boolean`,
+  `byte`, `char`, `short`, `float` y `double` estáticos y de instancia; el test directo cubre todos
+  y la APK confirma el wrap de un `byte` de instancia a través de DEX/JNI. Siguen pendientes las
+  APIs JNI para arreglos primitivos, la
   asignabilidad de elementos, semántica completa de excepciones e inicialización concurrente,
   validación
   ART de tipos/accesibilidad y JNI completo; tampoco equivale a ejecutar una app real completa.
-  Strings fuera de las funciones medidas en §§518-519, `double`, matrices aparte de `float[]`,
+  Strings fuera de las funciones medidas en §§518-519, `double` en argumentos/retorno de métodos JNI,
+  matrices aparte de `float[]`,
   dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports ajenos a la
   lista Go y otros ABI también siguen pendientes.
 - **AAB:** se puede construir, firmar y verificar. Aún no se genera un APK desde un AAB de entrada,
@@ -303,10 +307,12 @@ comportamiento; fallos con stack y método de DEX identificables.
    añade `Get/SetObjectArrayElement` y `GetArrayLength`: una APK con una DSO comprueba que un
    elemento de `Object[]` escrito por JNI conserva identidad al volver al DEX, también en Chromium.
    §524 hace que `GetStaticFieldID` y los accesos de campo inicialicen la clase DEX; la APK verifica
-   que una DSO lea un campo calculado una sola vez por `<clinit>`. Siguen pendientes campos estáticos
-   boolean/byte/char/short/float/double, APIs tipadas de elementos para arreglos primitivos,
-   asignabilidad/`ArrayStoreException`, la cadena ART de errores de inicializador, otros tipos JNI
-   de campo, otros objetos creados desde JNI y llamadas Java desde un `jmethodID`.
+   que una DSO lea un campo calculado una sola vez por `<clinit>`. §525 implementa los accesores de
+   campos primitivos `boolean`/`byte`/`char`/`short`/`float`/`double` estáticos y de instancia; una
+   APK con DSO prueba el wrap `byte` en DEX/JNI, y los slots de todos los tipos pasan tests directos.
+   Siguen pendientes APIs de elementos para arreglos primitivos, asignabilidad/`ArrayStoreException`,
+   la cadena ART de errores de inicializador, otros objetos creados desde JNI y llamadas Java desde
+   un `jmethodID`.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo
    `lib/arm64-v8a/`, rechaza basenames duplicados y carga el grafo `DT_NEEDED` de forma recursiva.
    Primero prepara y reubica todas las ELF; luego mapea, registra símbolos y corre constructores en

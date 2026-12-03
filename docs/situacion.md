@@ -1530,3 +1530,19 @@ externos ausentes excluidas. El WASM mide 19.915.024 bytes (`f3212a6e…`); la A
 (`d98609b6…`). La inicialización cubierta depende de que el DEX y las APIs invocadas sean
 interpretables; concurrencia, verificación/acceso ART y la cadena completa de errores de
 inicializador siguen fuera. Evidencia: [`docs/evidencia/125-jni-inicializacion-clase.md`](evidencia/125-jni-inicializacion-clase.md).
+
+## §525 — accesores JNI de campos primitivos
+
+Los slots de `Get/SetBooleanField`, `ByteField`, `CharField`, `ShortField`, `FloatField` y
+`DoubleField` ya están instalados para campos de instancia y estáticos. El guest normaliza boolean,
+recorta byte/char/short con su signo correspondiente y transfiere `float`/`double` por `s0`/`d0`.
+Los tests directos verifican los seis tipos en ambos modos. Una APK DEX con una DSO ARM64 sintética
+incrementa el campo byte desde 126; dos llamadas producen `127, -128` y el DEX observa el wrap.
+
+Go nativo y WASM/Node pasan los slots y la APK fixture. Chromium pasa 270/0 con 632 solicitudes
+locales y cero WebSockets; la APK mide 6.964 bytes (`0ce6dbcb…`) y el WASM de producción
+19.939.644 bytes (`93b3fcf1…`). La fixture Chromium carga `libnative_byte_field_fixture.so` y
+produce 22 líneas iguales a Go/WASM. La suite Go amplia no se repitió para este slice. Los accesores
+de campo primitivo están cubiertos, pero las APIs de arreglos primitivos, llamadas JNI generales,
+excepciones ART y compatibilidad general de ELF/Bionic siguen pendientes. Evidencia:
+[`docs/evidencia/126-jni-campos-primitivos.md`](evidencia/126-jni-campos-primitivos.md).

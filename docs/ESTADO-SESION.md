@@ -7,24 +7,24 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-03
 
-### Entrega más reciente: §524
+### Entrega más reciente: §525
 
-El guest inicializa la clase DEX al resolver `GetStaticFieldID` y vuelve a comprobarlo antes de
-leer/escribir campos estáticos; `maquinaDalvik` ejecuta `<clinit>` con el estado y la jerarquía que
-ya usa el intérprete. La APK fixture incluye una DSO ARM64 que encuentra `StaticFields`, obtiene un
-field ID y lee un valor calculado por DEX. Dos llamadas nativas muestran `39, 39`; el DEX vuelve a
-leer `39` y confirma `runs=1`. Go nativo y WASM/Node pasan, y Chromium termina 270/0, 602 solicitudes
-del mismo origen y cero WebSockets. El WASM mide 19.915.024 bytes (SHA-256
-`f3212a6ec38c39c41b725db0d1a6a2f617f56d394076591aa69b4e182894a97f`); la APK mide 6.362 bytes
-(SHA-256 `d98609b67ca6ba09c585d1139d2a8fa41a61d32a0484e3be1d71e8e164ae97f8`). La suite Go amplia
-pasó en 146.922 s con seis pruebas externas omitidas. La inicialización medida se limita a una
-clase y un `<clinit>` interpretable; ART, concurrencia y su cadena completa de errores siguen
-pendientes. Evidencia: `docs/evidencia/125-jni-inicializacion-clase.md`.
+El guest instala `Get/SetBooleanField`, `ByteField`, `CharField`, `ShortField`, `FloatField` y
+`DoubleField` en slots de instancia y estáticos. Los tests directos verifican los seis tipos en ambos
+modos, con signo, truncado y bits IEEE-754. La APK DEX integra una DSO ARM64 que incrementa el
+campo `byte` desde 126: devuelve `127, -128` y conserva el wrap al leerlo desde DEX. Go nativo y
+WASM/Node pasan los tests directos y la fixture integrada. Chromium termina 270/0, 632 solicitudes
+del mismo origen y cero WebSockets. El WASM de producción mide 19.939.644 bytes (SHA-256
+`93b3fcf180f7957e222eacf48349b3adb0719969c589e66858abf5daac693f9e`); la APK mide 6.964 bytes
+(SHA-256 `0ce6dbcb0ec15f736617bb44d4a52573fda5b3683e58b0606719446c830d8f23`). La suite Go amplia
+no se repitió para este slice. La DSO de APK solo cubre `byte` de instancia; el resto se prueba por
+slots directos. Las APIs de arreglos primitivos, llamadas JNI generales y excepciones ART siguen
+pendientes. Evidencia: `docs/evidencia/126-jni-campos-primitivos.md`.
 
-§524 está publicado en el emulador (`ecab155325d41d2afc215b2b0b5937785b707833`) y en el gitlink de
-Studio (`634f8b644b94688fda6296aaef09638151db6c03`). Próximo frente de F6: completar los otros tipos
-primitivos de campo JNI y validar sus conversiones Dalvik/ARM64; F0 sigue abierto y no se declara
-soporte general por nombre de app.
+§525 está publicado en el emulador (`6dffd1f097539deac8487b3f2c527c968cbece65`) y en el gitlink de
+Studio (`1ba67fafaa528124cfb152f03a18e579b05e18c5`). Próximo frente de F6: implementar y medir las
+APIs JNI de arreglos primitivos restantes; F0 sigue abierto y no se declara soporte general por
+nombre de app.
 
 ## Actualizaciones anteriores al 2026-12-01
 

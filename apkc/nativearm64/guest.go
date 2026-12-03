@@ -322,11 +322,18 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.NewLocalRef", "JNIEnv.GetObjectClass", "JNIEnv.DeleteLocalRef",
 		"JNIEnv.NewGlobalRef", "JNIEnv.DeleteGlobalRef",
 		"JNIEnv.GetMethodID", "JNIEnv.GetStaticMethodID",
-		"JNIEnv.GetFieldID", "JNIEnv.GetObjectField", "JNIEnv.GetIntField", "JNIEnv.GetLongField",
-		"JNIEnv.SetIntField", "JNIEnv.SetLongField", "JNIEnv.SetObjectField",
-		"JNIEnv.GetStaticFieldID", "JNIEnv.GetStaticObjectField", "JNIEnv.GetStaticIntField",
-		"JNIEnv.GetStaticLongField", "JNIEnv.SetStaticObjectField", "JNIEnv.SetStaticIntField",
-		"JNIEnv.SetStaticLongField",
+		"JNIEnv.GetFieldID", "JNIEnv.GetObjectField", "JNIEnv.GetBooleanField", "JNIEnv.GetByteField",
+		"JNIEnv.GetCharField", "JNIEnv.GetShortField", "JNIEnv.GetIntField", "JNIEnv.GetLongField",
+		"JNIEnv.GetFloatField", "JNIEnv.GetDoubleField", "JNIEnv.SetBooleanField", "JNIEnv.SetByteField",
+		"JNIEnv.SetCharField", "JNIEnv.SetShortField", "JNIEnv.SetIntField", "JNIEnv.SetLongField",
+		"JNIEnv.SetFloatField", "JNIEnv.SetDoubleField", "JNIEnv.SetObjectField",
+		"JNIEnv.GetStaticFieldID", "JNIEnv.GetStaticObjectField", "JNIEnv.GetStaticBooleanField",
+		"JNIEnv.GetStaticByteField", "JNIEnv.GetStaticCharField", "JNIEnv.GetStaticShortField",
+		"JNIEnv.GetStaticIntField", "JNIEnv.GetStaticLongField", "JNIEnv.GetStaticFloatField",
+		"JNIEnv.GetStaticDoubleField", "JNIEnv.SetStaticObjectField", "JNIEnv.SetStaticBooleanField",
+		"JNIEnv.SetStaticByteField", "JNIEnv.SetStaticCharField", "JNIEnv.SetStaticShortField",
+		"JNIEnv.SetStaticIntField", "JNIEnv.SetStaticLongField", "JNIEnv.SetStaticFloatField",
+		"JNIEnv.SetStaticDoubleField",
 		"JNIEnv.RegisterNatives", "JNIEnv.GetArrayLength", "JNIEnv.GetObjectArrayElement",
 		"JNIEnv.SetObjectArrayElement", "JNIEnv.NewByteArray",
 		"JNIEnv.NewString", "JNIEnv.GetStringLength", "JNIEnv.GetStringChars", "JNIEnv.ReleaseStringChars",
@@ -725,11 +732,15 @@ func (r *Guest) installJNITables() error {
 		114: "JNIEnv.CallStaticObjectMethod", 115: "JNIEnv.CallStaticObjectMethodV",
 		116: "JNIEnv.CallStaticObjectMethodA",
 		94:  "JNIEnv.GetFieldID", 95: "JNIEnv.GetObjectField",
-		100: "JNIEnv.GetIntField", 101: "JNIEnv.GetLongField",
-		104: "JNIEnv.SetObjectField", 109: "JNIEnv.SetIntField", 110: "JNIEnv.SetLongField",
+		96: "JNIEnv.GetBooleanField", 97: "JNIEnv.GetByteField", 98: "JNIEnv.GetCharField", 99: "JNIEnv.GetShortField",
+		100: "JNIEnv.GetIntField", 101: "JNIEnv.GetLongField", 102: "JNIEnv.GetFloatField", 103: "JNIEnv.GetDoubleField",
+		104: "JNIEnv.SetObjectField", 105: "JNIEnv.SetBooleanField", 106: "JNIEnv.SetByteField", 107: "JNIEnv.SetCharField",
+		108: "JNIEnv.SetShortField", 109: "JNIEnv.SetIntField", 110: "JNIEnv.SetLongField", 111: "JNIEnv.SetFloatField", 112: "JNIEnv.SetDoubleField",
 		144: "JNIEnv.GetStaticFieldID", 145: "JNIEnv.GetStaticObjectField",
-		150: "JNIEnv.GetStaticIntField", 151: "JNIEnv.GetStaticLongField",
-		154: "JNIEnv.SetStaticObjectField", 159: "JNIEnv.SetStaticIntField", 160: "JNIEnv.SetStaticLongField",
+		146: "JNIEnv.GetStaticBooleanField", 147: "JNIEnv.GetStaticByteField", 148: "JNIEnv.GetStaticCharField", 149: "JNIEnv.GetStaticShortField",
+		150: "JNIEnv.GetStaticIntField", 151: "JNIEnv.GetStaticLongField", 152: "JNIEnv.GetStaticFloatField", 153: "JNIEnv.GetStaticDoubleField",
+		154: "JNIEnv.SetStaticObjectField", 155: "JNIEnv.SetStaticBooleanField", 156: "JNIEnv.SetStaticByteField", 157: "JNIEnv.SetStaticCharField",
+		158: "JNIEnv.SetStaticShortField", 159: "JNIEnv.SetStaticIntField", 160: "JNIEnv.SetStaticLongField", 161: "JNIEnv.SetStaticFloatField", 162: "JNIEnv.SetStaticDoubleField",
 		171: "JNIEnv.GetArrayLength", 173: "JNIEnv.GetObjectArrayElement",
 		174: "JNIEnv.SetObjectArrayElement", 176: "JNIEnv.NewByteArray",
 		163: "JNIEnv.NewString", 164: "JNIEnv.GetStringLength", 165: "JNIEnv.GetStringChars",
@@ -1155,6 +1166,15 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return fmt.Errorf("JNI GetStaticFieldID %s.%s: %w", field.class, field.name, err)
 		}
 		c.X[0] = id
+	case "JNIEnv.GetBooleanField", "JNIEnv.GetByteField", "JNIEnv.GetCharField", "JNIEnv.GetShortField",
+		"JNIEnv.GetFloatField", "JNIEnv.GetDoubleField", "JNIEnv.SetBooleanField", "JNIEnv.SetByteField",
+		"JNIEnv.SetCharField", "JNIEnv.SetShortField", "JNIEnv.SetFloatField", "JNIEnv.SetDoubleField",
+		"JNIEnv.GetStaticBooleanField", "JNIEnv.GetStaticByteField", "JNIEnv.GetStaticCharField", "JNIEnv.GetStaticShortField",
+		"JNIEnv.GetStaticFloatField", "JNIEnv.GetStaticDoubleField", "JNIEnv.SetStaticBooleanField", "JNIEnv.SetStaticByteField",
+		"JNIEnv.SetStaticCharField", "JNIEnv.SetStaticShortField", "JNIEnv.SetStaticFloatField", "JNIEnv.SetStaticDoubleField":
+		if err := r.callJNIPrimitiveField(c, name); err != nil {
+			return err
+		}
 	case "JNIEnv.GetObjectField":
 		field, ok := r.jniFieldIDs[x2]
 		if !ok || field.static || !jniReferenceFieldSignature(field.signature) {
@@ -2311,6 +2331,171 @@ func (r *Guest) initializeJNIStaticField(field jniFieldID) error {
 		return nil
 	}
 	return initializer.InitializeJNIStaticField(field.class, field.name, field.signature)
+}
+
+func (r *Guest) callJNIPrimitiveField(c *CPU, name string) error {
+	operation := strings.TrimPrefix(name, "JNIEnv.")
+	static := strings.HasPrefix(operation, "GetStatic") || strings.HasPrefix(operation, "SetStatic")
+	set := strings.HasPrefix(operation, "Set")
+	kind := strings.TrimPrefix(operation, "Get")
+	if set {
+		kind = strings.TrimPrefix(operation, "Set")
+	}
+	kind = strings.TrimPrefix(kind, "Static")
+	var signature string
+	switch kind {
+	case "BooleanField":
+		signature = "Z"
+	case "ByteField":
+		signature = "B"
+	case "CharField":
+		signature = "C"
+	case "ShortField":
+		signature = "S"
+	case "FloatField":
+		signature = "F"
+	case "DoubleField":
+		signature = "D"
+	default:
+		return fmt.Errorf("unsupported JNI primitive field operation %q", name)
+	}
+	fieldRef, fieldID := c.X[1], c.X[2]
+	field, ok := r.jniFieldIDs[fieldID]
+	if !ok || field.static != static || field.signature != signature {
+		return fmt.Errorf("JNI %s received unknown or mismatched field ID %#x", operation, fieldID)
+	}
+
+	var fields JNIFieldAccess
+	if static {
+		if r.classes[fieldRef] == "" || r.staticFields == nil {
+			return fmt.Errorf("JNI %s has no DEX static-field adapter for class reference %#x", operation, fieldRef)
+		}
+		if err := r.initializeJNIStaticField(field); err != nil {
+			return fmt.Errorf("JNI %s %s.%s: %w", operation, field.class, field.name, err)
+		}
+	} else {
+		identity, found := r.ObjectRef(fieldRef)
+		if !found || identity == nil {
+			return fmt.Errorf("JNI %s received unknown object reference %#x", operation, fieldRef)
+		}
+		var exposed bool
+		fields, exposed = identity.(JNIFieldAccess)
+		if !exposed {
+			return fmt.Errorf("JNI %s object %T does not expose fields", operation, identity)
+		}
+	}
+
+	if set {
+		var value any
+		switch signature {
+		case "Z":
+			if uint8(c.X[3]) != 0 {
+				value = int32(1)
+			} else {
+				value = int32(0)
+			}
+		case "B":
+			value = int32(int8(uint8(c.X[3])))
+		case "C":
+			value = int32(uint16(c.X[3]))
+		case "S":
+			value = int32(int16(uint16(c.X[3])))
+		case "F":
+			value = math.Float32frombits(binary.LittleEndian.Uint32(c.V[0][:4]))
+		case "D":
+			value = math.Float64frombits(binary.LittleEndian.Uint64(c.V[0][:8]))
+		}
+		var err error
+		if static {
+			err = r.staticFields.SetJNIStaticField(field.class, field.name, field.signature, value)
+		} else {
+			err = fields.SetJNIField(field.class, field.name, field.signature, value)
+		}
+		if err != nil {
+			return fmt.Errorf("JNI %s %s.%s: %w", operation, field.class, field.name, err)
+		}
+		return nil
+	}
+
+	var value any
+	var found bool
+	var err error
+	if static {
+		value, found, err = r.staticFields.GetJNIStaticField(field.class, field.name, field.signature)
+	} else {
+		value, found, err = fields.GetJNIField(field.class, field.name, field.signature)
+	}
+	if err != nil {
+		return fmt.Errorf("JNI %s %s.%s: %w", operation, field.class, field.name, err)
+	}
+	if !found || value == nil {
+		value = int32(0)
+		if signature == "F" {
+			value = float32(0)
+		} else if signature == "D" {
+			value = float64(0)
+		}
+	}
+	if signature == "F" {
+		number, ok := jniFloat32(value)
+		if !ok {
+			return fmt.Errorf("JNI %s %s.%s has value %T, not a float", operation, field.class, field.name, value)
+		}
+		c.X[0] = 0
+		c.V[0] = Vector{}
+		binary.LittleEndian.PutUint32(c.V[0][:4], math.Float32bits(number))
+		return nil
+	}
+	if signature == "D" {
+		number, ok := jniFloat64(value)
+		if !ok {
+			return fmt.Errorf("JNI %s %s.%s has value %T, not a double", operation, field.class, field.name, value)
+		}
+		c.X[0] = 0
+		c.V[0] = Vector{}
+		binary.LittleEndian.PutUint64(c.V[0][:8], math.Float64bits(number))
+		return nil
+	}
+	number, ok := jniInt32(value)
+	if !ok {
+		return fmt.Errorf("JNI %s %s.%s has value %T, not an integer", operation, field.class, field.name, value)
+	}
+	switch signature {
+	case "Z":
+		if number != 0 {
+			number = 1
+		}
+	case "B":
+		number = int32(int8(number))
+	case "C":
+		number = int32(uint16(number))
+	case "S":
+		number = int32(int16(number))
+	}
+	c.X[0] = uint64(uint32(number))
+	return nil
+}
+
+func jniFloat32(value any) (float32, bool) {
+	switch number := value.(type) {
+	case float32:
+		return number, true
+	case float64:
+		return float32(number), true
+	default:
+		return 0, false
+	}
+}
+
+func jniFloat64(value any) (float64, bool) {
+	switch number := value.(type) {
+	case float64:
+		return number, true
+	case float32:
+		return float64(number), true
+	default:
+		return 0, false
+	}
 }
 
 // RegisteredMethods returns a copy of the methods recorded by JNI RegisterNatives.

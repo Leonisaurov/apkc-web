@@ -1,6 +1,7 @@
 package nativearm64
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 	"testing"
@@ -302,6 +303,193 @@ func TestGuestJNIFieldIDsAndIntLongFieldAccess(t *testing.T) {
 	}
 	if _, err := runtime.Call(runtime.stub("JNIEnv.GetLongField"), []uint64{env, objectRef, fieldID}, nil); err == nil {
 		t.Fatal("GetLongField accepted a non-long field ID")
+	}
+}
+
+func TestGuestJNIPrimitiveFieldConversionsAndSlots(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := runtime.memory.ReadUint(runtime.JNIEnvHandle(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allocCString := func(value string) uint64 {
+		t.Helper()
+		data := append([]byte(value), 0)
+		pointer, allocErr := runtime.allocate(uint64(len(data)))
+		if allocErr != nil {
+			t.Fatal(allocErr)
+		}
+		if writeErr := runtime.memory.Write(pointer, data); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+		return pointer
+	}
+	call := func(slot int, args ...uint64) uint64 {
+		t.Helper()
+		function, readErr := runtime.memory.ReadUint(table+uint64(slot*8), 8)
+		if readErr != nil || function == 0 {
+			t.Fatalf("JNIEnv slot %d is missing: function=%#x error=%v", slot, function, readErr)
+		}
+		value, callErr := runtime.Call(function, args, nil)
+		if callErr != nil {
+			t.Fatalf("JNIEnv slot %d: %v", slot, callErr)
+		}
+		return value
+	}
+	classRef := runtime.EnsureClassRef("fixture/PrimitiveFields")
+	env := runtime.JNIEnvHandle()
+	type primitiveCase struct {
+		signature string
+		getSlot   int
+		setSlot   int
+		staticGet int
+		staticSet int
+		initial   any
+		setInt    uint64
+		setFloat  float32
+		setDouble float64
+		want      any
+	}
+	cases := []primitiveCase{
+		{signature: "Z", getSlot: 96, setSlot: 105, staticGet: 146, staticSet: 155, initial: int32(2), setInt: 0xff, want: int32(1)},
+		{signature: "B", getSlot: 97, setSlot: 106, staticGet: 147, staticSet: 156, initial: int32(0x180), setInt: 0x1ff, want: int32(-1)},
+		{signature: "C", getSlot: 98, setSlot: 107, staticGet: 148, staticSet: 157, initial: int32(0x10041), setInt: 0x12345, want: int32(0x2345)},
+		{signature: "S", getSlot: 99, setSlot: 108, staticGet: 149, staticSet: 158, initial: int32(0x18001), setInt: 0x18001, want: int32(-32767)},
+		{signature: "F", getSlot: 102, setSlot: 111, staticGet: 152, staticSet: 161, initial: float32(1.25), setFloat: -0.75, want: float32(-0.75)},
+		{signature: "D", getSlot: 103, setSlot: 112, staticGet: 153, staticSet: 162, initial: float64(-3.5), setDouble: 123.125, want: float64(123.125)},
+	}
+	objectFields := &nativeObjectFixture{fields: map[string]any{}}
+	staticFields := &nativeStaticFieldFixture{fields: map[string]any{}}
+	runtime.SetStaticFieldAccess(staticFields)
+	objectRef, err := runtime.NewObjectRef(objectFields, "fixture/PrimitiveFields")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		t.Run(tc.signature, func(t *testing.T) {
+			name := "instance" + tc.signature
+			staticName := "static" + tc.signature
+			fieldID := call(94, env, classRef, allocCString(name), allocCString(tc.signature))
+			staticID := call(144, env, classRef, allocCString(staticName), allocCString(tc.signature))
+			if fieldID == 0 || staticID == 0 || fieldID == staticID {
+				t.Fatalf("field IDs invalid or aliased: instance=%#x static=%#x", fieldID, staticID)
+			}
+			objectFields.fields["Lfixture/PrimitiveFields;."+name] = tc.initial
+			staticFields.fields["Lfixture/PrimitiveFields;."+staticName] = tc.initial
+			if tc.signature == "F" || tc.signature == "D" {
+				checkFloat := func(slot int, receiver, id uint64, want any) {
+					t.Helper()
+					call(slot, env, receiver, id)
+					if tc.signature == "F" {
+						got := math.Float32frombits(binary.LittleEndian.Uint32(runtime.cpu.V[0][:4]))
+						if got != want.(float32) {
+							t.Fatalf("Get*FloatField=%v, want %v", got, want)
+						}
+					} else {
+						got := math.Float64frombits(binary.LittleEndian.Uint64(runtime.cpu.V[0][:8]))
+						if got != want.(float64) {
+							t.Fatalf("Get*DoubleField=%v, want %v", got, want)
+						}
+					}
+				}
+				checkFloat(tc.getSlot, objectRef, fieldID, tc.initial)
+				checkFloat(tc.staticGet, classRef, staticID, tc.initial)
+				if tc.signature == "F" {
+					function, readErr := runtime.memory.ReadUint(table+uint64(tc.setSlot*8), 8)
+					if readErr != nil {
+						t.Fatal(readErr)
+					}
+					if _, callErr := runtime.Call(function, []uint64{env, objectRef, fieldID}, []float32{tc.setFloat}); callErr != nil {
+						t.Fatalf("SetFloatField: %v", callErr)
+					}
+					function, readErr = runtime.memory.ReadUint(table+uint64(tc.staticSet*8), 8)
+					if readErr != nil {
+						t.Fatal(readErr)
+					}
+					if _, callErr := runtime.Call(function, []uint64{env, classRef, staticID}, []float32{tc.setFloat}); callErr != nil {
+						t.Fatalf("SetStaticFloatField: %v", callErr)
+					}
+					if objectFields.fields["Lfixture/PrimitiveFields;."+name] != tc.setFloat || staticFields.fields["Lfixture/PrimitiveFields;."+staticName] != tc.setFloat {
+						t.Fatal("float setter did not store the IEEE-754 value")
+					}
+					checkFloat(tc.getSlot, objectRef, fieldID, tc.want)
+					checkFloat(tc.staticGet, classRef, staticID, tc.want)
+				} else {
+					for _, target := range []struct {
+						slot  int
+						ref   uint64
+						id    uint64
+						name  string
+						field string
+					}{
+						{slot: tc.setSlot, ref: objectRef, id: fieldID, name: name, field: "JNIEnv.SetDoubleField"},
+						{slot: tc.staticSet, ref: classRef, id: staticID, name: staticName, field: "JNIEnv.SetStaticDoubleField"},
+					} {
+						function, readErr := runtime.memory.ReadUint(table+uint64(target.slot*8), 8)
+						if readErr != nil {
+							t.Fatal(readErr)
+						}
+						if function != runtime.stub(target.field) {
+							t.Fatalf("JNIEnv slot %d points to %s at %#x, want %#x", target.slot, target.field, function, runtime.stub(target.field))
+						}
+						// The double value is passed in d0; invoking the installed import preserves the AArch64 ABI register.
+						runtime.cpu.X[0], runtime.cpu.X[1], runtime.cpu.X[2], runtime.cpu.X[3] = env, target.ref, target.id, 0
+						binary.LittleEndian.PutUint64(runtime.cpu.V[0][:8], math.Float64bits(tc.setDouble))
+						if callImport := runtime.cpu.Imports[function]; callImport == nil {
+							t.Fatalf("JNIEnv slot %d has no import handler", target.slot)
+						} else if callErr := callImport(runtime.cpu); callErr != nil {
+							t.Fatalf("SetDoubleField: %v", callErr)
+						}
+						fields := objectFields.fields
+						if target.ref == classRef {
+							fields = staticFields.fields
+						}
+						if got := fields["Lfixture/PrimitiveFields;."+target.name]; got != tc.setDouble {
+							t.Fatalf("%s stored %T %v", target.field, got, got)
+						}
+					}
+					checkFloat(tc.getSlot, objectRef, fieldID, tc.want)
+					checkFloat(tc.staticGet, classRef, staticID, tc.want)
+				}
+				return
+			}
+			staticGot := call(tc.staticGet, env, classRef, staticID)
+			if tc.signature == "Z" {
+				if call(tc.getSlot, env, objectRef, fieldID) != 1 || staticGot != 1 {
+					t.Fatalf("boolean reads must canonicalize nonzero to JNI_TRUE: instance=%d static=%d", call(tc.getSlot, env, objectRef, fieldID), staticGot)
+				}
+			} else {
+				wantInitial := int32(0)
+				switch tc.signature {
+				case "B":
+					wantInitial = -128
+				case "C":
+					wantInitial = 65
+				case "S":
+					wantInitial = -32767
+				}
+				if got := int32(uint32(call(tc.getSlot, env, objectRef, fieldID))); got != wantInitial {
+					t.Fatalf("Get%sField=%d, want %d", tc.signature, got, wantInitial)
+				}
+				if got := int32(uint32(staticGot)); got != wantInitial {
+					t.Fatalf("GetStatic%sField=%d, want %d", tc.signature, got, wantInitial)
+				}
+			}
+			call(tc.setSlot, env, objectRef, fieldID, tc.setInt)
+			call(tc.staticSet, env, classRef, staticID, tc.setInt)
+			if objectFields.fields["Lfixture/PrimitiveFields;."+name] != tc.want || staticFields.fields["Lfixture/PrimitiveFields;."+staticName] != tc.want {
+				t.Fatalf("narrow setter values: instance=%#v static=%#v want=%#v", objectFields.fields["Lfixture/PrimitiveFields;."+name], staticFields.fields["Lfixture/PrimitiveFields;."+staticName], tc.want)
+			}
+			if got := int32(uint32(call(tc.getSlot, env, objectRef, fieldID))); got != tc.want.(int32) {
+				t.Fatalf("Get%sField after set=%d, want %d", tc.signature, got, tc.want)
+			}
+			if got := int32(uint32(call(tc.staticGet, env, classRef, staticID))); got != tc.want.(int32) {
+				t.Fatalf("GetStatic%sField after set=%d, want %d", tc.signature, got, tc.want)
+			}
+		})
 	}
 }
 

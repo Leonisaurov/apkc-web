@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de las 492 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de las 495 mediciones; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -312,6 +312,11 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     602 solicitudes locales y cero WebSockets; suite Go amplia 146.922 s con seis fixtures externas
     excluidas. WASM: 19.915.024 bytes (`f3212a6e…`). Evidencia:
     `docs/evidencia/125-jni-inicializacion-clase.md`.
+    Actualización (§525, campos JNI primitivos, fecha 2026-12-03): los slots de instancia y estáticos
+    leen/escriben `boolean`, `byte`, `char`, `short`, `float` y `double`; el test directo cubre los seis
+    pares. Una APK con DSO ARM64 confirma que `byte` envuelve de 127 a -128 en DEX y Chromium/WASM.
+    Chromium termina 270/0 con 632 solicitudes locales y cero WebSockets. WASM: 19.939.644 bytes
+    (`93b3fcf1…`). Evidencia: `docs/evidencia/126-jni-campos-primitivos.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
