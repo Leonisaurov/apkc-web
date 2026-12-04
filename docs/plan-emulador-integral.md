@@ -409,9 +409,10 @@ comportamiento; fallos con stack y método de DEX identificables.
   `CallObjectMethodA`, contenido Unicode y cadena vacía con objeto String de vuelta en DEX. El
   §562 cubre `String.compareTo(String)I`: `CallIntMethodA` y DEX verifican orden lexicográfico
   UTF-16, prefijos, igualdad, null y pares sustitutos en Go nativo, WASM/Node y Chromium. El
-  siguiente corte cubre `String.contains(CharSequence)Z`, que prueba un argumento declarado como
-  interfaz; siguen pendientes la resolución completa de métodos externos y la equivalencia de
-  inicialización con ART.
+  §563 verifica `String.contains(CharSequence)Z` por `CallBooleanMethodA`, incluye el descriptor
+  interfaz, cadenas vacías, UTF-16 y NPE para null. El siguiente corte añade las sobrecargas de
+  `String.lastIndexOf(String)` identificadas en ApkShare; siguen pendientes la resolución completa
+  de métodos externos y la equivalencia de inicialización con ART.
   Los fallos internos sin `Throwable` Java conservan el fallback tolerante del preview para no romper apps que
   llaman APIs de framework aún no modeladas.
 8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo

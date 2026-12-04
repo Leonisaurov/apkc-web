@@ -2086,3 +2086,14 @@ externas ausentes; Chromium **270/0**, 601 solicitudes locales y cero WebSockets
 (`7fca005a…`), DSO 4.928 B (`194315b4…`), WASM 20.078.993 B (`73cdc9de…`) y gzip 4.961.195 B
 (`dbd31dd6…`). Evidencia:
 [`docs/evidencia/163-jni-string-compareto-callback.md`](evidencia/163-jni-string-compareto-callback.md).
+
+## §563 — callback JNI a `String.contains(CharSequence)`
+
+Se corrigió el fallback que convertía null a texto vacío: ahora lanza `NullPointerException`. La
+búsqueda usa unidades UTF-16 y extrae texto de String o `StringBuilder`. Una DSO ARM64 obtiene el
+prototipo `contains(Ljava/lang/CharSequence;)Z` y llama `CallBooleanMethodA`; DEX valida emoji
+presente/ausente, vacío y sufijo (`1,0,1,1`). Focal nativa 0.043 s, grupo JNI WASM/Node 2.003 s,
+suite amplia 133.520 s con seis exclusiones externas; Chromium **270/0**, 603 solicitudes locales y
+cero WebSockets. APK 2.114 B (`1144b368…`), DSO 4.928 B (`0d5f9e40…`), WASM 20.081.037 B
+(`0fbc1746…`) y gzip 4.961.850 B (`05966577…`). Evidencia:
+[`docs/evidencia/164-jni-string-contains-callback.md`](evidencia/164-jni-string-contains-callback.md).

@@ -511,6 +511,15 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     131.149 s con seis exclusiones por insumos ausentes; Chromium termina 270/0, 601 solicitudes
     locales y cero WebSockets. APK `7fca005a…`, DSO `194315b4…`, WASM `73cdc9de…`. Evidencia:
     `docs/evidencia/163-jni-string-compareto-callback.md`.
+    Actualización (§563, callback JNI a `String.contains(CharSequence)`, fecha 2026-12-04): pin del
+    emulador `63432a125aa523d8b5bbb570e3bd82a9dd45ac44`, gitlink vigente de Studio
+    `b00640c37e4e98b5ddde959c85862847b75a2b03`; las guardias deben coincidir. Se valida el
+    descriptor de interfaz `CharSequence` con un argumento `jstring`, `CallBooleanMethodA`, orden
+    UTF-16, secuencia vacía, emoji y NPE de null; el caso previo de null falló antes de corregir el
+    fallback. Una prueba directa incluye `StringBuilder`. Go nativo, WASM/Node, suite amplia, build,
+    `node prueba.js` y Chromium pasan. Suite: 133.520 s y seis exclusiones externas; Chromium 270/0,
+    603 solicitudes locales y cero WebSockets. APK `1144b368…`, DSO `0d5f9e40…`, WASM `0fbc1746…`.
+    Evidencia: `docs/evidencia/164-jni-string-contains-callback.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
