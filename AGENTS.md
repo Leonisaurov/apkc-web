@@ -529,6 +529,14 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     exclusiones externas; Chromium 270/0, 574 solicitudes locales y cero WebSockets. APK
     `3c364ca3…`, DSO `3417f9bf…`, WASM `d5204cb1…`. Evidencia:
     `docs/evidencia/165-jni-string-lastindexof-callback.md`.
+    Actualización (§565, callback JNI a `String.endsWith(String)`, fecha 2026-12-04): pin vigente del
+    emulador `67b3375848ddf4a09e9137ad69496a9b6fb72901`, gitlink vigente de Studio
+    `610430ca7c2452d8944294af0988013987a4a9a0`; las guardias deben coincidir. La DSO ejecuta
+    `endsWith(Ljava/lang/String;)Z` por `CallBooleanMethodA`; DEX comprueba el sufijo emoji, uno
+    distinto, la cadena completa y un prefijo que no es sufijo. El test directo cubre NPE, sufijo
+    vacío y largo. Suite Go amplia 132.892 s con seis exclusiones; Chromium 270/0, 600 solicitudes
+    locales y cero WebSockets. APK `a3899606…`, DSO `7b48e9c3…`, WASM `f197a2f2…`. Evidencia:
+    `docs/evidencia/166-jni-string-endswith-callback.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

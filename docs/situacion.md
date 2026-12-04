@@ -2108,3 +2108,14 @@ grupo JNI WASM/Node 1.653 s, suite amplia 132.281 s con seis exclusiones; Chromi
 solicitudes locales y cero WebSockets. APK 2.159 B (`3c364ca3…`), DSO 4.928 B (`3417f9bf…`),
 WASM 20.084.374 B (`d5204cb1…`) y gzip 4.962.114 B (`173822d2…`). Evidencia:
 [`docs/evidencia/165-jni-string-lastindexof-callback.md`](evidencia/165-jni-string-lastindexof-callback.md).
+
+## §565 — callback JNI a `String.endsWith(String)`
+
+Se agregó `String.endsWith(String)Z`: compara el sufijo en unidades UTF-16, el sufijo vacío coincide,
+null lanza NPE y un sufijo más largo que la cadena no coincide. Una DSO ARM64 ejecuta
+`CallBooleanMethodA`; DEX valida emoji igual/distinto, cadena completa y prefijo (`1,0,1,0`). La
+focal integrada fallaba primero por método externo sin stub. Focal nativa 0.028 s, grupo JNI
+WASM/Node 1.612 s, suite amplia 132.892 s con seis exclusiones; Chromium **270/0**, 600 solicitudes
+locales y cero WebSockets. APK 2.104 B (`a3899606…`), DSO 4.928 B (`7b48e9c3…`), WASM 20.086.814 B
+(`f197a2f2…`) y gzip 4.962.950 B (`8918e3f3…`). Evidencia:
+[`docs/evidencia/166-jni-string-endswith-callback.md`](evidencia/166-jni-string-endswith-callback.md).

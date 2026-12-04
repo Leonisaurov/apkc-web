@@ -7,7 +7,19 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §564 — callback JNI a `String.lastIndexOf(String)`
+### Entrega más reciente: §565 — callback JNI a `String.endsWith(String)`
+
+La DSO ARM64 llama `endsWith(String)Z` por `CallBooleanMethodA`; DEX valida emoji igual/distinto,
+cadena completa y un prefijo que no es sufijo (`1,0,1,0`). Pruebas directas cubren `ñ`, vacío,
+longitud mayor y NPE de null. Focal nativa 0.028 s; grupo JNI WASM/Node 1.612 s; suite amplia
+132.892 s con seis exclusiones; Chromium 270/0, 600 solicitudes locales y cero WebSockets. APK
+`a3899606…`, DSO `7b48e9c3…`, WASM `f197a2f2…`. El emulador queda fijado en
+`67b3375848ddf4a09e9137ad69496a9b6fb72901` y Studio en `610430ca7c2452d8944294af0988013987a4a9a0`.
+Evidencia: [`docs/evidencia/166-jni-string-endswith-callback.md`](evidencia/166-jni-string-endswith-callback.md).
+
+El siguiente corte prueba `String.equalsIgnoreCase(String)` por callback booleano JNI.
+
+### Entrega anterior: §564 — callback JNI a `String.lastIndexOf(String)`
 
 Se añadieron las sobrecargas String a `lastIndexOf(int)`: la DSO invoca `lastIndexOf(String)` por
 `CallIntMethodA`; DEX confirma el punto de `leeme.txt`, emoji en unidades UTF-16, no encontrado y
@@ -17,8 +29,6 @@ aguja vacía (`1,1,1,1`). Pruebas directas cubren `fromIndex`, null y la sobreca
 El emulador queda fijado en `b9dc3e1495573d06762f22f9519c9075155baaf5` y Studio en
 `931134808a752e7815de039b6cabd4b70be3645b`. Evidencia:
 [`docs/evidencia/165-jni-string-lastindexof-callback.md`](evidencia/165-jni-string-lastindexof-callback.md).
-
-El siguiente corte añade `String.endsWith(String)Z` con callback booleano JNI.
 
 ### Entrega anterior: §563 — callback JNI a `String.contains(CharSequence)`
 
