@@ -143,9 +143,11 @@ type VirtualSymlinkFileSystem interface {
 	Symlink(target, linkpath string) error
 }
 
-// VirtualPathInfo is the guest-only metadata needed by shell file tests such as `[ -d PATH ]`.
+// VirtualPathInfo is the guest-only metadata needed by shell file tests such as `-d`/`-x` and
+// direct script execute checks.
 type VirtualPathInfo struct {
-	IsDir bool
+	IsDir        bool
+	IsExecutable bool
 }
 
 // VirtualStatFileSystem is an optional metadata capability. VirtualFileSystem implementations

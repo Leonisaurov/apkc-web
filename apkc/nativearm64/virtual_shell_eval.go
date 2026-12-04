@@ -1,6 +1,7 @@
 package nativearm64
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,6 +23,11 @@ const (
 	maxVirtualShellForItems         = 128
 	maxVirtualShellTraceEntries     = 256
 	maxVirtualShellPathBytes        = 4096
+	maxVirtualShellPATHBytes        = 4096
+	maxVirtualShellPATHEntries      = 32
+	maxVirtualShellScriptExecDepth  = 8
+	maxVirtualShellChildEnvEntries  = 256
+	maxVirtualShellChildEnvBytes    = 1 << 20
 )
 
 type virtualShellFlow uint8
@@ -43,19 +49,24 @@ type virtualShellEvaluator struct {
 	positional    []string
 	localScopes   []map[string]virtualShellScopeValue
 	functionDepth int
+	scriptDepth   int
 	steps         int
 	pipelineInput []byte
 }
 
 func (session *virtualShellSession) executeBashScript(script, filename string) virtualShellResult {
+	return session.executeASTScript(script, filename, true)
+}
+
+func (session *virtualShellSession) executeASTScript(script, filename string, bashMode bool) virtualShellResult {
 	if len(script) > MaxVirtualShellSourceBytes {
-		return virtualShellResult{stderr: []byte(fmt.Sprintf("bash: script exceeds %d-byte limit\n", MaxVirtualShellSourceBytes)), exitCode: 2}
+		return virtualShellResult{stderr: []byte(fmt.Sprintf("%s: script exceeds %d-byte limit\n", session.name, MaxVirtualShellSourceBytes)), exitCode: 2}
 	}
 	parsed, err := ParseVirtualShellScript([]byte(script), filename)
 	if err != nil {
-		return virtualShellResult{stderr: []byte("bash: " + err.Error() + "\n"), exitCode: 2}
+		return virtualShellResult{stderr: []byte(session.name + ": " + err.Error() + "\n"), exitCode: 2}
 	}
-	if session.environment["BASH_VERSION"] == "" {
+	if bashMode && session.environment["BASH_VERSION"] == "" {
 		// El perfil virtual marca la semántica Bash necesaria para la app; no afirma que
 		// el ELF de Bash ya se haya ejecutado dentro del guest.
 		session.environment["BASH_VERSION"] = virtualBashVersion
@@ -66,7 +77,7 @@ func (session *virtualShellSession) executeBashScript(script, filename string) v
 			functions[function.Name.Value] = function
 		}
 	}
-	evaluator := &virtualShellEvaluator{session: session, functions: functions,
+	evaluator := &virtualShellEvaluator{session: session, functions: functions, scriptDepth: session.scriptDepth,
 		positional: append([]string(nil), session.positional...)}
 	var result virtualShellResult
 	for _, statement := range parsed.File.Stmts {
@@ -76,7 +87,7 @@ func (session *virtualShellSession) executeBashScript(script, filename string) v
 		evaluator.steps++
 		if evaluator.steps > maxVirtualShellASTSteps {
 			result.stderr = appendBoundedShellOutput(result.stderr,
-				[]byte("bash: virtual shell statement budget exceeded\n"))
+				[]byte(session.name+": virtual shell statement budget exceeded\n"))
 			result.exitCode = 124
 			break
 		}
@@ -87,7 +98,7 @@ func (session *virtualShellSession) executeBashScript(script, filename string) v
 		}
 		if flow == virtualShellReturn {
 			result.stderr = appendBoundedShellOutput(result.stderr,
-				[]byte("bash: return: can only `return' from a function or sourced script\n"))
+				[]byte(session.name+": return: can only `return' from a function or sourced script\n"))
 			result.exitCode = 1
 			break
 		}
@@ -102,7 +113,7 @@ func (evaluator *virtualShellEvaluator) evalStatements(statements []*syntax.Stmt
 		evaluator.steps++
 		if evaluator.steps > maxVirtualShellASTSteps {
 			result.stderr = appendBoundedShellOutput(result.stderr,
-				[]byte("bash: virtual shell statement budget exceeded\n"))
+				[]byte(evaluator.session.name+": virtual shell statement budget exceeded\n"))
 			return 124, virtualShellExit
 		}
 		var statementResult virtualShellResult
@@ -526,9 +537,196 @@ func (evaluator *virtualShellEvaluator) evalCall(call *syntax.CallExpr, result *
 	case "sed":
 		return evaluator.evalSed(commandArguments, result)
 	default:
-		result.stderr = appendBoundedShellOutput(result.stderr, []byte(name+": command not found\n"))
+		return evaluator.evalGuestShellScript(name, commandArguments, result)
+	}
+}
+
+func (evaluator *virtualShellEvaluator) evalGuestShellScript(name string, arguments []string, result *virtualShellResult) (int, virtualShellFlow) {
+	if evaluator.scriptDepth >= maxVirtualShellScriptExecDepth {
+		result.stderr = appendBoundedShellOutput(result.stderr,
+			[]byte(fmt.Sprintf("apkc: nested guest shell depth exceeds %d\n", maxVirtualShellScriptExecDepth)))
+		return 124, virtualShellExit
+	}
+	scriptPath := name
+	if !strings.Contains(name, "/") {
+		resolved, found, hasNonExecutable, err := evaluator.resolveVirtualShellPATH(name)
+		if err != nil {
+			result.stderr = appendBoundedShellOutput(result.stderr, []byte("apkc: "+err.Error()+"\n"))
+			return 124, virtualShellExit
+		}
+		if !found {
+			if hasNonExecutable {
+				result.stderr = appendBoundedShellOutput(result.stderr, []byte(name+": permission denied\n"))
+				return 126, virtualShellContinue
+			}
+			result.stderr = appendBoundedShellOutput(result.stderr, []byte(name+": command not found\n"))
+			return 127, virtualShellContinue
+		}
+		scriptPath = resolved
+	}
+	if len(arguments) > 256 {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("apkc: guest script exceeds argument limit\n"))
+		return 124, virtualShellExit
+	}
+	for _, argument := range arguments {
+		if len(argument) > maxVirtualShellPathBytes || strings.IndexByte(argument, 0) >= 0 {
+			result.stderr = appendBoundedShellOutput(result.stderr, []byte("apkc: guest script argument exceeds byte limit\n"))
+			return 124, virtualShellExit
+		}
+	}
+	if evaluator.session.filesystem == nil {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte(name+": guest filesystem is unavailable\n"))
+		return 126, virtualShellContinue
+	}
+	if !path.IsAbs(scriptPath) {
+		scriptPath = path.Join(evaluator.session.workingDir, scriptPath)
+	}
+	scriptPath = path.Clean(scriptPath)
+	if len(scriptPath) > maxVirtualShellPathBytes {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("apkc: guest script path exceeds byte limit\n"))
+		return 126, virtualShellContinue
+	}
+	stat, supported := evaluator.session.filesystem.(VirtualStatFileSystem)
+	if !supported {
+		result.stderr = appendBoundedShellOutput(result.stderr,
+			[]byte(scriptPath+": guest filesystem does not provide executable metadata\n"))
+		return 126, virtualShellContinue
+	}
+	info, err := stat.Stat(scriptPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte(scriptPath+": command not found\n"))
 		return 127, virtualShellContinue
 	}
+	if err != nil {
+		message := "cannot execute guest file"
+		if errors.Is(err, fs.ErrPermission) {
+			message = "permission denied"
+		}
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte(scriptPath+": "+message+"\n"))
+		return 126, virtualShellContinue
+	}
+	if info.IsDir {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte(scriptPath+": is a directory\n"))
+		return 126, virtualShellContinue
+	}
+	if !info.IsExecutable {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte(scriptPath+": permission denied\n"))
+		return 126, virtualShellContinue
+	}
+	source, err := evaluator.session.filesystem.ReadFile(scriptPath)
+	if errors.Is(err, ErrVirtualShellSourceTooLarge) {
+		result.stderr = appendBoundedShellOutput(result.stderr,
+			[]byte(fmt.Sprintf("%s: script exceeds %d-byte limit\n", scriptPath, MaxVirtualShellSourceBytes)))
+		return 2, virtualShellContinue
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte(scriptPath+": command not found\n"))
+		return 127, virtualShellContinue
+	}
+	if err != nil {
+		message := "cannot execute guest file"
+		if errors.Is(err, fs.ErrPermission) {
+			message = "permission denied"
+		}
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte(scriptPath+": "+message+"\n"))
+		return 126, virtualShellContinue
+	}
+	if len(source) > MaxVirtualShellSourceBytes {
+		result.stderr = appendBoundedShellOutput(result.stderr,
+			[]byte(fmt.Sprintf("%s: script exceeds %d-byte limit\n", scriptPath, MaxVirtualShellSourceBytes)))
+		return 2, virtualShellContinue
+	}
+	lineEnd := bytes.IndexByte(source, '\n')
+	if lineEnd < 0 {
+		lineEnd = len(source)
+	}
+	firstLine := strings.TrimSuffix(string(source[:lineEnd]), "\r")
+	if !strings.HasPrefix(firstLine, "#!") {
+		if bytes.HasPrefix(source, []byte{0x7f, 'E', 'L', 'F'}) {
+			result.stderr = appendBoundedShellOutput(result.stderr,
+				[]byte(scriptPath+": guest ELF execution is not implemented\n"))
+			return 126, virtualShellContinue
+		}
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte(scriptPath+": cannot execute guest file\n"))
+		return 126, virtualShellContinue
+	}
+	interpreter := strings.Fields(strings.TrimSpace(strings.TrimPrefix(firstLine, "#!")))
+	if len(interpreter) != 1 || !path.IsAbs(interpreter[0]) || path.Base(interpreter[0]) != "sh" ||
+		!strings.HasSuffix(path.Clean(interpreter[0]), "/bin/sh") {
+		result.stderr = appendBoundedShellOutput(result.stderr,
+			[]byte(scriptPath+": unsupported guest script interpreter\n"))
+		return 126, virtualShellContinue
+	}
+	if len(evaluator.session.environment) > maxVirtualShellChildEnvEntries {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("apkc: guest script environment exceeds entry limit\n"))
+		return 124, virtualShellExit
+	}
+	environmentBytes := 0
+	for key, value := range evaluator.session.environment {
+		if len(key)+len(value) > maxVirtualShellChildEnvBytes-environmentBytes {
+			result.stderr = appendBoundedShellOutput(result.stderr, []byte("apkc: guest script environment exceeds byte limit\n"))
+			return 124, virtualShellExit
+		}
+		environmentBytes += len(key) + len(value)
+	}
+	childEnvironment := make(map[string]string, len(evaluator.session.environment)+1)
+	for key, value := range evaluator.session.environment {
+		childEnvironment[key] = value
+	}
+	childEnvironment["0"] = scriptPath
+	child := &virtualShellSession{
+		name: "sh", environment: childEnvironment, workingDir: evaluator.session.workingDir,
+		filesystem: evaluator.session.filesystem, guestUID: evaluator.session.guestUID,
+		positional: append([]string(nil), arguments...), scriptDepth: evaluator.scriptDepth + 1,
+	}
+	childResult := child.executeASTScript(string(source), scriptPath, false)
+	result.stdout = appendBoundedShellOutput(result.stdout, childResult.stdout)
+	result.stderr = appendBoundedShellOutput(result.stderr, childResult.stderr)
+	appendVirtualShellTrace(result, childResult.dispatched)
+	return childResult.exitCode, virtualShellContinue
+}
+
+func (evaluator *virtualShellEvaluator) resolveVirtualShellPATH(command string) (string, bool, bool, error) {
+	if command == "" || len(command) > maxVirtualShellPathBytes || strings.IndexByte(command, 0) >= 0 {
+		return "", false, false, fmt.Errorf("invalid guest command name")
+	}
+	filesystem, ok := evaluator.session.filesystem.(VirtualStatFileSystem)
+	if !ok {
+		return "", false, false, nil
+	}
+	searchPath := evaluator.session.environment["PATH"]
+	if len(searchPath) > maxVirtualShellPATHBytes || strings.IndexByte(searchPath, 0) >= 0 {
+		return "", false, false, fmt.Errorf("guest PATH exceeds %d-byte limit", maxVirtualShellPATHBytes)
+	}
+	entries := strings.Split(searchPath, ":")
+	if len(entries) > maxVirtualShellPATHEntries {
+		return "", false, false, fmt.Errorf("guest PATH exceeds %d-entry limit", maxVirtualShellPATHEntries)
+	}
+	hasNonExecutable := false
+	for _, directory := range entries {
+		if directory == "" {
+			directory = evaluator.session.workingDir
+		} else if !path.IsAbs(directory) {
+			directory = path.Join(evaluator.session.workingDir, directory)
+		}
+		candidate := path.Clean(path.Join(directory, command))
+		if len(candidate) > maxVirtualShellPathBytes {
+			continue
+		}
+		info, err := filesystem.Stat(candidate)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+			continue
+		}
+		if err != nil {
+			return "", false, false, fmt.Errorf("stat guest PATH candidate: %w", err)
+		}
+		if info.IsDir || !info.IsExecutable {
+			hasNonExecutable = true
+			continue
+		}
+		return candidate, true, hasNonExecutable, nil
+	}
+	return "", false, hasNonExecutable, nil
 }
 
 func (evaluator *virtualShellEvaluator) evalChmod(arguments []string, result *virtualShellResult) (int, virtualShellFlow) {
@@ -1112,6 +1310,8 @@ func (evaluator *virtualShellEvaluator) evalTestExpression(expression syntax.Tes
 			return value == "", nil
 		case "-d":
 			return evaluator.virtualPathIsDirectory(value)
+		case "-x":
+			return evaluator.virtualPathIsExecutable(value)
 		default:
 			return false, fmt.Errorf("test operator %s not implemented", node.Op.String())
 		}
@@ -1179,6 +1379,16 @@ func (evaluator *virtualShellEvaluator) evalLegacyVirtualShellTest(arguments []s
 				return 2, virtualShellContinue
 			}
 			if isDirectory {
+				return 0, virtualShellContinue
+			}
+			return 1, virtualShellContinue
+		case "-x":
+			isExecutable, err := evaluator.virtualPathIsExecutable(arguments[1])
+			if err != nil {
+				result.stderr = appendBoundedShellOutput(result.stderr, []byte("bash: [: "+err.Error()+"\n"))
+				return 2, virtualShellContinue
+			}
+			if isExecutable {
 				return 0, virtualShellContinue
 			}
 			return 1, virtualShellContinue
@@ -1253,6 +1463,27 @@ func (evaluator *virtualShellEvaluator) virtualPathIsDirectory(candidate string)
 		return false, err
 	}
 	return info.IsDir, nil
+}
+
+func (evaluator *virtualShellEvaluator) virtualPathIsExecutable(candidate string) (bool, error) {
+	if candidate == "" || len(candidate) > maxVirtualShellPathBytes || strings.IndexByte(candidate, 0) >= 0 {
+		return false, fmt.Errorf("invalid guest path")
+	}
+	filesystem, ok := evaluator.session.filesystem.(VirtualStatFileSystem)
+	if !ok {
+		return false, fmt.Errorf("test operator -x requires guest filesystem stat")
+	}
+	if !path.IsAbs(candidate) {
+		candidate = path.Join(evaluator.session.workingDir, candidate)
+	}
+	info, err := filesystem.Stat(path.Clean(candidate))
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return info.IsExecutable, nil
 }
 
 func applyVirtualShellASTRedirections(redirections []*syntax.Redirect, result *virtualShellResult) error {

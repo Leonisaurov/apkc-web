@@ -44,6 +44,7 @@ type virtualShellSession struct {
 	workingDir   string
 	filesystem   VirtualFileSystem
 	guestUID     int32
+	scriptDepth  int
 	positional   []string
 	input        []byte
 	lastStatus   int
