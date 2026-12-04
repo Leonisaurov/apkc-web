@@ -39,7 +39,7 @@ func TestParseVirtualShellScriptSyntaxErrorHasLineAndColumn(t *testing.T) {
 }
 
 func TestParseVirtualShellScriptEnforcesIndependentLimits(t *testing.T) {
-	limits := VirtualShellScriptParseLimits{MaxSourceBytes: 5, MaxASTNodes: 100, MaxNesting: 100}
+	limits := VirtualShellScriptParseLimits{MaxSourceBytes: 5, MaxASTNodes: 100, MaxNesting: 100, MaxParserNesting: 100}
 	_, err := ParseVirtualShellScriptWithLimits([]byte("echo 123"), "source.sh", limits)
 	parseErr, ok := err.(*VirtualShellScriptParseError)
 	if !ok || parseErr.Line != 1 || parseErr.Column != 6 || !strings.Contains(parseErr.Message, "5-byte") {
@@ -57,7 +57,7 @@ func TestParseVirtualShellScriptEnforcesIndependentLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	limits = VirtualShellScriptParseLimits{MaxSourceBytes: len(source), MaxASTNodes: parsed.Nodes - 1, MaxNesting: parsed.MaxNesting + 1}
+	limits = VirtualShellScriptParseLimits{MaxSourceBytes: len(source), MaxASTNodes: parsed.Nodes - 1, MaxNesting: parsed.MaxNesting + 1, MaxParserNesting: 100}
 	_, err = ParseVirtualShellScriptWithLimits(source, "nodes.sh", limits)
 	parseErr, ok = err.(*VirtualShellScriptParseError)
 	if !ok || !strings.Contains(parseErr.Message, "node limit") || parseErr.Line < 1 || parseErr.Column < 1 {
@@ -69,7 +69,7 @@ func TestParseVirtualShellScriptEnforcesIndependentLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	limits = VirtualShellScriptParseLimits{MaxSourceBytes: len(deep), MaxASTNodes: parsed.Nodes + 1, MaxNesting: parsed.MaxNesting - 1}
+	limits = VirtualShellScriptParseLimits{MaxSourceBytes: len(deep), MaxASTNodes: parsed.Nodes + 1, MaxNesting: parsed.MaxNesting - 1, MaxParserNesting: 100}
 	_, err = ParseVirtualShellScriptWithLimits(deep, "depth.sh", limits)
 	parseErr, ok = err.(*VirtualShellScriptParseError)
 	if !ok || !strings.Contains(parseErr.Message, "nesting") || parseErr.Line < 1 || parseErr.Column < 1 {
@@ -82,5 +82,100 @@ func TestParseVirtualShellScriptRejectsInvalidLimits(t *testing.T) {
 	parseErr, ok := err.(*VirtualShellScriptParseError)
 	if !ok || parseErr.Line != 1 || parseErr.Column != 1 || !strings.Contains(parseErr.Message, "positive") {
 		t.Fatalf("invalid limits error = %#v (%v), want line 1 column 1", err, err)
+	}
+}
+
+func TestParseVirtualShellScriptPreflightsRecursiveBashNesting(t *testing.T) {
+	limits := DefaultVirtualShellScriptParseLimits()
+	limits.MaxParserNesting = 8
+
+	deepIf := strings.Repeat("if true; then ", 9) + ":" + strings.Repeat("; fi", 9)
+	_, err := ParseVirtualShellScriptWithLimits([]byte(deepIf), "deep-if.sh", limits)
+	parseErr, ok := err.(*VirtualShellScriptParseError)
+	if !ok || !strings.Contains(parseErr.Message, "shell parser nesting") || parseErr.Line < 1 || parseErr.Column < 1 {
+		t.Fatalf("nested if preflight error = %#v (%v), want a located parser-nesting error", err, err)
+	}
+
+	deepCommandSubstitution := strings.Repeat("$(", 9) + ":" + strings.Repeat(")", 9)
+	_, err = ParseVirtualShellScriptWithLimits([]byte("echo "+deepCommandSubstitution), "deep-substitution.sh", limits)
+	parseErr, ok = err.(*VirtualShellScriptParseError)
+	if !ok || !strings.Contains(parseErr.Message, "shell parser nesting") {
+		t.Fatalf("nested command substitution preflight error = %#v (%v), want a parser-nesting error", err, err)
+	}
+}
+
+func TestParseVirtualShellScriptPreflightSkipsQuotedCommentsAndHereDocs(t *testing.T) {
+	limits := DefaultVirtualShellScriptParseLimits()
+	limits.MaxParserNesting = 1
+	source := []byte("printf '%s' 'if if if $( $( $( ))))'\n" +
+		"printf '%s' \"if if if $(echo ok)\"\n" +
+		"# if if if $( $( $( ))))\n" +
+		"cat <<'EOF'\n" +
+		"if if if $( $( $( ))))\n" +
+		"EOF\n" +
+		"cat <<\"DOUBLE\"\n" +
+		"if if if $( $( $( ))))\n" +
+		"DOUBLE\n" +
+		"cat <<PLAIN\n" +
+		"if if if\n" +
+		"PLAIN\n")
+	if _, err := ParseVirtualShellScriptWithLimits(source, "lookalikes.sh", limits); err != nil {
+		t.Fatalf("quoted/comment/here-document lookalikes must not consume parser nesting: %v", err)
+	}
+}
+
+func TestParseVirtualShellScriptPreflightsParameterArithmeticAndExpandedHereDoc(t *testing.T) {
+	limits := DefaultVirtualShellScriptParseLimits()
+	limits.MaxParserNesting = 3
+	tests := []struct {
+		name   string
+		source string
+	}{
+		{
+			name:   "nested parameter expansion",
+			source: "echo ${x:-${x:-${x:-${x:-value}}}}\n",
+		},
+		{
+			name:   "nested arithmetic expansion",
+			source: "echo $((1 + $((1 + $((1 + $((1)))))))\n",
+		},
+		{
+			name:   "expanded here document command substitution",
+			source: "cat <<EOF\n$( $( $( $(printf x))))\nEOF\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := ParseVirtualShellScriptWithLimits([]byte(test.source), "nested-expansion.sh", limits)
+			parseErr, ok := err.(*VirtualShellScriptParseError)
+			if !ok || !strings.Contains(parseErr.Message, "shell parser nesting") {
+				t.Fatalf("preflight error = %#v (%v), want a parser-nesting error", err, err)
+			}
+		})
+	}
+}
+
+func TestParseVirtualShellScriptPreflightDoesNotCountCasePatternsAsCommands(t *testing.T) {
+	limits := DefaultVirtualShellScriptParseLimits()
+	limits.MaxParserNesting = 1
+	var source strings.Builder
+	source.WriteString("case value in\n")
+	for range 80 {
+		source.WriteString("if) : ;;\n")
+	}
+	source.WriteString("*) : ;;\nesac\n")
+	if _, err := ParseVirtualShellScriptWithLimits([]byte(source.String()), "case-patterns.sh", limits); err != nil {
+		t.Fatalf("case pattern words must not consume parser nesting: %v", err)
+	}
+}
+
+func TestParseVirtualShellScriptPreflightCountsNestedFunctionBody(t *testing.T) {
+	limits := DefaultVirtualShellScriptParseLimits()
+	limits.MaxParserNesting = 8
+	source := "function f() { " + strings.Repeat("if true; then ", 9) + ":" + strings.Repeat("; fi", 9) + "; }\n"
+	_, err := ParseVirtualShellScriptWithLimits([]byte(source), "deep-function.sh", limits)
+	parseErr, ok := err.(*VirtualShellScriptParseError)
+	if !ok || !strings.Contains(parseErr.Message, "shell parser nesting") {
+		t.Fatalf("nested function body preflight error = %#v (%v), want parser-nesting error", err, err)
 	}
 }

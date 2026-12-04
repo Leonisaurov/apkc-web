@@ -8,12 +8,13 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// VirtualShellScriptParseLimits bounds the source and AST accepted by the parser.
-// The three limits are independent so callers can tune them for their input source.
+// VirtualShellScriptParseLimits bounds source bytes, the parsed AST, and the
+// parser's recursive syntax depth independently.
 type VirtualShellScriptParseLimits struct {
-	MaxSourceBytes int
-	MaxASTNodes    int
-	MaxNesting     int
+	MaxSourceBytes   int
+	MaxASTNodes      int
+	MaxNesting       int
+	MaxParserNesting int
 }
 
 // The default bounds are independent so callers can tune each budget separately.
@@ -21,14 +22,18 @@ const (
 	MaxVirtualShellSourceBytes = 1 << 20
 	MaxVirtualShellASTNodes    = 100_000
 	MaxVirtualShellASTNesting  = 256
+	// Keep parser recursion below this independent bound. The source preflight
+	// checks it before calling mvdan's recursive Bash parser.
+	MaxVirtualShellParserNesting = 64
 )
 
 // DefaultVirtualShellScriptParseLimits returns the default guest-script bounds.
 func DefaultVirtualShellScriptParseLimits() VirtualShellScriptParseLimits {
 	return VirtualShellScriptParseLimits{
-		MaxSourceBytes: MaxVirtualShellSourceBytes,
-		MaxASTNodes:    MaxVirtualShellASTNodes,
-		MaxNesting:     MaxVirtualShellASTNesting,
+		MaxSourceBytes:   MaxVirtualShellSourceBytes,
+		MaxASTNodes:      MaxVirtualShellASTNodes,
+		MaxNesting:       MaxVirtualShellASTNesting,
+		MaxParserNesting: MaxVirtualShellParserNesting,
 	}
 }
 
@@ -78,7 +83,7 @@ func ParseVirtualShellScriptWithLimits(source []byte, filename string, limits Vi
 	if filename == "" {
 		filename = "<shell>"
 	}
-	if limits.MaxSourceBytes <= 0 || limits.MaxASTNodes <= 0 || limits.MaxNesting <= 0 {
+	if limits.MaxSourceBytes <= 0 || limits.MaxASTNodes <= 0 || limits.MaxNesting <= 0 || limits.MaxParserNesting <= 0 {
 		return nil, &VirtualShellScriptParseError{
 			Filename: filename,
 			Line:     1,
@@ -94,6 +99,9 @@ func ParseVirtualShellScriptWithLimits(source []byte, filename string, limits Vi
 			Column:   column,
 			Message:  fmt.Sprintf("source exceeds %d-byte limit", limits.MaxSourceBytes),
 		}
+	}
+	if err := preflightVirtualShellNesting(source, filename, limits.MaxParserNesting); err != nil {
+		return nil, err
 	}
 
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(bytes.NewReader(source), filename)
