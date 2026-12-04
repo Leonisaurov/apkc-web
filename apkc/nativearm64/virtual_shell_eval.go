@@ -1,10 +1,14 @@
 package nativearm64
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -14,7 +18,10 @@ const (
 	maxVirtualShellASTSteps         = 100_000
 	maxVirtualShellASTFunctionDepth = 64
 	maxVirtualShellASTOutput        = 1 << 20
+	maxVirtualShellPipelineStages   = 8
+	maxVirtualShellForItems         = 128
 	maxVirtualShellTraceEntries     = 256
+	maxVirtualShellPathBytes        = 4096
 )
 
 type virtualShellFlow uint8
@@ -37,9 +44,13 @@ type virtualShellEvaluator struct {
 	localScopes   []map[string]virtualShellScopeValue
 	functionDepth int
 	steps         int
+	pipelineInput []byte
 }
 
 func (session *virtualShellSession) executeBashScript(script, filename string) virtualShellResult {
+	if len(script) > MaxVirtualShellSourceBytes {
+		return virtualShellResult{stderr: []byte(fmt.Sprintf("bash: script exceeds %d-byte limit\n", MaxVirtualShellSourceBytes)), exitCode: 2}
+	}
 	parsed, err := ParseVirtualShellScript([]byte(script), filename)
 	if err != nil {
 		return virtualShellResult{stderr: []byte("bash: " + err.Error() + "\n"), exitCode: 2}
@@ -143,7 +154,12 @@ func (evaluator *virtualShellEvaluator) evalCommand(command syntax.Command, resu
 		return evaluator.evalCall(node, result)
 	case *syntax.IfClause:
 		return evaluator.evalIf(node, result)
+	case *syntax.ForClause:
+		return evaluator.evalForClause(node, result)
 	case *syntax.BinaryCmd:
+		if node.Op.String() == "|" {
+			return evaluator.evalPipeline(node, result)
+		}
 		status, flow := evaluator.evalStmt(node.X, result)
 		if flow != virtualShellContinue {
 			return status, flow
@@ -177,6 +193,150 @@ func (evaluator *virtualShellEvaluator) evalCommand(command syntax.Command, resu
 	default:
 		return evaluator.unsupported(result, fmt.Sprintf("syntax node %T", command))
 	}
+}
+
+func (evaluator *virtualShellEvaluator) evalForClause(clause *syntax.ForClause, result *virtualShellResult) (int, virtualShellFlow) {
+	if clause == nil || clause.Select {
+		return evaluator.unsupported(result, "select clause")
+	}
+	loop, ok := clause.Loop.(*syntax.WordIter)
+	if !ok || loop.Name == nil || loop.Name.Value == "" {
+		return evaluator.unsupported(result, "for loop form")
+	}
+	items := make([]string, 0, len(loop.Items))
+	if !loop.InPos.IsValid() {
+		items = append(items, evaluator.positional...)
+	} else {
+		if len(loop.Items) > maxVirtualShellForItems {
+			result.stderr = appendBoundedShellOutput(result.stderr,
+				[]byte(fmt.Sprintf("bash: virtual for loop exceeds %d item limit\n", maxVirtualShellForItems)))
+			return 124, virtualShellExit
+		}
+		for _, word := range loop.Items {
+			values, _, _, err := evaluator.evalWord(word, result)
+			if err != nil {
+				result.stderr = appendBoundedShellOutput(result.stderr, []byte("bash: "+err.Error()+"\n"))
+				return 2, virtualShellExit
+			}
+			if wordHasUnquotedGlob(word) {
+				if len(values) != 1 {
+					return evaluator.unsupported(result, "for-loop glob word expansion")
+				}
+				globber, supported := evaluator.session.filesystem.(VirtualGlobFileSystem)
+				if !supported {
+					return evaluator.unsupported(result, "guest filesystem glob")
+				}
+				pattern := values[0]
+				if !path.IsAbs(pattern) {
+					pattern = path.Join(evaluator.session.workingDir, pattern)
+				}
+				matches, err := globber.Glob(pattern)
+				if err != nil {
+					result.stderr = appendBoundedShellOutput(result.stderr, []byte("bash: "+err.Error()+"\n"))
+					return 2, virtualShellExit
+				}
+				if len(matches) != 0 {
+					values = matches
+				}
+			}
+			if len(values) > maxVirtualShellForItems-len(items) {
+				result.stderr = appendBoundedShellOutput(result.stderr,
+					[]byte(fmt.Sprintf("bash: virtual for loop exceeds %d item limit\n", maxVirtualShellForItems)))
+				return 124, virtualShellExit
+			}
+			items = append(items, values...)
+		}
+	}
+	if len(items) > maxVirtualShellForItems {
+		result.stderr = appendBoundedShellOutput(result.stderr,
+			[]byte(fmt.Sprintf("bash: virtual for loop exceeds %d item limit\n", maxVirtualShellForItems)))
+		return 124, virtualShellExit
+	}
+	for _, value := range items {
+		evaluator.steps++
+		if evaluator.steps > maxVirtualShellASTSteps {
+			result.stderr = appendBoundedShellOutput(result.stderr,
+				[]byte("bash: virtual shell statement budget exceeded\n"))
+			return 124, virtualShellExit
+		}
+		evaluator.session.environment[loop.Name.Value] = value
+		status, flow := evaluator.evalStatements(clause.Do, result)
+		if flow != virtualShellContinue {
+			return status, flow
+		}
+	}
+	return evaluator.session.lastStatus, virtualShellContinue
+}
+
+func wordHasUnquotedGlob(word *syntax.Word) bool {
+	if word == nil {
+		return false
+	}
+	for _, part := range word.Parts {
+		literal, ok := part.(*syntax.Lit)
+		if !ok {
+			continue
+		}
+		for index := 0; index < len(literal.Value); index++ {
+			switch literal.Value[index] {
+			case '\\':
+				index++
+			case '*', '?', '[':
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (evaluator *virtualShellEvaluator) evalPipeline(node *syntax.BinaryCmd, result *virtualShellResult) (int, virtualShellFlow) {
+	stages := make([]*syntax.Stmt, 0, 3)
+	flattenVirtualShellPipeline(&syntax.Stmt{Cmd: node}, &stages)
+	if len(stages) > maxVirtualShellPipelineStages {
+		result.stderr = appendBoundedShellOutput(result.stderr,
+			[]byte(fmt.Sprintf("bash: virtual pipeline exceeds %d-stage limit\n", maxVirtualShellPipelineStages)))
+		return 124, virtualShellContinue
+	}
+	previousInput := evaluator.pipelineInput
+	defer func() { evaluator.pipelineInput = previousInput }()
+	var input []byte
+	status := 0
+	for _, stage := range stages {
+		evaluator.steps++
+		if evaluator.steps > maxVirtualShellASTSteps {
+			result.stderr = appendBoundedShellOutput(result.stderr,
+				[]byte("bash: virtual shell statement budget exceeded\n"))
+			return 124, virtualShellContinue
+		}
+		if len(input) > maxVirtualShellASTOutput {
+			result.stderr = appendBoundedShellOutput(result.stderr,
+				[]byte("bash: virtual pipeline input exceeds output budget\n"))
+			return 124, virtualShellContinue
+		}
+		evaluator.pipelineInput = input
+		var stageResult virtualShellResult
+		status, flow := evaluator.evalStmt(stage, &stageResult)
+		result.stderr = appendBoundedShellOutput(result.stderr, stageResult.stderr)
+		appendVirtualShellTrace(result, stageResult.dispatched)
+		if flow != virtualShellContinue {
+			return status, flow
+		}
+		input = append(input[:0], stageResult.stdout...)
+	}
+	result.stdout = appendBoundedShellOutput(result.stdout, input)
+	return status, virtualShellContinue
+}
+
+func flattenVirtualShellPipeline(statement *syntax.Stmt, stages *[]*syntax.Stmt) {
+	if statement == nil {
+		return
+	}
+	if binary, ok := statement.Cmd.(*syntax.BinaryCmd); ok && binary.Op.String() == "|" {
+		flattenVirtualShellPipeline(binary.X, stages)
+		flattenVirtualShellPipeline(binary.Y, stages)
+		return
+	}
+	*stages = append(*stages, statement)
 }
 
 func (evaluator *virtualShellEvaluator) evalDeclClause(clause *syntax.DeclClause, result *virtualShellResult) (int, virtualShellFlow) {
@@ -235,6 +395,7 @@ func (evaluator *virtualShellEvaluator) evalIf(clause *syntax.IfClause, result *
 
 func (evaluator *virtualShellEvaluator) evalSubshell(node *syntax.Subshell, result *virtualShellResult) (int, virtualShellFlow) {
 	previousEnvironment := evaluator.session.environment
+	previousWorkingDirectory := evaluator.session.workingDir
 	copyEnvironment := make(map[string]string, len(previousEnvironment))
 	for name, value := range previousEnvironment {
 		copyEnvironment[name] = value
@@ -242,6 +403,11 @@ func (evaluator *virtualShellEvaluator) evalSubshell(node *syntax.Subshell, resu
 	evaluator.session.environment = copyEnvironment
 	status, flow := evaluator.evalStatements(node.Stmts, result)
 	evaluator.session.environment = previousEnvironment
+	evaluator.session.workingDir = previousWorkingDirectory
+	if flow == virtualShellExit {
+		// In Bash, exit terminates this subshell process while the parent shell keeps running.
+		return status, virtualShellContinue
+	}
 	if flow == virtualShellReturn && evaluator.functionDepth == 0 {
 		result.stderr = appendBoundedShellOutput(result.stderr,
 			[]byte("bash: return: can only `return' from a function or sourced script\n"))
@@ -331,7 +497,7 @@ func (evaluator *virtualShellEvaluator) evalCall(call *syntax.CallExpr, result *
 		}
 		return status, virtualShellExit
 	case "[":
-		return evalLegacyVirtualShellTest(commandArguments, result)
+		return evaluator.evalLegacyVirtualShellTest(commandArguments, result)
 	case "echo":
 		return evaluator.evalEcho(commandArguments, result)
 	case "printf":
@@ -347,10 +513,146 @@ func (evaluator *virtualShellEvaluator) evalCall(call *syntax.CallExpr, result *
 		return 0, virtualShellContinue
 	case "id":
 		return evaluator.evalID(commandArguments, result)
+	case "ln":
+		return evaluator.evalLN(commandArguments, result)
+	case "chmod":
+		return evaluator.evalChmod(commandArguments, result)
+	case "cd":
+		return evaluator.evalCD(commandArguments, result)
+	case "dpkg":
+		return evaluator.evalDpkg(commandArguments, result)
+	case "head":
+		return evaluator.evalHead(commandArguments, result)
+	case "sed":
+		return evaluator.evalSed(commandArguments, result)
 	default:
 		result.stderr = appendBoundedShellOutput(result.stderr, []byte(name+": command not found\n"))
 		return 127, virtualShellContinue
 	}
+}
+
+func (evaluator *virtualShellEvaluator) evalChmod(arguments []string, result *virtualShellResult) (int, virtualShellFlow) {
+	if len(arguments) != 2 || arguments[0] != "u+x" || arguments[1] == "" {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("chmod: only chmod u+x PATH is supported\n"))
+		return 2, virtualShellContinue
+	}
+	filesystem, ok := evaluator.session.filesystem.(VirtualOwnerExecuteFileSystem)
+	if !ok {
+		result.stderr = appendBoundedShellOutput(result.stderr,
+			[]byte("chmod: guest filesystem does not support owner execute mode\n"))
+		return 127, virtualShellContinue
+	}
+	ruta := arguments[1]
+	if len(ruta) > maxVirtualShellPathBytes || strings.IndexByte(ruta, 0) >= 0 {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("chmod: invalid guest path\n"))
+		return 1, virtualShellContinue
+	}
+	if !path.IsAbs(ruta) {
+		ruta = path.Join(evaluator.session.workingDir, ruta)
+	}
+	ruta = path.Clean(ruta)
+	if err := filesystem.ChmodOwnerExecute(ruta); err != nil {
+		message := "Operation not permitted"
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			message = "No such file or directory"
+		case errors.Is(err, fs.ErrPermission):
+			message = "Permission denied"
+		case errors.Is(err, fs.ErrInvalid):
+			message = "Invalid argument"
+		case errors.Is(err, syscall.EISDIR):
+			message = "Is a directory"
+		}
+		result.stderr = appendBoundedShellOutput(result.stderr,
+			[]byte(fmt.Sprintf("chmod: %q: %s\n", ruta, message)))
+		return 1, virtualShellContinue
+	}
+	if len(result.dispatched) != 0 && result.dispatched[len(result.dispatched)-1].Name == "chmod" {
+		result.dispatched[len(result.dispatched)-1].Path = ruta
+	}
+	return 0, virtualShellContinue
+}
+
+func (evaluator *virtualShellEvaluator) evalCD(arguments []string, result *virtualShellResult) (int, virtualShellFlow) {
+	if len(arguments) != 1 || arguments[0] == "" {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("cd: only cd PATH is supported\n"))
+		return 2, virtualShellContinue
+	}
+	stat, ok := evaluator.session.filesystem.(VirtualStatFileSystem)
+	if !ok {
+		result.stderr = appendBoundedShellOutput(result.stderr,
+			[]byte("cd: guest filesystem does not support directory checks\n"))
+		return 127, virtualShellContinue
+	}
+	target := arguments[0]
+	if len(target) > maxVirtualShellPathBytes || strings.IndexByte(target, 0) >= 0 {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("cd: invalid guest path\n"))
+		return 1, virtualShellContinue
+	}
+	if !path.IsAbs(target) {
+		target = path.Join(evaluator.session.workingDir, target)
+	}
+	target = path.Clean(target)
+	info, err := stat.Stat(target)
+	if err != nil {
+		message := "Operation not permitted"
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			message = "No such file or directory"
+		case errors.Is(err, fs.ErrPermission):
+			message = "Permission denied"
+		case errors.Is(err, fs.ErrInvalid):
+			message = "Invalid argument"
+		}
+		result.stderr = appendBoundedShellOutput(result.stderr,
+			[]byte(fmt.Sprintf("cd: %q: %s\n", target, message)))
+		return 1, virtualShellContinue
+	}
+	if !info.IsDir {
+		result.stderr = appendBoundedShellOutput(result.stderr,
+			[]byte(fmt.Sprintf("cd: %q: Not a directory\n", target)))
+		return 1, virtualShellContinue
+	}
+	evaluator.session.workingDir = target
+	return 0, virtualShellContinue
+}
+
+func (evaluator *virtualShellEvaluator) evalLN(arguments []string, result *virtualShellResult) (int, virtualShellFlow) {
+	if len(arguments) != 3 || arguments[0] != "-s" || arguments[1] == "" || arguments[2] == "" {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("ln: usage: ln -s TARGET LINK_NAME\n"))
+		return 2, virtualShellContinue
+	}
+	filesystem, ok := evaluator.session.filesystem.(VirtualSymlinkFileSystem)
+	if !ok {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("ln: guest filesystem does not support symbolic links\n"))
+		return 127, virtualShellContinue
+	}
+	linkpath := arguments[2]
+	if !path.IsAbs(linkpath) {
+		linkpath = path.Join(evaluator.session.workingDir, linkpath)
+	}
+	err := filesystem.Symlink(arguments[1], path.Clean(linkpath))
+	if err == nil {
+		return 0, virtualShellContinue
+	}
+	message := "Operation not permitted"
+	switch {
+	case errors.Is(err, fs.ErrExist):
+		message = "File exists"
+	case errors.Is(err, fs.ErrNotExist):
+		message = "No such file or directory"
+	case errors.Is(err, fs.ErrPermission):
+		message = "Permission denied"
+	case errors.Is(err, fs.ErrInvalid):
+		message = "Invalid argument"
+	case errors.Is(err, syscall.ENOTDIR):
+		message = "Not a directory"
+	case errors.Is(err, fs.ErrClosed):
+		message = "Bad file descriptor"
+	}
+	result.stderr = appendBoundedShellOutput(result.stderr,
+		[]byte(fmt.Sprintf("ln: failed to create symbolic link %q: %s\n", linkpath, message)))
+	return 1, virtualShellContinue
 }
 
 func (evaluator *virtualShellEvaluator) callFunction(function *syntax.FuncDecl, arguments []string, result *virtualShellResult) (int, virtualShellFlow) {
@@ -435,6 +737,215 @@ func (evaluator *virtualShellEvaluator) evalID(arguments []string, result *virtu
 	return 2, virtualShellContinue
 }
 
+// evalDpkg implements only the version query needed by the Termux bootstrap. Its version comes
+// from the guest dpkg status database; it never attempts to load or execute the ARM64 ELF.
+func (evaluator *virtualShellEvaluator) evalDpkg(arguments []string, result *virtualShellResult) (int, virtualShellFlow) {
+	if len(arguments) != 1 || arguments[0] != "--version" {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("dpkg: only --version is supported by the virtual shell\n"))
+		return 2, virtualShellContinue
+	}
+	if len(evaluator.session.environment["TERMUX_PREFIX"]) == 0 {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("dpkg: TERMUX_PREFIX is not set\n"))
+		return 1, virtualShellContinue
+	}
+	filesystem := evaluator.session.filesystem
+	if filesystem == nil {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("dpkg: guest filesystem is unavailable\n"))
+		return 1, virtualShellContinue
+	}
+	statusPath := path.Join(evaluator.session.environment["TERMUX_PREFIX"], "var/lib/dpkg/status")
+	status, err := filesystem.ReadFile(statusPath)
+	if err != nil {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("dpkg: cannot read guest package status\n"))
+		return 1, virtualShellContinue
+	}
+	if len(status) > maxVirtualShellASTOutput {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("dpkg: guest package status exceeds byte limit\n"))
+		return 1, virtualShellContinue
+	}
+	version, architecture, found := virtualDpkgVersionFromStatus(status)
+	if !found {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("dpkg: package status has no installed dpkg version\n"))
+		return 1, virtualShellContinue
+	}
+	output := fmt.Sprintf("Debian 'dpkg' package management program version %s (%s).\n", version, architecture) +
+		"This is free software; see the GNU General Public License version 2 or later for copying conditions.\n" +
+		"There is NO warranty.\n"
+	result.stdout = appendBoundedShellOutput(result.stdout, []byte(output))
+	return 0, virtualShellContinue
+}
+
+func virtualDpkgVersionFromStatus(status []byte) (string, string, bool) {
+	packageName, version, architecture, installed := "", "", "", false
+	finishRecord := func() (string, string, bool) {
+		if packageName != "dpkg" || version == "" || architecture == "" || !installed {
+			return "", "", false
+		}
+		if epoch := strings.IndexByte(version, ':'); epoch >= 0 {
+			version = version[epoch+1:]
+		}
+		if revision := strings.LastIndexByte(version, '-'); revision > 0 {
+			version = version[:revision]
+		}
+		if matched, _ := regexp.MatchString(`^[0-9][A-Za-z0-9.+~:_-]*$`, version); !matched {
+			return "", "", false
+		}
+		if matched, _ := regexp.MatchString(`^[A-Za-z0-9_-]+$`, architecture); !matched {
+			return "", "", false
+		}
+		return version, architecture, true
+	}
+	for _, line := range strings.Split(string(status), "\n") {
+		if line == "" {
+			if foundVersion, foundArchitecture, found := finishRecord(); found {
+				return foundVersion, foundArchitecture, true
+			}
+			packageName, version, architecture, installed = "", "", "", false
+			continue
+		}
+		field, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		switch field {
+		case "Package":
+			packageName = value
+		case "Version":
+			version = value
+		case "Architecture":
+			architecture = value
+		case "Status":
+			installed = value == "install ok installed"
+		}
+	}
+	if foundVersion, foundArchitecture, found := finishRecord(); found {
+		return foundVersion, foundArchitecture, true
+	}
+	return "", "", false
+}
+
+func (evaluator *virtualShellEvaluator) evalHead(arguments []string, result *virtualShellResult) (int, virtualShellFlow) {
+	if len(arguments) != 2 || arguments[0] != "-n" || arguments[1] != "1" {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("head: only -n 1 is supported by the virtual shell\n"))
+		return 2, virtualShellContinue
+	}
+	input := evaluator.pipelineInput
+	if len(input) > maxVirtualShellASTOutput {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("head: pipeline input exceeds byte limit\n"))
+		return 124, virtualShellContinue
+	}
+	if end := strings.IndexByte(string(input), '\n'); end >= 0 {
+		input = input[:end+1]
+	}
+	result.stdout = appendBoundedShellOutput(result.stdout, input)
+	return 0, virtualShellContinue
+}
+
+func (evaluator *virtualShellEvaluator) evalSed(arguments []string, result *virtualShellResult) (int, virtualShellFlow) {
+	if len(arguments) != 2 || arguments[0] != "-E" || len(arguments[1]) > 4096 {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("sed: only bounded -E substitutions are supported by the virtual shell\n"))
+		return 2, virtualShellContinue
+	}
+	pattern, replacement, global, err := parseVirtualSedSubstitution(arguments[1])
+	if err != nil {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("sed: "+err.Error()+"\n"))
+		return 2, virtualShellContinue
+	}
+	compiled, err := regexp.Compile(pattern)
+	if err != nil {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("sed: invalid expression\n"))
+		return 2, virtualShellContinue
+	}
+	replacement, err = virtualSedReplacement(replacement)
+	if err != nil {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("sed: invalid replacement\n"))
+		return 2, virtualShellContinue
+	}
+	input := evaluator.pipelineInput
+	if len(input) > maxVirtualShellASTOutput {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("sed: pipeline input exceeds byte limit\n"))
+		return 124, virtualShellContinue
+	}
+	output := virtualSedApply(compiled, replacement, global, string(input))
+	if len(output) > maxVirtualShellASTOutput {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("sed: output exceeds byte limit\n"))
+		return 124, virtualShellContinue
+	}
+	result.stdout = appendBoundedShellOutput(result.stdout, []byte(output))
+	return 0, virtualShellContinue
+}
+
+func parseVirtualSedSubstitution(expression string) (pattern, replacement string, global bool, err error) {
+	if !strings.HasPrefix(expression, "s/") {
+		return "", "", false, fmt.Errorf("only s/pattern/replacement/ is supported")
+	}
+	parts := strings.SplitN(expression[2:], "/", 3)
+	if len(parts) != 3 || parts[0] == "" || (parts[2] != "" && parts[2] != "g") {
+		return "", "", false, fmt.Errorf("only bounded s/pattern/replacement/ is supported")
+	}
+	return parts[0], parts[1], parts[2] == "g", nil
+}
+
+func virtualSedReplacement(replacement string) (string, error) {
+	var converted strings.Builder
+	for index := 0; index < len(replacement); index++ {
+		switch replacement[index] {
+		case '\\':
+			if index+1 >= len(replacement) {
+				return "", fmt.Errorf("trailing escape")
+			}
+			index++
+			next := replacement[index]
+			if next >= '1' && next <= '9' {
+				converted.WriteString("${")
+				converted.WriteByte(next)
+				converted.WriteByte('}')
+			} else if next == '&' || next == '/' || next == '\\' {
+				converted.WriteByte(next)
+			} else {
+				return "", fmt.Errorf("unsupported escape")
+			}
+		case '&':
+			converted.WriteString("$0")
+		case '$':
+			converted.WriteString("$$")
+		default:
+			converted.WriteByte(replacement[index])
+		}
+	}
+	return converted.String(), nil
+}
+
+func virtualSedApply(expression *regexp.Regexp, replacement string, global bool, input string) string {
+	if input == "" {
+		return ""
+	}
+	var output strings.Builder
+	for input != "" {
+		newline := strings.IndexByte(input, '\n')
+		line := input
+		hadNewline := false
+		if newline >= 0 {
+			line = input[:newline]
+			input = input[newline+1:]
+			hadNewline = true
+		} else {
+			input = ""
+		}
+		if global {
+			line = expression.ReplaceAllString(line, replacement)
+		} else if match := expression.FindStringSubmatchIndex(line); match != nil {
+			line = string(expression.ExpandString(nil, replacement, line, match)) + line[match[1]:]
+		}
+		output.WriteString(line)
+		if hadNewline || input == "" {
+			output.WriteByte('\n')
+		}
+	}
+	return output.String()
+}
+
 func (evaluator *virtualShellEvaluator) evalWord(word *syntax.Word, result *virtualShellResult) ([]string, int, bool, error) {
 	if word == nil {
 		return []string{""}, 0, false, nil
@@ -507,6 +1018,29 @@ func (evaluator *virtualShellEvaluator) expandParameter(parameter *syntax.ParamE
 	if parameter.Excl {
 		value, exists = evaluator.session.environment[value]
 	}
+	if parameter.Slice != nil {
+		if parameter.Slice.Offset != nil {
+			return "", fmt.Errorf("parameter slice offset not implemented")
+		}
+		length, ok := parameter.Slice.Length.(*syntax.UnaryArithm)
+		if !ok || length.Op.String() != "-" {
+			return "", fmt.Errorf("parameter slice form not implemented")
+		}
+		word, ok := length.X.(*syntax.Word)
+		if !ok || len(word.Parts) != 1 {
+			return "", fmt.Errorf("parameter slice length not implemented")
+		}
+		literal, ok := word.Parts[0].(*syntax.Lit)
+		if !ok {
+			return "", fmt.Errorf("parameter slice length not implemented")
+		}
+		trim, err := strconv.Atoi(literal.Value)
+		if err != nil || trim < 0 || trim > len([]rune(value)) {
+			return "", fmt.Errorf("parameter slice length out of bounds")
+		}
+		runes := []rune(value)
+		return string(runes[:len(runes)-trim]), nil
+	}
 	if parameter.Exp != nil {
 		switch parameter.Exp.Op.String() {
 		case ":-", "-":
@@ -520,6 +1054,18 @@ func (evaluator *virtualShellEvaluator) expandParameter(parameter *syntax.ParamE
 				}
 				return strings.Join(values, " "), nil
 			}
+		case "##":
+			if parameter.Exp.Word == nil {
+				return "", fmt.Errorf("parameter prefix pattern not implemented")
+			}
+			values, _, _, err := evaluator.evalWord(parameter.Exp.Word, result)
+			if err != nil {
+				return "", err
+			}
+			if len(values) != 1 || values[0] != "*/" {
+				return "", fmt.Errorf("parameter prefix pattern not implemented")
+			}
+			value = path.Base(value)
 		default:
 			return "", fmt.Errorf("parameter expansion %s not implemented", parameter.Exp.Op.String())
 		}
@@ -564,6 +1110,8 @@ func (evaluator *virtualShellEvaluator) evalTestExpression(expression syntax.Tes
 			return value != "", nil
 		case "-z":
 			return value == "", nil
+		case "-d":
+			return evaluator.virtualPathIsDirectory(value)
 		default:
 			return false, fmt.Errorf("test operator %s not implemented", node.Op.String())
 		}
@@ -612,7 +1160,7 @@ func (evaluator *virtualShellEvaluator) evalTestOperand(operand syntax.TestExpr,
 	return strings.Join(values, " "), nil
 }
 
-func evalLegacyVirtualShellTest(arguments []string, result *virtualShellResult) (int, virtualShellFlow) {
+func (evaluator *virtualShellEvaluator) evalLegacyVirtualShellTest(arguments []string, result *virtualShellResult) (int, virtualShellFlow) {
 	if len(arguments) > 0 && arguments[len(arguments)-1] == "]" {
 		arguments = arguments[:len(arguments)-1]
 	}
@@ -624,6 +1172,16 @@ func evalLegacyVirtualShellTest(arguments []string, result *virtualShellResult) 
 	}
 	if len(arguments) == 2 {
 		switch arguments[0] {
+		case "-d":
+			isDirectory, err := evaluator.virtualPathIsDirectory(arguments[1])
+			if err != nil {
+				result.stderr = appendBoundedShellOutput(result.stderr, []byte("bash: [: "+err.Error()+"\n"))
+				return 2, virtualShellContinue
+			}
+			if isDirectory {
+				return 0, virtualShellContinue
+			}
+			return 1, virtualShellContinue
 		case "-n":
 			if arguments[1] != "" {
 				return 0, virtualShellContinue
@@ -676,6 +1234,27 @@ func evalLegacyVirtualShellTest(arguments []string, result *virtualShellResult) 
 	return 1, virtualShellContinue
 }
 
+func (evaluator *virtualShellEvaluator) virtualPathIsDirectory(candidate string) (bool, error) {
+	if candidate == "" || len(candidate) > 4096 || strings.IndexByte(candidate, 0) >= 0 {
+		return false, fmt.Errorf("invalid guest path")
+	}
+	filesystem, ok := evaluator.session.filesystem.(VirtualStatFileSystem)
+	if !ok {
+		return false, fmt.Errorf("test operator -d requires guest filesystem stat")
+	}
+	if !path.IsAbs(candidate) {
+		candidate = path.Join(evaluator.session.workingDir, candidate)
+	}
+	info, err := filesystem.Stat(path.Clean(candidate))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return info.IsDir, nil
+}
+
 func applyVirtualShellASTRedirections(redirections []*syntax.Redirect, result *virtualShellResult) error {
 	for _, redirection := range redirections {
 		if redirection == nil {
@@ -706,12 +1285,42 @@ func applyVirtualShellASTRedirections(redirections []*syntax.Redirect, result *v
 }
 
 func traceVirtualShellCommand(result *virtualShellResult, name string, arguments []string) {
-	if result == nil || len(result.dispatched) >= maxVirtualShellTraceEntries || (name != "id" && name != "ln") {
+	if result == nil || len(result.dispatched) >= maxVirtualShellTraceEntries ||
+		(name != "id" && name != "ln" && name != "chmod" && name != "dpkg" && name != "head" && name != "sed") {
 		return
 	}
 	trace := VirtualShellCommandTrace{Name: name}
-	if len(arguments) > 0 && ((name == "id" && arguments[0] == "-u") || (name == "ln" && arguments[0] == "-s")) {
-		trace.Options = append(trace.Options, arguments[0])
+	if len(arguments) > 0 {
+		option := ""
+		switch name {
+		case "id":
+			if arguments[0] == "-u" {
+				option = arguments[0]
+			}
+		case "ln":
+			if arguments[0] == "-s" {
+				option = arguments[0]
+			}
+		case "chmod":
+			if arguments[0] == "u+x" {
+				option = arguments[0]
+			}
+		case "dpkg":
+			if arguments[0] == "--version" {
+				option = arguments[0]
+			}
+		case "head":
+			if arguments[0] == "-n" {
+				option = arguments[0]
+			}
+		case "sed":
+			if arguments[0] == "-E" {
+				option = arguments[0]
+			}
+		}
+		if option != "" {
+			trace.Options = append(trace.Options, option)
+		}
 	}
 	result.dispatched = append(result.dispatched, trace)
 }
@@ -763,5 +1372,5 @@ func appendVirtualShellResult(destination *virtualShellResult, source virtualShe
 
 func (evaluator *virtualShellEvaluator) unsupported(result *virtualShellResult, operation string) (int, virtualShellFlow) {
 	result.stderr = appendBoundedShellOutput(result.stderr, []byte("bash: "+operation+" not implemented\n"))
-	return 2, virtualShellContinue
+	return 2, virtualShellExit
 }

@@ -137,6 +137,35 @@ type VirtualFileSystem interface {
 	ReadFile(path string) ([]byte, error)
 }
 
+// VirtualSymlinkFileSystem is an optional guest-filesystem capability for creating symbolic
+// links. Read-only filesystems can keep implementing VirtualFileSystem without mutation methods.
+type VirtualSymlinkFileSystem interface {
+	Symlink(target, linkpath string) error
+}
+
+// VirtualPathInfo is the guest-only metadata needed by shell file tests such as `[ -d PATH ]`.
+type VirtualPathInfo struct {
+	IsDir bool
+}
+
+// VirtualStatFileSystem is an optional metadata capability. VirtualFileSystem implementations
+// that only read files remain source-compatible and simply do not support filesystem predicates.
+type VirtualStatFileSystem interface {
+	Stat(path string) (VirtualPathInfo, error)
+}
+
+// VirtualGlobFileSystem is an optional, guest-only filename expansion capability. Implementations
+// must enumerate virtual guest directories and must never delegate patterns to the host filesystem.
+type VirtualGlobFileSystem interface {
+	Glob(pattern string) ([]string, error)
+}
+
+// VirtualOwnerExecuteFileSystem is an optional ROM mutation used by Termux's bootstrap to make a
+// package maintainer script executable. It must resolve symlinks within the owning guest package.
+type VirtualOwnerExecuteFileSystem interface {
+	ChmodOwnerExecute(path string) error
+}
+
 type VirtualSubprocessRequest struct {
 	Executable       string
 	WorkingDirectory string
@@ -147,6 +176,10 @@ type VirtualSubprocessRequest struct {
 	GuestUID   int32
 	Filesystem VirtualFileSystem
 }
+
+// ErrVirtualShellSourceTooLarge marks a script read from the guest filesystem that exceeds the
+// parser's source budget. Callers can return a bounded shell diagnostic without copying it first.
+var ErrVirtualShellSourceTooLarge = errors.New("virtual shell source exceeds byte limit")
 
 // VirtualSubprocessExecution is a bounded diagnostic record for a command run by the Go shell.
 // Environment values are intentionally omitted because they can contain app credentials.
@@ -163,10 +196,12 @@ type VirtualSubprocessExecution struct {
 	Dispatched []VirtualShellCommandTrace `json:"-"`
 }
 
-// VirtualShellCommandTrace is a bounded, non-sensitive record of a command dispatch.
+// VirtualShellCommandTrace is a bounded record of selected Go-backed command dispatches. Path is
+// populated only for a successful, package-confined ROM chmod operation.
 type VirtualShellCommandTrace struct {
 	Name    string
 	Options []string
+	Path    string
 }
 
 const (
@@ -4728,9 +4763,20 @@ func (r *Guest) VirtualPTYSessions() []VirtualPTYSession {
 // SetNextVirtualSubprocess supplies command data for the next guest fork. The request is consumed
 // by Bionic fork and executed by the Go virtual shell; it never invokes os/exec or a host process.
 func (r *Guest) SetNextVirtualSubprocess(request VirtualSubprocessRequest) error {
+	if err := validateVirtualSubprocessRequest(request); err != nil {
+		return err
+	}
 	if r.nextSubprocess != nil {
 		return fmt.Errorf("a virtual subprocess request is already pending")
 	}
+	copyRequest := request
+	copyRequest.Arguments = append([]string(nil), request.Arguments...)
+	copyRequest.Environment = append([]string(nil), request.Environment...)
+	r.nextSubprocess = &copyRequest
+	return nil
+}
+
+func validateVirtualSubprocessRequest(request VirtualSubprocessRequest) error {
 	if request.Executable == "" || strings.ContainsRune(request.Executable, '\x00') ||
 		len(request.Executable) > 4096 || len(request.WorkingDirectory) > 4096 {
 		return fmt.Errorf("invalid virtual subprocess executable or working directory")
@@ -4738,15 +4784,22 @@ func (r *Guest) SetNextVirtualSubprocess(request VirtualSubprocessRequest) error
 	if len(request.Arguments) > 256 || len(request.Environment) > 256 {
 		return fmt.Errorf("virtual subprocess exceeds the argument or environment limit")
 	}
-	copyRequest := request
-	copyRequest.Arguments = append([]string(nil), request.Arguments...)
-	copyRequest.Environment = append([]string(nil), request.Environment...)
-	for _, value := range append(append([]string{copyRequest.WorkingDirectory, copyRequest.Executable}, copyRequest.Arguments...), copyRequest.Environment...) {
-		if len(value) > 4096 || strings.ContainsRune(value, '\x00') {
+	validateString := func(value string) bool {
+		return len(value) <= 4096 && !strings.ContainsRune(value, '\x00')
+	}
+	if !validateString(request.Executable) || !validateString(request.WorkingDirectory) {
+		return fmt.Errorf("virtual subprocess string exceeds 4096 bytes or contains NUL")
+	}
+	for _, value := range request.Arguments {
+		if !validateString(value) {
 			return fmt.Errorf("virtual subprocess string exceeds 4096 bytes or contains NUL")
 		}
 	}
-	r.nextSubprocess = &copyRequest
+	for _, value := range request.Environment {
+		if !validateString(value) {
+			return fmt.Errorf("virtual subprocess string exceeds 4096 bytes or contains NUL")
+		}
+	}
 	return nil
 }
 

@@ -2,6 +2,7 @@ package nativearm64
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"path"
 	"strconv"
@@ -29,6 +30,9 @@ type VirtualProcessResult struct {
 // RunVirtualProcess evaluates the supported subset of a one-shot shell request entirely in Go.
 // Callers that need an interactive terminal should use the guest PTY API instead.
 func RunVirtualProcess(request VirtualSubprocessRequest) VirtualProcessResult {
+	if err := validateVirtualSubprocessRequest(request); err != nil {
+		return VirtualProcessResult{Stderr: []byte("apkc: " + err.Error() + "\n"), ExitCode: 2}
+	}
 	result := runVirtualShell(request)
 	return VirtualProcessResult{Stdout: result.stdout, Stderr: result.stderr, ExitCode: result.exitCode,
 		Dispatched: cloneVirtualShellTrace(result.dispatched)}
@@ -82,13 +86,20 @@ func runVirtualShell(request VirtualSubprocessRequest) virtualShellResult {
 	}
 	if !esIntérpreteShell(name) && request.Filesystem != nil {
 		contenido, err := request.Filesystem.ReadFile(request.Executable)
+		if errors.Is(err, ErrVirtualShellSourceTooLarge) {
+			return virtualShellSourceLimitResult(name)
+		}
 		if err == nil {
-			primeraLinea := string(contenido)
-			if fin := strings.IndexByte(primeraLinea, '\n'); fin >= 0 {
+			primeraLinea := contenido
+			if fin := bytes.IndexByte(primeraLinea, '\n'); fin >= 0 {
 				primeraLinea = primeraLinea[:fin]
 			}
-			if strings.HasPrefix(primeraLinea, "#!") {
-				interprete := strings.Fields(strings.TrimSpace(strings.TrimPrefix(primeraLinea, "#!")))
+			if bytes.HasPrefix(primeraLinea, []byte("#!")) {
+				if len(contenido) > MaxVirtualShellSourceBytes {
+					return virtualShellResult{stderr: []byte(fmt.Sprintf("%s: script exceeds %d-byte limit\n", name, MaxVirtualShellSourceBytes)), exitCode: 2}
+				}
+				primeraLineaTexto := string(primeraLinea)
+				interprete := strings.Fields(strings.TrimSpace(strings.TrimPrefix(primeraLineaTexto, "#!")))
 				if len(interprete) != 0 && esIntérpreteShell(path.Base(interprete[0])) {
 					argumentos := []string{interprete[0]}
 					argumentos = append(argumentos, interprete[1:]...)
@@ -164,7 +175,13 @@ func runVirtualShell(request VirtualSubprocessRequest) virtualShellResult {
 		}
 		contenido, err := request.Filesystem.ReadFile(scriptPath)
 		if err != nil {
+			if errors.Is(err, ErrVirtualShellSourceTooLarge) {
+				return virtualShellSourceLimitResult(name)
+			}
 			return virtualShellResult{stderr: []byte(name + ": " + scriptPath + ": " + err.Error() + "\n"), exitCode: 127}
+		}
+		if len(contenido) > MaxVirtualShellSourceBytes {
+			return virtualShellResult{stderr: []byte(fmt.Sprintf("%s: script exceeds %d-byte limit\n", name, MaxVirtualShellSourceBytes)), exitCode: 2}
 		}
 		script = string(contenido)
 		environment["0"] = scriptPath
@@ -173,14 +190,21 @@ func runVirtualShell(request VirtualSubprocessRequest) virtualShellResult {
 		}
 		session.positional = append([]string(nil), scriptArguments...)
 	}
+	if len(script) > MaxVirtualShellSourceBytes {
+		return virtualShellSourceLimitResult(name)
+	}
 	var result virtualShellResult
-	if !hasCommand && name == "bash" {
+	if name == "bash" {
 		result = session.executeBashScript(script, scriptPath)
 	} else {
 		result = session.execute(script)
 	}
 	session.exited = true
 	return result
+}
+
+func virtualShellSourceLimitResult(name string) virtualShellResult {
+	return virtualShellResult{stderr: []byte(fmt.Sprintf("%s: script exceeds %d-byte limit\n", name, MaxVirtualShellSourceBytes)), exitCode: 2}
 }
 
 func esIntérpreteShell(name string) bool {

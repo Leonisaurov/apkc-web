@@ -89,6 +89,61 @@ func TestRunVirtualProcessReturnsOwnedCommandOutput(t *testing.T) {
 	}
 }
 
+func TestVirtualSubprocessValidationIsSharedByPublicAndGuestEntryPoints(t *testing.T) {
+	tooManyArguments := make([]string, 257)
+	tooManyEnvironment := make([]string, 257)
+	cases := []struct {
+		name    string
+		request VirtualSubprocessRequest
+		want    string
+	}{
+		{
+			name: "argument count",
+			request: VirtualSubprocessRequest{
+				Executable: "/system/bin/getprop", Arguments: tooManyArguments,
+			},
+			want: "virtual subprocess exceeds the argument or environment limit",
+		},
+		{
+			name: "environment count",
+			request: VirtualSubprocessRequest{
+				Executable: "/system/bin/getprop", Environment: tooManyEnvironment,
+			},
+			want: "virtual subprocess exceeds the argument or environment limit",
+		},
+		{
+			name:    "executable path length",
+			request: VirtualSubprocessRequest{Executable: "/" + strings.Repeat("x", 4096)},
+			want:    "invalid virtual subprocess executable or working directory",
+		},
+		{
+			name:    "argument NUL",
+			request: VirtualSubprocessRequest{Executable: "/system/bin/getprop", Arguments: []string{"bad\x00arg"}},
+			want:    "virtual subprocess string exceeds 4096 bytes or contains NUL",
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			result := RunVirtualProcess(test.request)
+			if result.ExitCode != 2 || string(result.Stderr) != "apkc: "+test.want+"\n" ||
+				len(result.Stdout) != 0 || len(result.Dispatched) != 0 {
+				t.Fatalf("RunVirtualProcess invalid request = stdout %q stderr %q exit %d trace %+v",
+					result.Stdout, result.Stderr, result.ExitCode, result.Dispatched)
+			}
+			runtime, err := NewGuest(34)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := runtime.SetNextVirtualSubprocess(test.request); err == nil || err.Error() != test.want {
+				t.Fatalf("SetNextVirtualSubprocess error = %v, want %q", err, test.want)
+			}
+			if runtime.nextSubprocess != nil {
+				t.Fatal("invalid request was copied into guest state")
+			}
+		})
+	}
+}
+
 func TestVirtualSubprocessExecutionRetainsBoundedGuestDiagnostics(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {
