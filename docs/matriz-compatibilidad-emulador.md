@@ -1,7 +1,7 @@
 # Matriz de compatibilidad del emulador
 
 **Estado: línea base parcial de F0; no es una certificación de compatibilidad.** Actualizada el
-2026-12-03 para el árbol del proyecto actual. Separa construcción de artefactos de la vista previa:
+2026-12-04 para el árbol del proyecto actual. Separa construcción de artefactos de la vista previa:
 que un proyecto compile o que `apkc preview` devuelva JSON no significa que la app corra en Android.
 El preview es un modelo propio, aproximado y determinista para las rutas implementadas.
 
@@ -81,11 +81,13 @@ de la plantilla verifican estos contratos en §476-§484 de
 La ruta JNI de callbacks a APIs Java externas sigue acotada a métodos de `String` con stub probado:
 `length()`, `charAt(int)`, `equals(Object)`, `startsWith(String)`, `indexOf(String)` y
 `substring(int)`, `concat(String)`, `compareTo(String)`, `contains(CharSequence)` y
-`lastIndexOf(String[,int])` y `endsWith(String)` (§555-§565).
+`lastIndexOf(String[,int])`, `endsWith(String)` y `equalsIgnoreCase(String)` (§555-§566).
 DEX/DSO verifica longitudes e índices UTF-16, unidades `char`, argumentos `jstring`/null, prefijos,
-retorno booleano/entero, retorno String como objeto JNI, orden UTF-16 y descriptor interfaz en Go,
-WASM/Node y Chromium. Esto no equivale a resolución general de APIs externas ni a ART; véase
-[`docs/evidencia/166-jni-string-endswith-callback.md`](evidencia/166-jni-string-endswith-callback.md).
+retorno booleano/entero, retorno String como objeto JNI, orden UTF-16, descriptor de interfaz y
+equivalencia de mapeos Unicode simples probados con Java 17 en Go, WASM/Node y Chromium. Esto no
+equivale a resolución general de APIs externas ni a ART; las tablas Unicode de Go pueden divergir de
+Java 17 para caracteres añadidos posteriormente. Véase
+[`docs/evidencia/167-jni-string-equalsignorecase-callback.md`](evidencia/167-jni-string-equalsignorecase-callback.md).
 
 1. Guardar fixtures legales/reproducibles o un procedimiento de obtención, SHA-256 y versiones de
    cada APK objetivo. Los hashes de F-Droid, NewPipe, Termux y Godot son históricos; falta disponer

@@ -7,17 +7,20 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §565 — callback JNI a `String.endsWith(String)`
+### Entrega más reciente: §566 — callback JNI a `String.equalsIgnoreCase(String)`
 
-La DSO ARM64 llama `endsWith(String)Z` por `CallBooleanMethodA`; DEX valida emoji igual/distinto,
-cadena completa y un prefijo que no es sufijo (`1,0,1,0`). Pruebas directas cubren `ñ`, vacío,
-longitud mayor y NPE de null. Focal nativa 0.028 s; grupo JNI WASM/Node 1.612 s; suite amplia
-132.892 s con seis exclusiones; Chromium 270/0, 600 solicitudes locales y cero WebSockets. APK
-`a3899606…`, DSO `7b48e9c3…`, WASM `f197a2f2…`. El emulador queda fijado en
-`67b3375848ddf4a09e9137ad69496a9b6fb72901` y Studio en `610430ca7c2452d8944294af0988013987a4a9a0`.
-Evidencia: [`docs/evidencia/166-jni-string-endswith-callback.md`](evidencia/166-jni-string-endswith-callback.md).
+La DSO ARM64 llama `equalsIgnoreCase(String)Z` por `GetMethodID`/`CallBooleanMethodA`; DEX devuelve
+`1,1,1,1,0` para mezcla de mayúsculas, sigma final, `I`/`ı`, Kelvin y diferencia. El primer intento
+con `strings.EqualFold` falló frente al oráculo Java 17; el algoritmo corregido compara mapeos
+simples y null como `false`. El test directo agrega `ß`/`ẞ`, Deseret, cadenas vacías y `ß`/`SS`.
+Focal nativa 0.023 s; WASM/Node 2.567 s; suite amplia 137.841 s con seis exclusiones; Chromium
+270/0, 632 solicitudes locales y cero WebSockets. `node prueba.js` y build WASM pasan. APK
+`9a61e376…`, DSO `f60ae50c…`, WASM `3afd4a57…`. El emulador queda fijado en
+`b691bdf06f1f6ac22c58c172441b931b19dc3e9c` y Studio en
+`9c61576d16240aadc77740ba84c54edb8e7c7a27`. Evidencia:
+[`docs/evidencia/167-jni-string-equalsignorecase-callback.md`](evidencia/167-jni-string-equalsignorecase-callback.md).
 
-El siguiente corte prueba `String.equalsIgnoreCase(String)` por callback booleano JNI.
+El siguiente corte prueba `String.regionMatches` por callback JNI.
 
 ### Entrega anterior: §564 — callback JNI a `String.lastIndexOf(String)`
 

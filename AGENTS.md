@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 531 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 536 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -537,6 +537,15 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     vacío y largo. Suite Go amplia 132.892 s con seis exclusiones; Chromium 270/0, 600 solicitudes
     locales y cero WebSockets. APK `a3899606…`, DSO `7b48e9c3…`, WASM `f197a2f2…`. Evidencia:
     `docs/evidencia/166-jni-string-endswith-callback.md`.
+    Actualización (§566, callback JNI a `String.equalsIgnoreCase(String)`, fecha 2026-12-04): la DSO
+    ARM64 ejecuta `GetMethodID`/`CallBooleanMethodA`; DEX confirma `1,1,1,1,0`, incluyendo sigma,
+    `I`/`ı` y Kelvin. El test directo encontró y corrigió la diferencia de `strings.EqualFold` frente
+    a Java 17; revisa mapeos simples y null. Suite amplia 137.841 s con seis exclusiones; WASM/Node,
+    build reproducible, `node prueba.js` y Chromium 270/0 pasan. Chromium registra 632 peticiones
+    locales y cero WebSockets. Pin del emulador `b691bdf06f1f6ac22c58c172441b931b19dc3e9c`,
+    gitlink de Studio `9c61576d16240aadc77740ba84c54edb8e7c7a27`. APK `9a61e376…`, DSO
+    `f60ae50c…`, WASM `3afd4a57…`. Evidencia:
+    `docs/evidencia/167-jni-string-equalsignorecase-callback.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
