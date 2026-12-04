@@ -29,14 +29,38 @@ type shellHereDoc struct {
 }
 
 type shellCaseState struct {
-	awaitingIn bool
-	inPattern  bool
+	awaitingIn   bool
+	awaitingArm  bool
+	inPattern    bool
+	parenDepth   int
+	bracketDepth int
 }
 
 func preflightVirtualShellNesting(source []byte, filename string, maxDepth int) error {
 	preflight := shellNestingPreflight{source: source, filename: filename, maxDepth: maxDepth}
 	_, err := preflight.scanShell(0, 0)
 	return err
+}
+
+func shellReservedWordAt(source []byte, offset int, word string) bool {
+	if offset < 0 || offset+len(word) > len(source) {
+		return false
+	}
+	for index := range len(word) {
+		if source[offset+index] != word[index] {
+			return false
+		}
+	}
+	end := offset + len(word)
+	if end == len(source) {
+		return true
+	}
+	switch source[end] {
+	case ' ', '\t', '\r', '\n', ';', '&', '|', '(', ')', '<', '>':
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *shellNestingPreflight) enter(offset int, construct string) error {
@@ -85,8 +109,18 @@ func (p *shellNestingPreflight) scanShell(start int, stop byte) (int, error) {
 		}
 		if wordBare && len(caseStates) > 0 {
 			state := &caseStates[len(caseStates)-1]
-			if state.inPattern && text == "esac" {
-				state.inPattern = false
+			if state.awaitingArm {
+				if text == "esac" && commandStart {
+					state.awaitingArm = false
+				} else {
+					state.awaitingArm = false
+					state.inPattern = true
+					commandStart = false
+					word = word[:0]
+					wordBare, wordStarted = true, false
+					wordOffset = start
+					return nil
+				}
 			}
 			if state.awaitingIn && text == "in" {
 				state.awaitingIn = false
@@ -177,7 +211,46 @@ func (p *shellNestingPreflight) scanShell(start int, stop byte) (int, error) {
 
 	for i := start; i < len(p.source); {
 		c := p.source[i]
-		if stop != 0 && c == stop {
+		if len(caseStates) > 0 && caseStates[len(caseStates)-1].awaitingArm {
+			state := &caseStates[len(caseStates)-1]
+			switch c {
+			case ' ', '\t', '\r', '\n', '#':
+				// Whitespace and comments can separate an arm from esac.
+			default:
+				if commandStart && shellReservedWordAt(p.source, i, "esac") {
+					state.awaitingArm = false
+				} else {
+					state.awaitingArm = false
+					state.inPattern = true
+				}
+			}
+		}
+		if len(caseStates) > 0 && caseStates[len(caseStates)-1].inPattern {
+			state := &caseStates[len(caseStates)-1]
+			if state.bracketDepth > 0 {
+				if c == '\\' && i+1 < len(p.source) {
+					i += 2
+					continue
+				}
+				if c == '[' {
+					state.bracketDepth++
+				} else if c == ']' {
+					state.bracketDepth--
+				}
+				i++
+				continue
+			}
+			if c == '[' {
+				if err := flushWord(); err != nil {
+					return 0, err
+				}
+				state.bracketDepth = 1
+				i++
+				continue
+			}
+		}
+		inCasePattern := len(caseStates) > 0 && caseStates[len(caseStates)-1].inPattern
+		if stop != 0 && c == stop && !inCasePattern {
 			if err := flushWord(); err != nil {
 				return 0, err
 			}
@@ -238,6 +311,12 @@ func (p *shellNestingPreflight) scanShell(start int, stop byte) (int, error) {
 				return 0, err
 			}
 		case '\\':
+			if i+1 < len(p.source) && p.source[i+1] == '\n' {
+				// Bash removes backslash-newline before tokenization. Preserve the
+				// current word and its bare/quoted state across the continuation.
+				i += 2
+				continue
+			}
 			if !wordStarted {
 				wordOffset = i
 			}
@@ -304,6 +383,15 @@ func (p *shellNestingPreflight) scanShell(start int, stop byte) (int, error) {
 			if err := flushWord(); err != nil {
 				return 0, err
 			}
+			if len(caseStates) > 0 && caseStates[len(caseStates)-1].inPattern {
+				if err := p.enter(i, "case pattern parentheses"); err != nil {
+					return 0, err
+				}
+				caseStates[len(caseStates)-1].parenDepth++
+				commandStart = false
+				i++
+				continue
+			}
 			if i+1 < len(p.source) && p.source[i+1] == '(' && commandStart {
 				if err := p.enter(i, "arithmetic command"); err != nil {
 					return 0, err
@@ -332,9 +420,18 @@ func (p *shellNestingPreflight) scanShell(start int, stop byte) (int, error) {
 				return 0, err
 			}
 			if len(caseStates) > 0 && caseStates[len(caseStates)-1].inPattern {
-				caseStates[len(caseStates)-1].inPattern = false
+				state := &caseStates[len(caseStates)-1]
+				if state.parenDepth > 0 {
+					state.parenDepth--
+					p.leave()
+					commandStart = false
+				} else {
+					state.inPattern = false
+					commandStart = true
+				}
+			} else {
+				commandStart = true
 			}
-			commandStart = true
 			i++
 		case '{':
 			if err := flushWord(); err != nil {
@@ -373,7 +470,11 @@ func (p *shellNestingPreflight) scanShell(start int, stop byte) (int, error) {
 				i++
 			}
 			if caseArmSeparator && len(caseStates) > 0 && !caseStates[len(caseStates)-1].awaitingIn {
-				caseStates[len(caseStates)-1].inPattern = true
+				state := &caseStates[len(caseStates)-1]
+				state.inPattern = false
+				state.awaitingArm = true
+				state.parenDepth = 0
+				state.bracketDepth = 0
 			}
 		case '<':
 			if err := flushWord(); err != nil {

@@ -179,3 +179,50 @@ func TestParseVirtualShellScriptPreflightCountsNestedFunctionBody(t *testing.T) 
 		t.Fatalf("nested function body preflight error = %#v (%v), want parser-nesting error", err, err)
 	}
 }
+
+func TestParseVirtualShellScriptPreflightCountsKeywordsAcrossLineContinuation(t *testing.T) {
+	limits := DefaultVirtualShellScriptParseLimits()
+	limits.MaxParserNesting = 8
+	continuationIf := strings.Repeat("i\\\nf true; then ", 9) + ":" + strings.Repeat("; fi", 9) + "\n"
+	_, err := ParseVirtualShellScriptWithLimits([]byte(continuationIf), "continued-if.sh", limits)
+	parseErr, ok := err.(*VirtualShellScriptParseError)
+	if !ok || !strings.Contains(parseErr.Message, "shell parser nesting") {
+		t.Fatalf("continued nested if preflight error = %#v (%v), want parser-nesting error", err, err)
+	}
+}
+
+func TestParseVirtualShellScriptPreflightKeepsCasePatternParensInsideCommandSubstitution(t *testing.T) {
+	limits := DefaultVirtualShellScriptParseLimits()
+	limits.MaxParserNesting = 8
+	nestedSubstitutions := strings.Repeat("$(", 9) + "printf x" + strings.Repeat(")", 9)
+	tests := []struct {
+		name   string
+		source string
+	}{
+		{
+			name:   "case arm closer",
+			source: "echo $(case x in x) printf %s " + nestedSubstitutions + " ;; esac)\n",
+		},
+		{
+			name:   "extglob closer",
+			source: "echo $(case x in @(x|y)) printf %s " + nestedSubstitutions + " ;; esac)\n",
+		},
+		{
+			name:   "POSIX bracket class containing right paren",
+			source: "echo $(case x in [[:punct:])] printf %s " + nestedSubstitutions + " ;; esac)\n",
+		},
+		{
+			name:   "bare esac after an alternative pattern",
+			source: "echo $(case x in x|esac) printf %s " + nestedSubstitutions + " ;; esac)\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := ParseVirtualShellScriptWithLimits([]byte(test.source), "case-command-substitution.sh", limits)
+			parseErr, ok := err.(*VirtualShellScriptParseError)
+			if !ok || !strings.Contains(parseErr.Message, "shell parser nesting") {
+				t.Fatalf("case command substitution preflight error = %#v (%v), want parser-nesting error", err, err)
+			}
+		})
+	}
+}
