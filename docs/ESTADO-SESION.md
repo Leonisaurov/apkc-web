@@ -7,7 +7,18 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §570 — plan de selección de módulos AAB
+### Entrega más reciente: §571 — fusión de tablas de recursos AAB por módulo
+
+Go fusiona `resources.pb` en una tabla ARSC multipaquete. En el AAB público
+`install-time-permanent-modules.aab`, cotejé con bundletool 1.18.3 y `aapt2`: los 1.998 recursos
+comunes coinciden en ID, nombre, configuración y valores; bundletool sintetiza `xml/splits0` al
+crear el universal. La tabla también pasa `aapt2` para el AAB Watch. Suite amplia: `apkc` 120.712 s,
+`nativearm64` 0.139 s, seis exclusiones por fixtures externas ausentes. Build WASM: 20.442.116 bytes,
+SHA-256 `55f89198cbac4add28ffc322f11b0c3ec91ce5f4cedfb3a3058ebf4ca5aa1a8a`. El helper aún no está
+conectado al conversor; la APK multipaquete sigue pendiente de merge de manifests y selección de
+DEX, assets, recursos y bibliotecas. Evidencia: [`docs/evidencia/172-aab-resource-table-module-fusion.md`](evidencia/172-aab-resource-table-module-fusion.md).
+
+### Entrega anterior: §570 — plan de selección de módulos AAB
 
 `apkc aab-plan --sdk N [--incluir modulo,...]` emite JSON versión 1 con módulos, `fusing`, motivos,
 condiciones y dependencias. En el AAB Watch real el plan selecciona `runtime` para SDK 32 y lo
@@ -58,9 +69,10 @@ Chromium 270/0, 604 solicitudes locales y cero WebSockets. `node prueba.js` y bu
 `1af9e113b43dc26ab4defd3ffa8605c6a88138ed`. Evidencia:
 [`docs/evidencia/168-jni-string-regionmatches-callback.md`](evidencia/168-jni-string-regionmatches-callback.md).
 
-Siguiente frente: F2.2, conectar este plan a una selección visible en Studio y después fusionar con
-seguridad manifiestos, recursos, DEX, assets y bibliotecas elegidas. F3 Kotlin/Compose continúa
-pendiente.
+Siguiente frente: F2.2, conectar la selección SDK/módulos con `aab-apk`. Ya existe una fusión ARSC
+validada; ahora integrar manifests, DEX, archivos de recursos, assets y `.so` de los módulos
+seleccionados con detección de colisiones, y exponer el perfil de selección en Studio. F3
+Kotlin/Compose continúa pendiente.
 
 ### Entrega anterior: §564 — callback JNI a `String.lastIndexOf(String)`
 

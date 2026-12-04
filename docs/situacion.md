@@ -2157,3 +2157,16 @@ devuelven la misma selección en el shim WASM. Suite amplia `apkc` 121.827 s y `
 con seis exclusiones por fixtures externas ausentes. No extrae ni combina el contenido, no hay UI
 de selección en Studio y `aab-apk` aún rechaza módulos extra. Evidencia:
 [`docs/evidencia/171-aab-module-selection-plan.md`](evidencia/171-aab-module-selection-plan.md).
+
+## §571 — fusión Go de tablas de recursos AAB por módulo
+
+Go convierte `resources.pb` de varios módulos en una sola tabla ARSC multipaquete. Para el AAB
+público `install-time-permanent-modules.aab`, fusiona los cuatro paquetes y coincide con bundletool
+y `aapt2` en nombre, configuración y valores para los 1.998 recursos comunes; la única entrada
+adicional del APK universal, `xml/splits0`, la sintetiza bundletool. Se preservan valores complejos
+`attr`, `style`, arrays y plurals, y se validan IDs de paquete y referencias cruzadas. La fixture
+Watch pasa por la misma ruta Go. Suite amplia: `apkc` 120.712 s y `nativearm64` 0.139 s, con seis
+exclusiones por fixtures externos ausentes; build WASM de producción: 20.442.116 bytes, SHA-256
+`55f89198cbac4add28ffc322f11b0c3ec91ce5f4cedfb3a3058ebf4ca5aa1a8a`. La fusión aún no está
+conectada a `aab-apk`: no se combinan manifests ni se incluyen DEX, assets o `.so` de módulos
+seleccionados. Evidencia: [`docs/evidencia/172-aab-resource-table-module-fusion.md`](evidencia/172-aab-resource-table-module-fusion.md).

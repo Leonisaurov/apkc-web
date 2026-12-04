@@ -612,7 +612,34 @@ type valorAAB struct {
 	tipoArchivo uint32
 }
 
+type poolGlobalAAB struct {
+	cadenas  []string
+	indices  map[string]uint32
+	paquetes map[uint32]bool
+}
+
+func nuevoPoolGlobalAAB() *poolGlobalAAB {
+	return &poolGlobalAAB{indices: map[string]uint32{}, paquetes: map[uint32]bool{}}
+}
+
+func (p *poolGlobalAAB) agrega(cadena string) uint32 {
+	if indice, ok := p.indices[cadena]; ok {
+		return indice
+	}
+	indice := uint32(len(p.cadenas))
+	p.indices[cadena] = indice
+	p.cadenas = append(p.cadenas, cadena)
+	return indice
+}
+
 func tablaARSCDesdeProto(datos []byte) ([]byte, map[uint32]string, map[string]uint32, error) {
+	return tablaARSCDesdeProtoConPool(datos, nuevoPoolGlobalAAB())
+}
+
+func tablaARSCDesdeProtoConPool(datos []byte, pool *poolGlobalAAB) ([]byte, map[uint32]string, map[string]uint32, error) {
+	if pool == nil {
+		return nil, nil, nil, fmt.Errorf("falta el pool global de recursos")
+	}
 	root, err := camposProto(datos)
 	if err != nil {
 		return nil, nil, nil, err
@@ -640,27 +667,15 @@ func tablaARSCDesdeProto(datos []byte) ([]byte, map[uint32]string, map[string]ui
 	if err != nil || !ok || packageID == 0 || packageID > 255 {
 		return nil, nil, nil, errors.Join(fmt.Errorf("package_id ausente o fuera de byte"), err)
 	}
+	pool.paquetes[packageID] = true
 	packageName := campoTextoProto(pc, 2)
 	if packageName == "" {
 		return nil, nil, nil, fmt.Errorf("Package sin package_name")
 	}
 	types := camposProtoNumero(pc, 3)
-	if len(types) == 0 {
-		return nil, nil, nil, fmt.Errorf("ResourceTable no declara ningún Type; no se puede crear resources.arsc")
-	}
 	typeIDs := map[uint32]string{}
 	entriesByType := map[uint32]map[uint32]map[string]valorAAB{}
-	global := []string{}
-	globalIndex := map[string]uint32{}
-	addGlobal := func(s string) uint32 {
-		if n, ok := globalIndex[s]; ok {
-			return n
-		}
-		n := uint32(len(global))
-		globalIndex[s] = n
-		global = append(global, s)
-		return n
-	}
+	addGlobal := pool.agrega
 	fileRefs := map[string]uint32{}
 	maxType := uint32(0)
 	for _, tf := range types {
@@ -686,6 +701,11 @@ func tablaARSCDesdeProto(datos []byte) ([]byte, map[uint32]string, map[string]ui
 		name := campoTextoProto(tc, 2)
 		if name == "" {
 			return nil, nil, nil, fmt.Errorf("Type %d sin name", tid)
+		}
+		if name == "styleable" {
+			// declare-styleable solo existe para generar R.styleable y los índices compilados;
+			// aapt2 no lo serializa como tipo runtime en resources.arsc.
+			continue
 		}
 		if _, exists := typeIDs[tid]; exists {
 			return nil, nil, nil, fmt.Errorf("Type id %d repetido", tid)
@@ -763,8 +783,10 @@ func tablaARSCDesdeProto(datos []byte) ([]byte, map[uint32]string, map[string]ui
 					if len(compound) == 0 {
 						return nil, nil, nil, fmt.Errorf("CompoundValue vacío en %s/%s", name, entryName)
 					}
-					item.compleja = true
-					item.flags = 0x0001
+					item, err = compoundARSCDesdeProto(compound, addGlobal, fileRefs)
+					if err != nil {
+						return nil, nil, nil, fmt.Errorf("recurso complejo %s/%s: %w", name, entryName, err)
+					}
 				} else if itemData, ok, err := campoProtoBytes(vc, 4); err != nil {
 					return nil, nil, nil, err
 				} else if ok {
@@ -775,13 +797,9 @@ func tablaARSCDesdeProto(datos []byte) ([]byte, map[uint32]string, map[string]ui
 						return nil, nil, nil, fmt.Errorf("recurso %s/%s: %w", name, entryName, err)
 					}
 					if archivo != "" {
-						if !strings.HasPrefix(archivo, "res/") || path.Clean(archivo) != archivo {
-							return nil, nil, nil, fmt.Errorf("FileReference insegura %q", archivo)
+						if err := agregaFileRefAAB(fileRefs, archivo, archivoTipo); err != nil {
+							return nil, nil, nil, err
 						}
-						if prev, exists := fileRefs[archivo]; exists && prev != archivoTipo {
-							return nil, nil, nil, fmt.Errorf("FileReference %s declara dos tipos (%d y %d)", archivo, prev, archivoTipo)
-						}
-						fileRefs[archivo] = archivoTipo
 					}
 				} else {
 					item.valor.tipo = 0
@@ -805,12 +823,9 @@ func tablaARSCDesdeProto(datos []byte) ([]byte, map[uint32]string, map[string]ui
 			}
 		}
 	}
-	if maxType == 0 {
-		return nil, nil, nil, fmt.Errorf("ResourceTable no declara ids de tipo")
-	}
 	// El ResourceTable enumera entradas por id; los índices de claves del ARSC son una tabla
 	// distinta y se asignan aquí de forma estable sin alterar ningún resource id.
-	table := tablaEscribir{idPaquete: packageID, nombrePaquete: packageName, global: global, globalUTF8: true,
+	table := tablaEscribir{idPaquete: packageID, nombrePaquete: packageName, global: pool.cadenas, globalUTF8: true, paquetesPermitidos: pool.paquetes,
 		nombresTipo: make([]string, maxType), nombresUTF8: true, clavesUTF8: true}
 	for id, name := range typeIDs {
 		table.nombresTipo[id-1] = name
@@ -863,7 +878,7 @@ func tablaARSCDesdeProto(datos []byte) ([]byte, map[uint32]string, map[string]ui
 		sort.Strings(configs)
 		ti := tipoEscribir{id: byte(tid), specFlags: make([]uint32, maxEntry+1)}
 		for _, config := range configs {
-			block := bloqueEscribir{config: config, entradas: make([]entradaEscribir, maxEntry+1)}
+			block := bloqueEscribir{config: config, sinVersionImplicita: true, entradas: make([]entradaEscribir, maxEntry+1)}
 			for i := range block.entradas {
 				block.entradas[i].falta = true
 			}
@@ -874,9 +889,6 @@ func tablaARSCDesdeProto(datos []byte) ([]byte, map[uint32]string, map[string]ui
 				}
 				e := v.entrada
 				e.clave = keyIndices[eid]
-				if e.compleja {
-					e.padre = 0
-				}
 				e.falta = false
 				block.entradas[eid] = e
 			}
@@ -904,6 +916,410 @@ func tablaARSCDesdeProto(datos []byte) ([]byte, map[uint32]string, map[string]ui
 		}
 	}
 	return arsc, names, fileRefs, nil
+}
+
+type recursosModuloAAB struct {
+	nombre string
+	datos  []byte
+}
+
+// fusionaRecursosModulosAAB transforma una tabla resources.pb por módulo en un solo resources.arsc.
+// Los módulos comparten el pool global de cadenas que usa cada Res_value, pero conservan sus pools
+// locales de tipo y clave, igual que los paquetes escritos por bundletool.
+func fusionaRecursosModulosAAB(modulos []recursosModuloAAB) ([]byte, map[uint32]string, []map[string]uint32, error) {
+	if len(modulos) == 0 {
+		return nil, nil, nil, fmt.Errorf("no hay tablas resources.pb para fusionar")
+	}
+	if len(modulos) > 255 {
+		return nil, nil, nil, fmt.Errorf("hay %d módulos de recursos; el límite de paquetes ARSC es 255", len(modulos))
+	}
+	pool := nuevoPoolGlobalAAB()
+	paquetesPrevistos := map[uint32]string{}
+	for _, modulo := range modulos {
+		if modulo.nombre == "" {
+			return nil, nil, nil, fmt.Errorf("hay una tabla resources.pb sin nombre de módulo")
+		}
+		packageID, err := packageIDResourceTableAAB(modulo.datos)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("%s/resources.pb: %w", modulo.nombre, err)
+		}
+		if anterior, existe := paquetesPrevistos[packageID]; existe {
+			return nil, nil, nil, fmt.Errorf("%s y %s declaran el mismo package_id %#02x", anterior, modulo.nombre, packageID)
+		}
+		paquetesPrevistos[packageID] = modulo.nombre
+		pool.paquetes[packageID] = true
+	}
+	paquetes := make([][]byte, 0, len(modulos))
+	fileRefsPorModulo := make([]map[string]uint32, 0, len(modulos))
+	nombres := map[uint32]string{}
+	idsPaquete := map[uint32]string{}
+	var global []byte
+
+	for _, modulo := range modulos {
+		if modulo.nombre == "" {
+			return nil, nil, nil, fmt.Errorf("hay una tabla resources.pb sin nombre de módulo")
+		}
+		arsc, moduleNames, fileRefs, err := tablaARSCDesdeProtoConPool(modulo.datos, pool)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("%s/resources.pb: %w", modulo.nombre, err)
+		}
+		globalChunk, packageChunk, packageID, err := separaTablaARSCUnPaquete(arsc)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("%s/resources.pb produjo una tabla ARSC inválida: %w", modulo.nombre, err)
+		}
+		if anterior, existe := idsPaquete[packageID]; existe {
+			return nil, nil, nil, fmt.Errorf("%s y %s declaran el mismo package_id %#02x", anterior, modulo.nombre, packageID)
+		}
+		idsPaquete[packageID] = modulo.nombre
+		for id, nombre := range moduleNames {
+			if anterior, existe := nombres[id]; existe {
+				return nil, nil, nil, fmt.Errorf("el recurso %#08x colisiona entre %s y %s (%s)", id, anterior, modulo.nombre, nombre)
+			}
+			nombres[id] = modulo.nombre + ":" + nombre
+		}
+		global = globalChunk // los índices son append-only; el último pool contiene todas las cadenas.
+		paquetes = append(paquetes, packageChunk)
+		fileRefsPorModulo = append(fileRefsPorModulo, fileRefs)
+	}
+
+	total := 12 + len(global)
+	for _, paquete := range paquetes {
+		total += len(paquete)
+	}
+	if uint64(total) > maxBundleAAB {
+		return nil, nil, nil, fmt.Errorf("resources.arsc fusionado supera el límite seguro de %d bytes", maxBundleAAB)
+	}
+	out := trozoCabecera(trozoTabla, 12, total)
+	out = putU32(out, uint32(len(paquetes)))
+	out = append(out, global...)
+	for _, paquete := range paquetes {
+		out = append(out, paquete...)
+	}
+	parsed, err := leeTabla(out)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("resources.arsc fusionado no pasó la validación estructural: %w", err)
+	}
+	if len(parsed.paquetes) != len(modulos) {
+		return nil, nil, nil, fmt.Errorf("resources.arsc fusionado contiene %d paquetes; se esperaban %d", len(parsed.paquetes), len(modulos))
+	}
+	return out, nombres, fileRefsPorModulo, nil
+}
+
+func packageIDResourceTableAAB(datos []byte) (uint32, error) {
+	root, err := camposProto(datos)
+	if err != nil {
+		return 0, err
+	}
+	packages := camposProtoNumero(root, 2)
+	if len(packages) != 1 || packages[0].wire != 2 {
+		return 0, fmt.Errorf("se esperaba un Package y llegaron %d", len(packages))
+	}
+	packageFields, err := camposProto(packages[0].bytes)
+	if err != nil {
+		return 0, err
+	}
+	idMessage, ok, err := campoProtoBytes(packageFields, 1)
+	if err != nil || !ok {
+		return 0, errors.Join(fmt.Errorf("Package sin package_id"), err)
+	}
+	idFields, err := camposProto(idMessage)
+	if err != nil {
+		return 0, err
+	}
+	id, ok, err := campoProtoU32(idFields, 1)
+	if err != nil || !ok || id == 0 || id > 255 {
+		return 0, errors.Join(fmt.Errorf("package_id ausente o fuera de byte"), err)
+	}
+	return id, nil
+}
+
+func separaTablaARSCUnPaquete(arsc []byte) ([]byte, []byte, uint32, error) {
+	if len(arsc) < 20 || u16re(arsc, 0) != trozoTabla || u16re(arsc, 2) != 12 || int(u32re(arsc, 4)) != len(arsc) {
+		return nil, nil, 0, fmt.Errorf("cabecera de tabla ausente, corta o inconsistente")
+	}
+	if u32re(arsc, 8) != 1 {
+		return nil, nil, 0, fmt.Errorf("la tabla individual declara %d paquetes", u32re(arsc, 8))
+	}
+	globalSize := int(u32re(arsc, 16))
+	if globalSize < 8 || globalSize > len(arsc)-20 {
+		return nil, nil, 0, fmt.Errorf("tamaño de pool global fuera de la tabla: %d", globalSize)
+	}
+	globalEnd := 12 + globalSize
+	if u16re(arsc, 12) != trozoPool || int(u32re(arsc, 16)) != globalSize {
+		return nil, nil, 0, fmt.Errorf("pool global con tipo o tamaño inválido")
+	}
+	if globalSize < 8 || int(u32re(arsc, 16)) > len(arsc)-12 {
+		return nil, nil, 0, fmt.Errorf("pool global truncado")
+	}
+	packageStart := globalEnd
+	if packageStart+288 > len(arsc) || u16re(arsc, packageStart) != trozoPaquete {
+		return nil, nil, 0, fmt.Errorf("paquete ARSC ausente o truncado")
+	}
+	packageSize := int(u32re(arsc, packageStart+4))
+	if packageSize < 288 || packageSize != len(arsc)-packageStart {
+		return nil, nil, 0, fmt.Errorf("tamaño de paquete inconsistente: %d", packageSize)
+	}
+	packageID := u32re(arsc, packageStart+8)
+	return arsc[12:globalEnd], arsc[packageStart:], packageID, nil
+}
+
+func agregaFileRefAAB(fileRefs map[string]uint32, archivo string, tipo uint32) error {
+	if !strings.HasPrefix(archivo, "res/") || path.Clean(archivo) != archivo {
+		return fmt.Errorf("FileReference insegura %q", archivo)
+	}
+	if anterior, existe := fileRefs[archivo]; existe && anterior != tipo {
+		return fmt.Errorf("FileReference %s declara dos tipos (%d y %d)", archivo, anterior, tipo)
+	}
+	fileRefs[archivo] = tipo
+	return nil
+}
+
+func referenciaIDARSCDesdeProto(datos []byte) (uint32, error) {
+	fields, err := camposProto(datos)
+	if err != nil {
+		return 0, err
+	}
+	id, ok, err := campoProtoU32(fields, 2)
+	if err != nil {
+		return 0, err
+	}
+	if !ok || id == 0 {
+		return 0, fmt.Errorf("Reference sin id resuelto")
+	}
+	return id, nil
+}
+
+func campoProtoInt32AAB(fields []campoProto, number int) (uint32, bool, error) {
+	for _, field := range fields {
+		if field.numero != number {
+			continue
+		}
+		if field.wire != 0 {
+			return 0, false, fmt.Errorf("campo %d: se esperaba int32", number)
+		}
+		return uint32(field.varint), true, nil
+	}
+	return 0, false, nil
+}
+
+func compoundARSCDesdeProto(datos []byte, addGlobal func(string) uint32, fileRefs map[string]uint32) (entradaEscribir, error) {
+	compound := entradaEscribir{compleja: true, flags: 0x0001}
+	fields, err := camposProto(datos)
+	if err != nil {
+		return compound, err
+	}
+	var kind campoProto
+	for _, field := range fields {
+		if field.numero >= 1 && field.numero <= 6 {
+			if kind.numero != 0 {
+				return compound, fmt.Errorf("CompoundValue declara más de una variante")
+			}
+			kind = field
+		}
+	}
+	if kind.numero == 0 || kind.wire != 2 {
+		return compound, fmt.Errorf("CompoundValue no declara una variante compatible")
+	}
+	parseItem := func(data []byte) (valorEscribir, error) {
+		item, archivo, tipo, err := itemARSCDesdeProto(data, addGlobal)
+		if err != nil {
+			return valorEscribir{}, err
+		}
+		if archivo != "" {
+			if err := agregaFileRefAAB(fileRefs, archivo, tipo); err != nil {
+				return valorEscribir{}, err
+			}
+		}
+		return item.valor, nil
+	}
+	appendRecord := func(name uint32, value valorEscribir) error {
+		if name == 0 {
+			return fmt.Errorf("CompoundValue contiene un nombre de mapa cero")
+		}
+		for _, prior := range compound.registros {
+			if prior.nombre == name {
+				return fmt.Errorf("CompoundValue repite la clave de mapa %#08x", name)
+			}
+		}
+		compound.registros = append(compound.registros, registroEscribir{nombre: name, valor: value})
+		return nil
+	}
+
+	switch kind.numero {
+	case 1: // Attribute: ATTR_TYPE/MIN/MAX y símbolos enum/flags.
+		attribute, err := camposProto(kind.bytes)
+		if err != nil {
+			return compound, err
+		}
+		if flags, ok, err := campoProtoU32(attribute, 1); err != nil {
+			return compound, err
+		} else if ok && flags != 0 {
+			if err := appendRecord(0x01000000, valorEscribir{tipo: tipoEnteroDec, datos: flags}); err != nil {
+				return compound, err
+			}
+		}
+		for _, bound := range []struct{ field, name uint32 }{{2, 0x01000001}, {3, 0x01000002}} {
+			value, ok, err := campoProtoInt32AAB(attribute, int(bound.field))
+			if err != nil {
+				return compound, err
+			}
+			if ok {
+				if err := appendRecord(bound.name, valorEscribir{tipo: tipoEnteroDec, datos: value}); err != nil {
+					return compound, err
+				}
+			}
+		}
+		for _, symbolField := range camposProtoNumero(attribute, 4) {
+			if symbolField.wire != 2 {
+				return compound, fmt.Errorf("Attribute.Symbol no es mensaje")
+			}
+			symbol, err := camposProto(symbolField.bytes)
+			if err != nil {
+				return compound, err
+			}
+			nameData, ok, err := campoProtoBytes(symbol, 3)
+			if err != nil || !ok {
+				return compound, errors.Join(fmt.Errorf("Attribute.Symbol sin name"), err)
+			}
+			name, err := referenciaIDARSCDesdeProto(nameData)
+			if err != nil {
+				return compound, err
+			}
+			value, ok, err := campoProtoInt32AAB(symbol, 4)
+			if err != nil {
+				return compound, err
+			}
+			if !ok {
+				value = 0
+			}
+			valueType, hasType, err := campoProtoU32(symbol, 5)
+			if err != nil || hasType && valueType > 0xff {
+				return compound, errors.Join(fmt.Errorf("Attribute.Symbol type fuera de byte"), err)
+			}
+			if !hasType {
+				valueType = uint32(tipoEnteroDec)
+			}
+			if err := appendRecord(name, valorEscribir{tipo: byte(valueType), datos: value}); err != nil {
+				return compound, err
+			}
+		}
+	case 2: // Style: mapa de atributo a Item, con parent separado en la entrada compleja.
+		style, err := camposProto(kind.bytes)
+		if err != nil {
+			return compound, err
+		}
+		if parentData, ok, err := campoProtoBytes(style, 1); err != nil {
+			return compound, err
+		} else if ok {
+			compound.padre, err = referenciaIDARSCDesdeProto(parentData)
+			if err != nil {
+				return compound, fmt.Errorf("Style.parent: %w", err)
+			}
+		}
+		for _, entryField := range camposProtoNumero(style, 3) {
+			if entryField.wire != 2 {
+				return compound, fmt.Errorf("Style.Entry no es mensaje")
+			}
+			entry, err := camposProto(entryField.bytes)
+			if err != nil {
+				return compound, err
+			}
+			keyData, ok, err := campoProtoBytes(entry, 3)
+			if err != nil || !ok {
+				return compound, errors.Join(fmt.Errorf("Style.Entry sin key"), err)
+			}
+			key, err := referenciaIDARSCDesdeProto(keyData)
+			if err != nil {
+				return compound, err
+			}
+			valueData, ok, err := campoProtoBytes(entry, 4)
+			if err != nil || !ok {
+				return compound, errors.Join(fmt.Errorf("Style.Entry sin item"), err)
+			}
+			value, err := parseItem(valueData)
+			if err != nil {
+				return compound, err
+			}
+			if err := appendRecord(key, value); err != nil {
+				return compound, err
+			}
+		}
+	case 4: // Array: los mapas usan ATTR_ITEM = 0x01000000 | (índice + 1).
+		array, err := camposProto(kind.bytes)
+		if err != nil {
+			return compound, err
+		}
+		index := uint32(0)
+		for _, elementField := range camposProtoNumero(array, 1) {
+			if elementField.wire != 2 {
+				return compound, fmt.Errorf("Array.Element no es mensaje")
+			}
+			element, err := camposProto(elementField.bytes)
+			if err != nil {
+				return compound, err
+			}
+			itemData, ok, err := campoProtoBytes(element, 3)
+			if err != nil || !ok {
+				return compound, errors.Join(fmt.Errorf("Array.Element sin item"), err)
+			}
+			value, err := parseItem(itemData)
+			if err != nil {
+				return compound, err
+			}
+			index++
+			if index > 0x00ffffff {
+				return compound, fmt.Errorf("Array supera el límite de registros")
+			}
+			if err := appendRecord(0x01000000|index, value); err != nil {
+				return compound, err
+			}
+		}
+	case 5: // Plural: las cantidades comparten los ids medidos por aapt2.
+		plural, err := camposProto(kind.bytes)
+		if err != nil {
+			return compound, err
+		}
+		quantityIDs := map[uint32]uint32{0: 0x01000005, 1: 0x01000006, 2: 0x01000007, 3: 0x01000008, 4: 0x01000009, 5: 0x01000004}
+		for _, entryField := range camposProtoNumero(plural, 1) {
+			if entryField.wire != 2 {
+				return compound, fmt.Errorf("Plural.Entry no es mensaje")
+			}
+			entry, err := camposProto(entryField.bytes)
+			if err != nil {
+				return compound, err
+			}
+			arity, ok, err := campoProtoU32(entry, 3)
+			if err != nil {
+				return compound, errors.Join(fmt.Errorf("Plural.Entry sin arity"), err)
+			}
+			if !ok {
+				arity = 0 // Arity.ZERO es el valor enum predeterminado de proto3.
+			}
+			key, ok := quantityIDs[arity]
+			if !ok {
+				return compound, fmt.Errorf("Plural.Entry arity %d no soportado", arity)
+			}
+			itemData, ok, err := campoProtoBytes(entry, 4)
+			if err != nil || !ok {
+				return compound, errors.Join(fmt.Errorf("Plural.Entry sin item"), err)
+			}
+			value, err := parseItem(itemData)
+			if err != nil {
+				return compound, err
+			}
+			if err := appendRecord(key, value); err != nil {
+				return compound, err
+			}
+		}
+	case 3:
+		return compound, fmt.Errorf("CompoundValue.styleable es metadata de compilación y no un valor runtime")
+	case 6:
+		return compound, fmt.Errorf("CompoundValue.macro requiere expansión previa de aapt2")
+	default:
+		return compound, fmt.Errorf("CompoundValue variante %d no soportada", kind.numero)
+	}
+	sort.SliceStable(compound.registros, func(i, j int) bool { return compound.registros[i].nombre < compound.registros[j].nombre })
+	return compound, nil
 }
 
 func itemARSCDesdeProto(datos []byte, addGlobal func(string) uint32) (entradaEscribir, string, uint32, error) {
@@ -1042,19 +1458,12 @@ func calificadorAAB(datos []byte) (string, error) {
 	partes := []string{}
 	locale := campoTextoProto(cs, 3)
 	if locale != "" {
-		if strings.HasPrefix(locale, "b+") {
-			return "", fmt.Errorf("locale BCP-47 %q todavía no está representado por el escritor ARSC", locale)
+		qualifier, err := calificadorLocaleAAB(locale)
+		if err != nil {
+			return "", err
 		}
-		seg := strings.Split(locale, "-")
-		if len(seg) > 2 || len(seg[0]) != 2 {
-			return "", fmt.Errorf("locale BCP-47 %q no entra en los calificadores medidos", locale)
-		}
-		partes = append(partes, seg[0])
-		if len(seg) == 2 {
-			if len(seg[1]) != 2 {
-				return "", fmt.Errorf("región de locale %q no está soportada", locale)
-			}
-			partes = append(partes, "r"+strings.ToUpper(seg[1]))
+		if qualifier != "" {
+			partes = append(partes, qualifier)
 		}
 	}
 	for _, f := range cs {
@@ -1066,6 +1475,25 @@ func calificadorAAB(datos []byte) (string, error) {
 		}
 		var q string
 		switch f.numero {
+		case 4:
+			switch f.varint {
+			case 1:
+				q = "ldltr"
+			case 2:
+				q = "ldrtl"
+			default:
+				return "", fmt.Errorf("layout_direction %d no soportado", f.varint)
+			}
+		case 7:
+			if f.varint > 65535 {
+				return "", fmt.Errorf("screen_width_dp %d no cabe en ResTable_config", f.varint)
+			}
+			q = fmt.Sprintf("w%ddp", f.varint)
+		case 8:
+			if f.varint > 65535 {
+				return "", fmt.Errorf("screen_height_dp %d no cabe en ResTable_config", f.varint)
+			}
+			q = fmt.Sprintf("h%ddp", f.varint)
 		case 9:
 			q = fmt.Sprintf("sw%ddp", f.varint)
 		case 10:
@@ -1080,6 +1508,42 @@ func calificadorAAB(datos []byte) (string, error) {
 			default:
 				return "", fmt.Errorf("screen_layout_size %d no soportado", f.varint)
 			}
+		case 11:
+			switch f.varint {
+			case 1:
+				q = "long"
+			case 2:
+				q = "notlong"
+			default:
+				return "", fmt.Errorf("screen_layout_long %d no soportado", f.varint)
+			}
+		case 12:
+			switch f.varint {
+			case 1:
+				q = "round"
+			case 2:
+				q = "notround"
+			default:
+				return "", fmt.Errorf("screen_round %d no soportado", f.varint)
+			}
+		case 13:
+			switch f.varint {
+			case 1:
+				q = "widecg"
+			case 2:
+				q = "nowidecg"
+			default:
+				return "", fmt.Errorf("wide_color_gamut %d no soportado", f.varint)
+			}
+		case 14:
+			switch f.varint {
+			case 1:
+				q = "highdr"
+			case 2:
+				q = "lowdr"
+			default:
+				return "", fmt.Errorf("hdr %d no soportado", f.varint)
+			}
 		case 15:
 			switch f.varint {
 			case 1:
@@ -1088,6 +1552,33 @@ func calificadorAAB(datos []byte) (string, error) {
 				q = "land"
 			default:
 				return "", fmt.Errorf("orientation %d no soportada", f.varint)
+			}
+		case 16:
+			switch f.varint {
+			case 1: // normal es el tipo predeterminado de ResTable_config.
+			case 2:
+				q = "desk"
+			case 3:
+				q = "car"
+			case 4:
+				q = "television"
+			case 5:
+				q = "appliance"
+			case 6:
+				q = "watch"
+			case 7:
+				q = "vrheadset"
+			default:
+				return "", fmt.Errorf("ui_mode_type %d no soportado", f.varint)
+			}
+		case 17:
+			switch f.varint {
+			case 1:
+				q = "night"
+			case 2:
+				q = "notnight"
+			default:
+				return "", fmt.Errorf("ui_mode_night %d no soportado", f.varint)
 			}
 		case 18:
 			// El escritor ARSC conserva por ahora nombres de densidad del SDK.
@@ -1106,6 +1597,8 @@ func calificadorAAB(datos []byte) (string, error) {
 				q = "xxhdpi"
 			case 640:
 				q = "xxxhdpi"
+			case 0xfffe:
+				q = "anydpi"
 			case 0xffff:
 				q = "nodpi"
 			default:
@@ -1156,4 +1649,112 @@ func calificadorAAB(datos []byte) (string, error) {
 		}
 	}
 	return strings.Join(partes, "-"), nil
+}
+
+func calificadorLocaleAAB(locale string) (string, error) {
+	separador := "-"
+	if strings.HasPrefix(locale, "b+") {
+		locale = strings.TrimPrefix(locale, "b+")
+		separador = "+"
+	}
+	partes := strings.Split(locale, separador)
+	if len(partes) == 0 || len(partes[0]) != 2 || !esLengua(partes[0]) {
+		return "", fmt.Errorf("locale BCP-47 %q no entra en los calificadores soportados", locale)
+	}
+	if len(partes) == 1 {
+		return partes[0], nil
+	}
+	if len(partes) == 2 && esRegionAAB(partes[1]) {
+		if len(partes[1]) == 2 && separador == "-" {
+			return partes[0] + "-r" + strings.ToUpper(partes[1]), nil
+		}
+		return "b+" + partes[0] + "+" + strings.ToUpper(partes[1]), nil
+	}
+	if len(partes) > 4 {
+		return "", fmt.Errorf("locale BCP-47 %q no entra en los calificadores soportados", locale)
+	}
+	items := []string{partes[0]}
+	indice := 1
+	if len(partes[1]) == 4 && esAlfaAAB(partes[1]) {
+		items = append(items, titleCaseAAB(partes[1]))
+		indice = 2
+	}
+	if indice < len(partes) && esRegionAAB(partes[indice]) {
+		items = append(items, strings.ToUpper(partes[indice]))
+		indice++
+	}
+	if indice < len(partes) {
+		variant := partes[indice]
+		if indice+1 != len(partes) || len(variant) < 4 || len(variant) > 8 || !esAlfaNumericoAAB(variant) {
+			return "", fmt.Errorf("variante de locale %q no está soportada", locale)
+		}
+		items = append(items, variant)
+	}
+	if len(items) == 1 {
+		return "", fmt.Errorf("locale BCP-47 %q no tiene script, región o variante válida", locale)
+	}
+	return "b+" + strings.Join(items, "+"), nil
+}
+
+func esRegionAAB(s string) bool {
+	if len(s) == 2 {
+		return esAlfaAAB(s)
+	}
+	return len(s) == 3 && soloDigitos(s)
+}
+
+func esAlfaAAB(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
+func esAlfaNumericoAAB(s string) bool {
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return s != ""
+}
+
+func titleCaseAAB(s string) string {
+	return strings.ToUpper(s[:1]) + strings.ToLower(s[1:])
+}
+
+func localeBCP47ConfigAAB(c string) (idioma, script, region, variant string, ok bool) {
+	if !strings.HasPrefix(c, "b+") {
+		return "", "", "", "", false
+	}
+	locale := strings.SplitN(c, "-", 2)[0]
+	partes := strings.Split(strings.TrimPrefix(locale, "b+"), "+")
+	if len(partes) < 2 || len(partes) > 4 || len(partes[0]) != 2 || !esLengua(partes[0]) {
+		return "", "", "", "", false
+	}
+	idioma = partes[0]
+	indice := 1
+	if len(partes[1]) == 4 && esAlfaAAB(partes[1]) {
+		script = titleCaseAAB(partes[1])
+		indice = 2
+	}
+	if indice < len(partes) && esRegionAAB(partes[indice]) {
+		region = strings.ToUpper(partes[indice])
+		indice++
+	}
+	if indice < len(partes) {
+		variant = partes[indice]
+		if indice+1 != len(partes) || len(variant) < 4 || len(variant) > 8 || !esAlfaNumericoAAB(variant) {
+			return "", "", "", "", false
+		}
+	}
+	if script == "" && region == "" && variant == "" {
+		return "", "", "", "", false
+	}
+	return idioma, script, region, variant, true
 }

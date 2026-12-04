@@ -65,8 +65,9 @@ type entradaEscribir struct {
 // bloqueEscribir es una ResTable_type de una configuracion. `config` es el calificador medido (hoy
 // solo el idioma de `values-es`); vacío es la base.
 type bloqueEscribir struct {
-	config   string
-	entradas []entradaEscribir
+	config              string
+	sinVersionImplicita bool
+	entradas            []entradaEscribir
 }
 
 // tipoEscribir es un id de tipo con sus configuraciones. El id es el lugar que ocupa en nombresTipo
@@ -96,6 +97,9 @@ type tablaEscribir struct {
 	// styleables son los <declare-styleable>; no llevan entrada en resources.arsc, solo la clase
 	// styleable de R.java (parrafo 106).
 	styleables []styleableEscribir
+	// paquetesPermitidos registra los package ids que ya se midieron en el mismo AAB. Un
+	// style de feature puede referirse a attrs del base o de otra feature.
+	paquetesPermitidos map[uint32]bool
 }
 
 type styleableEscribir struct {
@@ -147,8 +151,9 @@ func escribeTablaRecursos(t tablaEscribir) ([]byte, error) {
 				for k, r := range e.registros {
 					// las dos formas medidas: un atributo del framework (0x01……) en un estilo, y el id
 					// de un recurso `id` del propio paquete en el mapa de un `enum`/`flags` (§135)
-					if r.nombre&0xff000000 != 0x01000000 && r.nombre&0xff000000 != 0x7f000000 {
-						return nil, fmt.Errorf("registro %d de la entrada %d del tipo %d: nombre %#08x, y solo se midieron ids del framework (0x01……) y del paquete (0x7f……)", k, j, ti.id, r.nombre)
+					packageID := r.nombre >> 24
+					if packageID != 0x01 && packageID != t.idPaquete && !t.paquetesPermitidos[packageID] {
+						return nil, fmt.Errorf("registro %d de la entrada %d del tipo %d: package id %#02x no pertenece a la tabla ni al conjunto de paquetes medidos", k, j, ti.id, packageID)
 					}
 				}
 			}
@@ -244,7 +249,13 @@ func escribeBloqueTipo(ti tipoEscribir, bloque bloqueEscribir) []byte {
 	b = putU16(b, 0) // reservado: 0 en todo lo medido
 	b = putU32(b, uint32(len(bloque.entradas)))
 	b = putU32(b, uint32(entriesStart))
-	b = append(b, configDe(bloque.config)...)
+	config := configDe(bloque.config)
+	if bloque.sinVersionImplicita && versionDe(bloque.config) == 0 {
+		// Configuration protobuf es explícito: no hereda el sdkVersion implícito que aplica
+		// aapt2 al compilar un nombre de carpeta como values-sw600dp.
+		config[24], config[25] = 0, 0
+	}
+	b = append(b, config...)
 	for _, o := range offsets {
 		b = putU32(b, o)
 	}
@@ -271,7 +282,9 @@ func densidadDe(calificador string) uint16 {
 	case "tvdpi":
 		return 213
 	case "nodpi":
-		return 0xffff // DENSITY_ANY, medido en §159
+		return 0xffff // DENSITY_NONE, medido en §159
+	case "anydpi":
+		return 0xfffe // DENSITY_ANY, conservado por aapt2 en resources.pb
 	}
 	return 0
 }
@@ -350,6 +363,92 @@ type camposConfig struct {
 	uiMode        uint32
 	smallestWidth uint32
 	screenSizeDp  uint32
+	screenLayout2 uint32
+	colorMode     uint32
+}
+
+func anchoPantallaDPDe(c string) uint16 {
+	return dimensionPantallaDPDe(c, 'w')
+}
+
+func altoPantallaDPDe(c string) uint16 {
+	return dimensionPantallaDPDe(c, 'h')
+}
+
+func dimensionPantallaDPDe(c string, prefijo byte) uint16 {
+	c = quitaVersion(c)
+	if len(c) < 4 || c[0] != prefijo || !strings.HasSuffix(c, "dp") {
+		return 0
+	}
+	n, err := strconv.Atoi(c[1 : len(c)-2])
+	if err != nil || n <= 0 || n > 65535 {
+		return 0
+	}
+	return uint16(n)
+}
+
+func direccionLayoutDe(c string) uint8 {
+	for _, parte := range strings.Split(c, "-") {
+		switch parte {
+		case "ldltr":
+			return 0x40
+		case "ldrtl":
+			return 0x80
+		}
+	}
+	return 0
+}
+
+func regionBCP47EmpacadaAAB(region string) (byte, byte, bool) {
+	if len(region) == 2 && esAlfaAAB(region) {
+		return region[0], region[1], true
+	}
+	if len(region) != 3 || !soloDigitos(region) {
+		return 0, 0, false
+	}
+	a, b, c := uint16(region[0]-'0'), uint16(region[1]-'0'), uint16(region[2]-'0')
+	return byte(0x80 | c<<2 | b>>3), byte(b<<5 | a), true
+}
+
+func screenLayoutLongDe(c string) uint8 {
+	for _, parte := range strings.Split(c, "-") {
+		switch parte {
+		case "long":
+			return 0x20
+		case "notlong":
+			return 0x10
+		}
+	}
+	return 0
+}
+
+func screenRoundDe(c string) uint8 {
+	for _, parte := range strings.Split(c, "-") {
+		switch parte {
+		case "round":
+			return 0x01
+		case "notround":
+			return 0x02
+		}
+	}
+	return 0
+}
+
+func colorModeDe(c string) uint8 {
+	var mode uint8
+	for _, parte := range strings.Split(c, "-") {
+		switch parte {
+		case "widecg":
+			mode |= 0x02
+		case "nowidecg":
+			mode |= 0x01
+		case "highdr":
+			mode |= 0x08
+		case "lowdr":
+			mode |= 0x04
+		}
+	}
+	return mode
 }
 
 // uiModeDe: los valores del byte +29 medidos con aapt2 de build-tools 35.0.1: desk=2, car=3,
@@ -369,6 +468,10 @@ func uiModeDe(c string) uint8 {
 			v |= 0x05
 		case "watch":
 			v |= 0x06
+		case "vrheadset":
+			v |= 0x07
+		case "notnight":
+			v |= 0x10
 		case "night":
 			v |= 0x20
 		}
@@ -487,6 +590,9 @@ func soloDigitos(s string) bool {
 // no hay un `-vN` explícito.
 func camposDeConfig(c string) camposConfig {
 	var f camposConfig
+	if idioma, _, _, _, ok := localeBCP47ConfigAAB(c); ok {
+		f.locale = uint32(idioma[0]) | uint32(idioma[1])<<8
+	}
 	partes := strings.Split(c, "-")
 	for i, p := range partes {
 		switch {
@@ -504,8 +610,20 @@ func camposDeConfig(c string) camposConfig {
 			f.input |= uint32(navegacionDe(p)) << 8
 		case uiModeDe(p) != 0:
 			f.uiMode = uint32(uiModeDe(c))
+		case direccionLayoutDe(p) != 0:
+			f.screenLayout |= uint32(direccionLayoutDe(p))
+		case screenLayoutLongDe(p) != 0:
+			f.screenLayout |= uint32(screenLayoutLongDe(p))
+		case screenRoundDe(p) != 0:
+			f.screenLayout2 = uint32(screenRoundDe(p))
+		case colorModeDe(p) != 0:
+			f.colorMode = uint32(colorModeDe(p))
 		case strings.HasPrefix(p, "sw") && anchoMinimoDe(p) != 0:
 			f.smallestWidth = uint32(anchoMinimoDe(p))
+		case strings.HasPrefix(p, "w") && anchoPantallaDPDe(p) != 0:
+			f.screenSizeDp = (f.screenSizeDp & 0xffff0000) | uint32(anchoPantallaDPDe(p))
+		case strings.HasPrefix(p, "h") && altoPantallaDPDe(p) != 0:
+			f.screenSizeDp = (f.screenSizeDp & 0x0000ffff) | uint32(altoPantallaDPDe(p))<<16
 		case tamanoPantallaDe(p) != 0:
 			f.screenLayout = uint32(tamanoPantallaDe(p))
 		case strings.HasPrefix(p, "v") && soloDigitos(p[1:]):
@@ -541,7 +659,16 @@ func camposDeConfig(c string) camposConfig {
 	}
 	if f.version == 0 {
 		switch {
-		case f.smallestWidth != 0:
+		case f.colorMode != 0:
+			// HDR y wide color gamut nacieron en la API 26 (§171 AAB).
+			f.version = 26
+		case f.screenLayout2 != 0:
+			// screenRound nació en la API 23 (§171 AAB).
+			f.version = 23
+		case f.screenLayout&0xc0 != 0:
+			// layoutDirection nació en la API 17 (§171 AAB).
+			f.version = 17
+		case f.smallestWidth != 0, f.screenSizeDp != 0:
 			// sw/w/h dp nacieron en la API 13 (§159)
 			f.version = 13
 		case f.uiMode != 0:
@@ -563,25 +690,35 @@ func camposDeConfig(c string) camposConfig {
 func configDe(calificador string) []byte {
 	b := make([]byte, 64)
 	binary.LittleEndian.PutUint32(b, 64)
-	partes := strings.Split(calificador, "-")
-	for i, p := range partes {
-		if esLengua(p) {
-			b[8], b[9] = p[0], p[1]
-			if i+1 < len(partes) {
-				if a, z, ok := letrasRegion(partes[i+1]); ok {
-					b[10], b[11] = a-('a'-'A'), z-('a'-'A')
-				}
-			}
-			break
+	if idioma, script, region, variant, ok := localeBCP47ConfigAAB(calificador); ok {
+		b[8], b[9] = idioma[0], idioma[1]
+		if regionA, regionB, ok := regionBCP47EmpacadaAAB(region); ok {
+			b[10], b[11] = regionA, regionB
 		}
-		if len(p) == 3 && (p[0] == 'r' || p[0] == 'R') {
-			// values-rZZ: el `(rzz)` que aapt2 pone al lado de la configuración base
-			// (build-tools 34.0.0 y 35.0.1)
-			if x, y, ok := paquetaRegionSola(p); ok {
-				b[8], b[9] = x, y
+		copy(b[36:40], script)
+		copy(b[40:48], variant)
+	} else {
+		partes := strings.Split(calificador, "-")
+		for i, p := range partes {
+			if esLengua(p) {
+				b[8], b[9] = p[0], p[1]
+				if i+1 < len(partes) {
+					if a, z, ok := letrasRegion(partes[i+1]); ok {
+						b[10], b[11] = a-('a'-'A'), z-('a'-'A')
+					}
+				}
+				break
+			}
+			if len(p) == 3 && (p[0] == 'r' || p[0] == 'R') {
+				// values-rZZ: el `(rzz)` que aapt2 pone al lado de la configuración base
+				// (build-tools 34.0.0 y 35.0.1)
+				if x, y, ok := paquetaRegionSola(p); ok {
+					b[8], b[9] = x, y
+				}
 			}
 		}
 	}
+	partes := strings.Split(calificador, "-")
 	for _, p := range partes {
 		switch p {
 		case "port":
@@ -604,10 +741,17 @@ func configDe(calificador string) []byte {
 			binary.LittleEndian.PutUint16(b[14:], d)
 		}
 	}
-	if t := tamanoPantallaDe(calificador); t != 0 {
-		// screenLayout en +28: small=1, large=3, xlarge=4
-		binary.LittleEndian.PutUint32(b[28:], uint32(t))
+	if t := tamanoPantallaDe(calificador); t != 0 || direccionLayoutDe(calificador) != 0 || screenLayoutLongDe(calificador) != 0 {
+		// screenLayout en +28: size ocupa los bits bajos; long, 0x10/0x20; direction, 0x40/0x80.
+		binary.LittleEndian.PutUint32(b[28:], uint32(t|direccionLayoutDe(calificador)|screenLayoutLongDe(calificador)))
 	}
+	if size := camposDeConfig(calificador).screenSizeDp; size != 0 {
+		// screenWidthDp y screenHeightDp ocupan los u16 de +32/+34 (§171 AAB).
+		binary.LittleEndian.PutUint32(b[32:], size)
+	}
+	configFields := camposDeConfig(calificador)
+	b[48] = byte(configFields.screenLayout2)
+	b[49] = byte(configFields.colorMode)
 	// touchscreen en +13, keyboard en +16 y navigation en +17: medidos con build-tools 35.0.1
 	if t := pantallaTactilDe(calificador); t != 0 {
 		b[13] = t

@@ -253,9 +253,14 @@ DEX/recursos/assets/libs de esos módulos ni se elige un perfil de dispositivo.
    solicitudes explícitas de `on-demand`/`fast-follow` de asset packs. Cierra dependencias y detecta
    ciclos, nombres ausentes y conflictos de SDK. Las condiciones de hardware/país que aún no evalúa
    quedan sin seleccionar; no hay todavía UI de selección en Studio y este plan no carga contenido.
-5. Cargar en el intérprete los DEX/assets seleccionados y resolver sus manifiestos, tablas de
-   recursos y splits sin colisión; rechazar de forma concreta ABI o formatos aún no admitidos.
-6. Permitir lanzar el resultado seleccionado con `preview`; no afirmar que se instaló en Android ni que
+5. **Fusión ARSC Go validada (§571):** `resources.pb` de varios módulos se convierte en una tabla
+   multipaquete. Para el AAB de módulos permanentes, `aapt2` confirma equivalencia en los 1.998
+   recursos compartidos. El helper aún no participa en `aab-apk`.
+6. Integrar la fusión y el plan a `aab-apk`: combinar manifests con reglas explícitas para
+   componentes, permisos y metadatos de distribución; empaquetar DEX, `res/`, assets y
+   `lib/<abi>` de los módulos seleccionados; validar referencias y colisiones antes de escribir.
+   Rechazar formatos no admitidos con diagnóstico concreto.
+7. Permitir lanzar el resultado seleccionado con `preview`; no afirmar que se instaló en Android ni que
    equivale a una instalación real.
 
 **Criterio de cierre:** Studio convierte un AAB propio y al menos un AAB externo a APK firmado y

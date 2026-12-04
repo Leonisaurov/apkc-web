@@ -4,8 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -343,6 +345,247 @@ func fusingModuloPlan(plan planAAB, name string) string {
 		}
 	}
 	return "módulo ausente del plan"
+}
+
+func TestAABFusionaResourceTablesDeVariosModulos(t *testing.T) {
+	base := recursoTableAABTest(0x7f, "com.test.app", "title", "base string")
+	feature := recursoTableAABTest(0x80, "com.test.app.feature", "title", "feature string")
+	assets := recursoTableAABTest(0x7e, "com.test.app.assets", "", "")
+	arsc, names, fileRefs, err := fusionaRecursosModulosAAB([]recursosModuloAAB{
+		{nombre: "base", datos: base},
+		{nombre: "feature", datos: feature},
+		{nombre: "assets", datos: assets},
+	})
+	if err != nil {
+		t.Fatalf("no se fusionaron los recursos de tres módulos: %v", err)
+	}
+	tr, err := leeTabla(arsc)
+	if err != nil {
+		t.Fatalf("la tabla fusionada no se pudo leer: %v", err)
+	}
+	if len(tr.paquetes) != 3 || tr.paquetes[0].id != 0x7f || tr.paquetes[1].id != 0x80 || tr.paquetes[2].id != 0x7e {
+		t.Fatalf("paquetes fusionados = %#v", tr.paquetes)
+	}
+	for id, want := range map[uint32]string{0x7f010000: "base string", 0x80010000: "feature string"} {
+		value, ok := tr.valorDeId(id)
+		if !ok || value.tipo != tipoCadena || int(value.datos) >= len(tr.global.cadenas) || tr.global.cadenas[value.datos] != want {
+			t.Errorf("valor %#08x = %#v, want %q", id, value, want)
+		}
+	}
+	if got := names[0x7f010000]; got != "base:string/title" {
+		t.Errorf("nombre del recurso base = %q", got)
+	}
+	if got := names[0x80010000]; got != "feature:string/title" {
+		t.Errorf("nombre del recurso feature = %q", got)
+	}
+	if len(fileRefs) != 3 || len(fileRefs[0]) != 0 || len(fileRefs[1]) != 0 || len(fileRefs[2]) != 0 {
+		t.Errorf("FileReferences por módulo = %#v", fileRefs)
+	}
+}
+
+func TestAABFusionDeRecursosRechazaPackageIDDuplicado(t *testing.T) {
+	_, _, _, err := fusionaRecursosModulosAAB([]recursosModuloAAB{
+		{nombre: "base", datos: recursoTableAABTest(0x7f, "com.test.app", "title", "base")},
+		{nombre: "feature", datos: recursoTableAABTest(0x7f, "com.test.app.feature", "title", "feature")},
+	})
+	if err == nil || !strings.Contains(err.Error(), "mismo package_id") {
+		t.Fatalf("no se rechazó el package_id duplicado: %v", err)
+	}
+}
+
+func TestAABCompoundValuesPreservanMapasDeAttrStyleArrayYPlural(t *testing.T) {
+	stringItem := func(value string) []byte {
+		stringValue := aabBytesFieldTest(1, []byte(value))
+		return aabBytesFieldTest(2, stringValue)
+	}
+	reference := func(id uint32) []byte {
+		var out []byte
+		out = append(out, aabVarintFieldResourceTest(1, 1)...)
+		out = append(out, aabVarintFieldResourceTest(2, uint64(id))...)
+		return out
+	}
+	cases := []struct {
+		name       string
+		kind       int
+		value      []byte
+		wantParent uint32
+		wantName   uint32
+		wantType   byte
+		wantData   uint32
+	}{
+		{
+			name: "attr",
+			kind: 1,
+			value: func() []byte {
+				var attr []byte
+				attr = append(attr, aabVarintFieldResourceTest(1, 0x00010000)...)
+				symbol := aabBytesFieldTest(3, reference(0x7f080001))
+				symbol = append(symbol, aabVarintFieldResourceTest(4, 2)...)
+				symbol = append(symbol, aabVarintFieldResourceTest(5, 0x10)...)
+				attr = append(attr, aabBytesFieldTest(4, symbol)...)
+				return attr
+			}(),
+			wantName: 0x7f080001, wantType: tipoEnteroDec, wantData: 2,
+		},
+		{
+			name: "style",
+			kind: 2,
+			value: func() []byte {
+				var style []byte
+				style = append(style, aabBytesFieldTest(1, reference(0x01030012))...)
+				entry := aabBytesFieldTest(3, reference(0x01010000))
+				entry = append(entry, aabBytesFieldTest(4, stringItem("style value"))...)
+				style = append(style, aabBytesFieldTest(3, entry)...)
+				return style
+			}(),
+			wantParent: 0x01030012, wantName: 0x01010000, wantType: tipoCadena,
+		},
+		{
+			name: "array",
+			kind: 4,
+			value: func() []byte {
+				element := aabBytesFieldTest(3, stringItem("array value"))
+				return aabBytesFieldTest(1, element)
+			}(),
+			wantName: 0x01000001, wantType: tipoCadena,
+		},
+		{
+			name: "plural",
+			kind: 5,
+			value: func() []byte {
+				entry := aabVarintFieldResourceTest(3, 1) // Arity.ONE
+				entry = append(entry, aabBytesFieldTest(4, stringItem("one item"))...)
+				return aabBytesFieldTest(1, entry)
+			}(),
+			wantName: 0x01000006, wantType: tipoCadena,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := nuevoPoolGlobalAAB()
+			files := map[string]uint32{}
+			compound, err := compoundARSCDesdeProto(aabBytesFieldTest(tc.kind, tc.value), pool.agrega, files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantRecords := 1
+			if tc.name == "attr" {
+				wantRecords = 2 // ATTR_TYPE plus the enum symbol.
+			}
+			if !compound.compleja || compound.padre != tc.wantParent || len(compound.registros) != wantRecords {
+				t.Fatalf("compound = %#v", compound)
+			}
+			var got registroEscribir
+			found := false
+			for _, record := range compound.registros {
+				if record.nombre == tc.wantName {
+					got, found = record, true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("compound has no record %#08x: %#v", tc.wantName, compound.registros)
+			}
+			if got.nombre != tc.wantName || got.valor.tipo != tc.wantType || tc.wantType == tipoEnteroDec && got.valor.datos != tc.wantData {
+				t.Fatalf("map record = %#v; want key %#08x, type %#02x, data %#08x", got, tc.wantName, tc.wantType, tc.wantData)
+			}
+		})
+	}
+}
+
+func TestAABFusionaResourceTablesDeBundleReal(t *testing.T) {
+	aab := os.Getenv("APKC_AAB_MULTI_MODULE")
+	if aab == "" {
+		t.Skip("set APKC_AAB_MULTI_MODULE to a real multi-module Android App Bundle")
+	}
+	z, err := zip.OpenReader(aab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	var modulos []recursosModuloAAB
+	for _, f := range z.File {
+		module, rel, ok := strings.Cut(f.Name, "/")
+		if !ok || rel != "resources.pb" {
+			continue
+		}
+		if f.UncompressedSize64 > maxEntradaAAB {
+			t.Fatalf("%s/resources.pb excede el límite de fixture", module)
+		}
+		r, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(io.LimitReader(r, maxEntradaAAB+1))
+		closeErr := r.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if uint64(len(data)) != f.UncompressedSize64 {
+			t.Fatalf("%s/resources.pb no coincide con el tamaño del ZIP", module)
+		}
+		modulos = append(modulos, recursosModuloAAB{nombre: module, datos: data})
+	}
+	if len(modulos) < 2 {
+		t.Fatalf("el fixture solo contiene %d tabla(s) resources.pb", len(modulos))
+	}
+	sort.Slice(modulos, func(i, j int) bool {
+		if modulos[i].nombre == "base" {
+			return true
+		}
+		if modulos[j].nombre == "base" {
+			return false
+		}
+		return modulos[i].nombre < modulos[j].nombre
+	})
+	arsc, _, _, err := fusionaRecursosModulosAAB(modulos)
+	if err != nil {
+		t.Fatalf("no se fusionaron las tablas reales: %v", err)
+	}
+	tr, err := leeTabla(arsc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.paquetes) != len(modulos) {
+		t.Fatalf("la tabla tiene %d paquetes; el bundle tiene %d módulos con recursos", len(tr.paquetes), len(modulos))
+	}
+	if output := os.Getenv("APKC_AAB_MULTI_MODULE_OUTPUT"); output != "" {
+		if err := os.WriteFile(output, arsc, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func recursoTableAABTest(packageID uint32, packageName, entryName, value string) []byte {
+	packageIDMessage := aabVarintFieldResourceTest(1, uint64(packageID))
+	var packageMessage []byte
+	packageMessage = append(packageMessage, aabBytesFieldTest(1, packageIDMessage)...)
+	packageMessage = append(packageMessage, aabBytesFieldTest(2, []byte(packageName))...)
+	if entryName != "" {
+		resourceString := aabBytesFieldTest(1, []byte(value))
+		item := aabBytesFieldTest(2, resourceString)
+		resourceValue := aabBytesFieldTest(4, item)
+		configValue := aabBytesFieldTest(2, resourceValue)
+		entryID := aabVarintFieldResourceTest(1, 0)
+		var entry []byte
+		entry = append(entry, aabBytesFieldTest(1, entryID)...)
+		entry = append(entry, aabBytesFieldTest(2, []byte(entryName))...)
+		entry = append(entry, aabBytesFieldTest(6, configValue)...)
+		typeID := aabVarintFieldResourceTest(1, 1)
+		var resourceType []byte
+		resourceType = append(resourceType, aabBytesFieldTest(1, typeID)...)
+		resourceType = append(resourceType, aabBytesFieldTest(2, []byte("string"))...)
+		resourceType = append(resourceType, aabBytesFieldTest(3, entry)...)
+		packageMessage = append(packageMessage, aabBytesFieldTest(3, resourceType)...)
+	}
+	return aabBytesFieldTest(2, packageMessage)
+}
+
+func aabVarintFieldResourceTest(number int, value uint64) []byte {
+	return append(aabVarintTest(uint64(number<<3)), aabVarintTest(value)...)
 }
 
 func aabVarintTest(v uint64) []byte {
