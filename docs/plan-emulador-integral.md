@@ -126,14 +126,14 @@ ofrece Studio.
   `read`/`write` sobre una pareja PTY creada por Go, con colas por dirección de 1 MiB, escritura
   parcial, `EAGAIN`, `EBADF`, `EFAULT` y `ENOTSUP`. §584 ejecuta desde la APK Termux real el `<clinit>`
   DEX que carga la DSO real; `setPtyWindowSize`, `waitFor` y `close` cruzan DEX→JNI→ARM64, con un
-  hijo de prueba ya completado. §585 ejecuta además el `createSubprocess` real de esa APK/DSO: crea
-  `/system/bin/sh -c 'printf Termux'` como proceso virtual Go, obtiene su PID y fd desde el DSO,
-  drena `Termux` de la PTY, cambia sus dimensiones, espera código 0 y cierra el mismo fd. La llamada
-  DEX/DSO pasa en Go nativo y Go/WASM/Node. El intérprete es síncrono y limitado a unos pocos
-  builtins; no entra a la rama hija ARM64 ni implementa procesos generales, shell interactiva,
-  disciplina de línea, `SIGWINCH`, entrada de teclado o render del terminal en Studio. La ruta normal
-  de `TermuxActivity` todavía no alcanza JNI. APS2/RELR siguen pendientes: no apareció una tabla
-  comprimida en las 50 bibliotecas APK/AAB montadas.
+  hijo de prueba ya completado. §585 ejecuta `createSubprocess` con `/system/bin/sh -c 'printf
+  Termux'`. §586 deja vivo `sh -l` en un estado de sesión Go: la entrada PTY hace eco, ejecuta
+  `printf Termux`, conserva el cwd entre órdenes y `exit 7` llega por el `waitFor` DEX/JNI real.
+  Ambas rutas pasan en Go nativo y Go/WASM/Node. El shell y sus comandos siguen limitados; no ejecuta
+  la rama hija ARM64 ni procesos arbitrarios. La API de entrada/salida aún no está conectada al
+  teclado/canvas de Studio y la ruta normal de `TermuxActivity` todavía no alcanza JNI. Faltan
+  señales, `SIGWINCH`, filesystem y `termios` completo. APS2/RELR siguen pendientes: no apareció una
+  tabla comprimida en las 50 bibliotecas APK/AAB montadas.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -504,12 +504,13 @@ comportamiento; fallos con stack y método de DEX identificables.
    `PT_DYNAMIC`, usa `DT_HASH` o `DT_GNU_HASH` y carga la DSO AndroidX real aun sin section headers;
    sigue siendo un corte AArch64 y RELA, no cubre formatos de relocación compactados. La ruta sigue
    siendo un subconjunto ARM64 con límites explícitos.
-9. Resolver señales, syscalls, memoria y concurrencia por hitos explícitos. §585 ya cubre la llamada
-   DEX→DSO→PTY para una orden simple. El siguiente corte debe llevar bytes de teclado desde el control
-   de Studio a una sesión virtual persistente y devolver la salida al canvas; para ello hay que
-   reemplazar el proceso síncrono actual por estado de sesión/reanudación en Go y añadir la disciplina
-   de terminal necesaria. La prueba debe incluir salida, entrada, código de salida, errores, cierre y
-   límites de memoria. No marcar Terminal hasta que el botón de la APK llegue a esa ruta. Probar
+9. Resolver señales, syscalls, memoria y concurrencia por hitos explícitos. §586 ya mantiene una
+   sesión interactiva Go y mueve entrada/salida por una PTY al ejecutar el DEX/DSO reales. El siguiente
+   corte debe conectar `WriteVirtualPTYInput` y `ReadVirtualPTYOutput` al control del terminal de Studio
+   y pintar la salida, luego conducir la ruta normal de `TermuxActivity` hasta `createSubprocess`.
+   Después añadir disciplina de terminal, señales y cierre de sesión. La prueba debe incluir salida,
+   entrada, código de salida, errores, cierre y límites de memoria. No marcar Terminal hasta que el
+   botón de la APK llegue a esa ruta. Probar
    x86_64 después de estabilizar ARM64; Godot y un juego son pruebas de estrés. Termux requiere
    además filesystem virtual y más Bionic. El host no tiene ART, adb, emulator ni KVM.
 

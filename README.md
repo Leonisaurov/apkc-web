@@ -38,9 +38,10 @@ La compatibilidad depende de lo que cada app use. El soporte de Compose es parci
 casos; no incluye el runtime general de Kotlin/Compose. F-Droid y ApkShare tienen recorridos
 concretos medidos, pero eso no garantiza compatibilidad completa de esas apps. El emulador Go ya
 carga y ejecuta un subconjunto medido de JNI y `.so` ARM64. La APK Termux oficial se probó desde su
-DEX y su DSO reales: `/system/bin/sh -c 'printf Termux'` produjo `Termux` por una PTY invitada y
-cruzó `waitFor`/`close` (§585). Esa ruta usa un shell virtual síncrono con pocos comandos; no está
-conectada al flujo normal de la Activity Termux ni equivale a Bionic/ART completos. Godot, juegos
+DEX y su DSO reales: `createSubprocess` abrió un `sh -l` invitado, una orden entró por la PTY y
+`waitFor` recogió el código al salir (§586). La sesión es persistente en el guest Go, pero Studio
+aún no le conecta teclado ni salida del canvas y la Activity normal de Termux tampoco alcanza JNI.
+Esto no equivale a Bionic/ART completos. Godot, juegos
 nativos y APKs arbitrarias no se consideran compatibles como apps funcionales. Studio puede
 compilar, firmar, descargar y verificar AAB con el backend Go; aún no los convierte en APK
 instalables ni los ejecuta como bundles. La hoja de ruta activa está en

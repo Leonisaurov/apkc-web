@@ -510,6 +510,58 @@ func TestVirtualPTYOutputDrainsBoundedGuestQueue(t *testing.T) {
 	}
 }
 
+func TestVirtualShellPTYKeepsRunningChildUntilExitAndWaitpidReapsIt(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	masterFD, _, err := runtime.OpenVirtualPTYPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.SetNextVirtualSubprocess(VirtualSubprocessRequest{
+		Executable: "/system/bin/sh", WorkingDirectory: "/home/user",
+		Arguments: []string{"sh", "-l"}, Environment: []string{"HOME=/home/user"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runtime.subprocessPTYMasterFD = masterFD
+	pidValue, err := runtime.Call(runtime.stub("fork"), nil, nil)
+	if err != nil || pidValue < 1 {
+		t.Fatalf("virtual fork returned pid=%d, err=%v", pidValue, err)
+	}
+	pid := int(pidValue)
+	if !runtime.VirtualChildRunning(pid) {
+		t.Fatalf("interactive child %d was not left running", pid)
+	}
+	const statusPointer = probeStack + 0x300
+	if err := runtime.memory.WriteUint(statusPointer, 4, 0xa5a5a5a5); err != nil {
+		t.Fatal(err)
+	}
+	result, err := runtime.Call(runtime.stub("waitpid"), []uint64{uint64(pid), statusPointer, uint64(guestWaitNoHang)}, nil)
+	if err != nil || result != 0 {
+		t.Fatalf("waitpid(WNOHANG)=%d, err=%v; want 0 while shell runs", result, err)
+	}
+	status, err := runtime.memory.ReadUint(statusPointer, 4)
+	if err != nil || status != 0xa5a5a5a5 || !runtime.VirtualChildRunning(pid) {
+		t.Fatalf("nonblocking wait changed status to %#x or reaped pid %d; err=%v", status, pid, err)
+	}
+	input := []byte("exit 3\r")
+	if accepted, writeErr := runtime.WriteVirtualPTYInput(masterFD, input); writeErr != nil || accepted != len(input) {
+		t.Fatalf("virtual PTY accepted %d/%d bytes, err=%v", accepted, len(input), writeErr)
+	}
+	result, err = runtime.Call(runtime.stub("waitpid"), []uint64{uint64(pid), statusPointer, 0}, nil)
+	status, readErr := runtime.memory.ReadUint(statusPointer, 4)
+	if err != nil || result != uint64(pid) || readErr != nil || status != 3<<8 || runtime.VirtualChildRunning(pid) {
+		t.Fatalf("waitpid after shell exit=(%d,%#x), err=%v readErr=%v; want (%d,%#x) and reaped",
+			result, status, err, readErr, pid, uint64(3<<8))
+	}
+	result, err = runtime.Call(runtime.stub("waitpid"), []uint64{uint64(pid), statusPointer, 0}, nil)
+	if err != nil || result != 0xffffffff {
+		t.Fatalf("second waitpid returned %#x, err=%v; want -1/ECHILD", result, err)
+	}
+}
+
 func TestBionicCloseReleasesPTYAfterBothEndpointsClose(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

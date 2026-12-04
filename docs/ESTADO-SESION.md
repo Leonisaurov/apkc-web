@@ -7,24 +7,23 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §585 — `createSubprocess` real de Termux con shell Go
+### Entrega más reciente: §586 — sesión interactiva Go con DEX/DSO reales de Termux
 
-La APK Termux oficial ejecuta su método DEX/DSO real `createSubprocess` y pide
-`/system/bin/sh -c 'printf Termux'`. Un proceso virtual síncrono Go entrega `Termux` por la PTY;
-DEX recibe fd `64` y PID `1000`, configura las dimensiones, `waitFor` devuelve 0 y `close` cierra el
-mismo fd. No se ejecuta ningún proceso del host. La integración pasa en Go nativo y Go/WASM/Node;
-todo `nativearm64` pasa en ambos targets.
+La APK Termux oficial ejecuta su método DEX/DSO real `createSubprocess` con `/system/bin/sh -l`.
+El proceso Go conserva la sesión viva, acepta `printf Termux` y `exit 7` por una PTY y devuelve el
+código 7 a través del `waitFor` JNI real; luego `close` cierra la PTY. No se crea ningún proceso del
+host. La integración y todo `nativearm64` pasan en Go nativo y Go/WASM/Node.
 
-La suite amplia pasa: `apkc` en 137,637 s y `nativearm64` en 0,151 s; se excluyeron tres pruebas
-por faltar `android-stub-34-full.jar`. WASM de producción: 21.284.086 bytes,
-SHA-256 `4f1a02e9c4ee31c9a1cf3a3b1c8b7a5fc7ef7c1acca0bb30efbe4306053dc217`; gzip: 5.312.846 bytes.
+La suite amplia pasa: `apkc` en 135,985 s y `nativearm64` en 0,144 s; se excluyeron tres pruebas
+por faltar `android-stub-34-full.jar`. WASM de producción: 21.310.242 bytes,
+SHA-256 `a6700bc59303aa859df9d3db141b82e0c0805686efc0d19ab732307b0ea7ed87`; gzip: 5.313.386 bytes.
 
-Evidencia: [§585](evidencia/186-termux-virtual-create-subprocess.md); fixtures persistentes en
+Evidencia: [§586](evidencia/187-termux-interactive-pty-session.md); fixtures persistentes en
 `/workspace/.cache/apkc-web/fixtures/`.
 
-Siguiente corte: pasar de la ejecución síncrona a una sesión virtual persistente, conducir entrada
-de teclado desde Studio, drenar la salida al canvas y añadir más shell/Bionic. `TermuxActivity` aún no
-alcanza JNI; no se declara una terminal completa ni soporte general de `.so`.
+Siguiente corte: conectar `WriteVirtualPTYInput` y `ReadVirtualPTYOutput` al control de terminal de
+Studio y pintar la salida; después conducir la ruta normal de `TermuxActivity` hasta JNI. Aún no se
+declara una terminal completa ni soporte general de `.so`.
 
 ### Entrega anterior: §583 — I/O acotado entre extremos de PTY virtual
 

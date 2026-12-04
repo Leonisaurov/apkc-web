@@ -123,7 +123,10 @@ type guestFileDescriptor struct {
 	ptySide guestPTYSide
 }
 
-type guestProcess struct{ waitStatus uint32 }
+type guestProcess struct {
+	waitStatus uint32
+	exited     bool
+}
 
 // VirtualSubprocessRequest describes one command passed to the Go guest process backend.
 // Executable, arguments, environment and working directory stay guest data; no host process is run.
@@ -141,6 +144,8 @@ type guestPTY struct {
 	slaveLocked                     bool
 	toMaster                        []byte
 	toSlave                         []byte
+	shell                           *virtualShellSession
+	childPID                        int
 }
 
 type guestPTYSide uint8
@@ -152,17 +157,18 @@ const (
 )
 
 const (
-	guestTIOCGWINSZ          = uint64(0x5413)
-	guestTIOCSWINSZ          = uint64(0x5414)
-	guestTCGETS              = uint64(0x5401)
-	guestTCSETS              = uint64(0x5402)
-	guestTIOCGPTN            = uint64(0x80045430)
-	guestTIOCSPTLCK          = uint64(0x40045431)
-	guestTermiosSize         = 36
-	guestTermiosIUTF8 uint32 = 1 << 14
-	guestWaitNoHang          = uint32(1)
-	maxGuestProcesses        = 1024
-	maxGuestPTYs             = 1024
+	guestTIOCGWINSZ                 = uint64(0x5413)
+	guestTIOCSWINSZ                 = uint64(0x5414)
+	guestTCGETS                     = uint64(0x5401)
+	guestTCSETS                     = uint64(0x5402)
+	guestTIOCGPTN                   = uint64(0x80045430)
+	guestTIOCSPTLCK                 = uint64(0x40045431)
+	guestTermiosSize                = 36
+	guestTermiosIUTF8        uint32 = 1 << 14
+	guestWaitNoHang                 = uint32(1)
+	maxGuestProcesses               = 1024
+	maxGuestPTYs                    = 1024
+	maxVirtualShellLineBytes        = 64 << 10
 )
 
 type guestObjectArray struct {
@@ -3148,6 +3154,12 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			}
 			break
 		}
+		if !process.exited {
+			// The preview cannot block a Java thread while a virtual process awaits user input.
+			// Keep the child registered; a later waitpid can reap it after the shell exits.
+			c.X[0] = 0
+			break
+		}
 		if x1 != 0 {
 			if err := c.Memory.WriteUint(x1, 4, uint64(process.waitStatus)); err != nil {
 				if writeErr := r.failGuestSyscall(c, 14); writeErr != nil { // EFAULT
@@ -4556,8 +4568,45 @@ func (r *Guest) RegisterVirtualChild(exitCode int) (int, error) {
 		pid = 1000
 	}
 	r.nextProcessID = pid + 1
-	r.processes[pid] = guestProcess{waitStatus: uint32(exitCode) << 8}
+	r.processes[pid] = guestProcess{waitStatus: uint32(exitCode) << 8, exited: true}
 	return pid, nil
+}
+
+func (r *Guest) registerVirtualRunningChild(pty *guestPTY, session *virtualShellSession) (int, error) {
+	if len(r.processes) >= maxGuestProcesses {
+		return -1, fmt.Errorf("guest process limit (%d) reached", maxGuestProcesses)
+	}
+	pid := r.nextProcessID
+	if pid < 1 {
+		pid = 1000
+	}
+	r.nextProcessID = pid + 1
+	r.processes[pid] = guestProcess{}
+	pty.shell = session
+	pty.childPID = pid
+	return pid, nil
+}
+
+func (r *Guest) finishVirtualChild(pid, exitCode int) {
+	if exitCode < 0 {
+		exitCode = 128
+	}
+	if exitCode > 255 {
+		exitCode &= 255
+	}
+	process, exists := r.processes[pid]
+	if !exists {
+		return
+	}
+	process.waitStatus = uint32(exitCode) << 8
+	process.exited = true
+	r.processes[pid] = process
+}
+
+// VirtualChildRunning reports whether pid belongs to a child that has not exited yet.
+func (r *Guest) VirtualChildRunning(pid int) bool {
+	process, exists := r.processes[pid]
+	return exists && !process.exited
 }
 
 // SetNextVirtualSubprocess supplies command data for the next guest fork. The request is consumed
@@ -4610,6 +4659,14 @@ func (r *Guest) startVirtualSubprocess() (pid int, errno uint32, err error) {
 		output = output[:maxGuestPTYQueueBytes]
 	}
 	master.pty.toMaster = append(master.pty.toMaster, output...)
+	if result.running && result.session != nil {
+		pid, err = r.registerVirtualRunningChild(master.pty, result.session)
+		if err != nil {
+			return -1, 11, nil
+		}
+		r.CancelNextVirtualSubprocess()
+		return pid, 0, nil
+	}
 	pid, err = r.RegisterVirtualChild(result.exitCode)
 	if err != nil {
 		return -1, 11, nil
@@ -4729,6 +4786,40 @@ func (r *Guest) ReadVirtualPTYOutput(fd, maxBytes int) ([]byte, error) {
 	copy(*queue, (*queue)[count:])
 	*queue = (*queue)[:len(*queue)-count]
 	return output, nil
+}
+
+// WriteVirtualPTYInput delivers browser or host input to a guest PTY and its virtual shell session.
+// Input and resulting output remain in bounded Go-owned buffers; this does not open a host PTY.
+func (r *Guest) WriteVirtualPTYInput(fd int, input []byte) (int, error) {
+	if len(input) > maxGuestPTYQueueBytes {
+		return 0, fmt.Errorf("PTY input length %d exceeds %d bytes", len(input), maxGuestPTYQueueBytes)
+	}
+	file, open := r.fileDescriptors[fd]
+	if !open {
+		return 0, fmt.Errorf("PTY input write on closed guest fd %d", fd)
+	}
+	if file.pty == nil || file.ptySide != guestPTYMaster {
+		return 0, fmt.Errorf("PTY input write requires a guest PTY master, fd %d is %s", fd, file.kind)
+	}
+	if file.pty.shell == nil || file.pty.shell.exited {
+		return 0, fmt.Errorf("guest PTY fd %d has no running interactive shell", fd)
+	}
+	session := *file.pty.shell
+	session.input = append([]byte(nil), session.input...)
+	result, err := session.writeInput(input)
+	if err != nil {
+		return 0, err
+	}
+	output := append(append([]byte(nil), result.stdout...), result.stderr...)
+	if len(file.pty.toMaster)+len(output) > maxGuestPTYQueueBytes {
+		return 0, fmt.Errorf("guest PTY output queue has insufficient space for input result")
+	}
+	file.pty.shell = &session
+	file.pty.toMaster = append(file.pty.toMaster, output...)
+	if session.exited {
+		r.finishVirtualChild(file.pty.childPID, session.exitCode)
+	}
+	return len(input), nil
 }
 
 // SetStaticFieldAccess attaches the DEX storage adapter used by JNI static field slots.

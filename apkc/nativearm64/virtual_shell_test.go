@@ -58,14 +58,13 @@ func TestRunVirtualShellSupportedCommandsAndExitCodes(t *testing.T) {
 	}
 }
 
-func TestRunVirtualShellRejectsInteractiveAndUnsupportedExecutables(t *testing.T) {
+func TestRunVirtualShellStartsInteractiveAndRejectsUnsupportedExecutables(t *testing.T) {
 	tests := []struct {
 		name       string
 		executable string
 		arguments  []string
 		want       string
 	}{
-		{name: "interactive", executable: "/system/bin/sh", arguments: []string{"sh"}, want: "apkc: interactive shell is not implemented\n"},
 		{name: "unsupported executable", executable: "/system/bin/toybox", arguments: []string{"toybox"}, want: "apkc: unsupported executable: /system/bin/toybox\n"},
 	}
 	for _, test := range tests {
@@ -75,5 +74,36 @@ func TestRunVirtualShellRejectsInteractiveAndUnsupportedExecutables(t *testing.T
 				t.Fatalf("runVirtualShell()=(%q,%d), want (%q,127)", result.stderr, result.exitCode, test.want)
 			}
 		})
+	}
+	interactive := runVirtualShell(VirtualSubprocessRequest{
+		Executable: "/system/bin/sh", WorkingDirectory: "/home/user",
+		Arguments: []string{"sh", "-l"}, Environment: []string{"HOME=/home/user"},
+	})
+	if !interactive.running || interactive.session == nil || string(interactive.stdout) != "$ " || interactive.exitCode != 0 {
+		t.Fatalf("interactive shell start=(%q,%d,running=%v,session=%v), want prompt and live session",
+			interactive.stdout, interactive.exitCode, interactive.running, interactive.session != nil)
+	}
+}
+
+func TestVirtualShellSessionPersistsInputWorkingDirectoryAndExitStatus(t *testing.T) {
+	started := runVirtualShell(VirtualSubprocessRequest{
+		Executable: "/system/bin/sh", WorkingDirectory: "/home/user",
+		Arguments: []string{"sh", "-l"}, Environment: []string{"HOME=/home/user"},
+	})
+	if started.session == nil {
+		t.Fatal("interactive shell did not create a persistent session")
+	}
+	input := []byte("pwd\r\ncd /tmp\npwd\nexit 7\r")
+	result, err := started.session.writeInput(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutput := "pwd\r\n/home/user\n$ cd /tmp\r\n$ pwd\r\n/tmp\n$ exit 7\r\n"
+	if string(result.stdout) != wantOutput || result.running || result.exitCode != 7 {
+		t.Fatalf("interactive input=(%q,%d,running=%v), want (%q,7,false)",
+			result.stdout, result.exitCode, result.running, wantOutput)
+	}
+	if _, err := started.session.writeInput([]byte("pwd\r")); err == nil {
+		t.Fatal("exited shell accepted more input")
 	}
 }

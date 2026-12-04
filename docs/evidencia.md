@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§585` (555 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§586` (556 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -600,6 +600,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §583 | La PTY Go virtual mueve bytes entre extremos maestro/esclavo con colas limitadas y read/write Bionic; JNI Termux comparte sus ajustes de terminal | [184-termux-virtual-pty-streams.md](evidencia/184-termux-virtual-pty-streams.md) |
 | §584 | La APK Termux real carga su DSO desde el inicializador DEX y `waitFor` cruza JNI/ARM64/Bionic hasta un hijo virtual ya terminado | [185-termux-real-dex-jni-waitpid.md](evidencia/185-termux-real-dex-jni-waitpid.md) |
 | §585 | La APK Termux real llama `createSubprocess`; el shell virtual Go devuelve salida por PTY y DEX espera y cierra ese proceso | [186-termux-virtual-create-subprocess.md](evidencia/186-termux-virtual-create-subprocess.md) |
+| §586 | El DEX/DSO real de Termux mantiene un shell `sh -l` vivo; entrada PTY ejecuta comandos, `exit 7` y `waitFor` recoge el estado | [187-termux-interactive-pty-session.md](evidencia/187-termux-interactive-pty-session.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

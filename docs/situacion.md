@@ -2394,6 +2394,21 @@ La prueba pasa en Go nativo y Go/WASM/Node. Todo `nativearm64` pasa también en 
 `4f1a02e9c4ee31c9a1cf3a3b1c8b7a5fc7ef7c1acca0bb30efbe4306053dc217`; gzip: 5.312.846 bytes.
 Evidencia y hashes: [§585](evidencia/186-termux-virtual-create-subprocess.md).
 
+## §586 — Sesión interactiva Go con DEX/DSO reales de Termux
+
+El DEX real ejecuta `createSubprocess` con `/system/bin/sh -l`; el guest mantiene el proceso vivo
+con fd 64/PID 1000 y una PTY. La API Go recibe `printf Termux\r`, conserva el cwd/sesión, hace eco
+y devuelve `Termux$ `. `exit 7\r` termina el hijo; el DEX llama el `waitFor` JNI real y recibe 7.
+Una prueba de Bionic confirma que `waitpid(WNOHANG)` no reapeará ni alterará el buffer mientras el
+shell sigue activo. La sesión queda en Go y corre también bajo WASM/Node.
+
+Pasan la prueba real APK/DEX/DSO y la batería `nativearm64` en Go nativo y WASM/Node. La suite Go
+amplia termina `apkc` en 135,985 s y `nativearm64` en 0,144 s, con tres pruebas excluidas por faltar
+`android-stub-34-full.jar`. WASM de producción mide 21.310.242 bytes, SHA-256
+`a6700bc59303aa859df9d3db141b82e0c0805686efc0d19ab732307b0ea7ed87`; gzip: 5.313.386 bytes.
+Studio todavía no conecta la entrada ni pinta esa PTY, y el flujo normal de `TermuxActivity` no
+alcanza `createSubprocess`. Comandos y límites: [`docs/evidencia/187-termux-interactive-pty-session.md`](evidencia/187-termux-interactive-pty-session.md).
+
 ## §583 — Canales de bytes entre extremos de una PTY virtual
 
 El guest implementa `read`/`write` Bionic para descriptores PTY y ofrece `OpenVirtualPTYPair()` para
