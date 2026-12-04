@@ -21,7 +21,7 @@ func main() {
 	// verify reads one package and starts nothing either, for the same reason: it is the
 	// stage the tab needs to say something about the apk it just wrote.
 	switch os.Args[1] {
-	case "dex", "link", "compile", "check", "verify", "keystore", "rotate", "debug-keystore", "create-keystore", "preview", "wisp-get", "wisp-general-get", "aab-apk":
+	case "dex", "link", "compile", "check", "verify", "keystore", "rotate", "debug-keystore", "create-keystore", "preview", "wisp-get", "wisp-general-get", "aab-apk", "aab-plan":
 	case "build":
 		// `apkc build --linker go --compiler go` starts no process either: it is the whole build of
 		// the tab, and there is no SDK to find in there (§44)
@@ -41,6 +41,8 @@ func main() {
 		build()
 	case "aab-apk":
 		comandoAABAPK()
+	case "aab-plan":
+		comandoAABPlan()
 	case "run":
 		run()
 	case "watch":
@@ -109,6 +111,8 @@ sign   - put an existing apk under a v1+v2+v3 signature of its own, with no zipa
          --keyalias, --out; without --out the package is signed in place). An .aab gets
          the v1 JAR signature only, because a bundle has no APK Signing Block
 aab-apk - convert an AAB base module into an unsigned APK for preview (-o output.apk input.aab)
+aab-plan - plan AAB module selection for an Android SDK profile without extracting module contents
+          (--sdk API, --incluir module,module)
 keystore - list the signing identities of a keystore (alias, subject, SHA-256 and validity)
          as one line of JSON, with no process and no JVM (--keystore, --storepass)
 debug-keystore - write the typical JKS debug key (androiddebugkey / android / CN=Android

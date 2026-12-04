@@ -14,7 +14,7 @@ Se usaron los dos AAB públicos validados por bundletool 1.18.3 en §568:
   Su manifest de `runtime` mide 15.643 bytes y declara `install-time`, `max-sdk` con valor `32` y
   `fusing include=false`.
 - `install-time-permanent-modules.aab`, SHA-256
-  `83d7d10b6036da2f94ad34483e4fd1a658165c55258bdaff2`.
+  `83d7d10b6036da2f94ad34483a5c3d5a32891b08e4fd1a658165c55258bdaff2`.
   Declara `assets` como asset pack on-demand, `initialInstall` como feature install-time y `java`
   como feature on-demand; los tres declaran `fusing include=true`.
 

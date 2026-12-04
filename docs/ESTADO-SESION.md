@@ -7,7 +7,20 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §569 — clasificación de módulos AAB
+### Entrega más reciente: §570 — plan de selección de módulos AAB
+
+`apkc aab-plan --sdk N [--incluir modulo,...]` emite JSON versión 1 con módulos, `fusing`, motivos,
+condiciones y dependencias. En el AAB Watch real el plan selecciona `runtime` para SDK 32 y lo
+excluye para SDK 33; `bundletool extract-apks` confirma esas dos selecciones. Para el AAB de
+módulos permanentes selecciona `initialInstall` por install-time y `java` solo cuando se solicita.
+La ejecución Go/WASM devuelve los mismos módulos. Chromium repitió el flujo base AAB→preview con
+`navegador: todo en orden`. Suite amplia repetida: `apkc` 121.827 s, `nativearm64` 0.163 s; seis
+exclusiones por fixtures externas ausentes. WASM de producción:
+20.368.475 bytes, SHA-256 `d01ea799cac5a9ce158db6dccaf5449ee4b0e3bfcf1362805968a1997bd683ae`.
+El plan no extrae ni fusiona contenido; el importador sigue siendo base-only y la UI de Studio aún
+no expone el plan. Evidencia: [`docs/evidencia/171-aab-module-selection-plan.md`](evidencia/171-aab-module-selection-plan.md).
+
+### Entrega anterior: §569 — clasificación de módulos AAB
 
 El importador Go/WASM lee los manifests protobuf de módulos extra y diagnostica tipo, delivery,
 condiciones/valores, `fusing` y dependencias `uses-split`. Repetí la suite amplia: `apkc`
@@ -45,8 +58,9 @@ Chromium 270/0, 604 solicitudes locales y cero WebSockets. `node prueba.js` y bu
 `1af9e113b43dc26ab4defd3ffa8605c6a88138ed`. Evidencia:
 [`docs/evidencia/168-jni-string-regionmatches-callback.md`](evidencia/168-jni-string-regionmatches-callback.md).
 
-Siguiente frente: F2.2, crear el selector de módulos por perfil y dependencias, y después cargar el
-DEX/assets/recursos seleccionados; F3 Kotlin/Compose continúa pendiente.
+Siguiente frente: F2.2, conectar este plan a una selección visible en Studio y después fusionar con
+seguridad manifiestos, recursos, DEX, assets y bibliotecas elegidas. F3 Kotlin/Compose continúa
+pendiente.
 
 ### Entrega anterior: §564 — callback JNI a `String.lastIndexOf(String)`
 

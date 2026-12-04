@@ -248,10 +248,13 @@ DEX/recursos/assets/libs de esos módulos ni se elige un perfil de dispositivo.
    trae `module.pb`. Go lee `dist:module`/`dist:delivery`, condiciones y `dist:fusing`, más
    dependencias `uses-split`. Cubre feature, asset pack, install-time, condicional, on-demand y
    fast-follow, pero no integra aún el contenido de módulos adicionales.
-4. Añadir una selección de módulos/perfil que muestre el grafo de dependencias, el targeting y la
-   política de delivery. No incluir un módulo condicional sin evaluar sus condiciones.
-5. Cargar en el intérprete los DEX/assets seleccionados y resolver sus recursos/splits sin colisión;
-   rechazar de forma concreta ABI o formatos aún no admitidos.
+4. **Plan base Go/WASM (§570):** `aab-plan --sdk N [--incluir modulo,...]` imprime JSON versionado
+   con el grafo de `uses-split`, `fusing`, razones por módulo, reglas `min-sdk`/`max-sdk` y
+   solicitudes explícitas de `on-demand`/`fast-follow` de asset packs. Cierra dependencias y detecta
+   ciclos, nombres ausentes y conflictos de SDK. Las condiciones de hardware/país que aún no evalúa
+   quedan sin seleccionar; no hay todavía UI de selección en Studio y este plan no carga contenido.
+5. Cargar en el intérprete los DEX/assets seleccionados y resolver sus manifiestos, tablas de
+   recursos y splits sin colisión; rechazar de forma concreta ABI o formatos aún no admitidos.
 6. Permitir lanzar el resultado seleccionado con `preview`; no afirmar que se instaló en Android ni que
    equivale a una instalación real.
 
@@ -499,9 +502,10 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 ## Siguiente entrega
 
 El importador Go/WASM de §568 convierte un módulo base de AAB y se probó desde el selector de Studio
-hasta el preview. §569 ya lee la entrega y condiciones de módulos adicionales; F2.2 sigue abierto:
-ahora toca una selección de módulos/perfil y la carga coordinada de DEX, assets y recursos/splits,
-sin fabricar una APK universal al omitir contenido. La secuencia JNI de callbacks externos cubre
+hasta el preview. §569 clasifica metadatos y §570 calcula un plan de módulos para SDK, solicitudes
+explícitas y dependencias; bundletool confirma el targeting `max-sdk=32` de Watch en SDK 32/33.
+F2.2 sigue abierto: el paso próximo es incorporar contenido del módulo elegido junto con sus
+recursos/manifiesto, sin fabricar una APK universal al omitir contenido. La secuencia JNI de callbacks externos cubre
 `String.regionMatches` hasta §567; sigue siendo un subconjunto, no resolución general de métodos del
 framework. F0 sigue activo: F-Droid, Termux,
 ApkShare, explorador y Godot deben repetirse con artefactos disponibles; no se afirma que esos

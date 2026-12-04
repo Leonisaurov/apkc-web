@@ -26,6 +26,29 @@ type archivoAAB struct {
 	datos  []byte
 }
 
+func validaEntradaZipAAB(f *zip.File, vistos map[string]bool, total *uint64) (string, error) {
+	name := strings.ReplaceAll(f.Name, "\\", "/")
+	clean := path.Clean(name)
+	if clean != name || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") || clean == "." {
+		return "", fmt.Errorf("el AAB contiene una ruta insegura %q", f.Name)
+	}
+	if f.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("el AAB contiene un enlace simbólico no admitido: %s", name)
+	}
+	if vistos[name] {
+		return "", fmt.Errorf("el AAB repite la entrada %q", name)
+	}
+	vistos[name] = true
+	if f.UncompressedSize64 > maxEntradaAAB {
+		return "", fmt.Errorf("%s declara %d bytes sin comprimir; supera el límite seguro de %d", name, f.UncompressedSize64, maxEntradaAAB)
+	}
+	*total += f.UncompressedSize64
+	if *total > maxBundleAAB {
+		return "", fmt.Errorf("el AAB declara más de %d bytes sin comprimir", maxBundleAAB)
+	}
+	return name, nil
+}
+
 // convertirAAB empaqueta el módulo base de un bundle sin procesos externos. La salida queda sin
 // firmar para que Studio pueda pasarla al preview de Go; una futura instalación Android debe
 // firmarla con la identidad elegida por el usuario. Por ahora se rechazan los módulos de feature
@@ -65,24 +88,9 @@ func convertirAAB(entrada, salida string) error {
 		if f.FileInfo().IsDir() {
 			continue
 		}
-		name := strings.ReplaceAll(f.Name, "\\", "/")
-		clean := path.Clean(name)
-		if clean != name || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") || clean == "." {
-			return fmt.Errorf("el AAB contiene una ruta insegura %q", f.Name)
-		}
-		if f.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("el AAB contiene un enlace simbólico no admitido: %s", name)
-		}
-		if vistos[name] {
-			return fmt.Errorf("el AAB repite la entrada %q", name)
-		}
-		vistos[name] = true
-		if f.UncompressedSize64 > maxEntradaAAB {
-			return fmt.Errorf("%s declara %d bytes sin comprimir; supera el límite seguro de %d", name, f.UncompressedSize64, maxEntradaAAB)
-		}
-		total += f.UncompressedSize64
-		if total > maxBundleAAB {
-			return fmt.Errorf("el AAB declara más de %d bytes sin comprimir", maxBundleAAB)
+		name, err := validaEntradaZipAAB(f, vistos, &total)
+		if err != nil {
+			return err
 		}
 		if name == "BundleConfig.pb" {
 			hayBundleConfig = true

@@ -2138,8 +2138,22 @@ dependencias `uses-split`. El bundle Watch público declara `runtime` install-ti
 y `fusing=false`; el bundle de módulos permanentes declara `assets` on-demand, `initialInstall`
 install-time y `java` on-demand. Los cuatro módulos siguen rechazados, sin extraer su contenido.
 La prueba Go/WASM usa límites de 8 MiB por manifest y 64 MiB acumulados; los AAB reales y el
-manifest decodificado por bundletool 1.18.3 confirman las clasificaciones. La suite amplia pasó en
-`apkc` 125.733 s y `nativearm64` 0.110 s con seis exclusiones por artefactos ausentes; Chromium y
+manifest decodificado por bundletool 1.18.3 confirman las clasificaciones. La suite amplia repetida
+pasó en `apkc` 117.439 s y `nativearm64` 0.108 s con seis exclusiones por artefactos ausentes; Chromium y
 `node prueba.js` pasan. El WASM de producción mide 20.312.894 bytes (SHA-256
 `a8f4f0b58241021dc858c5df523666b24f5020af0dc63c02912803c319aa1357`). Evidencia:
 [`docs/evidencia/170-aab-module-delivery-metadata.md`](evidencia/170-aab-module-delivery-metadata.md).
+
+## §570 — plan Go/WASM de selección de módulos AAB
+
+`apkc aab-plan --sdk N [--incluir modulo,...] app.aab` devuelve JSON versión 1 con los módulos,
+su delivery, `fusing`, condiciones, dependencias, decisión y razón. En el AAB Watch real selecciona
+`runtime` en SDK 32 y lo excluye en SDK 33 por `max-sdk=32`, igual que `bundletool extract-apks`;
+en el otro AAB selecciona `initialInstall` y solo incorpora el módulo `java` on-demand cuando se
+solicita. Cierra `uses-split`, detecta dependencias ausentes y ciclos, y deja fuera con una razón
+las condiciones de dispositivo que no evalúa. Build Go/WASM: 20.368.475 bytes, SHA-256
+`d01ea799cac5a9ce158db6dccaf5449ee4b0e3bfcf1362805968a1997bd683ae`; los tres perfiles reales
+devuelven la misma selección en el shim WASM. Suite amplia `apkc` 121.827 s y `nativearm64` 0.163 s,
+con seis exclusiones por fixtures externas ausentes. No extrae ni combina el contenido, no hay UI
+de selección en Studio y `aab-apk` aún rechaza módulos extra. Evidencia:
+[`docs/evidencia/171-aab-module-selection-plan.md`](evidencia/171-aab-module-selection-plan.md).

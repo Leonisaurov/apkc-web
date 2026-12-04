@@ -166,6 +166,185 @@ func TestAABManifiestoRechazaDeclaracionesDeEntregaDuplicadas(t *testing.T) {
 	}
 }
 
+func TestAABPlanSeleccionaInstallTimePorSDKYOnDemandBajoPeticion(t *testing.T) {
+	modules := map[string]resumenModuloAAB{
+		"runtime":        {tipo: "feature", entrega: "install-time condicional", condiciones: []string{"max-sdk=32"}, fusion: "excluido"},
+		"initialInstall": {tipo: "feature", entrega: "install-time", fusion: "incluido"},
+		"java":           {tipo: "feature", entrega: "on-demand", dependencias: []string{"initialInstall"}},
+	}
+
+	plan, err := planificarModulosAAB(modules, 32, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(plan.Seleccionados, ",") != "base,initialInstall,runtime" {
+		t.Fatalf("SDK 32 no incluyó la feature conditional esperada: %+v", plan)
+	}
+	if fusion := fusingModuloPlan(plan, "runtime"); fusion != "excluido" {
+		t.Fatalf("el plan perdió el fusing del módulo runtime: %q", fusion)
+	}
+	if included, reason := includedModulePlan(plan, "java"); included || reason != "requiere selección explícita" {
+		t.Fatalf("el on-demand se incluyó sin solicitud: incluido=%t motivo=%q", included, reason)
+	}
+
+	plan, err = planificarModulosAAB(modules, 33, []string{"java"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(plan.Seleccionados, ",") != "base,initialInstall,java" {
+		t.Fatalf("SDK 33 no excluyó max-sdk=32 o perdió la selección/dependencia: %+v", plan)
+	}
+	if included, reason := includedModulePlan(plan, "runtime"); included || reason != "SDK 33 mayor que max-sdk=32" {
+		t.Fatalf("el módulo max-sdk=32 no quedó fuera del perfil: incluido=%t motivo=%q", included, reason)
+	}
+}
+
+func TestAABPlanEvaluaMinSDKEnSuLimite(t *testing.T) {
+	modules := map[string]resumenModuloAAB{
+		"modern": {tipo: "feature", entrega: "install-time condicional", condiciones: []string{"min-sdk=34"}},
+	}
+	plan, err := planificarModulosAAB(modules, 33, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if included, reason := includedModulePlan(plan, "modern"); included || reason != "SDK 33 menor que min-sdk=34" {
+		t.Fatalf("min-sdk no excluyó SDK 33: incluido=%t motivo=%q", included, reason)
+	}
+	plan, err = planificarModulosAAB(modules, 34, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if included, _ := includedModulePlan(plan, "modern"); !included {
+		t.Fatalf("min-sdk=34 no incluyó SDK 34: %+v", plan)
+	}
+}
+
+func TestAABPlanRechazaDependenciaCondicionalIncompatible(t *testing.T) {
+	modules := map[string]resumenModuloAAB{
+		"runtime": {tipo: "feature", entrega: "install-time condicional", condiciones: []string{"max-sdk=32"}},
+		"java":    {tipo: "feature", entrega: "on-demand", dependencias: []string{"runtime"}},
+	}
+	_, err := planificarModulosAAB(modules, 33, []string{"java"})
+	if err == nil || !strings.Contains(err.Error(), "requiere runtime") {
+		t.Fatalf("se planeó un módulo cuya dependencia no coincide con el perfil: %v", err)
+	}
+}
+
+func TestAABPlanFallaAnteDependenciasAusentesOCiclicas(t *testing.T) {
+	_, err := planificarModulosAAB(map[string]resumenModuloAAB{
+		"java": {tipo: "feature", entrega: "on-demand", dependencias: []string{"missing"}},
+	}, 35, []string{"java"})
+	if err == nil || !strings.Contains(err.Error(), "inexistente missing") {
+		t.Fatalf("no se detectó dependencia ausente: %v", err)
+	}
+
+	_, err = planificarModulosAAB(map[string]resumenModuloAAB{
+		"one": {tipo: "feature", entrega: "on-demand", dependencias: []string{"two"}},
+		"two": {tipo: "feature", entrega: "on-demand", dependencias: []string{"one"}},
+	}, 35, []string{"one"})
+	if err == nil || !strings.Contains(err.Error(), "ciclo") {
+		t.Fatalf("no se detectó ciclo en dependencias: %v", err)
+	}
+}
+
+func TestAABPlanNoSuponeCondicionesDeDispositivoQueNoEvalua(t *testing.T) {
+	plan, err := planificarModulosAAB(map[string]resumenModuloAAB{
+		"ar": {tipo: "feature", entrega: "install-time condicional", condiciones: []string{"device-feature=android.hardware.camera.ar"}},
+	}, 35, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if included, reason := includedModulePlan(plan, "ar"); included || !strings.Contains(reason, "condición no evaluada") {
+		t.Fatalf("se seleccionó una condición sin perfil de hardware: incluido=%t motivo=%q", included, reason)
+	}
+}
+
+func TestAABPlanSoloPermiteFastFollowEnAssetPack(t *testing.T) {
+	modules := map[string]resumenModuloAAB{
+		"feature": {tipo: "feature", entrega: "fast-follow"},
+		"assets":  {tipo: "asset pack", entrega: "fast-follow"},
+	}
+	plan, err := planificarModulosAAB(modules, 35, []string{"assets"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if included, _ := includedModulePlan(plan, "assets"); !included {
+		t.Fatalf("asset pack fast-follow solicitado no fue seleccionado: %+v", plan)
+	}
+	_, err = planificarModulosAAB(modules, 35, []string{"feature"})
+	if err == nil || !strings.Contains(err.Error(), "entrega sin regla") {
+		t.Fatalf("fast-follow de feature no válido fue aceptado: %v", err)
+	}
+}
+
+func TestAABInventarioCreaPlanDesdeZIPConModuloAssetPack(t *testing.T) {
+	aab := filepath.Join(t.TempDir(), "plan.aab")
+	f, err := os.Create(aab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := zip.NewWriter(f)
+	entries := []struct {
+		name string
+		data []byte
+	}{
+		{"BundleConfig.pb", []byte{1}},
+		{"base/manifest/AndroidManifest.xml", []byte{1}},
+		{"assets/manifest/AndroidManifest.xml", func() []byte {
+			onDemand := elementoManifestTest(namespaceDistribucionAAB, "on-demand", nil)
+			delivery := elementoManifestTest(namespaceDistribucionAAB, "delivery", nil, onDemand)
+			module := elementoManifestTest(namespaceDistribucionAAB, "module", nil, delivery)
+			return documentoManifestTest(elementoManifestTest("", "manifest", nil, module))
+		}()},
+		{"assets/assets.pb", []byte{1}},
+	}
+	for _, entry := range entries {
+		writer, err := w.Create(entry.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Write(entry.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	modules, err := inventarioModulosAAB(aab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planificarModulosAAB(modules, 35, []string{"assets"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(plan.Seleccionados, ",") != "assets,base" {
+		t.Fatalf("el inventario no alimentó el plan del asset pack: %+v", plan)
+	}
+}
+
+func includedModulePlan(plan planAAB, name string) (bool, string) {
+	for _, module := range plan.Modulos {
+		if module.Nombre == name {
+			return module.Incluido, module.Motivo
+		}
+	}
+	return false, "módulo ausente del plan"
+}
+
+func fusingModuloPlan(plan planAAB, name string) string {
+	for _, module := range plan.Modulos {
+		if module.Nombre == name {
+			return module.Fusing
+		}
+	}
+	return "módulo ausente del plan"
+}
+
 func aabVarintTest(v uint64) []byte {
 	var b []byte
 	for v >= 0x80 {

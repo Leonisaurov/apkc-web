@@ -73,9 +73,23 @@ For previewing an AAB base module without bundletool, the Go command can write a
 apkc aab-apk -o /tmp/app-preview.apk app.aab
 ```
 
-This command is included in the Go/WASM build used by Studio. It currently accepts a single base
-module and a supported subset of protobuf resources. Bundles with feature/configuration modules
-are rejected explicitly; the output is for preview and is not signed for Android installation.
+Before converting a multi-module bundle, `aab-plan` prints a versioned JSON module plan for an
+Android SDK profile. It reports delivery, `fusing`, conditions, dependencies and a reason per
+module. It includes install-time modules whose `min-sdk`/`max-sdk` conditions match, and lets the
+caller request on-demand modules explicitly; `uses-split` dependencies are closed recursively.
+`fast-follow` is only accepted for asset packs.
+Conditions that need device hardware or country data stay unselected with a reason. The plan
+describes module selection only; it does not extract or merge the selected code/resources.
+
+```sh
+apkc aab-plan --sdk 32 app.aab
+apkc aab-plan --sdk 35 --incluir java app.aab
+```
+
+Both commands are included in the Go/WASM build used by Studio. `aab-apk` still converts only a
+single base module and a supported subset of protobuf resources. Bundles with additional modules
+are rejected explicitly; the plan output does not change that conversion boundary. The generated
+APK is for preview and is not signed for Android installation.
 
 A bundle needs one tool the SDK search cannot answer: `bundletool` is not part of `build-tools`, it is its own install. apkc takes the first of these it finds — an executable called `bundletool` on `PATH`, or a `bundletool*.jar` under `$ANDROID_HOME`, `$ANDROID_HOME/bundletool` or `~/Android/bundletool` — and starts the jar with the same `java` its `javac` came from, which is also where `jarsigner` (the only signer a bundle has) is resolved. `doctor` prints what it found, and prints nothing about bundletool when there is none, because only `--aab` asks for it. The bundle is signed with a SHA-256 digest rather than the SHA-1 this used to ask for: the JDK now reports SHA-1 as a security risk and disables it, and `jarsigner -verify` on the produced bundle is what says the signature is real.
 
