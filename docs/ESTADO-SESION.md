@@ -7,14 +7,34 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §590 — Studio presenta sesiones PTY
+### Entrega más reciente: §591 — Termux llega al primer ELF del PATH ROM
+
+El guest ejecuta el AST del script real y `nano.postinst` como hijo Go; `PATH` busca solo en la ROM,
+con topes de 4.096 bytes y 32 directorios. La DSO `getZip` real produce 29.388.903 bytes/3.490
+entradas; el script tiene 17.225 bytes, 230 sentencias y 1.540 nodos. La ruta llega a
+`/data/data/com.termux/files/usr/bin/update-alternatives`, ELF ARM64 de 42.480 bytes, hash
+`48f05e7d…c04d43ce`, pero el runner devuelve 126 porque no ejecuta ELF de proceso. Termux limpia
+`usr`/`usr-staging`; no se afirma que esté instalado.
+
+Los tests de la APK Termux real pasan en Go nativo (4.189 s) y WASM/Node (14.159 s); los focales
+shell pasan en 0.072 s. El build producción WASM mide 22.336.117 bytes (gzip `-9`: 5.462.742).
+Studio integrado pasa `node prueba.js`, `node prueba-fs-fragmento.js` y Chromium con **95/95**,
+incluyendo importación Watch AAB a OPFS/launcher y la DSO AndroidX JNI; Chromium no corre el
+bootstrap Termux. El flujo de terminal Termux aún no está conectado a la PTY del navegador.
+
+Siguiente corte: revisar la invocación real de `update-alternatives` y avanzar el ejecutable ELF
+AArch64 con `PT_INTERP`, argv/envp y syscalls/Bionic o modelar explícitamente en Go la semántica
+acotada que requiera el postinst. Luego continuar por los postinst reales, conservando cleanup;
+conectar después una PTY Termux real con entrada/salida/estado en Studio. Evidencia:
+[§591](evidencia/192-termux-rom-path-elf-frontier.md).
+
+### Entrega anterior: §590 — Studio presenta sesiones PTY
 
 El editor y la vista Pantalla muestran las PTY del modelo, salida acotada y un formulario para enviar
 texto UTF-8 más retorno de carro mediante FD/PID. La UI limita una entrada a 64 KiB y la salida en
 pantalla a 131.072 unidades; el helper de protocolo admite hasta 1 MiB. `node prueba.js` y Chromium
 pasan para modelo, límites y navegación entre pestañas. No prueban el envío a una PTY real desde el
-navegador; Termux todavía se detiene en `2>&1` y limpia su prefijo. Evidencia:
-[§590](evidencia/191-studio-terminal-pty.md).
+navegador. Evidencia: [§590](evidencia/191-studio-terminal-pty.md).
 
 ### Entrega anterior: §589 — Termux alcanza el script real de segunda etapa
 
@@ -37,14 +57,9 @@ filtro no queda verde. WASM de producción: 21.460.503 bytes (gzip 5.354.553), S
 `98f1249322faf584b17b2e96a958266d50f879f03bd2137808e613c7ff41c98e`. No se ejecutaron Chromium ni
 ART. Evidencia: [§589](evidencia/190-termux-bootstrap-shell-runtime.md).
 
-Siguiente corte: parsear las 466 líneas del script Termux real a un AST Go, incluidas ramas que el
-perfil apt no toma, sin delegar ejecución al host. El primer vertical debe completar
-`uid="$(id -u 2>&1)"` con sustitución de comandos, redirección virtual y `id` Go; el siguiente límite
-real es `ln -s` del lock y exige enlaces en un filesystem invitado escribible. Probar esos pasos en
-nativo y WASM, luego implementar las demás operaciones y herramientas por cada error real del
-bootstrap, ejecutar ELF ARM64 guest y conservar la prueba de limpieza ante fallos. Después publicar la
-PTY desde el flujo normal y verificar entrada/salida/estado desde Studio con la APK real; ampliar
-señales, `termios` y ABI con fixtures medidos.
+§591 avanza más allá de `2>&1`: las operaciones de UID, enlace, pipeline de versión, glob, chmod,
+`cd /` y el hijo `nano.postinst` ya pasan en Go. El próximo corte real es el ELF
+`update-alternatives`; ver §591 para tamaño/hash y resultado 126.
 
 ### Entrega anterior: §588 — perfil Android invitado y ciclo normal del servicio
 

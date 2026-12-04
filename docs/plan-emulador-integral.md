@@ -514,19 +514,20 @@ comportamiento; fallos con stack y método de DEX identificables.
    siendo un subconjunto ARM64 con límites explícitos.
 9. Resolver shell, filesystem, señales, syscalls, memoria y concurrencia por hitos explícitos. §586
    mantiene una sesión Go y mueve entrada/salida por PTY; §587 conecta el transporte al protocolo
-   persistente WASM con FD/PID y transcripción limitada; §589 ya llega desde la APK real a
-   `onServiceConnected`, ejecuta el DSO `getZip` y lee el script bootstrap por shebang desde la ROM
-   privada. §590 presenta PTY publicadas en el panel Terminal de Studio, aunque aún falta probar la
-   APK real desde navegador. El límite medido es `2>&1`: el parser lineal devuelve 2 y Termux limpia
-   el prefijo.
-   Implementar parser/evaluador AST Go para las 466 líneas del script real, incluso ramas inactivas;
-   el primer vertical es `uid="$(id -u 2>&1)"` con command substitution, redirección virtual e `id`
-   Go. Después el límite real es `ln -s` para el lock, que requiere un filesystem invitado escribible.
-   Validar redirecciones y sustituciones contra shell y mantener open/stat/read/write/glob en el FS
-   virtual. Luego añadir `chmod`, `dpkg`, `head`, `sed` por el backend Go y ejecutar ELF ARM64
-   con syscalls invitados para herramientas compiladas. Cada paso debe probar el script real de
-   Termux y sus postinsts; una terminal solo se marca cuando el APK instala y luego acepta
-   entrada/salida/código de salida por la UI Studio con la APK real. Después, señales, `termios`, `SIGWINCH`,
+   persistente WASM con FD/PID y transcripción limitada; §589 llega desde la APK real a
+   `onServiceConnected`, ejecuta el DSO `getZip` y lee el script por shebang desde la ROM privada.
+   §590 presenta PTY en Studio. §591 interpreta el AST real, ejecuta `nano.postinst` como hijo Go y
+   busca `update-alternatives` solo en PATH de la ROM. La ruta llega a su ELF AArch64 real y se
+   detiene con 126 porque aún no existe ejecución de ELF ejecutable; Termux limpia el prefijo.
+   Chromium verifica AAB/OPFS y JNI AndroidX, pero no conduce una PTY Termux real desde el DOM.
+   El parser/evaluador AST, command substitution y los comandos Go `id`, `ln`, `dpkg`, `head`, `sed`,
+   `chmod` y `cd` solo cubren las operaciones probadas del perfil apt; no constituyen Bash completo.
+   El FS invitado modela lecturas, metadatos, enlaces, glob y permisos acotados; no proporciona una
+   raíz Android general.
+   Siguiente: medir el ELF `update-alternatives` y decidir entre un runner de ejecutables AArch64 con
+   `PT_INTERP`, argv/envp, linker Android y syscalls/Bionic, o una semántica Go acotada comprobada con
+   el postinst real. Luego avanzar por cada error de bootstrap, conservar cleanup en fallos e integrar
+   la PTY real con entrada/salida/estado en Studio. Después: señales, `termios`, `SIGWINCH`,
    concurrencia y x86_64; Godot y un juego son pruebas de estrés. El host de este entorno no tiene
    ART, adb, emulator ni KVM.
 

@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 560 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 561 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -576,6 +576,15 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `98f1249322faf584b17b2e96a958266d50f879f03bd2137808e613c7ff41c98e`. Evidencia:
     `docs/evidencia/190-termux-bootstrap-shell-runtime.md` y
     `docs/evidencia/191-studio-terminal-pty.md`.
+    Actualización (§591, PATH ROM y frontera ELF, fecha 2026-12-04): el AST Go alcanza el
+    `nano.postinst` real; PATH se resuelve solo en la ROM y `update-alternatives` termina con 126
+    explícito, sin ejecución de ELF/host y con cleanup confirmado. Pin del emulador
+    `2565faa02ff731ef9e22ffd72a84d2630e7a71f2`, gitlink de Studio
+    `caa95c1874f0f2428dbb898ddd5556fe404f2424`, commit raíz `e6be8bf`. WASM optimizado
+    22.336.117 bytes, SHA-256 `4216d0306dea6152efec57bdb46e355ce49b40d718678f7e97e2d0dfbd462c22`;
+    gzip `-9` 5.462.742 bytes, SHA-256
+    `3a104a5c21f5a5b034efdc4bcaa6d262947e12e40e994b1d16f916f06989efa2`. Evidencia:
+    `docs/evidencia/192-termux-rom-path-elf-frontier.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

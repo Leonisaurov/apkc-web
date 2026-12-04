@@ -2434,6 +2434,20 @@ bootstrap de Termux aún se detiene en `2>&1` y limpia su prefijo.
 
 Evidencia: [`docs/evidencia/191-studio-terminal-pty.md`](evidencia/191-studio-terminal-pty.md).
 
+## §591 — Termux ejecuta postinst Go y resuelve el primer ELF ARM64 del PATH
+
+La prueba de la APK Termux oficial ejecuta el script bootstrap real de 17.225 bytes por AST Go,
+con UID 10000, `ln -s`, `dpkg --version | head | sed`, glob ROM, `chmod u+x`, raíz sintética y el
+`nano.postinst` real como hijo Go. El hijo resuelve `update-alternatives` solo dentro del `PATH` ROM:
+ELF AArch64 modo `0700`, 42.480 bytes, SHA-256
+`48f05e7daa2a947e063bdc6d478eede77619ac7d5aa2114c5bc92cf9c04d43ce`, `PT_INTERP=/system/bin/linker64`.
+El proceso devuelve 126 explícito sin dispatcher ELF/host; Termux limpia `usr` y `usr-staging` y
+no queda instalado. La misma prueba APK/DSO pasa en Go nativo (4.189 s) y WASM/Node (14.159 s), y
+los focales shell pasan en 0.072 s. El build Go/WASM mide 22.336.117 bytes y 5.462.742 gzip `-9`.
+Studio integrado pasa el suite Node y Chromium 95/0 con AAB Watch en OPFS/launcher y JNI AndroidX;
+no es una prueba de ejecución Termux en Chromium. Comandos y límites:
+[`docs/evidencia/192-termux-rom-path-elf-frontier.md`](evidencia/192-termux-rom-path-elf-frontier.md).
+
 ## §583 — Canales de bytes entre extremos de una PTY virtual
 
 El guest implementa `read`/`write` Bionic para descriptores PTY y ofrece `OpenVirtualPTYPair()` para
