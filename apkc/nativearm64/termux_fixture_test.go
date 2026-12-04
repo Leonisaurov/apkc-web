@@ -1,6 +1,7 @@
 package nativearm64
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
@@ -154,6 +155,134 @@ func TestBionicPTYWindowSizeIoctlsUseGuestMemory(t *testing.T) {
 	}
 }
 
+func TestBionicPTYReadWriteQueuesAreBoundedAndGuestOwned(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	masterFD, slaveFD, err := runtime.OpenVirtualPTYPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	buffer := probeStack
+	input := []byte("ls -la\r")
+	if err := runtime.memory.Write(buffer, input); err != nil {
+		t.Fatal(err)
+	}
+	result, err := runtime.Call(runtime.stub("write"), []uint64{uint64(masterFD), buffer, uint64(len(input))}, nil)
+	if err != nil || result != uint64(len(input)) {
+		t.Fatalf("write(master)=%d, err=%v", result, err)
+	}
+	result, err = runtime.Call(runtime.stub("read"), []uint64{uint64(slaveFD), buffer, uint64(len(input))}, nil)
+	got := make([]byte, len(input))
+	if err != nil || result != uint64(len(input)) || runtime.memory.Read(buffer, got) != nil || !bytes.Equal(got, input) {
+		t.Fatalf("slave read=%q (%d bytes), want %q; err=%v", got, result, input, err)
+	}
+	output := []byte("Termux virtual\r\n")
+	if err := runtime.memory.Write(buffer, output); err != nil {
+		t.Fatal(err)
+	}
+	result, err = runtime.Call(runtime.stub("write"), []uint64{uint64(slaveFD), buffer, uint64(len(output))}, nil)
+	if err != nil || result != uint64(len(output)) {
+		t.Fatalf("write(slave)=%d, err=%v", result, err)
+	}
+	result, err = runtime.Call(runtime.stub("read"), []uint64{uint64(masterFD), buffer, uint64(len(output))}, nil)
+	got = make([]byte, len(output))
+	if err != nil || result != uint64(len(output)) || runtime.memory.Read(buffer, got) != nil || !bytes.Equal(got, output) {
+		t.Fatalf("master read=%q (%d bytes), want %q; err=%v", got, result, output, err)
+	}
+	result, err = runtime.Call(runtime.stub("read"), []uint64{uint64(masterFD), buffer, 1}, nil)
+	if err != nil || result != 0xffffffff {
+		t.Fatalf("empty PTY read=%#x, want -1; err=%v", result, err)
+	}
+	errnoPointer, err := runtime.Call(runtime.stub("__errno"), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errno, err := runtime.memory.ReadUint(errnoPointer, 4)
+	if err != nil || errno != 11 { // EAGAIN
+		t.Fatalf("empty PTY read errno=%d, want EAGAIN (11); err=%v", errno, err)
+	}
+	result, err = runtime.Call(runtime.stub("write"), []uint64{uint64(masterFD), 0xfffffffffffffff0, 1}, nil)
+	if err != nil || result != 0xffffffff {
+		t.Fatalf("write(invalid guest pointer)=%#x, want -1; err=%v", result, err)
+	}
+	errno, err = runtime.memory.ReadUint(errnoPointer, 4)
+	if err != nil || errno != 14 { // EFAULT
+		t.Fatalf("invalid PTY write errno=%d, want EFAULT (14); err=%v", errno, err)
+	}
+	if err := runtime.memory.Write(buffer, []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	payload := bytes.Repeat([]byte("x"), maxGuestPTYQueueBytes/2+1)
+	if err := runtime.memory.Write(buffer, payload); err != nil {
+		t.Fatal(err)
+	}
+	result, err = runtime.Call(runtime.stub("write"), []uint64{uint64(masterFD), buffer, uint64(len(payload))}, nil)
+	if err != nil || result != uint64(len(payload)) {
+		t.Fatalf("first bounded PTY write=%d, want %d; err=%v", result, len(payload), err)
+	}
+	result, err = runtime.Call(runtime.stub("write"), []uint64{uint64(masterFD), buffer, uint64(len(payload))}, nil)
+	wantPartial := uint64(maxGuestPTYQueueBytes - len(payload))
+	if err != nil || result != wantPartial || len(runtime.fileDescriptors[masterFD].pty.toSlave) != maxGuestPTYQueueBytes {
+		t.Fatalf("second bounded PTY write=%d, queue=%d, want partial %d and queue %d; err=%v",
+			result, len(runtime.fileDescriptors[masterFD].pty.toSlave), wantPartial, maxGuestPTYQueueBytes, err)
+	}
+	result, err = runtime.Call(runtime.stub("write"), []uint64{uint64(masterFD), buffer, 1}, nil)
+	if err != nil || result != 0xffffffff {
+		t.Fatalf("full PTY write=%#x, want -1; err=%v", result, err)
+	}
+	errno, err = runtime.memory.ReadUint(errnoPointer, 4)
+	if err != nil || errno != 11 {
+		t.Fatalf("full PTY write errno=%d, want EAGAIN (11); err=%v", errno, err)
+	}
+	result, err = runtime.Call(runtime.stub("read"), []uint64{uint64(slaveFD), 0xfffffffffffffff0, 1}, nil)
+	if err != nil || result != 0xffffffff {
+		t.Fatalf("read(invalid guest pointer)=%#x, want -1; err=%v", result, err)
+	}
+	errno, err = runtime.memory.ReadUint(errnoPointer, 4)
+	if err != nil || errno != 14 || len(runtime.fileDescriptors[masterFD].pty.toSlave) != maxGuestPTYQueueBytes {
+		t.Fatalf("invalid PTY read errno=%d, queued bytes=%d; want EFAULT (14) and unchanged queue; err=%v",
+			errno, len(runtime.fileDescriptors[masterFD].pty.toSlave), err)
+	}
+	for _, call := range []struct {
+		name string
+		args []uint64
+	}{
+		{name: "read", args: []uint64{3, buffer, 1}},
+		{name: "write", args: []uint64{3, buffer, 1}},
+	} {
+		result, err = runtime.Call(runtime.stub(call.name), call.args, nil)
+		if err != nil || result != 0xffffffff {
+			t.Fatalf("%s(closed fd)=%#x, want -1; err=%v", call.name, result, err)
+		}
+		errno, err = runtime.memory.ReadUint(errnoPointer, 4)
+		if err != nil || errno != 9 { // EBADF
+			t.Fatalf("%s(closed fd) errno=%d, want EBADF (9); err=%v", call.name, errno, err)
+		}
+	}
+	regularFD, err := runtime.OpenVirtualFileDescriptor("regular")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []struct {
+		name string
+		args []uint64
+	}{
+		{name: "read", args: []uint64{uint64(regularFD), buffer, 1}},
+		{name: "write", args: []uint64{uint64(regularFD), buffer, 1}},
+	} {
+		result, err = runtime.Call(runtime.stub(call.name), call.args, nil)
+		if err != nil || result != 0xffffffff {
+			t.Fatalf("%s(non-PTY fd)=%#x, want -1; err=%v", call.name, result, err)
+		}
+		errno, err = runtime.memory.ReadUint(errnoPointer, 4)
+		if err != nil || errno != 95 { // ENOTSUP
+			t.Fatalf("%s(non-PTY fd) errno=%d, want ENOTSUP (95); err=%v", call.name, errno, err)
+		}
+	}
+}
+
 // TestRealTermuxARM64JNILibraryLoads verifies a published APK's actual JNI DSO. The APK is kept
 // outside the repository; set APKC_TERMUX_ELF_FIXTURE to the extracted libtermux.so to run this
 // integration check natively or under Go/WASM/Node.
@@ -232,7 +361,7 @@ func TestRealTermuxARM64JNILibraryLoads(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("resolve Termux JNI setPtyWindowSize: ok=%v err=%v", ok, err)
 	}
-	ptyFD, err := runtime.OpenVirtualPTY()
+	ptyFD, childFD, err := runtime.OpenVirtualPTYPair()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,9 +388,23 @@ func TestRealTermuxARM64JNILibraryLoads(t *testing.T) {
 	if got := runtime.fileDescriptors[ptyFD].pty.inputFlags; got != guestTermiosIUTF8 {
 		t.Fatalf("Termux JNI_setPtyUTF8Mode input flags=%#x, want %#x", got, guestTermiosIUTF8)
 	}
-	t.Logf("Termux 0.118.3 libtermux.so loaded: %d bytes, RELA relative/globdat/jump-slot=%d/%d/%d, JNI exports=%d; JNI_close ran %d instructions and closed fd %d; JNI_setPtyWindowSize stored %dx%d (%dx%d px); JNI_setPtyUTF8Mode set IUTF8",
+	buffer := probeStack
+	input := []byte("pwd\r")
+	if err := runtime.memory.Write(buffer, input); err != nil {
+		t.Fatal(err)
+	}
+	result, err := runtime.Call(runtime.stub("write"), []uint64{uint64(ptyFD), buffer, uint64(len(input))}, nil)
+	if err != nil || result != uint64(len(input)) {
+		t.Fatalf("PTY master write=%d, want %d; err=%v", result, len(input), err)
+	}
+	result, err = runtime.Call(runtime.stub("read"), []uint64{uint64(childFD), buffer, uint64(len(input))}, nil)
+	gotInput := make([]byte, len(input))
+	if err != nil || result != uint64(len(input)) || runtime.memory.Read(buffer, gotInput) != nil || !bytes.Equal(gotInput, input) {
+		t.Fatalf("PTY child read=%q (%d bytes), want %q; err=%v", gotInput, result, input, err)
+	}
+	t.Logf("Termux 0.118.3 libtermux.so loaded: %d bytes, RELA relative/globdat/jump-slot=%d/%d/%d, JNI exports=%d; JNI_close ran %d instructions and closed fd %d; JNI_setPtyWindowSize stored %dx%d (%dx%d px); JNI_setPtyUTF8Mode set IUTF8; virtual PTY transferred %q",
 		len(data), image.Relocations.Relative, image.Relocations.GlobDat, image.Relocations.JumpSlot,
-		len(wanted), closeInstructionCount, fd, columns, rows, xPixels, yPixels)
+		len(wanted), closeInstructionCount, fd, columns, rows, xPixels, yPixels, gotInput)
 }
 
 func contieneImport(imports []string, wanted string) bool {

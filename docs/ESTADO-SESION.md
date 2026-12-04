@@ -7,7 +7,32 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §582 — DSO JNI de Termux y PTY virtual Bionic
+### Entrega más reciente: §583 — I/O acotado entre extremos de PTY virtual
+
+`read` y `write` Bionic ahora transfieren bytes entre maestro y esclavo de una PTY creada por el
+guest Go. Cada dirección conserva como máximo 1 MiB; las escrituras parciales devuelven su tamaño,
+colas vacías/llenas devuelven `EAGAIN`, punteros inválidos `EFAULT` y fds inválidos `EBADF`. No hay
+espera bloqueante, disciplina de línea ni proceso asociado.
+
+La prueba pasa `ls -la\r` al extremo esclavo y `Termux virtual\r\n` de regreso. La DSO real de Termux
+configura la misma PTY con winsize e `IUTF8`; una llamada de test transporta `pwd\r`. Esto sigue
+usando `OpenVirtualPTYPair()` directamente: no ejecuta `createSubprocess`, no crea shell y la APK
+Termux continúa sin cargar la biblioteca desde su flujo normal.
+
+Tres pruebas focales nativas 0,013 s; siete pruebas Go/WASM/Node 0,551 s; suite amplia `apkc`
+92,098 s y `nativearm64` 0,098 s, con dos exclusiones por `android-stub-34-full.jar` ausente y tres aserciones
+omitidas por fixtures externos. Chromium pasa 270/0 con 598 peticiones locales, cero WebSockets y
+JNI AndroidX `2`/`1.6` en su worker. WASM: 21.222.294 bytes, SHA-256
+`532a47f4446dcc4b1735c34be6c3c46f480633c97c9e041773ce2b5b3fcd7926`.
+
+Evidencia y fixtures persistentes: [§583](evidencia/184-termux-virtual-pty-streams.md),
+`/workspace/.cache/apkc-web/fixtures/`.
+
+Siguiente: conectar lectura/escritura con un proceso guest, implementar el mínimo de
+`createSubprocess`/`waitFor` dentro del runtime Go y conducir la JNI desde el flujo de la APK. No
+abrir procesos del host ni declarar una terminal completa antes de probar comandos en la PTY.
+
+### Entrega anterior: §582 — DSO JNI de Termux y PTY virtual Bionic
 
 La APK oficial ARM64 Termux 0.118.3 (35.106.607 bytes; SHA-256
 `72fdb596045116bf5ba1b5bdf5b26fddb9acc0bd074ad9f2da9eb0ae85e83a4e`) contiene `libtermux.so`, una

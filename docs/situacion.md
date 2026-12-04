@@ -2358,3 +2358,22 @@ pruebas que omiten aserciones por APK/JSON externos ausentes. Chromium pasa 284/
 locales, cero WebSockets; su caso JNI carga AndroidX, no Termux. WASM: 21.214.036 bytes, SHA-256
 `458bfecddfea1ca14fd78540c438ae4d3fb9a4ea740b259dd62c93d05b06f24c`. Evidencia:
 [`docs/evidencia/183-termux-bionic-stdio-jni.md`](evidencia/183-termux-bionic-stdio-jni.md).
+
+## §583 — Canales de bytes entre extremos de una PTY virtual
+
+El guest implementa `read`/`write` Bionic para descriptores PTY y ofrece `OpenVirtualPTYPair()` para
+crear en Go sus extremos maestro/esclavo. Los bytes escritos por el maestro se leen desde el
+esclavo; la respuesta del esclavo vuelve al maestro. Cada dirección retiene hasta 1 MiB. Cuando la
+cola llega al tope, `write` admite un prefijo y devuelve cuántos bytes aceptó; si no cabe ninguno,
+devuelve `EAGAIN`. `read` en una cola vacía también devuelve `EAGAIN`; `EFAULT` y `EBADF` cubren
+punteros y descriptores inválidos. No se bloquea ni se ejecuta una shell.
+
+La prueba sintética intercambia `ls -la\r` y `Termux virtual\r\n` y mide errores/límites. La prueba
+con `libtermux.so` real conserva en esa pareja winsize e `IUTF8`, y transfiere `pwd\r`. La pareja la
+crea directamente el helper Go; Termux no llama aún `createSubprocess`, la APK no carga la DSO y el
+transporte no se muestra en el canvas. Tres pruebas focales nativas 0,013 s, siete pruebas Go/WASM/Node 0,551 s, y
+suite amplia `apkc` 92,098 s/`nativearm64` 0,098 s con dos exclusiones por el JAR defectuoso
+ausente y tres aserciones opcionales por APK/JSON no disponibles. Chromium termina 270/0, 598
+peticiones locales y cero WebSockets; su caso JNI AndroidX devuelve `2` y `1.6`. WASM mide
+21.222.294 bytes, SHA-256 `532a47f4446dcc4b1735c34be6c3c46f480633c97c9e041773ce2b5b3fcd7926`.
+Comandos, hashes de fixtures y límites: [`docs/evidencia/184-termux-virtual-pty-streams.md`](evidencia/184-termux-virtual-pty-streams.md).

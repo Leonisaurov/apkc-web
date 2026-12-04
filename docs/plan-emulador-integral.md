@@ -122,9 +122,11 @@ ofrece Studio.
   ejecuta seis instrucciones y cierra un fd virtual Go. `JNI_setPtyWindowSize` ejecuta `ioctl`
   `TIOCSWINSZ` y la PTY virtual devuelve las dimensiones por `TIOCGWINSZ`; ioctl ajeno responde
   `ENOTTY`. `JNI_setPtyUTF8Mode` modifica `c_iflag` mediante `TCGETS`/`TCSETS`, incluido `IUTF8`;
-  el resto de `termios` sigue fuera. `close` inválido devuelve `EBADF` por `__errno`. Aún no hay
-  I/O, señal `SIGWINCH`, shell ni proceso. APS2/RELR siguen pendientes: no apareció una tabla
-  comprimida en las 50 bibliotecas APK/AAB montadas.
+  el resto de `termios` sigue fuera. `close` inválido devuelve `EBADF` por `__errno`. §583 añade
+  `read`/`write` sobre una pareja PTY creada por Go, con colas por dirección de 1 MiB, escritura
+  parcial, `EAGAIN`, `EBADF`, `EFAULT` y `ENOTSUP`. No hay disciplina de línea, proceso ni `SIGWINCH`;
+  la pareja se crea desde tests y no desde `createSubprocess`/APK. APS2/RELR siguen pendientes: no
+  apareció una tabla comprimida en las 50 bibliotecas APK/AAB montadas.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -560,16 +562,17 @@ cero WebSockets. §582 también carga el DSO JNI real de Termux en Go nativo y W
 ejecuta seis instrucciones y cierra fd 64 en una tabla virtual Go. Cerrar dos veces devuelve
 `EBADF` por `__errno` en TLS invitado. `JNI_setPtyWindowSize` modifica la winsize de una PTY virtual
 Go mediante `TIOCSWINSZ` y `TIOCGWINSZ`; `JNI_setPtyUTF8Mode` actualiza `c_iflag` con `TCGETS` y
-`TCSETS`. No se modela el resto de `termios`, no se transmite `SIGWINCH` ni se implementa I/O o
-proceso. Como no hay una DSO APS2/RELR entre las fixtures montadas, se conserva ese formato como
-pendiente.
-Faltan asset packs, condiciones de entrega y firma/verificación desde el diálogo. Seis pruebas
-Termux/AndroidX pasan en Go/WASM/Node (0,506 s); la suite amplia pasa (`apkc` 128,969 s,
-`nativearm64` 0,106 s) con dos exclusiones justificadas por la fixture defectuosa `android-stub-34-full.jar`
-ausente. Tres pruebas omiten aserciones por fixtures APK/JSON no disponibles. Chromium pasa 284/0,
-607 peticiones del mismo origen y cero WebSockets; el JNI de Chromium es la DSO AndroidX, no la DSO
-Termux. Evidencia y artefactos reproducibles: `docs/evidencia/183-termux-bionic-stdio-jni.md` y
-`/workspace/.cache/apkc-web/fixtures/`.
+`TCSETS`. No se modela el resto de `termios`. §583 añade canales de bytes en una PTY virtual Go; la
+prueba abre esa pareja explícitamente y verifica escritura parcial, colas de 1 MiB y errores guest.
+La DSO real Termux comparte el estado de winsize/IUTF8, pero la APK aún no la carga y no hay proceso,
+shell, disciplina de línea ni `SIGWINCH`. Siete pruebas Go/WASM/Node pasan en 0,551 s; la suite
+amplia pasa (`apkc` 92,098 s, `nativearm64` 0,098 s) con dos exclusiones por falta de
+`android-stub-34-full.jar`; tres pruebas omiten aserciones por fixtures externos. Chromium pasa
+270/0, 598 peticiones locales y cero WebSockets; su JNI ejecuta AndroidX y devuelve `2`/`1.6`, no
+carga Termux. WASM: 21.222.294 bytes, SHA-256
+`532a47f4446dcc4b1735c34be6c3c46f480633c97c9e041773ce2b5b3fcd7926`. También faltan asset packs,
+condiciones de entrega y firma/verificación desde el diálogo. Evidencia reproducible:
+`docs/evidencia/184-termux-virtual-pty-streams.md` y `/workspace/.cache/apkc-web/fixtures/`.
 La secuencia JNI de callbacks externos cubre
 `String.regionMatches` hasta §567; sigue siendo un subconjunto, no resolución general de métodos del
 framework. F0 sigue activo: F-Droid, Termux,

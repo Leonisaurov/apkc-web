@@ -118,14 +118,25 @@ type guestPendingException struct {
 }
 
 type guestFileDescriptor struct {
-	kind string
-	pty  *guestPTY
+	kind    string
+	pty     *guestPTY
+	ptySide guestPTYSide
 }
 
 type guestPTY struct {
 	rows, columns, xPixels, yPixels uint16
 	inputFlags                      uint32
+	toMaster                        []byte
+	toSlave                         []byte
 }
+
+type guestPTYSide uint8
+
+const (
+	guestPTYMaster guestPTYSide = iota
+	guestPTYSlave
+	maxGuestPTYQueueBytes = 1 << 20
+)
 
 const (
 	guestTIOCGWINSZ          = uint64(0x5413)
@@ -546,7 +557,7 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.ReleaseFloatArrayElements", "JNIEnv.ReleasePrimitiveArrayCritical",
 		"JNIEnv.GetFloatArrayRegion", "JNIEnv.SetFloatArrayRegion",
 		"pthread_getspecific", "pthread_key_create", "pthread_key_delete", "pthread_setspecific",
-		"__errno", "__system_property_get", "atoi", "malloc", "free", "close", "ioctl", "__cxa_atexit",
+		"__errno", "__system_property_get", "atoi", "malloc", "free", "close", "ioctl", "read", "write", "__cxa_atexit",
 		"__cxa_finalize", "__stack_chk_fail":
 		return true
 	default:
@@ -566,7 +577,7 @@ func deferredGuestImport(name string) bool {
 		"fwrite", "grantpt", "opendir", "perror", "ptsname_r", "putenv", "readdir",
 		"setsid", "sigfillset", "sigprocmask", "strdup", "unlockpt", "waitpid", "pthread_cond_destroy",
 		"pthread_cond_init", "pthread_cond_signal", "pthread_cond_wait", "pthread_create",
-		"pthread_join", "pthread_once", "pthread_setspecific", "sprintf", "strerror", "syscall", "vsnprintf", "write":
+		"pthread_join", "pthread_once", "pthread_setspecific", "sprintf", "strerror", "syscall", "vsnprintf":
 		return true
 	default:
 		return false
@@ -2857,6 +2868,84 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		delete(r.fileDescriptors, fd)
 		c.X[0] = 0
+	case "read":
+		fd := int(int32(x0))
+		file, open := r.fileDescriptors[fd]
+		if !open {
+			if err := r.failGuestSyscall(c, 9); err != nil { // EBADF
+				return fmt.Errorf("read(%d): %w", fd, err)
+			}
+			break
+		}
+		if file.pty == nil {
+			if err := r.failGuestSyscall(c, 95); err != nil { // ENOTSUP
+				return fmt.Errorf("read(%d): %w", fd, err)
+			}
+			break
+		}
+		if x2 == 0 {
+			c.X[0] = 0
+			break
+		}
+		queue := guestPTYReadQueue(file)
+		if len(*queue) == 0 {
+			if err := r.failGuestSyscall(c, 11); err != nil { // EAGAIN
+				return fmt.Errorf("read(%d): %w", fd, err)
+			}
+			break
+		}
+		count := uint64(len(*queue))
+		if count > x2 {
+			count = x2
+		}
+		if err := c.Memory.Write(x1, (*queue)[:int(count)]); err != nil {
+			if writeErr := r.failGuestSyscall(c, 14); writeErr != nil { // EFAULT
+				return fmt.Errorf("read(%d) destination: %w", fd, writeErr)
+			}
+			break
+		}
+		*queue = (*queue)[int(count):]
+		c.X[0] = count
+	case "write":
+		fd := int(int32(x0))
+		file, open := r.fileDescriptors[fd]
+		if !open {
+			if err := r.failGuestSyscall(c, 9); err != nil { // EBADF
+				return fmt.Errorf("write(%d): %w", fd, err)
+			}
+			break
+		}
+		if file.pty == nil {
+			if err := r.failGuestSyscall(c, 95); err != nil { // ENOTSUP
+				return fmt.Errorf("write(%d): %w", fd, err)
+			}
+			break
+		}
+		if x2 == 0 {
+			c.X[0] = 0
+			break
+		}
+		queue := guestPTYWriteQueue(file)
+		room := maxGuestPTYQueueBytes - len(*queue)
+		if room <= 0 {
+			if err := r.failGuestSyscall(c, 11); err != nil { // EAGAIN
+				return fmt.Errorf("write(%d): %w", fd, err)
+			}
+			break
+		}
+		count := x2
+		if count > uint64(room) {
+			count = uint64(room)
+		}
+		payload := make([]byte, int(count))
+		if err := c.Memory.Read(x1, payload); err != nil {
+			if writeErr := r.failGuestSyscall(c, 14); writeErr != nil { // EFAULT
+				return fmt.Errorf("write(%d) source: %w", fd, writeErr)
+			}
+			break
+		}
+		*queue = append(*queue, payload...)
+		c.X[0] = count
 	case "ioctl":
 		fd := int(int32(x0))
 		file, open := r.fileDescriptors[fd]
@@ -4175,8 +4264,40 @@ func (r *Guest) OpenVirtualPTY() (int, error) {
 	}
 	file := r.fileDescriptors[fd]
 	file.pty = &guestPTY{rows: 24, columns: 80}
+	file.ptySide = guestPTYMaster
 	r.fileDescriptors[fd] = file
 	return fd, nil
+}
+
+// OpenVirtualPTYPair opens the master and slave endpoints without touching host descriptors.
+func (r *Guest) OpenVirtualPTYPair() (masterFD, slaveFD int, err error) {
+	masterFD, err = r.OpenVirtualFileDescriptor("pty-master")
+	if err != nil {
+		return -1, -1, err
+	}
+	slaveFD, err = r.OpenVirtualFileDescriptor("pty-slave")
+	if err != nil {
+		delete(r.fileDescriptors, masterFD)
+		return -1, -1, err
+	}
+	pty := &guestPTY{rows: 24, columns: 80}
+	r.fileDescriptors[masterFD] = guestFileDescriptor{kind: "pty-master", pty: pty, ptySide: guestPTYMaster}
+	r.fileDescriptors[slaveFD] = guestFileDescriptor{kind: "pty-slave", pty: pty, ptySide: guestPTYSlave}
+	return masterFD, slaveFD, nil
+}
+
+func guestPTYReadQueue(file guestFileDescriptor) *[]byte {
+	if file.ptySide == guestPTYMaster {
+		return &file.pty.toMaster
+	}
+	return &file.pty.toSlave
+}
+
+func guestPTYWriteQueue(file guestFileDescriptor) *[]byte {
+	if file.ptySide == guestPTYMaster {
+		return &file.pty.toSlave
+	}
+	return &file.pty.toMaster
 }
 
 // VirtualPTYWindowSize returns the stored row, column and pixel dimensions for a virtual PTY.
