@@ -1,0 +1,86 @@
+package nativearm64
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestParseVirtualShellScriptParsesBashWithoutExecutingIt(t *testing.T) {
+	source := []byte("#!/usr/bin/env bash\n" +
+		"items=(alpha beta)\n" +
+		"function greet() {\n" +
+		"  local name=\"${1:-world}\"\n" +
+		"  if [[ -n \"$name\" ]]; then printf 'hello %s\\n' \"$name\"; fi\n" +
+		"}\n" +
+		"greet \"$(printf '%s' guest)\" <<'EOF'\n" +
+		"payload\n" +
+		"EOF\n")
+	parsed, err := ParseVirtualShellScript(source, "synthetic-termux.sh")
+	if err != nil {
+		t.Fatalf("parse Bash fixture: %v", err)
+	}
+	if parsed.File == nil || parsed.Statements < 5 || parsed.Nodes <= parsed.Statements || parsed.MaxNesting < 5 {
+		t.Fatalf("parsed Bash AST counts = %+v; expected file, statements, nested nodes", parsed)
+	}
+	if len(parsed.File.Stmts) != 3 {
+		t.Fatalf("top-level statement count = %d, want 3", len(parsed.File.Stmts))
+	}
+}
+
+func TestParseVirtualShellScriptSyntaxErrorHasLineAndColumn(t *testing.T) {
+	_, err := ParseVirtualShellScript([]byte("echo ok\nif then\n"), "bad-script.sh")
+	parseErr, ok := err.(*VirtualShellScriptParseError)
+	if !ok {
+		t.Fatalf("parse error = %T(%v), want VirtualShellScriptParseError", err, err)
+	}
+	if parseErr.Filename != "bad-script.sh" || parseErr.Line != 2 || parseErr.Column < 1 || !strings.Contains(parseErr.Error(), "bad-script.sh:2:") {
+		t.Fatalf("parse error location = %+v (%q), want line 2 with a 1-based column", parseErr, parseErr.Error())
+	}
+}
+
+func TestParseVirtualShellScriptEnforcesIndependentLimits(t *testing.T) {
+	limits := VirtualShellScriptParseLimits{MaxSourceBytes: 5, MaxASTNodes: 100, MaxNesting: 100}
+	_, err := ParseVirtualShellScriptWithLimits([]byte("echo 123"), "source.sh", limits)
+	parseErr, ok := err.(*VirtualShellScriptParseError)
+	if !ok || parseErr.Line != 1 || parseErr.Column != 6 || !strings.Contains(parseErr.Message, "5-byte") {
+		t.Fatalf("source limit error = %#v (%v), want source.sh:1:6", err, err)
+	}
+	limits.MaxSourceBytes = 1
+	_, err = ParseVirtualShellScriptWithLimits([]byte("é"), "utf8.sh", limits)
+	parseErr, ok = err.(*VirtualShellScriptParseError)
+	if !ok || parseErr.Line != 1 || parseErr.Column != 2 {
+		t.Fatalf("UTF-8 source limit position = %#v (%v), want byte-column 2", err, err)
+	}
+
+	source := []byte("echo one\necho two\n")
+	parsed, err := ParseVirtualShellScript(source, "nodes.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits = VirtualShellScriptParseLimits{MaxSourceBytes: len(source), MaxASTNodes: parsed.Nodes - 1, MaxNesting: parsed.MaxNesting + 1}
+	_, err = ParseVirtualShellScriptWithLimits(source, "nodes.sh", limits)
+	parseErr, ok = err.(*VirtualShellScriptParseError)
+	if !ok || !strings.Contains(parseErr.Message, "node limit") || parseErr.Line < 1 || parseErr.Column < 1 {
+		t.Fatalf("AST node limit error = %#v (%v), want a located node-limit error", err, err)
+	}
+
+	deep := []byte("if true; then if true; then :; fi; fi\n")
+	parsed, err = ParseVirtualShellScript(deep, "depth.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits = VirtualShellScriptParseLimits{MaxSourceBytes: len(deep), MaxASTNodes: parsed.Nodes + 1, MaxNesting: parsed.MaxNesting - 1}
+	_, err = ParseVirtualShellScriptWithLimits(deep, "depth.sh", limits)
+	parseErr, ok = err.(*VirtualShellScriptParseError)
+	if !ok || !strings.Contains(parseErr.Message, "nesting") || parseErr.Line < 1 || parseErr.Column < 1 {
+		t.Fatalf("AST nesting limit error = %#v (%v), want a located nesting error", err, err)
+	}
+}
+
+func TestParseVirtualShellScriptRejectsInvalidLimits(t *testing.T) {
+	_, err := ParseVirtualShellScriptWithLimits([]byte(":"), "invalid-limits.sh", VirtualShellScriptParseLimits{})
+	parseErr, ok := err.(*VirtualShellScriptParseError)
+	if !ok || parseErr.Line != 1 || parseErr.Column != 1 || !strings.Contains(parseErr.Message, "positive") {
+		t.Fatalf("invalid limits error = %#v (%v), want line 1 column 1", err, err)
+	}
+}

@@ -17,13 +17,15 @@ quien lo copia de su `GOROOT` (`$(go env GOROOT)/lib/wasm/wasm_exec.js`).
 
 ## Dependencias Go del fork
 
-`apkc/go.mod` declara tres dependencias que no son propias y que `go version -m` lista en el
+`apkc/go.mod` declara cuatro dependencias que no son propias y que `go version -m` lista en el
 binario `apkc` compilado desde el fork (medición en `docs/evidencia/15-apps-reales.md`):
 
 - `github.com/fsnotify/fsnotify` v1.10.1, licencia BSD de tres cláusulas (The Go Authors y los
   autores de fsnotify).
 - `github.com/hashicorp/go-version` v1.6.0, licencia MPL 2.0.
-- `golang.org/x/sys` v0.13.0, licencia BSD de tres cláusulas de The Go Authors; es indirecta.
+- `golang.org/x/sys` v0.33.0, licencia BSD de tres cláusulas de The Go Authors; es indirecta.
+- `mvdan.cc/sh/v3` v3.12.0, licencia BSD de tres cláusulas, Copyright (c) 2016, Daniel Martí
+  <mvdan@mvdan.cc>. Se usa solo el paquete `syntax`; `interp` no se importa ni se usa.
 
 Cada una viaja con el texto de su licencia en el módulo del que se descarga; no se copia a este
 repositorio.
