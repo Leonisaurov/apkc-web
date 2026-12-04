@@ -123,6 +123,8 @@ type guestFileDescriptor struct {
 	ptySide guestPTYSide
 }
 
+type guestProcess struct{ waitStatus uint32 }
+
 type guestPTY struct {
 	rows, columns, xPixels, yPixels uint16
 	inputFlags                      uint32
@@ -145,6 +147,8 @@ const (
 	guestTCSETS              = uint64(0x5402)
 	guestTermiosSize         = 36
 	guestTermiosIUTF8 uint32 = 1 << 14
+	guestWaitNoHang          = uint32(1)
+	maxGuestProcesses        = 1024
 )
 
 type guestObjectArray struct {
@@ -399,6 +403,8 @@ type Guest struct {
 	stringBuffers         map[uint64]any
 	fileDescriptors       map[int]guestFileDescriptor
 	nextFileDescriptor    int
+	processes             map[int]guestProcess
+	nextProcessID         int
 	registered            []NativeMethod
 	logs                  []GuestLog
 	nextRef               uint64
@@ -427,8 +433,8 @@ func NewGuest(api int) (*Guest, error) {
 		fileDescriptors: map[int]guestFileDescriptor{
 			0: {kind: "stdin"}, 1: {kind: "stdout"}, 2: {kind: "stderr"},
 		},
-		nextFileDescriptor: 64,
-		loaded:             map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{},
+		nextFileDescriptor: 64, processes: map[int]guestProcess{}, nextProcessID: 1000,
+		loaded: map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{},
 		jniLoaded: map[string]bool{}, initDone: map[string]bool{}, libraryNeeded: map[string][]string{},
 		pthreadKeys: map[uint32]uint64{}, pthreadValues: map[uint32]uint64{}, nextPthreadKey: 1,
 		pthreadMutexes: map[uint64]bool{},
@@ -557,7 +563,7 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.ReleaseFloatArrayElements", "JNIEnv.ReleasePrimitiveArrayCritical",
 		"JNIEnv.GetFloatArrayRegion", "JNIEnv.SetFloatArrayRegion",
 		"pthread_getspecific", "pthread_key_create", "pthread_key_delete", "pthread_setspecific",
-		"__errno", "__system_property_get", "atoi", "malloc", "free", "close", "ioctl", "read", "write", "__cxa_atexit",
+		"__errno", "__system_property_get", "atoi", "malloc", "free", "close", "ioctl", "read", "write", "waitpid", "__cxa_atexit",
 		"__cxa_finalize", "__stack_chk_fail":
 		return true
 	default:
@@ -575,7 +581,7 @@ func deferredGuestImport(name string) bool {
 		"__open_2", "abort", "asprintf", "chdir", "clearenv", "closedir", "dirfd",
 		"dl_iterate_phdr", "dup2", "execvp", "exit", "fflush", "fork", "fputc", "fputs",
 		"fwrite", "grantpt", "opendir", "perror", "ptsname_r", "putenv", "readdir",
-		"setsid", "sigfillset", "sigprocmask", "strdup", "unlockpt", "waitpid", "pthread_cond_destroy",
+		"setsid", "sigfillset", "sigprocmask", "strdup", "unlockpt", "pthread_cond_destroy",
 		"pthread_cond_init", "pthread_cond_signal", "pthread_cond_wait", "pthread_create",
 		"pthread_join", "pthread_once", "pthread_setspecific", "sprintf", "strerror", "syscall", "vsnprintf":
 		return true
@@ -2946,6 +2952,46 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		*queue = append(*queue, payload...)
 		c.X[0] = count
+	case "waitpid":
+		pid := int(int32(x0))
+		options := uint32(x2)
+		if options&^guestWaitNoHang != 0 {
+			if err := r.failGuestSyscall(c, 22); err != nil { // EINVAL
+				return fmt.Errorf("waitpid options %#x: %w", options, err)
+			}
+			break
+		}
+		if pid == 0 || pid < -1 {
+			if err := r.failGuestSyscall(c, 95); err != nil { // ENOTSUP: process groups are not modeled
+				return fmt.Errorf("waitpid process group %d: %w", pid, err)
+			}
+			break
+		}
+		if pid == -1 {
+			pid = 0
+			for candidate := range r.processes {
+				if pid == 0 || candidate < pid {
+					pid = candidate
+				}
+			}
+		}
+		process, exists := r.processes[pid]
+		if !exists {
+			if err := r.failGuestSyscall(c, 10); err != nil { // ECHILD
+				return fmt.Errorf("waitpid(%d): %w", pid, err)
+			}
+			break
+		}
+		if x1 != 0 {
+			if err := c.Memory.WriteUint(x1, 4, uint64(process.waitStatus)); err != nil {
+				if writeErr := r.failGuestSyscall(c, 14); writeErr != nil { // EFAULT
+					return fmt.Errorf("waitpid(%d) status: %w", pid, writeErr)
+				}
+				break
+			}
+		}
+		delete(r.processes, pid)
+		c.X[0] = uint64(uint32(pid))
 	case "ioctl":
 		fd := int(int32(x0))
 		file, open := r.fileDescriptors[fd]
@@ -4248,6 +4294,24 @@ func (r *Guest) OpenVirtualFileDescriptor(kind string) (int, error) {
 		return fd, nil
 	}
 	return -1, fmt.Errorf("no guest file descriptor slot available")
+}
+
+// RegisterVirtualChild records a child that already exited normally with the supplied code.
+// It is the deterministic process boundary used by guest waitpid until command execution exists.
+func (r *Guest) RegisterVirtualChild(exitCode int) (int, error) {
+	if exitCode < 0 || exitCode > 255 {
+		return -1, fmt.Errorf("virtual child exit code %d outside 0..255", exitCode)
+	}
+	if len(r.processes) >= maxGuestProcesses {
+		return -1, fmt.Errorf("guest process limit (%d) reached", maxGuestProcesses)
+	}
+	pid := r.nextProcessID
+	if pid < 1 {
+		pid = 1000
+	}
+	r.nextProcessID = pid + 1
+	r.processes[pid] = guestProcess{waitStatus: uint32(exitCode) << 8}
+	return pid, nil
 }
 
 // VirtualFileDescriptorOpen reports whether fd still belongs to this guest process.

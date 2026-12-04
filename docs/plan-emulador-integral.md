@@ -124,8 +124,12 @@ ofrece Studio.
   `ENOTTY`. `JNI_setPtyUTF8Mode` modifica `c_iflag` mediante `TCGETS`/`TCSETS`, incluido `IUTF8`;
   el resto de `termios` sigue fuera. `close` inválido devuelve `EBADF` por `__errno`. §583 añade
   `read`/`write` sobre una pareja PTY creada por Go, con colas por dirección de 1 MiB, escritura
-  parcial, `EAGAIN`, `EBADF`, `EFAULT` y `ENOTSUP`. No hay disciplina de línea, proceso ni `SIGWINCH`;
-  la pareja se crea desde tests y no desde `createSubprocess`/APK. APS2/RELR siguen pendientes: no
+  parcial, `EAGAIN`, `EBADF`, `EFAULT` y `ENOTSUP`. §584 ejecuta desde la APK Termux real el `<clinit>`
+  DEX que carga la DSO real; `setPtyWindowSize`, `waitFor` y `close` cruzan DEX→JNI→ARM64. `waitFor`
+  reapa un hijo virtual ya completado que el test registró desde Go con estado de salida 37. El
+  `waitpid` invitado acepta PID positivo/`-1`, `WNOHANG` y estado opcional, pero todavía no existe
+  creación ni ejecución de procesos. La PTY y el hijo siguen preparándose desde test: no hay
+  `createSubprocess`, shell, disciplina de línea ni `SIGWINCH`. APS2/RELR siguen pendientes: no
   apareció una tabla comprimida en las 50 bibliotecas APK/AAB montadas.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
@@ -497,9 +501,15 @@ comportamiento; fallos con stack y método de DEX identificables.
    `PT_DYNAMIC`, usa `DT_HASH` o `DT_GNU_HASH` y carga la DSO AndroidX real aun sin section headers;
    sigue siendo un corte AArch64 y RELA, no cubre formatos de relocación compactados. La ruta sigue
    siendo un subconjunto ARM64 con límites explícitos.
-9. Resolver señales, syscalls, memoria y concurrencia por hitos explícitos. Probar x86_64 después de
-   ARM64; Godot y un juego son pruebas de estrés. Termux requiere además shell, pseudo terminal y
-   filesystem. El host no tiene ART, adb, emulator ni KVM.
+9. Resolver señales, syscalls, memoria y concurrencia por hitos explícitos. Para Termux, el siguiente
+   hito ejecutable es llamar `createSubprocess` desde el DEX real y su DSO real; modelar en Go el
+   proceso hijo, sus descriptores y el estado que consume `waitpid`, sin abrir procesos del host.
+   Separar creación y terminación antes de añadir comandos; después, un intérprete de shell Go debe
+   probar una orden de extremo a extremo, con bytes que recorran JNI→PTY→`read`/`write`→canvas. La
+   prueba debe incluir errores de comando y cierre, además de salida correcta. No marcar Terminal
+   hasta que el botón de la APK llegue a esa ruta. Probar x86_64 después de ARM64; Godot y un juego
+   son pruebas de estrés. Termux requiere además shell, pseudo terminal y filesystem. El host no
+   tiene ART, adb, emulator ni KVM.
 
 
 **Criterio de cierre:** la primera prueba mínima ya pasa con la APK fixture Glide de §§516-517: la
@@ -564,15 +574,17 @@ ejecuta seis instrucciones y cierra fd 64 en una tabla virtual Go. Cerrar dos ve
 Go mediante `TIOCSWINSZ` y `TIOCGWINSZ`; `JNI_setPtyUTF8Mode` actualiza `c_iflag` con `TCGETS` y
 `TCSETS`. No se modela el resto de `termios`. §583 añade canales de bytes en una PTY virtual Go; la
 prueba abre esa pareja explícitamente y verifica escritura parcial, colas de 1 MiB y errores guest.
-La DSO real Termux comparte el estado de winsize/IUTF8, pero la APK aún no la carga y no hay proceso,
-shell, disciplina de línea ni `SIGWINCH`. Siete pruebas Go/WASM/Node pasan en 0,551 s; la suite
-amplia pasa (`apkc` 92,098 s, `nativearm64` 0,098 s) con dos exclusiones por falta de
+§584 usa la APK Termux real: su DEX ejecuta `System.loadLibrary`, carga su DSO y despacha
+`setPtyWindowSize`, `waitFor` y `close`. `waitFor` reapa un hijo ya terminado y registrado por Go;
+no se crea proceso ni se ejecuta comando. Siete pruebas Go/WASM/Node pasan en 0,551 s; la suite
+amplia posterior pasa (`apkc` 103,353 s, `nativearm64` 0,097 s) con dos exclusiones por falta de
 `android-stub-34-full.jar`; tres pruebas omiten aserciones por fixtures externos. Chromium pasa
-270/0, 598 peticiones locales y cero WebSockets; su JNI ejecuta AndroidX y devuelve `2`/`1.6`, no
-carga Termux. WASM: 21.222.294 bytes, SHA-256
-`532a47f4446dcc4b1735c34be6c3c46f480633c97c9e041773ce2b5b3fcd7926`. También faltan asset packs,
+270/0, 600 peticiones locales y cero WebSockets; su JNI ejecuta AndroidX y devuelve `2`/`1.6`, no
+carga Termux. WASM: 21.225.758 bytes, SHA-256
+`356c6fd903574e6a31ef9fc2f4b7f360f0c79193bd1247634014caf4af598e1a`. También faltan asset packs,
 condiciones de entrega y firma/verificación desde el diálogo. Evidencia reproducible:
-`docs/evidencia/184-termux-virtual-pty-streams.md` y `/workspace/.cache/apkc-web/fixtures/`.
+`docs/evidencia/184-termux-virtual-pty-streams.md`,
+`docs/evidencia/185-termux-real-dex-jni-waitpid.md` y `/workspace/.cache/apkc-web/fixtures/`.
 La secuencia JNI de callbacks externos cubre
 `String.regionMatches` hasta §567; sigue siendo un subconjunto, no resolución general de métodos del
 framework. F0 sigue activo: F-Droid, Termux,

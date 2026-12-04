@@ -283,6 +283,61 @@ func TestBionicPTYReadWriteQueuesAreBoundedAndGuestOwned(t *testing.T) {
 	}
 }
 
+func TestBionicWaitpidReapsRegisteredGuestChild(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := runtime.RegisterVirtualChild(37)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statusPointer := probeStack
+	result, err := runtime.Call(runtime.stub("waitpid"), []uint64{uint64(pid), statusPointer, 0}, nil)
+	if err != nil || result != uint64(pid) {
+		t.Fatalf("waitpid(%d)=%d, want pid; err=%v", pid, result, err)
+	}
+	status, err := runtime.memory.ReadUint(statusPointer, 4)
+	if err != nil || status != 37<<8 {
+		t.Fatalf("waitpid status=%#x, want exit 37 encoded as %#x; err=%v", status, 37<<8, err)
+	}
+	if _, exists := runtime.processes[pid]; exists {
+		t.Fatalf("waitpid did not reap guest process %d", pid)
+	}
+
+	pid, err = runtime.RegisterVirtualChild(9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err = runtime.Call(runtime.stub("waitpid"), []uint64{uint64(pid), 0xfffffffffffffff0, 0}, nil)
+	if err != nil || result != 0xffffffff {
+		t.Fatalf("waitpid(invalid status)=%#x, want -1; err=%v", result, err)
+	}
+	errnoPointer, err := runtime.Call(runtime.stub("__errno"), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errno, err := runtime.memory.ReadUint(errnoPointer, 4)
+	if err != nil || errno != 14 {
+		t.Fatalf("waitpid invalid status errno=%d, want EFAULT (14); err=%v", errno, err)
+	}
+	if _, exists := runtime.processes[pid]; !exists {
+		t.Fatalf("waitpid with invalid status reaped guest process %d", pid)
+	}
+	result, err = runtime.Call(runtime.stub("waitpid"), []uint64{uint64(pid), 0, uint64(guestWaitNoHang)}, nil)
+	if err != nil || result != uint64(pid) {
+		t.Fatalf("waitpid(WNOHANG)=%d, want completed pid %d; err=%v", result, pid, err)
+	}
+	result, err = runtime.Call(runtime.stub("waitpid"), []uint64{uint64(pid), 0, 0}, nil)
+	if err != nil || result != 0xffffffff {
+		t.Fatalf("waitpid(reaped child)=%#x, want -1; err=%v", result, err)
+	}
+	errno, err = runtime.memory.ReadUint(errnoPointer, 4)
+	if err != nil || errno != 10 { // ECHILD
+		t.Fatalf("waitpid reaped child errno=%d, want ECHILD (10); err=%v", errno, err)
+	}
+}
+
 // TestRealTermuxARM64JNILibraryLoads verifies a published APK's actual JNI DSO. The APK is kept
 // outside the repository; set APKC_TERMUX_ELF_FIXTURE to the extracted libtermux.so to run this
 // integration check natively or under Go/WASM/Node.

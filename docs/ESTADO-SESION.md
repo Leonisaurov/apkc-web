@@ -7,7 +7,28 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §583 — I/O acotado entre extremos de PTY virtual
+### Entrega más reciente: §584 — DEX real de Termux a DSO JNI y `waitpid`
+
+La APK oficial ARM64 aporta tanto `classes14.dex` como `libtermux.so`: el inicializador DEX real
+ejecuta `System.loadLibrary("termux")`, y sus métodos nativos reales configuran la PTY, esperan un
+hijo invitado y cierran un descriptor. `waitpid` ya conserva/reapa estados de salida registrados
+por Go, pero el test registra un hijo que ya terminó con código 37; todavía no se crean procesos ni
+se ejecutan comandos.
+
+La integración pasa en Go nativo y Go/WASM/Node. Chromium pasa 270/0, con 600 peticiones locales y
+cero WebSockets; su fixture JNI sigue siendo AndroidX, no Termux. La suite amplia pasa en `apkc`
+103,353 s y `nativearm64` 0,097 s, con dos pruebas excluidas por el stub completo ausente y tres
+aserciones omitidas por fixtures externos. WASM de producción: 21.225.758 bytes, SHA-256
+`356c6fd903574e6a31ef9fc2f4b7f360f0c79193bd1247634014caf4af598e1a`.
+
+Evidencia: [§584](evidencia/185-termux-real-dex-jni-waitpid.md); fixtures persistentes en
+`/workspace/.cache/apkc-web/fixtures/`.
+
+Siguiente corte: implementar `createSubprocess` dentro de Go y conectar DEX, DSO, PTY y `waitpid`
+sin procesos del host. La siguiente prueba debe distinguir creación de proceso, comandos ejecutados
+y bytes realmente intercambiados; la terminal completa sigue pendiente.
+
+### Entrega anterior: §583 — I/O acotado entre extremos de PTY virtual
 
 `read` y `write` Bionic ahora transfieren bytes entre maestro y esclavo de una PTY creada por el
 guest Go. Cada dirección conserva como máximo 1 MiB; las escrituras parciales devuelven su tamaño,

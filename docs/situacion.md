@@ -2359,6 +2359,24 @@ locales, cero WebSockets; su caso JNI carga AndroidX, no Termux. WASM: 21.214.03
 `458bfecddfea1ca14fd78540c438ae4d3fb9a4ea740b259dd62c93d05b06f24c`. Evidencia:
 [`docs/evidencia/183-termux-bionic-stdio-jni.md`](evidencia/183-termux-bionic-stdio-jni.md).
 
+## §584 — DEX real de Termux, JNI ARM64 y waitpid virtual
+
+La prueba abre la APK oficial ARM64 Termux 0.118.3 y ejecuta su `classes14.dex`: el inicializador
+real de `com.termux.terminal.JNI` llama `System.loadLibrary("termux")` y carga el `libtermux.so`
+extraído de esa misma APK. Tres métodos nativos reales se despachan desde DEX: `setPtyWindowSize`
+configura 113×37 celdas (904×592 píxeles), `waitFor` obtiene el código 37 de un hijo invitado que
+Go registró como ya terminado, y `close` cierra un descriptor virtual. El estado de salida atraviesa
+DEX→JNI→ARM64→Bionic `waitpid`→guest Go. Esto prueba el reapado de un hijo completado, no la creación,
+ejecución o espera de un proceso activo; el proceso y la PTY siguen siendo fixtures explícitas de
+test. La Activity Termux todavía no carga la DSO por su recorrido normal.
+
+La prueba DEX/JNI pasa en Go nativo y WASM/Node. La suite amplia termina `apkc` en 103,353 s y
+`nativearm64` en 0,097 s, con dos exclusiones por `android-stub-34-full.jar` ausente y tres
+aserciones opcionales sin fixtures. Chromium pasa 270/0, con 600 solicitudes del mismo origen y
+cero WebSockets; su JNI carga AndroidX y devuelve `2`/`1.6`, no ejecuta Termux. WASM mide
+21.225.758 bytes, SHA-256 `356c6fd903574e6a31ef9fc2f4b7f360f0c79193bd1247634014caf4af598e1a`.
+Comandos y límites: [`docs/evidencia/185-termux-real-dex-jni-waitpid.md`](evidencia/185-termux-real-dex-jni-waitpid.md).
+
 ## §583 — Canales de bytes entre extremos de una PTY virtual
 
 El guest implementa `read`/`write` Bionic para descriptores PTY y ofrece `OpenVirtualPTYPair()` para
