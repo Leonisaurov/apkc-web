@@ -7,7 +7,20 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §567 — callback JNI a `String.regionMatches`
+### Entrega más reciente: §568 — conversión AAB base-only Go/WASM
+
+Studio acepta `.aab` por selector y arrastre, ejecuta `apkc aab-apk` en Go/WASM y abre el APK sin
+firma en preview. El fixture de 5.932 bytes produjo la misma salida JSON que la APK universal de
+bundletool 1.18.3: paquete `com.hola.apkcstudio`, `.MainActivity`, `res/layout/main.xml`. APK Go
+4.076 bytes (`5fbe608d…`); JSON `394b6ac6…`; WASM `20.269.962` bytes (`48c0609e…`). Chromium y
+`node prueba.js` pasan. Dos AAB externos multi-módulo validados por bundletool reciben rechazo
+expreso que enumera módulos (`runtime`; `assets, initialInstall, java`). Suite amplia `121.228 s`
+con seis exclusiones por fixtures externas ausentes. No convierte splits/features, no firma ni
+instala; F2.2 sigue abierto. Evidencia: [`docs/evidencia/169-aab-base-go-wasm-preview.md`](evidencia/169-aab-base-go-wasm-preview.md).
+Studio: `0d7a003ab836d3b6a363b55f6d22cda3bf85a1df`; pin de `apkc-emulador`:
+`5a7622ba57fad2de3c9ab722055b90fc9473a5b0`.
+
+### Entrega anterior: §567 — callback JNI a `String.regionMatches`
 
 Se añadieron ambos overloads de `regionMatches`, con límites y comparación en unidades UTF-16,
 región vacía, longitud negativa de Java 17, null y case folding en puntos suplementarios. La DSO
@@ -21,7 +34,7 @@ Chromium 270/0, 604 solicitudes locales y cero WebSockets. `node prueba.js` y bu
 `1af9e113b43dc26ab4defd3ffa8605c6a88138ed`. Evidencia:
 [`docs/evidencia/168-jni-string-regionmatches-callback.md`](evidencia/168-jni-string-regionmatches-callback.md).
 
-Siguiente frente: F2.2, convertir un AAB externo en APK(s) utilizables por preview y compilar una app.
+Siguiente frente: F2.2, leer los manifests `dist:delivery` de módulos feature y clasificar splits sin omitir contenido; F3 Kotlin/Compose continúa pendiente.
 
 ### Entrega anterior: §564 — callback JNI a `String.lastIndexOf(String)`
 

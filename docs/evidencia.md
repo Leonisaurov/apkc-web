@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§567` (537 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§568` (538 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -582,6 +582,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §565 | Una DSO ARM64 llama `String.endsWith(String)` con `CallBooleanMethodA`; compara sufijos UTF-16 | [166-jni-string-endswith-callback.md](evidencia/166-jni-string-endswith-callback.md) |
 | §566 | Una DSO ARM64 llama `String.equalsIgnoreCase(String)` con `CallBooleanMethodA`; contrasta mapeos simples Unicode con Java 17 | [167-jni-string-equalsignorecase-callback.md](evidencia/167-jni-string-equalsignorecase-callback.md) |
 | §567 | Una DSO ARM64 llama `String.regionMatches(boolean,int,String,int,int)` con cinco `jvalue` por `CallBooleanMethodA` | [168-jni-string-regionmatches-callback.md](evidencia/168-jni-string-regionmatches-callback.md) |
+| §568 | AAB base-only: conversión Go/WASM y preview equivalente; rechazo explícito de bundles con módulos extra | [169-aab-base-go-wasm-preview.md](evidencia/169-aab-base-go-wasm-preview.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

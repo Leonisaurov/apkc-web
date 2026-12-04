@@ -67,6 +67,16 @@ To build APK with custom key store run `apkc build --keystore "/path/to/keystore
 
 To build AAB run `apkc build --aab`. Output file will be at `build/app.{apk/aab}`.
 
+For previewing an AAB base module without bundletool, the Go command can write an unsigned APK:
+
+```sh
+apkc aab-apk -o /tmp/app-preview.apk app.aab
+```
+
+This command is included in the Go/WASM build used by Studio. It currently accepts a single base
+module and a supported subset of protobuf resources. Bundles with feature/configuration modules
+are rejected explicitly; the output is for preview and is not signed for Android installation.
+
 A bundle needs one tool the SDK search cannot answer: `bundletool` is not part of `build-tools`, it is its own install. apkc takes the first of these it finds — an executable called `bundletool` on `PATH`, or a `bundletool*.jar` under `$ANDROID_HOME`, `$ANDROID_HOME/bundletool` or `~/Android/bundletool` — and starts the jar with the same `java` its `javac` came from, which is also where `jarsigner` (the only signer a bundle has) is resolved. `doctor` prints what it found, and prints nothing about bundletool when there is none, because only `--aab` asks for it. The bundle is signed with a SHA-256 digest rather than the SHA-1 this used to ask for: the JDK now reports SHA-1 as a security risk and disables it, and `jarsigner -verify` on the produced bundle is what says the signature is real.
 
 Turning that bundle into what a device installs is not apkc's step, and one thing about it is worth knowing on Termux: bundletool's jar carries its own `aapt2` for Linux and runs it unless told otherwise, which does not execute on Android. Hand it the SDK's binary — `build-apks --aapt2 "$ANDROID_HOME/build-tools/<version>/aapt2"` — and the universal apk it generates verifies with `apksigner` like any other.

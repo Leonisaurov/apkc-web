@@ -2119,3 +2119,13 @@ WASM/Node 1.612 s, suite amplia 132.892 s con seis exclusiones; Chromium **270/0
 locales y cero WebSockets. APK 2.104 B (`a3899606…`), DSO 4.928 B (`7b48e9c3…`), WASM 20.086.814 B
 (`f197a2f2…`) y gzip 4.962.950 B (`8918e3f3…`). Evidencia:
 [`docs/evidencia/166-jni-string-endswith-callback.md`](evidencia/166-jni-string-endswith-callback.md).
+## §568 — conversión base-only de AAB en Go/WASM
+
+El selector y los tres canvas de preview aceptan `.aab`; Studio ejecuta el comando Go/WASM
+`aab-apk` y abre una APK temporal sin firma. Para el AAB generado por la build Go de Studio,
+`apkc preview --sin-ejecutar` devuelve el mismo JSON que la APK universal de bundletool 1.18.3.
+El conversor detecta y rechaza módulos adicionales: en dos bundles públicos enumera `runtime` y
+`assets, initialInstall, java`. Suite Go amplia y pruebas de Chromium pasan con las exclusiones
+externas descritas en [§568](evidencia/169-aab-base-go-wasm-preview.md). Siguen pendientes la
+selección/fusión de splits y features, firma de la salida, instalación ART y el soporte de recursos
+fuera del subconjunto actual.
