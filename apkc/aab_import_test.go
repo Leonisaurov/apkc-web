@@ -92,6 +92,123 @@ func TestAABImportadorRechazaModulosSinOmitirlos(t *testing.T) {
 	}
 }
 
+func TestAABManifiestoFeatureClasificaEntregaCondicionalYDependencias(t *testing.T) {
+	dist := namespaceDistribucionAAB
+	android := namespaceAndroidAAB
+	maxSDK := elementoManifestTest(dist, "max-sdk", [][]byte{aabAttrTest(dist, "value", "32")})
+	conditions := elementoManifestTest(dist, "conditions", nil, maxSDK)
+	installTime := elementoManifestTest(dist, "install-time", nil, conditions)
+	delivery := elementoManifestTest(dist, "delivery", nil, installTime)
+	fusing := elementoManifestTest(dist, "fusing", [][]byte{aabAttrTest(dist, "include", "false")})
+	module := elementoManifestTest(dist, "module", nil, delivery, fusing)
+	usesSplit := elementoManifestTest("", "uses-split", [][]byte{aabAttrTest(android, "name", "shared")})
+	manifest := documentoManifestTest(elementoManifestTest("", "manifest", nil, module, usesSplit))
+
+	got, err := resumenManifiestoModuloAAB(manifest, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.tipo != "feature" || got.entrega != "install-time condicional" || got.fusion != "excluido" ||
+		strings.Join(got.condiciones, ",") != "max-sdk=32" || strings.Join(got.dependencias, ",") != "shared" {
+		t.Fatalf("el manifest de feature perdió su entrega o dependencias: %+v", got)
+	}
+}
+
+func TestAABManifiestoAssetPackOnDemandYFastFollow(t *testing.T) {
+	onDemand := elementoManifestTest(namespaceDistribucionAAB, "on-demand", nil)
+	module := elementoManifestTest(namespaceDistribucionAAB, "module", nil,
+		elementoManifestTest(namespaceDistribucionAAB, "delivery", nil, onDemand))
+	got, err := resumenManifiestoModuloAAB(documentoManifestTest(
+		elementoManifestTest("", "manifest", nil, module)), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.tipo != "asset pack" || got.entrega != "on-demand" {
+		t.Fatalf("el asset pack on-demand quedó mal clasificado: %+v", got)
+	}
+
+	fastFollow := elementoManifestTest(namespaceDistribucionAAB, "fast-follow", nil)
+	module = elementoManifestTest(namespaceDistribucionAAB, "module", nil,
+		elementoManifestTest(namespaceDistribucionAAB, "delivery", nil, fastFollow))
+	got, err = resumenManifiestoModuloAAB(documentoManifestTest(
+		elementoManifestTest("", "manifest", nil, module)), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.entrega != "fast-follow" {
+		t.Fatalf("fast-follow quedó mal clasificado: %+v", got)
+	}
+}
+
+func TestAABManifiestoProtoRechazaArbolProfundo(t *testing.T) {
+	var child []byte = elementoManifestTest("", "leaf", nil)
+	for i := 0; i < maxProfundidadManifestAAB+2; i++ {
+		child = elementoManifestTest("", "node", nil, child)
+	}
+	err := func() error {
+		_, err := arbolManifestProtoAAB(documentoManifestTest(child))
+		return err
+	}()
+	if err == nil || !strings.Contains(err.Error(), "supera") {
+		t.Fatalf("el manifest con profundidad excesiva no se rechazó: %v", err)
+	}
+}
+
+func TestAABManifiestoRechazaDeclaracionesDeEntregaDuplicadas(t *testing.T) {
+	module := elementoManifestTest(namespaceDistribucionAAB, "module",
+		[][]byte{aabAttrTest(namespaceDistribucionAAB, "onDemand", "true")},
+		elementoManifestTest(namespaceDistribucionAAB, "delivery", nil,
+			elementoManifestTest(namespaceDistribucionAAB, "on-demand", nil)))
+	_, err := resumenManifiestoModuloAAB(documentoManifestTest(
+		elementoManifestTest("", "manifest", nil, module)), false)
+	if err == nil || !strings.Contains(err.Error(), "combina") {
+		t.Fatalf("se aceptaron las sintaxis de entrega antigua y nueva juntas: %v", err)
+	}
+}
+
+func aabVarintTest(v uint64) []byte {
+	var b []byte
+	for v >= 0x80 {
+		b = append(b, byte(v)|0x80)
+		v >>= 7
+	}
+	return append(b, byte(v))
+}
+
+func aabBytesFieldTest(number int, value []byte) []byte {
+	b := aabVarintTest(uint64(number<<3 | 2))
+	b = append(b, aabVarintTest(uint64(len(value)))...)
+	return append(b, value...)
+}
+
+func aabAttrTest(namespace, name, value string) []byte {
+	var out []byte
+	if namespace != "" {
+		out = append(out, aabBytesFieldTest(1, []byte(namespace))...)
+	}
+	out = append(out, aabBytesFieldTest(2, []byte(name))...)
+	return append(out, aabBytesFieldTest(3, []byte(value))...)
+}
+
+func elementoManifestTest(namespace, name string, attrs [][]byte, children ...[]byte) []byte {
+	var element []byte
+	if namespace != "" {
+		element = append(element, aabBytesFieldTest(2, []byte(namespace))...)
+	}
+	element = append(element, aabBytesFieldTest(3, []byte(name))...)
+	for _, attr := range attrs {
+		element = append(element, aabBytesFieldTest(4, attr)...)
+	}
+	for _, child := range children {
+		element = append(element, aabBytesFieldTest(5, aabBytesFieldTest(1, child))...)
+	}
+	return element
+}
+
+func documentoManifestTest(element []byte) []byte {
+	return aabBytesFieldTest(1, element)
+}
+
 func TestAABImportadorRechazaRutaZipHostil(t *testing.T) {
 	aab := filepath.Join(t.TempDir(), "hostil.aab")
 	f, err := os.Create(aab)

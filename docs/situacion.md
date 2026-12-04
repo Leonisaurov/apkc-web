@@ -2129,3 +2129,17 @@ El conversor detecta y rechaza módulos adicionales: en dos bundles públicos en
 externas descritas en [§568](evidencia/169-aab-base-go-wasm-preview.md). Siguen pendientes la
 selección/fusión de splits y features, firma de la salida, instalación ART y el soporte de recursos
 fuera del subconjunto actual.
+
+## §569 — metadatos de entrega de módulos AAB en Go/WASM
+
+Go lee los manifests protobuf de los módulos adicionales antes de rechazar la conversión. El error
+clasifica feature o asset pack, modalidad de entrega, condiciones con sus valores, `fusing` y
+dependencias `uses-split`. El bundle Watch público declara `runtime` install-time con `max-sdk=32`
+y `fusing=false`; el bundle de módulos permanentes declara `assets` on-demand, `initialInstall`
+install-time y `java` on-demand. Los cuatro módulos siguen rechazados, sin extraer su contenido.
+La prueba Go/WASM usa límites de 8 MiB por manifest y 64 MiB acumulados; los AAB reales y el
+manifest decodificado por bundletool 1.18.3 confirman las clasificaciones. La suite amplia pasó en
+`apkc` 125.733 s y `nativearm64` 0.110 s con seis exclusiones por artefactos ausentes; Chromium y
+`node prueba.js` pasan. El WASM de producción mide 20.312.894 bytes (SHA-256
+`a8f4f0b58241021dc858c5df523666b24f5020af0dc63c02912803c319aa1357`). Evidencia:
+[`docs/evidencia/170-aab-module-delivery-metadata.md`](evidencia/170-aab-module-delivery-metadata.md).

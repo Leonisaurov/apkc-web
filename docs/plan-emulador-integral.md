@@ -233,22 +233,26 @@ el primer importador propio en Go/WASM: convierte el módulo base de un AAB a AP
 abre el resultado en preview. El modelo JSON coincide byte por byte con el APK equivalente de
 bundletool para un AAB de 5.9 KiB compilado por Studio. Dos AAB externos completos validados por
 bundletool se rechazan con el nombre de sus módulos adicionales (`runtime`; `assets`, `initialInstall`
-y `java`); no se descartan silenciosamente. Aún no se convierten los módulos de configuración,
-features ni sus manifiestos/recursos en splits seleccionables.
+y `java`); no se descartan silenciosamente. §569 añade lectura Go/WASM de sus manifests protobuf:
+clasifica feature y asset pack, `install-time`, `install-time condicional`, `on-demand` y
+`fast-follow`, conserva nombres/valores de condiciones, `fusing` y dependencias `uses-split`. El
+Watch de prueba declara `max-sdk=32` y `fusing=false`. La metadata se informa, pero no se cargan los
+DEX/recursos/assets/libs de esos módulos ni se elige un perfil de dispositivo.
 
 1. **F2.1 completada:** preservar la APK compañera producida por el mismo plan de recursos y DEX,
    aislar su estado incremental y ofrecerla a preview sin recompilar fuentes.
 2. **Corte Go/WASM base-only medido (§568):** empaquetar AXML, ARSC, DEX, assets, bibliotecas y
    ficheros raíz del módulo base. Studio acepta `.aab` por selector y arrastre; el resultado va al
    preview temporal, sin guardarlo como APK instalada. Se rechazan bundles con módulos extra.
-3. Parsear el manifest protobuf de cada módulo para leer `dist:module`/`dist:delivery`, y la
-   configuración del bundle para clasificar módulos install-time, on-demand y de configuración.
-   El AAB Watch medido no contiene `module.pb`; el nombre de módulo sale del prefijo ZIP y la
-   entrega se declara en el manifest. Elegir una estrategia que preserve dependencias: no fusionar
-   DEX ni recursos con IDs incompatibles por nombre, y generar diagnósticos por módulo/split.
-4. Añadir selección de APK universal o conjunto de splits, con errores específicos para módulo
-   dinámico, ABI no disponible y recursos que el conversor aún no entiende.
-5. Permitir lanzar el APK producido con `preview`; no afirmar que se instaló en Android ni que
+3. **Clasificación del manifest medida (§569):** el nombre viene del prefijo ZIP; el AAB Watch no
+   trae `module.pb`. Go lee `dist:module`/`dist:delivery`, condiciones y `dist:fusing`, más
+   dependencias `uses-split`. Cubre feature, asset pack, install-time, condicional, on-demand y
+   fast-follow, pero no integra aún el contenido de módulos adicionales.
+4. Añadir una selección de módulos/perfil que muestre el grafo de dependencias, el targeting y la
+   política de delivery. No incluir un módulo condicional sin evaluar sus condiciones.
+5. Cargar en el intérprete los DEX/assets seleccionados y resolver sus recursos/splits sin colisión;
+   rechazar de forma concreta ABI o formatos aún no admitidos.
+6. Permitir lanzar el resultado seleccionado con `preview`; no afirmar que se instaló en Android ni que
    equivale a una instalación real.
 
 **Criterio de cierre:** Studio convierte un AAB propio y al menos un AAB externo a APK firmado y
@@ -495,9 +499,9 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 ## Siguiente entrega
 
 El importador Go/WASM de §568 convierte un módulo base de AAB y se probó desde el selector de Studio
-hasta el preview. F2.2 sigue abierto: ahora toca leer los manifests protobuf de features, interpretar
-`dist:delivery` y la configuración de splits, y generar un resultado completo o un rechazo por
-módulo/split antes de ampliar el alcance del conversor. La secuencia JNI de callbacks externos cubre
+hasta el preview. §569 ya lee la entrega y condiciones de módulos adicionales; F2.2 sigue abierto:
+ahora toca una selección de módulos/perfil y la carga coordinada de DEX, assets y recursos/splits,
+sin fabricar una APK universal al omitir contenido. La secuencia JNI de callbacks externos cubre
 `String.regionMatches` hasta §567; sigue siendo un subconjunto, no resolución general de métodos del
 framework. F0 sigue activo: F-Droid, Termux,
 ApkShare, explorador y Godot deben repetirse con artefactos disponibles; no se afirma que esos

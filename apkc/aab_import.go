@@ -17,6 +17,8 @@ const (
 	maxEntradaAAB     = 512 << 20
 	maxBundleAAB      = 1 << 30
 	maxZipEntradasAAB = 100000
+	maxManifiestoAAB  = 8 << 20
+	maxManifiestosAAB = 64 << 20
 )
 
 type archivoAAB struct {
@@ -53,9 +55,12 @@ func convertirAAB(entrada, salida string) error {
 	}
 	base := map[string][]byte{}
 	modulos := map[string]bool{}
+	manifiestosModulo := map[string][]byte{}
+	paquetesAssets := map[string]bool{}
 	vistos := map[string]bool{}
 	hayBundleConfig := false
 	var total uint64
+	var totalManifiestos uint64
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
@@ -92,6 +97,34 @@ func convertirAAB(entrada, salida string) error {
 		}
 		if modulo != "base" {
 			modulos[modulo] = true
+			if rel == "assets.pb" {
+				paquetesAssets[modulo] = true
+			}
+			if rel == "manifest/AndroidManifest.xml" {
+				if f.UncompressedSize64 > maxManifiestoAAB {
+					return fmt.Errorf("%s supera el límite de 8 MiB para un manifest de módulo", name)
+				}
+				totalManifiestos += f.UncompressedSize64
+				if totalManifiestos > maxManifiestosAAB {
+					return fmt.Errorf("los manifests de módulos adicionales superan el límite de 64 MiB")
+				}
+				r, err := f.Open()
+				if err != nil {
+					return fmt.Errorf("no se pudo abrir %s: %w", name, err)
+				}
+				manifest, readErr := io.ReadAll(io.LimitReader(r, maxManifiestoAAB+1))
+				closeErr := r.Close()
+				if readErr != nil {
+					return fmt.Errorf("no se pudo leer %s: %w", name, readErr)
+				}
+				if closeErr != nil {
+					return fmt.Errorf("no se pudo cerrar %s: %w", name, closeErr)
+				}
+				if len(manifest) > maxManifiestoAAB || uint64(len(manifest)) != f.UncompressedSize64 {
+					return fmt.Errorf("%s no coincide con el tamaño declarado por el ZIP", name)
+				}
+				manifiestosModulo[modulo] = manifest
+			}
 			continue
 		}
 		r, err := f.Open()
@@ -120,7 +153,21 @@ func convertirAAB(entrada, salida string) error {
 			ids = append(ids, name)
 		}
 		sort.Strings(ids)
-		return fmt.Errorf("el AAB contiene módulos adicionales (%s); la conversión Go actual solo empaqueta base y no los omite", strings.Join(ids, ", "))
+		resumenes := make([]string, 0, len(ids))
+		for _, id := range ids {
+			manifest, ok := manifiestosModulo[id]
+			if !ok {
+				resumenes = append(resumenes, id+": manifest no disponible")
+				continue
+			}
+			resumen, err := resumenManifiestoModuloAAB(manifest, paquetesAssets[id])
+			if err != nil {
+				resumenes = append(resumenes, id+": entrega sin clasificar ("+err.Error()+")")
+				continue
+			}
+			resumenes = append(resumenes, id+": "+resumen.String())
+		}
+		return fmt.Errorf("el AAB contiene módulos adicionales (%s); metadatos: %s; la conversión Go actual solo empaqueta base y no los omite", strings.Join(ids, ", "), strings.Join(resumenes, " | "))
 	}
 	manifestProto, ok := base["manifest/AndroidManifest.xml"]
 	if !ok {

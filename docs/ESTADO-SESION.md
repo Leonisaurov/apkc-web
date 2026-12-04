@@ -7,7 +7,18 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §568 — conversión AAB base-only Go/WASM
+### Entrega más reciente: §569 — clasificación de módulos AAB
+
+El importador Go/WASM lee los manifests protobuf de módulos extra y diagnostica tipo, delivery,
+condiciones/valores, `fusing` y dependencias `uses-split`. Repetí la suite amplia: `apkc`
+117.439 s y `nativearm64` 0.108 s, con seis exclusiones por artefactos externos ausentes. WASM de
+producción: 20.312.894 bytes, SHA-256 `a8f4f0b58241021dc858c5df523666b24f5020af0dc63c02912803c319aa1357`.
+Los AAB Watch y install-time reales pasan por Go/WASM, exponen los metadatos correctos y siguen
+rechazándose antes de generar APK. Chromium informa `navegador: todo en orden` y `node prueba.js`
+informa `prueba: todo en orden`. F2.2 no fusiona aún DEX/recursos/splits ni firma o instala el
+resultado. Evidencia: [`docs/evidencia/170-aab-module-delivery-metadata.md`](evidencia/170-aab-module-delivery-metadata.md).
+
+### Entrega anterior: §568 — conversión AAB base-only Go/WASM
 
 Studio acepta `.aab` por selector y arrastre, ejecuta `apkc aab-apk` en Go/WASM y abre el APK sin
 firma en preview. El fixture de 5.932 bytes produjo la misma salida JSON que la APK universal de
@@ -34,7 +45,8 @@ Chromium 270/0, 604 solicitudes locales y cero WebSockets. `node prueba.js` y bu
 `1af9e113b43dc26ab4defd3ffa8605c6a88138ed`. Evidencia:
 [`docs/evidencia/168-jni-string-regionmatches-callback.md`](evidencia/168-jni-string-regionmatches-callback.md).
 
-Siguiente frente: F2.2, leer los manifests `dist:delivery` de módulos feature y clasificar splits sin omitir contenido; F3 Kotlin/Compose continúa pendiente.
+Siguiente frente: F2.2, crear el selector de módulos por perfil y dependencias, y después cargar el
+DEX/assets/recursos seleccionados; F3 Kotlin/Compose continúa pendiente.
 
 ### Entrega anterior: §564 — callback JNI a `String.lastIndexOf(String)`
 
