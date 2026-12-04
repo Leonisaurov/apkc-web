@@ -3097,6 +3097,36 @@ func TestGuestJNIStringFunctionsRoundTripModifiedUTF8AndUTF16(t *testing.T) {
 	}
 }
 
+func TestGuestJNIStringReleaseUsesPinnedGuestPointer(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinnedRef, err := runtime.NewStringRef("pinned")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherRef, err := runtime.NewStringRef("other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pointer, err := runtime.Call(runtime.stub("JNIEnv.GetStringUTFChars"),
+		[]uint64{runtime.JNIEnvHandle(), pinnedRef, 0}, nil)
+	if err != nil || pointer == 0 {
+		t.Fatalf("GetStringUTFChars returned %#x, err=%v", pointer, err)
+	}
+	if _, err := runtime.Call(runtime.stub("JNIEnv.ReleaseStringUTFChars"),
+		[]uint64{runtime.JNIEnvHandle(), otherRef, pointer}, nil); err != nil {
+		t.Fatalf("ReleaseStringUTFChars rejected a tracked guest pointer: %v", err)
+	}
+	if _, ok := runtime.stringBuffers[pointer]; ok {
+		t.Fatalf("released guest pointer %#x remains pinned", pointer)
+	}
+	if err := runtime.releaseStringBuffer(otherRef, pointer); err == nil {
+		t.Fatal("a duplicate release of an already freed guest pointer succeeded")
+	}
+}
+
 func TestGuestGlobalReferencesOutliveLocalFrames(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

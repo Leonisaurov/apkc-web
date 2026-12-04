@@ -227,7 +227,8 @@ func (c *CPU) CallWithFP(entry, stop, stackTop uint64, args []uint64, fpArgs []S
 		}
 		if fn := c.Imports[c.PC]; fn != nil {
 			if err := fn(c); err != nil {
-				return 0, 0, fmt.Errorf("guest import at %#x: %w", c.PC, err)
+				return 0, 0, fmt.Errorf("guest import at %#x (lr=%#x x0=%#x x1=%#x x2=%#x x3=%#x sp=%#x): %w",
+					c.PC, c.X[30], c.X[0], c.X[1], c.X[2], c.X[3], c.SP, err)
 			}
 			c.PC = c.X[30]
 			continue

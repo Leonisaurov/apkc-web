@@ -125,12 +125,15 @@ ofrece Studio.
   el resto de `termios` sigue fuera. `close` inválido devuelve `EBADF` por `__errno`. §583 añade
   `read`/`write` sobre una pareja PTY creada por Go, con colas por dirección de 1 MiB, escritura
   parcial, `EAGAIN`, `EBADF`, `EFAULT` y `ENOTSUP`. §584 ejecuta desde la APK Termux real el `<clinit>`
-  DEX que carga la DSO real; `setPtyWindowSize`, `waitFor` y `close` cruzan DEX→JNI→ARM64. `waitFor`
-  reapa un hijo virtual ya completado que el test registró desde Go con estado de salida 37. El
-  `waitpid` invitado acepta PID positivo/`-1`, `WNOHANG` y estado opcional, pero todavía no existe
-  creación ni ejecución de procesos. La PTY y el hijo siguen preparándose desde test: no hay
-  `createSubprocess`, shell, disciplina de línea ni `SIGWINCH`. APS2/RELR siguen pendientes: no
-  apareció una tabla comprimida en las 50 bibliotecas APK/AAB montadas.
+  DEX que carga la DSO real; `setPtyWindowSize`, `waitFor` y `close` cruzan DEX→JNI→ARM64, con un
+  hijo de prueba ya completado. §585 ejecuta además el `createSubprocess` real de esa APK/DSO: crea
+  `/system/bin/sh -c 'printf Termux'` como proceso virtual Go, obtiene su PID y fd desde el DSO,
+  drena `Termux` de la PTY, cambia sus dimensiones, espera código 0 y cierra el mismo fd. La llamada
+  DEX/DSO pasa en Go nativo y Go/WASM/Node. El intérprete es síncrono y limitado a unos pocos
+  builtins; no entra a la rama hija ARM64 ni implementa procesos generales, shell interactiva,
+  disciplina de línea, `SIGWINCH`, entrada de teclado o render del terminal en Studio. La ruta normal
+  de `TermuxActivity` todavía no alcanza JNI. APS2/RELR siguen pendientes: no apareció una tabla
+  comprimida en las 50 bibliotecas APK/AAB montadas.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -501,15 +504,14 @@ comportamiento; fallos con stack y método de DEX identificables.
    `PT_DYNAMIC`, usa `DT_HASH` o `DT_GNU_HASH` y carga la DSO AndroidX real aun sin section headers;
    sigue siendo un corte AArch64 y RELA, no cubre formatos de relocación compactados. La ruta sigue
    siendo un subconjunto ARM64 con límites explícitos.
-9. Resolver señales, syscalls, memoria y concurrencia por hitos explícitos. Para Termux, el siguiente
-   hito ejecutable es llamar `createSubprocess` desde el DEX real y su DSO real; modelar en Go el
-   proceso hijo, sus descriptores y el estado que consume `waitpid`, sin abrir procesos del host.
-   Separar creación y terminación antes de añadir comandos; después, un intérprete de shell Go debe
-   probar una orden de extremo a extremo, con bytes que recorran JNI→PTY→`read`/`write`→canvas. La
-   prueba debe incluir errores de comando y cierre, además de salida correcta. No marcar Terminal
-   hasta que el botón de la APK llegue a esa ruta. Probar x86_64 después de ARM64; Godot y un juego
-   son pruebas de estrés. Termux requiere además shell, pseudo terminal y filesystem. El host no
-   tiene ART, adb, emulator ni KVM.
+9. Resolver señales, syscalls, memoria y concurrencia por hitos explícitos. §585 ya cubre la llamada
+   DEX→DSO→PTY para una orden simple. El siguiente corte debe llevar bytes de teclado desde el control
+   de Studio a una sesión virtual persistente y devolver la salida al canvas; para ello hay que
+   reemplazar el proceso síncrono actual por estado de sesión/reanudación en Go y añadir la disciplina
+   de terminal necesaria. La prueba debe incluir salida, entrada, código de salida, errores, cierre y
+   límites de memoria. No marcar Terminal hasta que el botón de la APK llegue a esa ruta. Probar
+   x86_64 después de estabilizar ARM64; Godot y un juego son pruebas de estrés. Termux requiere
+   además filesystem virtual y más Bionic. El host no tiene ART, adb, emulator ni KVM.
 
 
 **Criterio de cierre:** la primera prueba mínima ya pasa con la APK fixture Glide de §§516-517: la

@@ -86,7 +86,7 @@ que se mide cada fase; nada de lo que sigue se da por bueno sin su comando.
 | Límite | Consecuencia para el usuario |
 | --- | --- |
 | Android Runtime y framework completos | Solo se ejecuta el intérprete y los stubs implementados; las APIs desconocidas dejan avisos o no producen el efecto real |
-| JNI y bibliotecas `.so` | Se inventarían en el inventario, pero su código y su pantalla no se ejecutan |
+| JNI y bibliotecas `.so` | Go/WASM ejecuta un subconjunto ARM64 medido. La DSO real AndroidX decodifica WebP en fixtures; la APK Termux real ejecuta `createSubprocess`/`sh -c 'printf Termux'` y cruza JNI, PTY, `waitFor` y `close` (§585). El runtime y las APIs siguen siendo parciales; la Activity Termux normal, Godot y `.so` arbitrarias aún no se ejecutan de extremo a extremo |
 | Compose/Kotlin general | Hay recorridos Compose medidos, no un runtime Kotlin/Compose completo |
 | Layouts Android completos | `RelativeLayout` cubre siete reglas; `ConstraintLayout`, temas del sistema, fuentes, animaciones y otras reglas siguen fuera |
 | APIs de sistema, Google y red | Permisos, servicios externos, cámara, ubicación, Play Services y llamadas de red no se simulan |
@@ -111,7 +111,8 @@ Se **rechazan por nombre**, con aviso en `ejecucion.avisos` y sin inventar su ef
 - Permisos del sistema y APIs que dependen del usuario o del aparato: cámara, ubicación, contactos,
   SMS, telefonía, Bluetooth, sensores, notificaciones del sistema, `ContentProvider` externo.
 - Descargas, red (`HttpURLConnection`, sockets, `WebView`) y cualquier recurso fuera del APK.
-- `JNI`, bibliotecas `.so` y clases cuyo cuerpo no esté en los `classes*.dex` empaquetados.
+- APIs nativas, imports ELF y clases cuyo cuerpo no esté en los `classes*.dex` empaquetados,
+  salvo las rutas ARM64/JNI Go que figuran medidas en [la matriz](matriz-compatibilidad-emulador.md).
 
 El comando que mide la frontera es el propio `apkc preview`: una app que llame a una de esas APIs
 debe seguir produciendo su modelo con el aviso correspondiente y código de salida 0, o rechazar el

@@ -125,9 +125,20 @@ type guestFileDescriptor struct {
 
 type guestProcess struct{ waitStatus uint32 }
 
+// VirtualSubprocessRequest describes one command passed to the Go guest process backend.
+// Executable, arguments, environment and working directory stay guest data; no host process is run.
+type VirtualSubprocessRequest struct {
+	Executable       string
+	WorkingDirectory string
+	Arguments        []string
+	Environment      []string
+}
+
 type guestPTY struct {
 	rows, columns, xPixels, yPixels uint16
 	inputFlags                      uint32
+	number                          uint32
+	slaveLocked                     bool
 	toMaster                        []byte
 	toSlave                         []byte
 }
@@ -145,10 +156,13 @@ const (
 	guestTIOCSWINSZ          = uint64(0x5414)
 	guestTCGETS              = uint64(0x5401)
 	guestTCSETS              = uint64(0x5402)
+	guestTIOCGPTN            = uint64(0x80045430)
+	guestTIOCSPTLCK          = uint64(0x40045431)
 	guestTermiosSize         = 36
 	guestTermiosIUTF8 uint32 = 1 << 14
 	guestWaitNoHang          = uint32(1)
 	maxGuestProcesses        = 1024
+	maxGuestPTYs             = 1024
 )
 
 type guestObjectArray struct {
@@ -403,8 +417,12 @@ type Guest struct {
 	stringBuffers         map[uint64]any
 	fileDescriptors       map[int]guestFileDescriptor
 	nextFileDescriptor    int
+	ptys                  map[uint32]*guestPTY
+	nextPTYNumber         uint32
 	processes             map[int]guestProcess
 	nextProcessID         int
+	nextSubprocess        *VirtualSubprocessRequest
+	subprocessPTYMasterFD int
 	registered            []NativeMethod
 	logs                  []GuestLog
 	nextRef               uint64
@@ -433,7 +451,7 @@ func NewGuest(api int) (*Guest, error) {
 		fileDescriptors: map[int]guestFileDescriptor{
 			0: {kind: "stdin"}, 1: {kind: "stdout"}, 2: {kind: "stderr"},
 		},
-		nextFileDescriptor: 64, processes: map[int]guestProcess{}, nextProcessID: 1000,
+		nextFileDescriptor: 64, ptys: map[uint32]*guestPTY{}, processes: map[int]guestProcess{}, nextProcessID: 1000,
 		loaded: map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{},
 		jniLoaded: map[string]bool{}, initDone: map[string]bool{}, libraryNeeded: map[string][]string{},
 		pthreadKeys: map[uint32]uint64{}, pthreadValues: map[uint32]uint64{}, nextPthreadKey: 1,
@@ -563,7 +581,7 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.ReleaseFloatArrayElements", "JNIEnv.ReleasePrimitiveArrayCritical",
 		"JNIEnv.GetFloatArrayRegion", "JNIEnv.SetFloatArrayRegion",
 		"pthread_getspecific", "pthread_key_create", "pthread_key_delete", "pthread_setspecific",
-		"__errno", "__system_property_get", "atoi", "malloc", "free", "close", "ioctl", "read", "write", "waitpid", "__cxa_atexit",
+		"__errno", "__system_property_get", "atoi", "malloc", "free", "close", "ioctl", "read", "write", "waitpid", "fork", "strdup", "__open_2", "grantpt", "ptsname_r", "unlockpt", "__cxa_atexit",
 		"__cxa_finalize", "__stack_chk_fail":
 		return true
 	default:
@@ -578,10 +596,10 @@ func deferredGuestImport(name string) bool {
 	switch name {
 	case "__google_potentially_blocking_region_begin",
 		"__google_potentially_blocking_region_end", "__register_atfork", "__sF", "_exit",
-		"__open_2", "abort", "asprintf", "chdir", "clearenv", "closedir", "dirfd",
-		"dl_iterate_phdr", "dup2", "execvp", "exit", "fflush", "fork", "fputc", "fputs",
-		"fwrite", "grantpt", "opendir", "perror", "ptsname_r", "putenv", "readdir",
-		"setsid", "sigfillset", "sigprocmask", "strdup", "unlockpt", "pthread_cond_destroy",
+		"abort", "asprintf", "chdir", "clearenv", "closedir", "dirfd",
+		"dl_iterate_phdr", "dup2", "execvp", "exit", "fflush", "fputc", "fputs",
+		"fwrite", "opendir", "perror", "putenv", "readdir",
+		"setsid", "sigfillset", "sigprocmask", "pthread_cond_destroy",
 		"pthread_cond_init", "pthread_cond_signal", "pthread_cond_wait", "pthread_create",
 		"pthread_join", "pthread_once", "pthread_setspecific", "sprintf", "strerror", "syscall", "vsnprintf":
 		return true
@@ -1041,8 +1059,8 @@ func (r *Guest) failGuestSyscall(c *CPU, errno uint32) error {
 
 func (r *Guest) callImport(c *CPU, name string) error {
 	x0, x1, x2, x3, x4 := c.X[0], c.X[1], c.X[2], c.X[3], c.X[4]
-	if class, _, pending := r.PendingException(); pending && strings.HasPrefix(name, "JNIEnv.") && !jniAllowedWhileExceptionPending(name) {
-		return fmt.Errorf("JNI %s called while %s is pending", name, class)
+	if class, message, pending := r.PendingException(); pending && strings.HasPrefix(name, "JNIEnv.") && !jniAllowedWhileExceptionPending(name) {
+		return fmt.Errorf("JNI %s called while %s is pending: %s", name, class, message)
 	}
 	if returnKind, ok := jniInstanceMethodReturnType(name); ok {
 		result, err := r.callInstanceMethod(c, name, x1, x2, x3)
@@ -2866,14 +2884,162 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		c.X[0] = c.TLS + probeErrnoOffset
 	case "close":
 		fd := int(int32(x0))
-		if _, open := r.fileDescriptors[fd]; !open {
+		file, open := r.fileDescriptors[fd]
+		if !open {
 			if err := r.failGuestSyscall(c, 9); err != nil { // EBADF
 				return fmt.Errorf("close(%d): %w", fd, err)
 			}
 			break
 		}
 		delete(r.fileDescriptors, fd)
+		if file.pty != nil {
+			if r.subprocessPTYMasterFD == fd {
+				r.subprocessPTYMasterFD = 0
+			}
+			r.releaseVirtualPTYIfUnused(file.pty)
+		}
 		c.X[0] = 0
+	case "__open_2":
+		if x0 == 0 {
+			if err := r.failGuestSyscall(c, 14); err != nil { // EFAULT
+				return fmt.Errorf("open(null): %w", err)
+			}
+			break
+		}
+		path, err := readCStringLimit(c.Memory, x0, 4096)
+		if err != nil {
+			if writeErr := r.failGuestSyscall(c, 14); writeErr != nil { // EFAULT
+				return fmt.Errorf("open path: %w", writeErr)
+			}
+			break
+		}
+		switch {
+		case path == "/dev/ptmx":
+			if len(r.ptys) >= maxGuestPTYs || len(r.fileDescriptors)+2 > maxGuestFileDescriptors {
+				if err := r.failGuestSyscall(c, 24); err != nil { // EMFILE
+					return fmt.Errorf("open(%q): %w", path, err)
+				}
+				break
+			}
+			masterFD, slaveFD, openErr := r.OpenVirtualPTYPair()
+			if openErr != nil {
+				if err := r.failGuestSyscall(c, 24); err != nil { // EMFILE
+					return fmt.Errorf("open(%q): %w", path, err)
+				}
+				break
+			}
+			delete(r.fileDescriptors, slaveFD)
+			pty := r.fileDescriptors[masterFD].pty
+			pty.slaveLocked = true
+			r.subprocessPTYMasterFD = masterFD
+			c.X[0] = uint64(uint32(masterFD))
+		case strings.HasPrefix(path, "/dev/pts/"):
+			numberText := strings.TrimPrefix(path, "/dev/pts/")
+			number, parseErr := strconv.ParseUint(numberText, 10, 32)
+			pty := r.ptys[uint32(number)]
+			if parseErr != nil || pty == nil {
+				if err := r.failGuestSyscall(c, 2); err != nil { // ENOENT
+					return fmt.Errorf("open(%q): %w", path, err)
+				}
+				break
+			}
+			if pty.slaveLocked {
+				if err := r.failGuestSyscall(c, 13); err != nil { // EACCES
+					return fmt.Errorf("open(%q): %w", path, err)
+				}
+				break
+			}
+			fd, openErr := r.OpenVirtualFileDescriptor("pty-slave")
+			if openErr != nil {
+				if err := r.failGuestSyscall(c, 24); err != nil { // EMFILE
+					return fmt.Errorf("open(%q): %w", path, err)
+				}
+				break
+			}
+			r.fileDescriptors[fd] = guestFileDescriptor{kind: "pty-slave", pty: pty, ptySide: guestPTYSlave}
+			c.X[0] = uint64(uint32(fd))
+		default:
+			if err := r.failGuestSyscall(c, 2); err != nil { // ENOENT: filesystem is not mounted
+				return fmt.Errorf("open(%q): %w", path, err)
+			}
+		}
+	case "grantpt", "unlockpt":
+		fd := int(int32(x0))
+		file, open := r.fileDescriptors[fd]
+		if !open {
+			if err := r.failGuestSyscall(c, 9); err != nil { // EBADF
+				return fmt.Errorf("%s(%d): %w", name, fd, err)
+			}
+			break
+		}
+		if file.pty == nil || file.ptySide != guestPTYMaster {
+			if err := r.failGuestSyscall(c, 25); err != nil { // ENOTTY
+				return fmt.Errorf("%s(%d): %w", name, fd, err)
+			}
+			break
+		}
+		if name == "unlockpt" {
+			file.pty.slaveLocked = false
+		}
+		c.X[0] = 0
+	case "ptsname_r":
+		fd := int(int32(x0))
+		file, open := r.fileDescriptors[fd]
+		if !open {
+			c.X[0] = 9 // EBADF is returned directly by ptsname_r.
+			break
+		}
+		if file.pty == nil || file.ptySide != guestPTYMaster {
+			c.X[0] = 25 // ENOTTY is returned directly by ptsname_r.
+			break
+		}
+		name := fmt.Sprintf("/dev/pts/%d", file.pty.number)
+		if x1 == 0 {
+			c.X[0] = 14 // EFAULT
+			break
+		}
+		if x2 < uint64(len(name)+1) {
+			c.X[0] = 34 // ERANGE
+			break
+		}
+		if err := writeCString(c.Memory, x1, name); err != nil {
+			c.X[0] = 14 // EFAULT
+			break
+		}
+		c.X[0] = 0
+	case "strdup":
+		if x0 == 0 {
+			if err := r.failGuestSyscall(c, 14); err != nil { // EFAULT
+				return fmt.Errorf("strdup(null): %w", err)
+			}
+			c.X[0] = 0
+			break
+		}
+		value, err := readCStringLimit(c.Memory, x0, int(probeHeapSize))
+		if err != nil {
+			if writeErr := r.failGuestSyscall(c, 14); writeErr != nil { // EFAULT
+				return fmt.Errorf("strdup(%#x): %w", x0, writeErr)
+			}
+			c.X[0] = 0
+			break
+		}
+		pointer, err := r.allocate(uint64(len(value) + 1))
+		if err != nil {
+			if writeErr := r.failGuestSyscall(c, 12); writeErr != nil { // ENOMEM
+				return fmt.Errorf("strdup allocation: %w", writeErr)
+			}
+			c.X[0] = 0
+			break
+		}
+		if err := writeCString(c.Memory, pointer, value); err != nil {
+			r.release(pointer)
+			if writeErr := r.failGuestSyscall(c, 14); writeErr != nil { // EFAULT
+				return fmt.Errorf("strdup output: %w", writeErr)
+			}
+			c.X[0] = 0
+			break
+		}
+		c.X[0] = pointer
 	case "read":
 		fd := int(int32(x0))
 		file, open := r.fileDescriptors[fd]
@@ -2992,6 +3158,18 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		delete(r.processes, pid)
 		c.X[0] = uint64(uint32(pid))
+	case "fork":
+		pid, errno, err := r.startVirtualSubprocess()
+		if err != nil {
+			return fmt.Errorf("fork: %w", err)
+		}
+		if errno != 0 {
+			if err := r.failGuestSyscall(c, errno); err != nil {
+				return fmt.Errorf("fork: %w", err)
+			}
+			break
+		}
+		c.X[0] = uint64(uint32(pid))
 	case "ioctl":
 		fd := int(int32(x0))
 		file, open := r.fileDescriptors[fd]
@@ -3008,6 +3186,36 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			break
 		}
 		switch x1 {
+		case guestTIOCGPTN:
+			if file.ptySide != guestPTYMaster {
+				if err := r.failGuestSyscall(c, 25); err != nil { // ENOTTY
+					return fmt.Errorf("ioctl(TIOCGPTN): %w", err)
+				}
+				break
+			}
+			if err := c.Memory.WriteUint(x2, 4, uint64(file.pty.number)); err != nil {
+				if writeErr := r.failGuestSyscall(c, 14); writeErr != nil { // EFAULT
+					return fmt.Errorf("ioctl(TIOCGPTN) pointer: %w", writeErr)
+				}
+				break
+			}
+			c.X[0] = 0
+		case guestTIOCSPTLCK:
+			if file.ptySide != guestPTYMaster {
+				if err := r.failGuestSyscall(c, 25); err != nil { // ENOTTY
+					return fmt.Errorf("ioctl(TIOCSPTLCK): %w", err)
+				}
+				break
+			}
+			locked, err := c.Memory.ReadUint(x2, 4)
+			if err != nil {
+				if writeErr := r.failGuestSyscall(c, 14); writeErr != nil { // EFAULT
+					return fmt.Errorf("ioctl(TIOCSPTLCK) pointer: %w", writeErr)
+				}
+				break
+			}
+			file.pty.slaveLocked = locked != 0
+			c.X[0] = 0
 		case guestTIOCSWINSZ:
 			winsize := make([]byte, 8)
 			err := c.Memory.Read(x2, winsize)
@@ -4223,7 +4431,11 @@ func (r *Guest) newDoubleArray(values []float64) uint64 {
 }
 
 func (r *Guest) call(entry uint64, args []uint64, floats []float32) (uint64, error) {
-	v, err := r.cpu.Call(entry, probeStop, probeStack+0x100000-0x100, args, floats)
+	fpArgs := make([]ScalarFloatArgument, len(floats))
+	for index, value := range floats {
+		fpArgs[index] = Float32Argument(value)
+	}
+	v, _, err := r.callWithFP(entry, args, fpArgs)
 	if err != nil {
 		return 0, fmt.Errorf("%w (pc=%#x x0=%#x sp=%#x)", err, r.cpu.PC, r.cpu.X[0], r.cpu.SP)
 	}
@@ -4231,11 +4443,15 @@ func (r *Guest) call(entry uint64, args []uint64, floats []float32) (uint64, err
 }
 
 func (r *Guest) callFloat32(entry uint64, args []uint64, floats []float32) (float32, error) {
-	v, err := r.cpu.CallFloat32(entry, probeStop, probeStack+0x100000-0x100, args, floats)
+	fpArgs := make([]ScalarFloatArgument, len(floats))
+	for index, value := range floats {
+		fpArgs[index] = Float32Argument(value)
+	}
+	_, bits, err := r.callWithFP(entry, args, fpArgs)
 	if err != nil {
 		return 0, fmt.Errorf("%w (pc=%#x x0=%#x sp=%#x)", err, r.cpu.PC, r.cpu.X[0], r.cpu.SP)
 	}
-	return v, nil
+	return math.Float32frombits(uint32(bits)), nil
 }
 
 // Call executes an ELF entry using AAPCS64 integer and scalar-float argument registers.
@@ -4251,11 +4467,41 @@ func (r *Guest) CallFloat32(entry uint64, args []uint64, floats []float32) (floa
 // CallWithFP executes guest code with mixed scalar float/double arguments and returns both x0 and
 // the low 64 bits of v0. JNI uses the latter for float and double method results.
 func (r *Guest) CallWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgument) (uint64, uint64, error) {
-	integer, fp, err := r.cpu.CallWithFP(entry, probeStop, probeStack+0x100000-0x100, args, fpArgs)
+	integer, fp, err := r.callWithFP(entry, args, fpArgs)
 	if err != nil {
 		return 0, 0, fmt.Errorf("%w (pc=%#x x0=%#x sp=%#x)", err, r.cpu.PC, r.cpu.X[0], r.cpu.SP)
 	}
 	return integer, fp, nil
+}
+
+func (r *Guest) callWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgument) (uint64, uint64, error) {
+	if len(fpArgs) > 8 {
+		return 0, 0, fmt.Errorf("guest calls with more than eight scalar floating-point arguments are not supported")
+	}
+	const stackCapacity = uint64(64 * 1024)
+	var stackArgs []uint64
+	if len(args) > 8 {
+		if len(args)-8 > int(stackCapacity/8) {
+			return 0, 0, fmt.Errorf("guest call has too many stack arguments: %d", len(args)-8)
+		}
+		stackArgs = args[8:]
+	}
+	stackBytes := uint64(len(stackArgs) * 8)
+	stackBytes = (stackBytes + 15) &^ 15
+	stackTop := probeStack + 0x100000 - 0x100 - stackBytes
+	if stackTop < probeStack+0x1000 {
+		return 0, 0, fmt.Errorf("guest call stack arguments exceed the reserved stack area")
+	}
+	for index, value := range stackArgs {
+		if err := r.memory.WriteUint(stackTop+uint64(index*8), 8, value); err != nil {
+			return 0, 0, fmt.Errorf("write guest stack argument %d: %w", index+8, err)
+		}
+	}
+	registerArgs := args
+	if len(registerArgs) > 8 {
+		registerArgs = registerArgs[:8]
+	}
+	return r.cpu.CallWithFP(entry, probeStop, stackTop, registerArgs, fpArgs)
 }
 
 // CallFloat64 invokes guest code with double-precision arguments and returns scalar d0.
@@ -4314,6 +4560,64 @@ func (r *Guest) RegisterVirtualChild(exitCode int) (int, error) {
 	return pid, nil
 }
 
+// SetNextVirtualSubprocess supplies command data for the next guest fork. The request is consumed
+// by Bionic fork and executed by the Go virtual shell; it never invokes os/exec or a host process.
+func (r *Guest) SetNextVirtualSubprocess(request VirtualSubprocessRequest) error {
+	if r.nextSubprocess != nil {
+		return fmt.Errorf("a virtual subprocess request is already pending")
+	}
+	if request.Executable == "" || strings.ContainsRune(request.Executable, '\x00') ||
+		len(request.Executable) > 4096 || len(request.WorkingDirectory) > 4096 {
+		return fmt.Errorf("invalid virtual subprocess executable or working directory")
+	}
+	if len(request.Arguments) > 256 || len(request.Environment) > 256 {
+		return fmt.Errorf("virtual subprocess exceeds the argument or environment limit")
+	}
+	copyRequest := request
+	copyRequest.Arguments = append([]string(nil), request.Arguments...)
+	copyRequest.Environment = append([]string(nil), request.Environment...)
+	for _, value := range append(append([]string{copyRequest.WorkingDirectory, copyRequest.Executable}, copyRequest.Arguments...), copyRequest.Environment...) {
+		if len(value) > 4096 || strings.ContainsRune(value, '\x00') {
+			return fmt.Errorf("virtual subprocess string exceeds 4096 bytes or contains NUL")
+		}
+	}
+	r.nextSubprocess = &copyRequest
+	return nil
+}
+
+// CancelNextVirtualSubprocess drops a request if the native DSO failed before reaching fork.
+func (r *Guest) CancelNextVirtualSubprocess() {
+	r.nextSubprocess = nil
+	r.subprocessPTYMasterFD = 0
+}
+
+func (r *Guest) startVirtualSubprocess() (pid int, errno uint32, err error) {
+	request := r.nextSubprocess
+	masterFD := r.subprocessPTYMasterFD
+	if request == nil {
+		return -1, 95, nil // ENOTSUP: this guest fork has no Java command context.
+	}
+	master, open := r.fileDescriptors[masterFD]
+	if !open || master.pty == nil || master.ptySide != guestPTYMaster {
+		return -1, 6, nil // ENXIO: createSubprocess has not established a PTY master.
+	}
+	if len(r.processes) >= maxGuestProcesses {
+		return -1, 11, nil // EAGAIN: bounded guest process table is full.
+	}
+	result := runVirtualShell(*request)
+	output := append(append([]byte(nil), result.stdout...), result.stderr...)
+	if len(output) > maxGuestPTYQueueBytes {
+		output = output[:maxGuestPTYQueueBytes]
+	}
+	master.pty.toMaster = append(master.pty.toMaster, output...)
+	pid, err = r.RegisterVirtualChild(result.exitCode)
+	if err != nil {
+		return -1, 11, nil
+	}
+	r.CancelNextVirtualSubprocess()
+	return pid, 0, nil
+}
+
 // VirtualFileDescriptorOpen reports whether fd still belongs to this guest process.
 func (r *Guest) VirtualFileDescriptorOpen(fd int) bool {
 	_, open := r.fileDescriptors[fd]
@@ -4326,8 +4630,13 @@ func (r *Guest) OpenVirtualPTY() (int, error) {
 	if err != nil {
 		return -1, err
 	}
+	pty, err := r.newVirtualPTY()
+	if err != nil {
+		delete(r.fileDescriptors, fd)
+		return -1, err
+	}
 	file := r.fileDescriptors[fd]
-	file.pty = &guestPTY{rows: 24, columns: 80}
+	file.pty = pty
 	file.ptySide = guestPTYMaster
 	r.fileDescriptors[fd] = file
 	return fd, nil
@@ -4344,10 +4653,35 @@ func (r *Guest) OpenVirtualPTYPair() (masterFD, slaveFD int, err error) {
 		delete(r.fileDescriptors, masterFD)
 		return -1, -1, err
 	}
-	pty := &guestPTY{rows: 24, columns: 80}
+	pty, err := r.newVirtualPTY()
+	if err != nil {
+		delete(r.fileDescriptors, masterFD)
+		delete(r.fileDescriptors, slaveFD)
+		return -1, -1, err
+	}
 	r.fileDescriptors[masterFD] = guestFileDescriptor{kind: "pty-master", pty: pty, ptySide: guestPTYMaster}
 	r.fileDescriptors[slaveFD] = guestFileDescriptor{kind: "pty-slave", pty: pty, ptySide: guestPTYSlave}
 	return masterFD, slaveFD, nil
+}
+
+func (r *Guest) newVirtualPTY() (*guestPTY, error) {
+	if len(r.ptys) >= maxGuestPTYs {
+		return nil, fmt.Errorf("guest PTY limit (%d) reached", maxGuestPTYs)
+	}
+	number := r.nextPTYNumber
+	r.nextPTYNumber++
+	pty := &guestPTY{rows: 24, columns: 80, number: number}
+	r.ptys[number] = pty
+	return pty, nil
+}
+
+func (r *Guest) releaseVirtualPTYIfUnused(pty *guestPTY) {
+	for _, file := range r.fileDescriptors {
+		if file.pty == pty {
+			return
+		}
+	}
+	delete(r.ptys, pty.number)
 }
 
 func guestPTYReadQueue(file guestFileDescriptor) *[]byte {
@@ -4371,6 +4705,30 @@ func (r *Guest) VirtualPTYWindowSize(fd int) (rows, columns, xPixels, yPixels ui
 		return 0, 0, 0, 0, false
 	}
 	return file.pty.rows, file.pty.columns, file.pty.xPixels, file.pty.yPixels, true
+}
+
+// ReadVirtualPTYOutput drains up to maxBytes of terminal output from a guest PTY master. Browser
+// frontends use it to render guest bytes without exposing host descriptors or the PTY queue.
+func (r *Guest) ReadVirtualPTYOutput(fd, maxBytes int) ([]byte, error) {
+	if maxBytes < 0 || maxBytes > maxGuestPTYQueueBytes {
+		return nil, fmt.Errorf("PTY output read length %d is outside [0,%d]", maxBytes, maxGuestPTYQueueBytes)
+	}
+	file, open := r.fileDescriptors[fd]
+	if !open {
+		return nil, fmt.Errorf("PTY output read on closed guest fd %d", fd)
+	}
+	if file.pty == nil || file.ptySide != guestPTYMaster {
+		return nil, fmt.Errorf("PTY output read requires a guest PTY master, fd %d is %s", fd, file.kind)
+	}
+	queue := &file.pty.toMaster
+	count := len(*queue)
+	if count > maxBytes {
+		count = maxBytes
+	}
+	output := append([]byte(nil), (*queue)[:count]...)
+	copy(*queue, (*queue)[count:])
+	*queue = (*queue)[:len(*queue)-count]
+	return output, nil
 }
 
 // SetStaticFieldAccess attaches the DEX storage adapter used by JNI static field slots.
@@ -4945,12 +5303,13 @@ func (r *Guest) releaseStringBuffer(ref, pointer uint64) error {
 	if pointer == 0 {
 		return nil
 	}
-	_, identity, err := r.guestString(ref)
+	_, _, err := r.guestString(ref)
 	if err != nil {
 		return err
 	}
-	owner, ok := r.stringBuffers[pointer]
-	if !ok || !sameGuestIdentity(owner, identity) {
+	// Release is keyed by the pinned guest pointer. Real DSOs can pass a different valid jstring
+	// here, so pointer ownership is the safety check; requiring identity equality rejects them.
+	if _, ok := r.stringBuffers[pointer]; !ok {
 		return fmt.Errorf("JNI ReleaseStringChars received an unknown buffer %#x for string %#x", pointer, ref)
 	}
 	delete(r.stringBuffers, pointer)

@@ -7,26 +7,24 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §584 — DEX real de Termux a DSO JNI y `waitpid`
+### Entrega más reciente: §585 — `createSubprocess` real de Termux con shell Go
 
-La APK oficial ARM64 aporta tanto `classes14.dex` como `libtermux.so`: el inicializador DEX real
-ejecuta `System.loadLibrary("termux")`, y sus métodos nativos reales configuran la PTY, esperan un
-hijo invitado y cierran un descriptor. `waitpid` ya conserva/reapa estados de salida registrados
-por Go, pero el test registra un hijo que ya terminó con código 37; todavía no se crean procesos ni
-se ejecutan comandos.
+La APK Termux oficial ejecuta su método DEX/DSO real `createSubprocess` y pide
+`/system/bin/sh -c 'printf Termux'`. Un proceso virtual síncrono Go entrega `Termux` por la PTY;
+DEX recibe fd `64` y PID `1000`, configura las dimensiones, `waitFor` devuelve 0 y `close` cierra el
+mismo fd. No se ejecuta ningún proceso del host. La integración pasa en Go nativo y Go/WASM/Node;
+todo `nativearm64` pasa en ambos targets.
 
-La integración pasa en Go nativo y Go/WASM/Node. Chromium pasa 270/0, con 600 peticiones locales y
-cero WebSockets; su fixture JNI sigue siendo AndroidX, no Termux. La suite amplia pasa en `apkc`
-103,353 s y `nativearm64` 0,097 s, con dos pruebas excluidas por el stub completo ausente y tres
-aserciones omitidas por fixtures externos. WASM de producción: 21.225.758 bytes, SHA-256
-`356c6fd903574e6a31ef9fc2f4b7f360f0c79193bd1247634014caf4af598e1a`.
+La suite amplia pasa: `apkc` en 137,637 s y `nativearm64` en 0,151 s; se excluyeron tres pruebas
+por faltar `android-stub-34-full.jar`. WASM de producción: 21.284.086 bytes,
+SHA-256 `4f1a02e9c4ee31c9a1cf3a3b1c8b7a5fc7ef7c1acca0bb30efbe4306053dc217`; gzip: 5.312.846 bytes.
 
-Evidencia: [§584](evidencia/185-termux-real-dex-jni-waitpid.md); fixtures persistentes en
+Evidencia: [§585](evidencia/186-termux-virtual-create-subprocess.md); fixtures persistentes en
 `/workspace/.cache/apkc-web/fixtures/`.
 
-Siguiente corte: implementar `createSubprocess` dentro de Go y conectar DEX, DSO, PTY y `waitpid`
-sin procesos del host. La siguiente prueba debe distinguir creación de proceso, comandos ejecutados
-y bytes realmente intercambiados; la terminal completa sigue pendiente.
+Siguiente corte: pasar de la ejecución síncrona a una sesión virtual persistente, conducir entrada
+de teclado desde Studio, drenar la salida al canvas y añadir más shell/Bionic. `TermuxActivity` aún no
+alcanza JNI; no se declara una terminal completa ni soporte general de `.so`.
 
 ### Entrega anterior: §583 — I/O acotado entre extremos de PTY virtual
 

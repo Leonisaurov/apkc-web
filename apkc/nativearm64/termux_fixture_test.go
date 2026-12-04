@@ -338,6 +338,204 @@ func TestBionicWaitpidReapsRegisteredGuestChild(t *testing.T) {
 	}
 }
 
+func TestGuestCallPlacesAAPCS64OverflowArgumentsOnGuestStack(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := probeStubBase + 0xf0000
+	// ldr x0, [sp]; ret — return the ninth integer/pointer argument.
+	if err := runtime.memory.WriteUint(entry, 4, 0xf94003e0); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.memory.WriteUint(entry+4, 4, 0xd65f03c0); err != nil {
+		t.Fatal(err)
+	}
+	arguments := []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9}
+	result, err := runtime.Call(entry, arguments, nil)
+	if err != nil || result != 9 {
+		t.Fatalf("guest call returned %#x, want ninth AAPCS64 argument 9; err=%v", result, err)
+	}
+}
+
+func TestBionicStrdupUsesOnlyGuestHeapAndMemory(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := probeStack + 0x200
+	if err := writeCString(runtime.memory, input, "termux-shell"); err != nil {
+		t.Fatal(err)
+	}
+	copyPointer, err := runtime.Call(runtime.stub("strdup"), []uint64{input}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := readCString(runtime.memory, copyPointer)
+	if err != nil || got != "termux-shell" || copyPointer == input {
+		t.Fatalf("strdup returned %q at %#x, want a copied guest string; err=%v", got, copyPointer, err)
+	}
+	if _, allocated := runtime.heapAllocs[copyPointer]; !allocated {
+		t.Fatalf("strdup result %#x is not owned by the bounded guest heap", copyPointer)
+	}
+	if _, err := runtime.Call(runtime.stub("free"), []uint64{copyPointer}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, allocated := runtime.heapAllocs[copyPointer]; allocated {
+		t.Fatalf("free did not release guest strdup allocation %#x", copyPointer)
+	}
+	result, err := runtime.Call(runtime.stub("strdup"), []uint64{probeStop + 0x1000}, nil)
+	if err != nil || result != 0 {
+		t.Fatalf("strdup(invalid pointer)=%#x, want null; err=%v", result, err)
+	}
+	errnoPointer, err := runtime.Call(runtime.stub("__errno"), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errno, err := runtime.memory.ReadUint(errnoPointer, 4)
+	if err != nil || errno != 14 {
+		t.Fatalf("strdup(invalid pointer) errno=%d, want EFAULT (14); err=%v", errno, err)
+	}
+}
+
+func TestBionicVirtualPTMXOpensSlaveWithoutHostDescriptors(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pathBuffer = probeStack + 0x300
+	if err := writeCString(runtime.memory, pathBuffer, "/dev/ptmx"); err != nil {
+		t.Fatal(err)
+	}
+	masterResult, err := runtime.Call(runtime.stub("__open_2"), []uint64{pathBuffer, 0x802}, nil)
+	if err != nil || masterResult < 64 {
+		t.Fatalf("open(/dev/ptmx)=%d, want guest fd; err=%v", masterResult, err)
+	}
+	masterFD := int(masterResult)
+	master := runtime.fileDescriptors[masterFD]
+	if master.pty == nil || !master.pty.slaveLocked {
+		t.Fatal("new PTMX master lacks a locked guest PTY slave")
+	}
+	ptyNumberPointer := pathBuffer + 0x100
+	result, err := runtime.Call(runtime.stub("ioctl"), []uint64{masterResult, guestTIOCGPTN, ptyNumberPointer}, nil)
+	if err != nil || result != 0 {
+		t.Fatalf("ioctl(TIOCGPTN)=%d; err=%v", result, err)
+	}
+	ptyNumber, err := runtime.memory.ReadUint(ptyNumberPointer, 4)
+	if err != nil || ptyNumber != uint64(master.pty.number) {
+		t.Fatalf("TIOCGPTN=%d, want %d; err=%v", ptyNumber, master.pty.number, err)
+	}
+	ptsNamePointer := pathBuffer + 0x200
+	result, err = runtime.Call(runtime.stub("ptsname_r"), []uint64{masterResult, ptsNamePointer, 64}, nil)
+	if err != nil || result != 0 {
+		t.Fatalf("ptsname_r=%d; err=%v", result, err)
+	}
+	ptsName, err := readCString(runtime.memory, ptsNamePointer)
+	if err != nil || ptsName != fmt.Sprintf("/dev/pts/%d", ptyNumber) {
+		t.Fatalf("ptsname_r returned %q, want /dev/pts/%d; err=%v", ptsName, ptyNumber, err)
+	}
+	if err := writeCString(runtime.memory, pathBuffer, ptsName); err != nil {
+		t.Fatal(err)
+	}
+	result, err = runtime.Call(runtime.stub("__open_2"), []uint64{pathBuffer, 2}, nil)
+	if err != nil || result != 0xffffffff {
+		t.Fatalf("opening locked slave returned %#x, want -1; err=%v", result, err)
+	}
+	errnoPointer, err := runtime.Call(runtime.stub("__errno"), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errno, err := runtime.memory.ReadUint(errnoPointer, 4)
+	if err != nil || errno != 13 { // EACCES
+		t.Fatalf("opening locked slave errno=%d, want EACCES (13); err=%v", errno, err)
+	}
+	if _, err := runtime.Call(runtime.stub("grantpt"), []uint64{masterResult}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.Call(runtime.stub("unlockpt"), []uint64{masterResult}, nil); err != nil {
+		t.Fatal(err)
+	}
+	slaveResult, err := runtime.Call(runtime.stub("__open_2"), []uint64{pathBuffer, 2}, nil)
+	if err != nil || slaveResult < 64 {
+		t.Fatalf("open(%s)=%d, want guest slave fd; err=%v", ptsName, slaveResult, err)
+	}
+	buffer := pathBuffer + 0x400
+	input := []byte("echo virtual\r")
+	if err := runtime.memory.Write(buffer, input); err != nil {
+		t.Fatal(err)
+	}
+	result, err = runtime.Call(runtime.stub("write"), []uint64{masterResult, buffer, uint64(len(input))}, nil)
+	if err != nil || result != uint64(len(input)) {
+		t.Fatalf("PTMX write=%d, want %d; err=%v", result, len(input), err)
+	}
+	result, err = runtime.Call(runtime.stub("read"), []uint64{slaveResult, buffer, uint64(len(input))}, nil)
+	output := make([]byte, len(input))
+	if err != nil || result != uint64(len(input)) || runtime.memory.Read(buffer, output) != nil || !bytes.Equal(output, input) {
+		t.Fatalf("PTY slave read=%q (%d), want %q; err=%v", output, result, input, err)
+	}
+}
+
+func TestVirtualPTYOutputDrainsBoundedGuestQueue(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	masterFD, slaveFD, err := runtime.OpenVirtualPTYPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const payload = "browser terminal output"
+	buffer := probeStack
+	if err := runtime.memory.Write(buffer, []byte(payload)); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := runtime.Call(runtime.stub("write"),
+		[]uint64{uint64(slaveFD), buffer, uint64(len(payload))}, nil); err != nil || result != uint64(len(payload)) {
+		t.Fatalf("write(slave)=%d, err=%v", result, err)
+	}
+	first, err := runtime.ReadVirtualPTYOutput(masterFD, 7)
+	if err != nil || string(first) != "browser" {
+		t.Fatalf("first host PTY drain=%q, err=%v", first, err)
+	}
+	second, err := runtime.ReadVirtualPTYOutput(masterFD, maxGuestPTYQueueBytes)
+	if err != nil || string(second) != " terminal output" {
+		t.Fatalf("second host PTY drain=%q, err=%v", second, err)
+	}
+	empty, err := runtime.ReadVirtualPTYOutput(masterFD, 1)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty host PTY drain=%q, err=%v", empty, err)
+	}
+	if _, err := runtime.ReadVirtualPTYOutput(masterFD, maxGuestPTYQueueBytes+1); err == nil {
+		t.Fatal("host PTY drain accepted a length above the bounded guest queue")
+	}
+}
+
+func TestBionicCloseReleasesPTYAfterBothEndpointsClose(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	masterFD, slaveFD, err := runtime.OpenVirtualPTYPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ptyNumber := runtime.fileDescriptors[masterFD].pty.number
+	close := func(fd int) {
+		t.Helper()
+		if result, callErr := runtime.Call(runtime.stub("close"), []uint64{uint64(fd)}, nil); callErr != nil || result != 0 {
+			t.Fatalf("close(%d)=%d, err=%v", fd, result, callErr)
+		}
+	}
+	close(masterFD)
+	if runtime.ptys[ptyNumber] == nil {
+		t.Fatal("closing the master removed a PTY while its slave endpoint was open")
+	}
+	close(slaveFD)
+	if runtime.ptys[ptyNumber] != nil {
+		t.Fatal("closing both endpoints left the guest PTY allocated")
+	}
+}
+
 // TestRealTermuxARM64JNILibraryLoads verifies a published APK's actual JNI DSO. The APK is kept
 // outside the repository; set APKC_TERMUX_ELF_FIXTURE to the extracted libtermux.so to run this
 // integration check natively or under Go/WASM/Node.

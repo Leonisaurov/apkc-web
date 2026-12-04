@@ -36,13 +36,16 @@ app en Android Runtime (ART)**.
 
 La compatibilidad depende de lo que cada app use. El soporte de Compose es parcial y medido por
 casos; no incluye el runtime general de Kotlin/Compose. F-Droid y ApkShare tienen recorridos
-concretos medidos, pero eso no garantiza compatibilidad completa de esas apps. El emulador no
-ejecuta código JNI ni bibliotecas `.so`: solo puede inventariar esos archivos y avisar que la
-pantalla no se simulará. Termux, Godot, juegos nativos y APKs arbitrarias no se consideran
-compatibles como apps funcionales. Studio puede compilar, firmar, descargar y verificar AAB con el
-backend Go; aún no los convierte en APK instalables ni los ejecuta como bundles. La hoja de ruta
-activa está en [el plan integral del emulador](docs/plan-emulador-integral.md). Para conocer lo medido
-y las fronteras vigentes, consulta
+concretos medidos, pero eso no garantiza compatibilidad completa de esas apps. El emulador Go ya
+carga y ejecuta un subconjunto medido de JNI y `.so` ARM64. La APK Termux oficial se probó desde su
+DEX y su DSO reales: `/system/bin/sh -c 'printf Termux'` produjo `Termux` por una PTY invitada y
+cruzó `waitFor`/`close` (§585). Esa ruta usa un shell virtual síncrono con pocos comandos; no está
+conectada al flujo normal de la Activity Termux ni equivale a Bionic/ART completos. Godot, juegos
+nativos y APKs arbitrarias no se consideran compatibles como apps funcionales. Studio puede
+compilar, firmar, descargar y verificar AAB con el backend Go; aún no los convierte en APK
+instalables ni los ejecuta como bundles. La hoja de ruta activa está en
+[el plan integral del emulador](docs/plan-emulador-integral.md). Para conocer lo medido y las
+fronteras vigentes, consulta
 [el plan de emulación](docs/plan-emulacion.md),
 [la fase de Compose](docs/plan-fase-h-paridad-compose.md),
 [la evidencia](docs/evidencia.md) y [la guía del editor](studio/EDITOR.md).
@@ -77,7 +80,7 @@ git clone --recurse-submodules https://github.com/Leonisaurov/apkc-web.git
 | [docs/bloqueos.md](docs/bloqueos.md) | las cuatro herramientas externas, qué existe hoy y qué costaría sustituir cada una |
 | [shim/navegador-sim.js](shim/navegador-sim.js) | el hospedador de forma-navegador (un `fs` en memoria con la API de Node) que hace correr `apkc.wasm` sin Node |
 | [studio/](studio/) | apkc-studio: editor, diseñador XML, vista previa de layouts y emulador de alcance parcial |
-| [studio/apkc-emulador/](studio/apkc-emulador/) | intérprete Go que procesa la vista previa de APKs; no contiene Android Runtime ni ejecuta `.so` |
+| [studio/apkc-emulador/](studio/apkc-emulador/) | intérprete Go/WASM y guest ARM64 con ejecución JNI/ELF acotada; no contiene ART ni Bionic completos |
 
 ## Reglas del repo
 

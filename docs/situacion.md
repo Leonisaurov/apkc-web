@@ -2377,6 +2377,23 @@ cero WebSockets; su JNI carga AndroidX y devuelve `2`/`1.6`, no ejecuta Termux. 
 21.225.758 bytes, SHA-256 `356c6fd903574e6a31ef9fc2f4b7f360f0c79193bd1247634014caf4af598e1a`.
 Comandos y límites: [`docs/evidencia/185-termux-real-dex-jni-waitpid.md`](evidencia/185-termux-real-dex-jni-waitpid.md).
 
+## §585 — `createSubprocess` real de Termux con shell Go y PTY virtual
+
+La APK Termux oficial ejecuta `createSubprocess` desde su DEX real y su `libtermux.so` ARM64 real.
+El comando `/system/bin/sh -c 'printf Termux'` produce `Termux` en la cola de salida del maestro
+PTY invitado; la llamada retorna fd `64`/PID `1000`, `setPtyWindowSize` configura ese fd,
+`waitFor(1000)` devuelve 0 y `close(64)` lo cierra. `fork` consume el contexto de Java y corre un
+shell Go síncrono; no abre ni ejecuta un proceso del host ni entra en la rama hija del DSO. El shell
+solo cubre unos pocos builtins y una sintaxis pequeña. La ruta normal de `TermuxActivity`, sesiones
+interactivas, entrada desde teclado, señales, disciplina de terminal, filesystem Termux y canvas
+siguen pendientes.
+
+La prueba pasa en Go nativo y Go/WASM/Node. Todo `nativearm64` pasa también en ambos targets
+(0,119 s nativo, 0,691 s WASM/Node). La suite Go amplia pasa: `apkc` 137,637 s y `nativearm64`
+0,151 s, con tres pruebas excluidas por faltar `android-stub-34-full.jar`. WASM de producción: 21.284.086 bytes, SHA-256
+`4f1a02e9c4ee31c9a1cf3a3b1c8b7a5fc7ef7c1acca0bb30efbe4306053dc217`; gzip: 5.312.846 bytes.
+Evidencia y hashes: [§585](evidencia/186-termux-virtual-create-subprocess.md).
+
 ## §583 — Canales de bytes entre extremos de una PTY virtual
 
 El guest implementa `read`/`write` Bionic para descriptores PTY y ofrece `OpenVirtualPTYPair()` para
