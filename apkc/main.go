@@ -110,7 +110,8 @@ sign   - put an existing apk under a v1+v2+v3 signature of its own, with no zipa
          apksigner and no external program at all (--keystore, --storepass,
          --keyalias, --out; without --out the package is signed in place). An .aab gets
          the v1 JAR signature only, because a bundle has no APK Signing Block
-aab-apk - convert an AAB base module into an unsigned APK for preview (-o output.apk input.aab)
+aab-apk - convert a selected AAB profile into an unsigned APK (--sdk API, --incluir module,module,
+         -o output.apk input.aab; without --sdk only base-only bundles are accepted)
 aab-plan - plan AAB module selection for an Android SDK profile without extracting module contents
           (--sdk API, --incluir module,module)
 keystore - list the signing identities of a keystore (alias, subject, SHA-256 and validity)

@@ -7,7 +7,24 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §571 — fusión de tablas de recursos AAB por módulo
+### Entrega más reciente: §577 — perfil de features y pantalla de configuración Watch
+
+Studio y CLI permiten configurar `PackageManager.hasSystemFeature` en Go/WASM. La feature Samsung
+`com.samsung.android.watch.watchface.config.vi.launching` cambia el Watch de un marco vacío a
+`res/layout/config_activity_main.xml` con cuatro nodos; `onCreate` termina sin error a 5.872 pasos.
+El camino no solicita `System.loadLibrary`; sus cinco `.so` siguen siendo solo inventario. La suite
+amplia terminó `apkc` 126.254 s y `nativearm64` 0.133 s, con seis exclusiones por fixtures externas.
+Build Go/WASM: 20.969.739 bytes, SHA-256
+`7a747c02644d8afee3eee4a31bb86cf14a86883ebd0f4b43ca05cb462386452c`. Las dos pruebas Glide reales
+pasaron en WASM/Node; `node prueba.js` y Chromium pasaron, incluido el control de features. Evidencia:
+[§576](evidencia/177-watch-r8-coroutines.md) y [§577](evidencia/178-device-features-watch.md).
+
+§574 terminó el selector de perfil/módulos AAB en Studio; §575 restableció la inspección de la ABI
+legada `armeabi`. El siguiente frente es seguir la pantalla Watch hasta una solicitud real de JNI y
+ejecutar la DSO en el flujo de la app. Asset packs, condiciones de entrega y firma/verificación desde
+el diálogo AAB siguen pendientes.
+
+### Entrega anterior: §571 — fusión de tablas de recursos AAB por módulo
 
 Go fusiona `resources.pb` en una tabla ARSC multipaquete. En el AAB público
 `install-time-permanent-modules.aab`, cotejé con bundletool 1.18.3 y `aapt2`: los 1.998 recursos
@@ -69,10 +86,9 @@ Chromium 270/0, 604 solicitudes locales y cero WebSockets. `node prueba.js` y bu
 `1af9e113b43dc26ab4defd3ffa8605c6a88138ed`. Evidencia:
 [`docs/evidencia/168-jni-string-regionmatches-callback.md`](evidencia/168-jni-string-regionmatches-callback.md).
 
-Siguiente frente: F2.2, conectar la selección SDK/módulos con `aab-apk`. Ya existe una fusión ARSC
-validada; ahora integrar manifests, DEX, archivos de recursos, assets y `.so` de los módulos
-seleccionados con detección de colisiones, y exponer el perfil de selección en Studio. F3
-Kotlin/Compose continúa pendiente.
+En el corte de §568 seguían pendientes selector de perfil/módulos, firma/verificación integradas y
+una representación segura de asset packs y condiciones hardware/país. §§574-§576 avanzaron el
+selector y el arranque Watch; el estado vigente queda resumido al inicio de este traspaso.
 
 ### Entrega anterior: §564 — callback JNI a `String.lastIndexOf(String)`
 

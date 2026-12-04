@@ -244,11 +244,11 @@ func TestEscribeAXMLRechaza(t *testing.T) {
 	}
 
 	malo = manifiestoDelStudio()
-	// dos ids distintos para el MISMO nombre: android:name vale 0x01010003 y aqui el de la activity
-	// pasa a llevar el de android:label, que es otro atributo
+	// dos ids distintos para el mismo atributo android:name en elementos distintos
+	// siguen siendo inválidos aunque compartan el nombre local
 	malo.raiz.hijos[1].hijos[0].attrs[2].id = 0x01010003
 	if _, err := escribeAXML(malo); err == nil {
-		t.Error("dos ids distintos para el mismo nombre de atributo fueron aceptados")
+		t.Error("dos ids distintos para android:name fueron aceptados")
 	}
 
 	malo = layoutDelStudio()
@@ -265,5 +265,74 @@ func TestEscribeAXMLRechaza(t *testing.T) {
 
 	if _, err := escribeAXML(base); err != nil {
 		t.Errorf("el layout valido fue rechazado: %v", err)
+	}
+}
+
+func TestEscribeAXMLConservaNamespaceSinUsoEnPool(t *testing.T) {
+	doc := documentoAXML{
+		ns:   []declaracionNS{{prefijo: "unused", uri: "urn:example:unused"}},
+		raiz: &elementoEscribir{nombre: "manifest"},
+	}
+	raw, err := escribeAXML(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := leeAXML(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.nodos) < 2 || parsed.nodos[0].tipo != trozoInicioNS {
+		t.Fatalf("falta START_NAMESPACE: %+v", parsed.nodos)
+	}
+	node := parsed.nodos[0]
+	if got := parsed.nombreDe(int32(node.ns)); got != "unused" {
+		t.Fatalf("prefijo namespace = %q, esperado unused", got)
+	}
+	if got := parsed.nombreDe(node.nombre); got != "urn:example:unused" {
+		t.Fatalf("URI namespace = %q, esperado urn:example:unused", got)
+	}
+}
+
+func TestEscribeAXMLMismoNombreDeAtributoEnNamespacesDistintos(t *testing.T) {
+	doc := documentoAXML{
+		ns: []declaracionNS{
+			{prefijo: "android", uri: "http://schemas.android.com/apk/res/android"},
+			{prefijo: "app", uri: "http://schemas.android.com/apk/res-auto"},
+		},
+		raiz: &elementoEscribir{nombre: "RadioButton", attrs: []atributoEscribir{
+			{ns: "android", nombre: "buttonTint", id: 0x0101046f, tipo: tipoReferencia, datos: 0x01060000},
+			{ns: "app", nombre: "buttonTint", id: 0x80040094, tipo: tipoReferencia, datos: 0x7f060000},
+		}},
+	}
+	raw, err := escribeAXML(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := leeAXML(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nombres []int32
+	for _, node := range parsed.nodos {
+		if node.tipo == trozoInicioEtiqueta {
+			for _, attr := range node.attrs {
+				nombres = append(nombres, attr.nombre)
+				if got := parsed.nombreDe(attr.nombre); got != "buttonTint" {
+					t.Fatalf("nombre del atributo = %q", got)
+				}
+				if attr.nombre < 0 || int(attr.nombre) >= len(parsed.idsMapa) {
+					t.Fatalf("el indice %d no tiene entrada en XML_RESOURCE_MAP", attr.nombre)
+				}
+			}
+		}
+	}
+	if len(nombres) != 2 || nombres[0] == nombres[1] {
+		t.Fatalf("buttonTint necesita dos indices de pool; indices: %v", nombres)
+	}
+	if got := parsed.idsMapa[nombres[0]]; got != 0x0101046f {
+		t.Errorf("android:buttonTint id = %#08x", got)
+	}
+	if got := parsed.idsMapa[nombres[1]]; got != 0x80040094 {
+		t.Errorf("app:buttonTint id = %#08x", got)
 	}
 }

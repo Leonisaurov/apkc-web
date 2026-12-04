@@ -2170,3 +2170,83 @@ exclusiones por fixtures externos ausentes; build WASM de producción: 20.442.11
 `55f89198cbac4add28ffc322f11b0c3ec91ce5f4cedfb3a3058ebf4ca5aa1a8a`. La fusión aún no está
 conectada a `aab-apk`: no se combinan manifests ni se incluyen DEX, assets o `.so` de módulos
 seleccionados. Evidencia: [`docs/evidencia/172-aab-resource-table-module-fusion.md`](evidencia/172-aab-resource-table-module-fusion.md).
+
+## §572 — conversión Go/WASM de módulos AAB seleccionados
+
+`aab-apk --sdk N [--incluir modulo,...]` ya conecta el planificador y la fusión ARSC al conversor:
+combina manifests, recursos, DEX, assets y `.so` de features seleccionadas, y rechaza colisiones o
+modalidades no admitidas. Para el AAB install-time, SDK 35 convierte `base + initialInstall`; una
+selección explícita incorpora `java`, mientras que `assets` se rechaza antes de escribir. Para el
+AAB Watch, SDK 32 convierte `base + runtime` y conserva 3 DEX y cinco `.so`. Go/WASM produce los
+mismos bytes en las tres selecciones; `aapt2` abre los manifests y tablas, y el preview inspecciona
+las cinco ABI sin ejecutar las bibliotecas. Suite amplia `apkc` 121.231 s y `nativearm64` 0.177 s,
+con seis exclusiones por fixtures externos ausentes. WASM de producción: 20.931.997 bytes, SHA-256
+`fa2e6b07dc2256e9e1bd924a5ccdc69c39ea6ec1f804c62bb4214487a7b444e4`. La salida queda sin firma;
+Studio aún no expone selector de módulos y asset packs/condiciones hardware-país siguen fuera.
+Evidencia: [`docs/evidencia/173-aab-selected-modules-conversion.md`](evidencia/173-aab-selected-modules-conversion.md).
+
+## §573 — DSO real Glide WebP en el preview Go/WASM
+
+La DSO `libglide-webp.so` ARM64 extraída de la APK Watch de §572 pasó por `JNI_OnLoad` (10 métodos
+registrados) y decodificó un WebP real como `Bitmap` 2×2 con cuatro píxeles rojos. Una APK fixture
+con `Activity.onCreate` y `ImageView` ejecutó el mismo flujo por `modeloVistaDeAPK`: sin error,
+`DECODE_OK`, intento nativo `cargada` y los píxeles publicados en el árbol visual. Las pruebas
+focales pasaron con Go nativo y con `GOOS=js GOARCH=wasm` bajo Node. La DSO mide 321.880 bytes,
+SHA-256 `5b25b645a55841e9b8193e2a160568235316daee0864ce21d4d44211a72d6cad`. Esto cubre esa DSO y
+esa ruta WebP, no el proceso de la app Watch: su `onCreate` sigue fallando a los 6.103 pasos por
+doble completación de `Job t7.l1`. Evidencia: [`docs/evidencia/174-real-glide-webp-jni-preview.md`](evidencia/174-real-glide-webp-jni-preview.md).
+
+## §574 — selector de perfil y módulos AAB en Studio
+
+El diálogo de importación AAB expone SDK, módulos install-time y selección de features on-demand.
+Chromium importó el AAB base del proyecto y el bundle público multi-módulo; seleccionar `java`
+incorporó `res/layout/activity_feature_java.xml` al APK preview. `node prueba.js` y la prueba de
+navegador pasan con el Go/WASM actual (20.949.101 bytes, SHA-256
+`31bd31693709e0829eb5bb42807f83d466109fd0990ceece606029b45ecaba9e`). Asset packs siguen
+deshabilitados; condiciones hardware/país y firma/verificación desde el diálogo siguen pendientes.
+Evidencia: [`docs/evidencia/175-aab-profile-picker-studio.md`](evidencia/175-aab-profile-picker-studio.md).
+
+## §575 — inspección ELF de la ABI legado `armeabi`
+
+`armeabi` ahora se compara como ELF32 little-endian `EM_ARM` (40), junto con `armeabi-v7a`. La
+prueba sintética del inventario y la conversión del AAB Watch real verifican que las cinco variantes
+de Glide (`arm64-v8a`, `armeabi-v7a`, `armeabi`, `x86`, `x86_64`) reporten cabeceras compatibles.
+Esto corrige la inspección del archivo; no ejecuta ARM32. Evidencia:
+[`docs/evidencia/176-legacy-armeabi-elf.md`](evidencia/176-legacy-armeabi-elf.md).
+
+## §576 — JobSupport minificado por R8 en el arranque Watch
+
+El emulador reconoce la transición de `JobSupport` por sus campos y firmas DEX aunque R8 haya
+renombrado las clases y el método. También modela `Context.getMainExecutor()` sobre la cola lógica.
+El AAB Watch real completa `onCreate` sin error a los 5.847 pasos, frente al error previo de doble
+completación en 6.103 pasos. Todavía publica un nodo sin layout XML y no solicita `System.loadLibrary`;
+la `.so` sigue inventariada, no ejecutada. La suite amplia pasó: `apkc` 122.894 s y `nativearm64`
+0.119 s, con seis exclusiones documentadas por fixtures externos. Build Go/WASM: 20.950.483 bytes,
+SHA-256 `62235e454e2b31a840d2497b19c967ee274470d83e83db051d1b2d4190898630`. Evidencia:
+[`docs/evidencia/177-watch-r8-coroutines.md`](evidencia/177-watch-r8-coroutines.md).
+
+## §577 — perfil de features de dispositivo y pantalla de configuración Watch
+
+El preview Go ahora acepta `--caracteristica nombre` repetible y publica la lista elegida en
+`configuracion.caracteristicas`. `PackageManager.hasSystemFeature(String)` responde solo con las
+funciones configuradas. Studio muestra el campo en las dos barras del emulador y reinicia `onCreate`
+al cambiarlo; Chromium verificó el flujo de UI a Go/WASM tras importar el AAB base.
+
+El Watch público consulta `com.samsung.android.watch.watchface.config.vi.launching`. Sin ella, el
+preview terminaba `onCreate` a 5.847 pasos y publicaba el marco sin layout. Con la feature activa,
+termina a 5.872 pasos y muestra `res/layout/config_activity_main.xml` con cuatro nodos. La pantalla
+real avanza; no solicita `System.loadLibrary` y ninguna de las cinco `.so` se ejecuta en esa app.
+El corte añade modelos acotados para `Boolean.parseBoolean`, `System.getProperty` con fallback,
+`Logger.getLogger`, registro de callbacks de ciclo de vida de Activity, transiciones de entrada y
+`View.setTag(id, value)`/`getTag(id)`. Los callbacks y transiciones no generan eventos ART.
+
+La suite Go amplia pasó: `apkc` 126.254 s y `nativearm64` 0.133 s, seis exclusiones por fixtures
+externas. Las pruebas Glide reales pasan en WASM/Node, con diez natives registradas y píxeles RGBA
+rojos en el bitmap 2×2. `node prueba.js` y Chromium terminan `todo en orden`, incluido el selector AAB
+base/multi-módulo y el control del perfil. Build Go/WASM: 20.969.739 bytes, SHA-256
+`7a747c02644d8afee3eee4a31bb86cf14a86883ebd0f4b43ca05cb462386452c`. Evidencia:
+[`docs/evidencia/178-device-features-watch.md`](evidencia/178-device-features-watch.md).
+
+Límite: las features son una lista explícita, no una imagen de sistema Android. La sobrecarga
+`hasSystemFeature(String,int)`, un perfil de pantalla/densidad/API completo, JNI solicitado desde la
+app y firma del APK importado siguen pendientes.

@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -49,13 +50,22 @@ func validaEntradaZipAAB(f *zip.File, vistos map[string]bool, total *uint64) (st
 	return name, nil
 }
 
-// convertirAAB empaqueta el módulo base de un bundle sin procesos externos. La salida queda sin
-// firmar para que Studio pueda pasarla al preview de Go; una futura instalación Android debe
-// firmarla con la identidad elegida por el usuario. Por ahora se rechazan los módulos de feature
-// antes de escribir nada, porque omitirlos produciría silenciosamente una app incompleta.
+// convertirAAB conserva el comportamiento seguro para callers sin perfil: un bundle con módulos
+// extra se rechaza en lugar de producir una APK incompleta. El CLI puede usar convertirAABConPerfil
+// para planificar y fusionar un conjunto concreto.
 func convertirAAB(entrada, salida string) error {
+	return convertirAABConPerfil(entrada, salida, 0, nil)
+}
+
+func convertirAABConPerfil(entrada, salida string, sdk int, solicitados []string) error {
 	if entrada == "" || salida == "" {
 		return fmt.Errorf("se requieren una ruta de AAB y una ruta APK de salida")
+	}
+	if sdk < 0 {
+		return fmt.Errorf("el nivel SDK no puede ser negativo")
+	}
+	if sdk == 0 && len(solicitados) != 0 {
+		return fmt.Errorf("la selección explícita de módulos requiere un nivel SDK mayor que cero")
 	}
 	inAbs, err := filepath.Abs(entrada)
 	if err != nil {
@@ -80,6 +90,7 @@ func convertirAAB(entrada, salida string) error {
 	modulos := map[string]bool{}
 	manifiestosModulo := map[string][]byte{}
 	paquetesAssets := map[string]bool{}
+	archivosZipModulo := map[string]map[string]*zip.File{}
 	vistos := map[string]bool{}
 	hayBundleConfig := false
 	var total uint64
@@ -105,6 +116,10 @@ func convertirAAB(entrada, salida string) error {
 		}
 		if modulo != "base" {
 			modulos[modulo] = true
+			if archivosZipModulo[modulo] == nil {
+				archivosZipModulo[modulo] = map[string]*zip.File{}
+			}
+			archivosZipModulo[modulo][rel] = f
 			if rel == "assets.pb" {
 				paquetesAssets[modulo] = true
 			}
@@ -135,6 +150,9 @@ func convertirAAB(entrada, salida string) error {
 			}
 			continue
 		}
+		if rel == "manifest/AndroidManifest.xml" && f.UncompressedSize64 > maxManifiestoAAB {
+			return fmt.Errorf("%s supera el límite de 8 MiB para un manifest de módulo", name)
+		}
 		r, err := f.Open()
 		if err != nil {
 			return fmt.Errorf("no se pudo abrir %s: %w", name, err)
@@ -155,27 +173,93 @@ func convertirAAB(entrada, salida string) error {
 	if !hayBundleConfig {
 		return fmt.Errorf("el ZIP no contiene BundleConfig.pb y no se reconoce como Android App Bundle")
 	}
-	if len(modulos) != 0 {
-		ids := make([]string, 0, len(modulos))
-		for name := range modulos {
-			ids = append(ids, name)
+	resumenes := map[string]resumenModuloAAB{}
+	ids := make([]string, 0, len(modulos))
+	for name := range modulos {
+		ids = append(ids, name)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		manifest, ok := manifiestosModulo[id]
+		if !ok {
+			if sdk == 0 {
+				continue
+			}
+			return fmt.Errorf("el módulo %s no contiene manifest/AndroidManifest.xml", id)
 		}
-		sort.Strings(ids)
-		resumenes := make([]string, 0, len(ids))
+		resumen, err := resumenManifiestoModuloAAB(manifest, paquetesAssets[id])
+		if err != nil {
+			if sdk == 0 {
+				continue
+			}
+			return fmt.Errorf("el módulo %s no se puede clasificar: %w", id, err)
+		}
+		resumenes[id] = resumen
+	}
+	seleccionados := []string{"base"}
+	if sdk == 0 && len(modulos) != 0 {
+		lineasResumen := make([]string, 0, len(ids))
 		for _, id := range ids {
-			manifest, ok := manifiestosModulo[id]
+			resumen, ok := resumenes[id]
 			if !ok {
-				resumenes = append(resumenes, id+": manifest no disponible")
+				lineasResumen = append(lineasResumen, id+": manifest no disponible")
 				continue
 			}
-			resumen, err := resumenManifiestoModuloAAB(manifest, paquetesAssets[id])
-			if err != nil {
-				resumenes = append(resumenes, id+": entrega sin clasificar ("+err.Error()+")")
-				continue
-			}
-			resumenes = append(resumenes, id+": "+resumen.String())
+			lineasResumen = append(lineasResumen, id+": "+resumen.String())
 		}
-		return fmt.Errorf("el AAB contiene módulos adicionales (%s); metadatos: %s; la conversión Go actual solo empaqueta base y no los omite", strings.Join(ids, ", "), strings.Join(resumenes, " | "))
+		return fmt.Errorf("el AAB contiene módulos adicionales (%s); metadatos: %s; indique --sdk para planificar el contenido seleccionado", strings.Join(ids, ", "), strings.Join(lineasResumen, " | "))
+	}
+	if sdk > 0 {
+		plan, err := planificarModulosAAB(resumenes, sdk, solicitados)
+		if err != nil {
+			return fmt.Errorf("no se pudo planificar el contenido AAB: %w", err)
+		}
+		for _, module := range plan.Modulos {
+			if module.Incluido && module.Tipo == "asset pack" {
+				return fmt.Errorf("el módulo asset pack %s fue seleccionado, pero la conversión a APK monolítica aún no admite asset packs", module.Nombre)
+			}
+			if strings.HasPrefix(module.Motivo, "entrega sin regla de selección compatible:") {
+				return fmt.Errorf("el módulo %s tiene una modalidad de entrega que el perfil SDK %d no puede seleccionar: %s", module.Nombre, sdk, module.Motivo)
+			}
+			if strings.HasPrefix(module.Motivo, "condición no evaluada:") && strings.Contains(module.Entrega, "condicional") {
+				return fmt.Errorf("el módulo %s tiene condiciones de entrega que el perfil SDK %d no puede evaluar: %s", module.Nombre, sdk, module.Motivo)
+			}
+		}
+		seleccionados = plan.Seleccionados
+	}
+
+	contenido := map[string]map[string][]byte{"base": base}
+	for _, id := range seleccionados {
+		if id == "base" {
+			continue
+		}
+		files := archivosZipModulo[id]
+		if files == nil {
+			return fmt.Errorf("el plan seleccionó el módulo %s, pero no existe en el bundle", id)
+		}
+		content := map[string][]byte{}
+		for rel, f := range files {
+			if rel == "manifest/AndroidManifest.xml" {
+				continue
+			}
+			r, err := f.Open()
+			if err != nil {
+				return fmt.Errorf("no se pudo abrir %s/%s: %w", id, rel, err)
+			}
+			data, readErr := io.ReadAll(io.LimitReader(r, maxEntradaAAB+1))
+			closeErr := r.Close()
+			if readErr != nil {
+				return fmt.Errorf("no se pudo leer %s/%s: %w", id, rel, readErr)
+			}
+			if closeErr != nil {
+				return fmt.Errorf("no se pudo cerrar %s/%s: %w", id, rel, closeErr)
+			}
+			if len(data) > maxEntradaAAB || uint64(len(data)) != f.UncompressedSize64 {
+				return fmt.Errorf("%s/%s no coincide con el tamaño declarado por el ZIP", id, rel)
+			}
+			content[rel] = data
+		}
+		contenido[id] = content
 	}
 	manifestProto, ok := base["manifest/AndroidManifest.xml"]
 	if !ok {
@@ -185,75 +269,230 @@ func convertirAAB(entrada, salida string) error {
 	if !ok {
 		return fmt.Errorf("el AAB no contiene base/resources.pb")
 	}
-	arsc, names, fileRefs, err := tablaARSCDesdeProto(resourcesProto)
-	if err != nil {
-		return fmt.Errorf("base/resources.pb: %w", err)
-	}
-	manifest, err := xmlProtoAXML(manifestProto, names, false)
-	if err != nil {
-		return fmt.Errorf("base/manifest/AndroidManifest.xml: %w", err)
-	}
-	entries := []archivoAAB{{nombre: "AndroidManifest.xml", datos: manifest}, {nombre: "resources.arsc", datos: arsc}}
-	for rel, data := range base {
-		switch {
-		case rel == "manifest/AndroidManifest.xml", rel == "resources.pb":
+	modulosRecursos := []recursosModuloAAB{{nombre: "base", datos: resourcesProto}}
+	ordenModulosRecursos := []string{"base"}
+	for _, id := range seleccionados {
+		if id == "base" {
 			continue
-		case strings.HasPrefix(rel, "dex/"):
-			name := strings.TrimPrefix(rel, "dex/")
-			if !strings.HasSuffix(name, ".dex") || name == "" || strings.Contains(name, "/") {
-				return fmt.Errorf("entrada DEX no reconocida en el módulo base: %s", rel)
+		}
+		resources, exists := contenido[id]["resources.pb"]
+		if !exists {
+			if hayArchivosBajoAAB(contenido[id], "res/") {
+				return fmt.Errorf("el módulo %s incluye res/ pero no resources.pb", id)
 			}
-			if !bytes.HasPrefix(data, []byte("dex\n")) || len(data) < 112 {
-				return fmt.Errorf("%s no tiene una cabecera DEX válida", rel)
-			}
-			entries = append(entries, archivoAAB{nombre: name, datos: data})
-		case strings.HasPrefix(rel, "res/"):
-			name := strings.TrimPrefix(rel, "res/")
-			refType, referenced := fileRefs[rel]
-			if !referenced {
-				return fmt.Errorf("res/%s no tiene una FileReference en resources.pb", name)
-			}
-			if refType == 2 { // FileReference.BINARY_XML is forbidden in an AAB.
-				return fmt.Errorf("res/%s declara BINARY_XML; el AAB debe traer XML protobuf", name)
-			}
-			if refType == 3 { // FileReference.PROTO_XML
-				data, err = xmlProtoAXML(data, names, true)
-				if err != nil {
-					return fmt.Errorf("res/%s: %w", name, err)
-				}
-			} else if strings.HasSuffix(strings.ToLower(name), ".xml") && refType != 0 {
-				return fmt.Errorf("res/%s declara FileReference tipo %d no compatible", name, refType)
-			}
-			entries = append(entries, archivoAAB{nombre: "res/" + name, datos: data})
-		case strings.HasPrefix(rel, "assets/"):
-			entries = append(entries, archivoAAB{nombre: rel, datos: data})
-		case strings.HasPrefix(rel, "lib/"):
-			parts := strings.Split(rel, "/")
-			if len(parts) != 3 || parts[1] == "" || !strings.HasSuffix(parts[2], ".so") {
-				return fmt.Errorf("biblioteca nativa fuera de lib/<abi>/*.so: %s", rel)
-			}
-			entries = append(entries, archivoAAB{nombre: rel, datos: data})
-		case strings.HasPrefix(rel, "root/"):
-			name := strings.TrimPrefix(rel, "root/")
-			if name == "" {
-				return fmt.Errorf("entrada vacía bajo base/root/")
-			}
-			entries = append(entries, archivoAAB{nombre: name, datos: data})
-		case strings.HasPrefix(rel, "manifest/") || rel == "module.pb" || rel == "resources.pb":
-			// Metadatos de bundle que no son ficheros APK.
-		default:
-			return fmt.Errorf("entrada del módulo base no reconocida: %s", rel)
+			continue
+		}
+		modulosRecursos = append(modulosRecursos, recursosModuloAAB{nombre: id, datos: resources})
+		ordenModulosRecursos = append(ordenModulosRecursos, id)
+	}
+	arsc, names, fileRefsPorModulo, err := fusionaRecursosModulosAAB(modulosRecursos)
+	if err != nil {
+		return fmt.Errorf("resources.pb de módulos seleccionados: %w", err)
+	}
+	manifests := [][]byte{manifestProto}
+	for _, id := range seleccionados {
+		if id != "base" {
+			manifests = append(manifests, manifiestosModulo[id])
 		}
 	}
-	for rel := range fileRefs {
-		if _, ok := base[rel]; !ok {
-			return fmt.Errorf("resources.pb referencia %s, pero el fichero no existe en el módulo base", rel)
+	mergedManifest, err := fusionaManifiestosAAB(manifests)
+	if err != nil {
+		return fmt.Errorf("manifests de módulos seleccionados: %w", err)
+	}
+	manifest, err := xmlProtoAXML(mergedManifest, names, false)
+	if err != nil {
+		return fmt.Errorf("manifest de módulos seleccionados: %w", err)
+	}
+	entries := []archivoAAB{}
+	seenEntries := map[string][]byte{}
+	if err := agregaEntradaUnicaAAB(&entries, seenEntries, "AndroidManifest.xml", manifest, "manifesto fusionado"); err != nil {
+		return err
+	}
+	if err := agregaEntradaUnicaAAB(&entries, seenEntries, "resources.arsc", arsc, "tabla fusionada"); err != nil {
+		return err
+	}
+	var dexFiles []struct {
+		module string
+		name   string
+		data   []byte
+		index  int
+	}
+	for _, id := range seleccionados {
+		moduleFiles := contenido[id]
+		fileRefs := map[string]uint32{}
+		for i, name := range ordenModulosRecursos {
+			if name == id {
+				fileRefs = fileRefsPorModulo[i]
+				break
+			}
+		}
+		for rel, data := range moduleFiles {
+			switch {
+			case rel == "manifest/AndroidManifest.xml", rel == "resources.pb":
+				continue
+			case strings.HasPrefix(rel, "dex/"):
+				name := strings.TrimPrefix(rel, "dex/")
+				index, err := indiceDEXAAB(name)
+				if err != nil {
+					return fmt.Errorf("DEX del módulo %s: %w", id, err)
+				}
+				if !bytes.HasPrefix(data, []byte("dex\n")) || len(data) < 112 {
+					return fmt.Errorf("%s/%s no tiene una cabecera DEX válida", id, rel)
+				}
+				dexFiles = append(dexFiles, struct {
+					module string
+					name   string
+					data   []byte
+					index  int
+				}{id, name, data, index})
+			case strings.HasPrefix(rel, "res/"):
+				name := strings.TrimPrefix(rel, "res/")
+				refType, referenced := fileRefs[rel]
+				if !referenced {
+					return fmt.Errorf("%s/%s no tiene una FileReference en resources.pb", id, rel)
+				}
+				if refType == 2 {
+					return fmt.Errorf("%s/%s declara BINARY_XML; el AAB debe traer XML protobuf", id, rel)
+				}
+				if refType == 3 {
+					data, err = xmlProtoAXML(data, names, true)
+					if err != nil {
+						return fmt.Errorf("%s/res/%s: %w", id, name, err)
+					}
+				} else if strings.HasSuffix(strings.ToLower(name), ".xml") && refType != 0 {
+					return fmt.Errorf("%s/res/%s declara FileReference tipo %d no compatible", id, name, refType)
+				}
+				if err := agregaEntradaUnicaAAB(&entries, seenEntries, "res/"+name, data, id); err != nil {
+					return err
+				}
+			case strings.HasPrefix(rel, "assets/"):
+				if err := agregaEntradaUnicaAAB(&entries, seenEntries, rel, data, id); err != nil {
+					return err
+				}
+			case strings.HasPrefix(rel, "lib/"):
+				parts := strings.Split(rel, "/")
+				if len(parts) != 3 || parts[1] == "" || !strings.HasSuffix(parts[2], ".so") {
+					return fmt.Errorf("biblioteca nativa fuera de lib/<abi>/*.so: %s/%s", id, rel)
+				}
+				if err := agregaEntradaUnicaAAB(&entries, seenEntries, rel, data, id); err != nil {
+					return err
+				}
+			case strings.HasPrefix(rel, "root/"):
+				name := strings.TrimPrefix(rel, "root/")
+				if name == "" {
+					return fmt.Errorf("entrada vacía bajo %s/root/", id)
+				}
+				if err := agregaEntradaUnicaAAB(&entries, seenEntries, name, data, id); err != nil {
+					return err
+				}
+			case strings.HasPrefix(rel, "manifest/") || rel == "module.pb" || rel == "assets.pb" || rel == "native.pb":
+				// Metadatos de bundle que no son ficheros APK.
+			default:
+				return fmt.Errorf("entrada del módulo seleccionado %s no reconocida: %s", id, rel)
+			}
+		}
+		for rel := range fileRefs {
+			if _, ok := moduleFiles[rel]; !ok {
+				return fmt.Errorf("%s/resources.pb referencia %s, pero el fichero no existe en el módulo", id, rel)
+			}
+		}
+		for rel := range moduleFiles {
+			if strings.HasPrefix(rel, "res/") {
+				if _, ok := fileRefs[rel]; !ok {
+					return fmt.Errorf("%s/%s no aparece en FileReference de resources.pb", id, rel)
+				}
+			}
+		}
+	}
+	ordenDEX := make(map[string]int, len(seleccionados))
+	for i, id := range seleccionados {
+		ordenDEX[id] = i
+	}
+	sort.Slice(dexFiles, func(i, j int) bool {
+		moduleI, moduleJ := dexFiles[i].module, dexFiles[j].module
+		if moduleI != moduleJ {
+			return ordenDEX[moduleI] < ordenDEX[moduleJ]
+		}
+		if dexFiles[i].index != dexFiles[j].index {
+			return dexFiles[i].index < dexFiles[j].index
+		}
+		return dexFiles[i].name < dexFiles[j].name
+	})
+	if sdk > 0 {
+		if err := validaDEXFusionAAB(dexFiles); err != nil {
+			return err
+		}
+	}
+	for i, dex := range dexFiles {
+		name := "classes.dex"
+		if i > 0 {
+			name = fmt.Sprintf("classes%d.dex", i+1)
+		}
+		if err := agregaEntradaUnicaAAB(&entries, seenEntries, name, dex.data, dex.module); err != nil {
+			return err
 		}
 	}
 	if !hayEntradaAAB(entries, "classes.dex") {
-		return fmt.Errorf("el módulo base no contiene dex/classes.dex")
+		return fmt.Errorf("los módulos seleccionados no contienen dex/classes.dex en el módulo base")
 	}
 	return escribeAPKDesdeAAB(salida, entries)
+}
+
+func validaDEXFusionAAB(files []struct {
+	module string
+	name   string
+	data   []byte
+	index  int
+}) error {
+	definidas := map[string]string{}
+	for _, file := range files {
+		dex, err := readDex(file.data)
+		if err != nil {
+			return fmt.Errorf("%s/%s no se pudo validar antes de fusionar: %w", file.module, file.name, err)
+		}
+		for _, class := range dex.classes {
+			if prior, exists := definidas[class.name]; exists {
+				return fmt.Errorf("la clase DEX %s aparece tanto en %s como en %s; la conversión no puede resolver una definición duplicada", class.name, prior, file.module)
+			}
+			definidas[class.name] = file.module
+		}
+	}
+	return nil
+}
+
+func hayArchivosBajoAAB(files map[string][]byte, prefix string) bool {
+	for name := range files {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func agregaEntradaUnicaAAB(entries *[]archivoAAB, seen map[string][]byte, name string, data []byte, module string) error {
+	if prior, exists := seen[name]; exists {
+		if bytes.Equal(prior, data) {
+			return nil
+		}
+		return fmt.Errorf("colisión al fusionar módulos AAB: %s tiene contenidos distintos en %s", name, module)
+	}
+	seen[name] = data
+	*entries = append(*entries, archivoAAB{nombre: name, datos: data})
+	return nil
+}
+
+func indiceDEXAAB(name string) (int, error) {
+	if name == "classes.dex" {
+		return 1, nil
+	}
+	if !strings.HasPrefix(name, "classes") || !strings.HasSuffix(name, ".dex") || strings.Contains(name, "/") {
+		return 0, fmt.Errorf("nombre no reconocido %q", name)
+	}
+	index, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(name, "classes"), ".dex"))
+	if err != nil || index < 2 {
+		return 0, fmt.Errorf("nombre no reconocido %q", name)
+	}
+	return index, nil
 }
 
 func hayEntradaAAB(entries []archivoAAB, nombre string) bool {

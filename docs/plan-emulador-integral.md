@@ -116,8 +116,10 @@ ofrece Studio.
   la resolución general del framework. Matrices aparte de `float[]`,
   dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports ajenos a la
   lista Go y otros ABI también siguen pendientes.
-- **AAB:** se puede construir, firmar y verificar. Aún no se genera un APK desde un AAB de entrada,
-  ni se instala, previsualiza o ejecuta el bundle.
+- **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
+  seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
+  ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
+  no se instala en ART; asset packs, condiciones de dispositivo y firma UI siguen pendientes.
 - **Arquitectura:** el materializador copia los ficheros `preview*.go` de
   `studio/apkc-emulador/` al fork de `apkc/`; hoy dependen de tipos no exportados compartidos. El
   editor visual XML y el renderer viven en Studio y el emulador Go.
@@ -231,42 +233,48 @@ produce una APK universal y selecciona splits base/runtime para perfiles ARM64/i
 x86_64/español/160 dpi; se verificaron las trece APKs y las bibliotecas seleccionadas. §568 añade
 el primer importador propio en Go/WASM: convierte el módulo base de un AAB a APK sin firma, y Studio
 abre el resultado en preview. El modelo JSON coincide byte por byte con el APK equivalente de
-bundletool para un AAB de 5.9 KiB compilado por Studio. Dos AAB externos completos validados por
-bundletool se rechazan con el nombre de sus módulos adicionales (`runtime`; `assets`, `initialInstall`
-y `java`); no se descartan silenciosamente. §569 añade lectura Go/WASM de sus manifests protobuf:
-clasifica feature y asset pack, `install-time`, `install-time condicional`, `on-demand` y
-`fast-follow`, conserva nombres/valores de condiciones, `fusing` y dependencias `uses-split`. El
-Watch de prueba declara `max-sdk=32` y `fusing=false`. La metadata se informa, pero no se cargan los
-DEX/recursos/assets/libs de esos módulos ni se elige un perfil de dispositivo.
+bundletool para un AAB de 5.9 KiB compilado por Studio. §569 lee manifests protobuf; §570 planifica
+módulos por SDK, solicitudes y dependencias; §571 fusiona `resources.pb` en ARSC multipaquete.
+§572 integra esas tres piezas con `aab-apk`: combina los manifests seleccionados, los recursos, DEX,
+assets, archivos raíz y bibliotecas, y valida la APK con `aapt2`. Para install-time y Watch, Go y
+WASM generan los mismos bytes. §574 expone en Studio el SDK y la selección de features que admite la
+conversión; el perfil global del preview sigue fijo.
 
 1. **F2.1 completada:** preservar la APK compañera producida por el mismo plan de recursos y DEX,
    aislar su estado incremental y ofrecerla a preview sin recompilar fuentes.
 2. **Corte Go/WASM base-only medido (§568):** empaquetar AXML, ARSC, DEX, assets, bibliotecas y
    ficheros raíz del módulo base. Studio acepta `.aab` por selector y arrastre; el resultado va al
-   preview temporal, sin guardarlo como APK instalada. Se rechazan bundles con módulos extra.
+   preview temporal, sin guardarlo como APK instalada. Sin perfil se rechazan bundles con módulos extra.
 3. **Clasificación del manifest medida (§569):** el nombre viene del prefijo ZIP; el AAB Watch no
    trae `module.pb`. Go lee `dist:module`/`dist:delivery`, condiciones y `dist:fusing`, más
    dependencias `uses-split`. Cubre feature, asset pack, install-time, condicional, on-demand y
-   fast-follow, pero no integra aún el contenido de módulos adicionales.
+   fast-follow, y sirve de entrada al planificador de módulos.
 4. **Plan base Go/WASM (§570):** `aab-plan --sdk N [--incluir modulo,...]` imprime JSON versionado
    con el grafo de `uses-split`, `fusing`, razones por módulo, reglas `min-sdk`/`max-sdk` y
    solicitudes explícitas de `on-demand`/`fast-follow` de asset packs. Cierra dependencias y detecta
    ciclos, nombres ausentes y conflictos de SDK. Las condiciones de hardware/país que aún no evalúa
-   quedan sin seleccionar; no hay todavía UI de selección en Studio y este plan no carga contenido.
-5. **Fusión ARSC Go validada (§571):** `resources.pb` de varios módulos se convierte en una tabla
-   multipaquete. Para el AAB de módulos permanentes, `aapt2` confirma equivalencia en los 1.998
-   recursos compartidos. El helper aún no participa en `aab-apk`.
-6. Integrar la fusión y el plan a `aab-apk`: combinar manifests con reglas explícitas para
-   componentes, permisos y metadatos de distribución; empaquetar DEX, `res/`, assets y
-   `lib/<abi>` de los módulos seleccionados; validar referencias y colisiones antes de escribir.
-   Rechazar formatos no admitidos con diagnóstico concreto.
-7. Permitir lanzar el resultado seleccionado con `preview`; no afirmar que se instaló en Android ni que
-   equivale a una instalación real.
+   quedan sin seleccionar y reciben un rechazo explícito en conversión; Studio expone SDK/features
+   seleccionables desde §574.
+5. **Fusión ARSC Go validada e integrada (§571-§572):** `resources.pb` de varios módulos se
+   convierte en una tabla multipaquete. Para el AAB de módulos permanentes, `aapt2` confirma los
+   1.998 recursos compartidos; el único extra del universal es `xml/splits0`, que bundletool genera.
+6. **Conversión multi-módulo Go/WASM medida (§572):** fusiona manifests y tabla de recursos,
+   renumera DEX, copia `res/`, assets, bibliotecas y archivos raíz, y detecta referencias inválidas
+   y colisiones. Se comprobaron una feature on-demand seleccionada y una feature condicional real con
+   cinco `.so` en cinco ABI. §575 confirma las cinco cabeceras, incluida `armeabi` (ELF32
+   little-endian, EM_ARM). Asset packs y condiciones hardware/país se rechazan antes de escribir.
+7. `preview` abre las APKs convertidas y publica sus límites. §573 ejecuta en una Activity fixture la
+   Glide ARM64 real de ese AAB, registra diez natives, decodifica WebP y publica los píxeles desde
+   Go/WASM. §576 adapta JobSupport minificado por R8 y `Context.getMainExecutor`; el `onCreate` de
+   Watch termina sin error. §577 añade la feature Samsung seleccionable y publica `config_activity_main.xml`
+   con cuatro nodos a los 5.872 pasos; no solicita ninguna `.so`. Studio ya permite elegir módulos
+   AAB (§574); la salida importada todavía no se firma ni se instala en ART.
 
-**Criterio de cierre:** Studio convierte un AAB propio y al menos un AAB externo a APK firmado y
-verificable; el APK representa el manifiesto, recursos y DEX seleccionados; casos de splits se
-comparan con `bundletool`; el usuario puede elegir y enviar el resultado al preview. La decisión de
-dependencias conserva la restricción de ejecución local y sin red o documenta el cambio necesario.
+**Criterio de cierre:** Studio permite elegir perfil y módulos, convierte un AAB propio y al menos un
+AAB externo a APK firmado y verificable, y ofrece la salida al preview. Los manifests, recursos y DEX
+seleccionados se comparan con artefactos de `bundletool`, incluidos los metadatos sintetizados que
+hoy faltan. La instalación ART se registra por separado; una conversión que solo abra en preview no
+cierra la fase.
 
 ### F3. Kotlin y compilación Compose
 
@@ -358,6 +366,9 @@ comportamiento; fallos con stack y método de DEX identificables.
    `DeleteLocalRef` y retorno del receptor. `JNI_OnLoad` de Glide real obtiene method IDs y registra
    diez métodos en §515. §516 ejecuta `nativeDecodeByteArray`, que devuelve un `Bitmap` NDK; §517
    conserva esa referencia al pasar por `ImageView.setImageBitmap` y publica los píxeles en el modelo.
+   §573 repite ese recorrido con la DSO ARM64 extraída del AAB Watch: una Activity fixture carga
+   Glide, decodifica WebP y publica el `ImageView` en Go nativo y Go/WASM bajo Node. La APK Watch
+   completa aún falla antes de solicitar esa DSO.
    `setImageBitmap(null)`, `setImageResource(0)` y un Drawable opaco también reemplazan el `src` XML.
    §518 implementa `NewString`, `NewStringUTF`, longitudes UTF-16/modified-UTF-8 y las vistas
    `GetString*Chars` con liberación; la APK fixture consulta `GetStringUTFLength` desde una DSO en
@@ -506,16 +517,17 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-El importador Go/WASM de §568 convierte un módulo base de AAB y se probó desde el selector de Studio
-hasta el preview. §569 clasifica metadatos y §570 calcula un plan de módulos para SDK, solicitudes
-explícitas y dependencias; bundletool confirma el targeting `max-sdk=32` de Watch en SDK 32/33.
-F2.2 sigue abierto: el paso próximo es incorporar contenido del módulo elegido junto con sus
-recursos/manifiesto, sin fabricar una APK universal al omitir contenido. La secuencia JNI de callbacks externos cubre
+El importador Go/WASM de §568 convierte un módulo base y se probó desde Studio hasta el preview.
+§572 integra selección por SDK y features al conversor CLI; §574 expone esa selección en el diálogo
+AAB de Studio. §573 ejecuta la DSO Glide real en una Activity fixture y §576 permite que el `onCreate`
+Watch minificado termine sin error. Faltan asset packs, condiciones de dispositivo y
+firma/verificación desde el diálogo. El frente de ejecución inmediato es seguir el scheduler Watch
+hasta que solicite la DSO y demostrar ese flujo en su Activity real; el preview todavía no publica
+layout XML ni una llamada `System.loadLibrary` para esa app. La secuencia JNI de callbacks externos cubre
 `String.regionMatches` hasta §567; sigue siendo un subconjunto, no resolución general de métodos del
 framework. F0 sigue activo: F-Droid, Termux,
 ApkShare, explorador y Godot deben repetirse con artefactos disponibles; no se afirma que esos
 recorridos estén cerrados. Para F4 faltan capturas ART y comparación de pixels; F7 conserva pendiente
 el contrato de resultado de build, un perfil seleccionable y la separación del materializador. Las
 mediciones Compose, Google On Demand y Watch siguen acotadas a sus APKs y pantallas registradas;
-Watch aún falla durante la coroutine de `onCreate`, y On Demand no demuestra instalación de dynamic
-features.
+Watch completa `onCreate` tras el soporte R8 de §576, pero aún no demuestra pantalla ni JNI; On Demand tampoco demuestra instalación de dynamic features.

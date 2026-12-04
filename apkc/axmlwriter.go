@@ -85,11 +85,33 @@ const sinNamespace = uint32(0xffffffff)
 // escritoAXML resuelve los indices ya montado el pool. Lleva el mapa de cadena a posicion y el de
 // prefijo a URI, porque en el binario el campo ns de un nodo o un atributo es la posicion del URI.
 type escritoAXML struct {
-	posicion map[string]int
-	uri      map[string]string
+	posicion      map[string]int
+	posicionSinID map[string]int
+	atributoID    map[claveAtributoID]int
+	uri           map[string]string
+}
+
+type claveAtributoID struct {
+	nombre string
+	id     uint32
+}
+
+type claveAtributoNS struct {
+	uri    string
+	nombre string
 }
 
 func (w escritoAXML) idx(s string) uint32 { return uint32(w.posicion[s]) }
+
+func (w escritoAXML) idxAtributo(nombre string, id uint32) uint32 {
+	if id != 0 {
+		return uint32(w.atributoID[claveAtributoID{nombre: nombre, id: id}])
+	}
+	if indice, ok := w.posicionSinID[nombre]; ok {
+		return uint32(indice)
+	}
+	return w.idx(nombre)
+}
 
 func (w escritoAXML) nsDe(prefijo string) uint32 {
 	if prefijo == "" {
@@ -99,8 +121,8 @@ func (w escritoAXML) nsDe(prefijo string) uint32 {
 }
 
 // escribeAXML arma el fichero entero. Rechaza lo que no esta medido: un atributo de namespace sin id
-// resuelto, un atributo sin namespace con id, un prefijo usado sin declaracion y un nombre de
-// atributo que aparece con dos ids distintos.
+// resuelto, un atributo sin namespace con id, un prefijo usado sin declaracion y un atributo que
+// cambia de id dentro de su mismo namespace.
 func escribeAXML(doc documentoAXML) ([]byte, error) {
 	if doc.raiz == nil {
 		return nil, fmt.Errorf("el documento no tiene raiz")
@@ -116,8 +138,10 @@ func escribeAXML(doc documentoAXML) ([]byte, error) {
 		uris[d.prefijo] = d.uri
 	}
 
-	conId := map[string]uint32{} // nombre de atributo que va al mapa
-	demas := map[string]bool{}   // el resto de las cadenas
+	conId := map[claveAtributoID]bool{} // cada nombre/ID va a una posicion propia del mapa
+	porNamespace := map[claveAtributoNS]uint32{}
+	porID := map[uint32]string{}
+	demas := map[string]bool{} // el resto de las cadenas
 	// Un valor de texto vacío no entra al pool por `meter`, pero el atributo sigue apuntando a la
 	// posición 0 del mapa, que en un layout es el primer nombre con id (orientation). Si hay algún
 	// tipoCadena vacío se reserva una celda "" al final, para que w.idx("") apunte a una cadena
@@ -127,6 +151,10 @@ func escribeAXML(doc documentoAXML) ([]byte, error) {
 		if s != "" {
 			demas[s] = true
 		}
+	}
+	for _, declaration := range doc.ns {
+		meter(declaration.prefijo)
+		meter(declaration.uri)
 	}
 	var recorrer func(*elementoEscribir) error
 	recorrer = func(e *elementoEscribir) error {
@@ -142,6 +170,7 @@ func escribeAXML(doc documentoAXML) ([]byte, error) {
 			meter(e.ns)
 			meter(uri)
 		}
+		vistos := map[claveAtributoNS]bool{}
 		for i := range e.attrs {
 			a := &e.attrs[i]
 			if a.nombre == "" {
@@ -161,11 +190,22 @@ func escribeAXML(doc documentoAXML) ([]byte, error) {
 				meter(a.ns)
 				meter(uri)
 			}
-			if previo, ok := conId[a.nombre]; ok && a.id != 0 && previo != a.id {
-				return fmt.Errorf("el nombre de atributo %q lleva dos ids: %#08x y %#08x", a.nombre, previo, a.id)
+			uri := uris[a.ns]
+			claveNombre := claveAtributoNS{uri: uri, nombre: a.nombre}
+			if vistos[claveNombre] {
+				return fmt.Errorf("el atributo %s:%q de %q esta duplicado", a.ns, a.nombre, e.nombre)
 			}
+			vistos[claveNombre] = true
 			if a.id != 0 {
-				conId[a.nombre] = a.id
+				if previo, ok := porNamespace[claveNombre]; ok && previo != a.id {
+					return fmt.Errorf("el atributo %s:%q lleva dos ids: %#08x y %#08x", a.ns, a.nombre, previo, a.id)
+				}
+				porNamespace[claveNombre] = a.id
+				if previo, ok := porID[a.id]; ok && previo != a.nombre {
+					return fmt.Errorf("el id %#08x corresponde a los atributos %q y %q", a.id, previo, a.nombre)
+				}
+				porID[a.id] = a.nombre
+				conId[claveAtributoID{nombre: a.nombre, id: a.id}] = true
 			} else {
 				meter(a.nombre)
 			}
@@ -189,17 +229,26 @@ func escribeAXML(doc documentoAXML) ([]byte, error) {
 
 	// grupo 1: los nombres con id, en el orden del mapa (por id). grupo 2: todo lo demas, ordenado
 	// por valor ASCII, con las mayusculas antes que las minusculas como sale en los dos ficheros.
-	nombres := make([]string, 0, len(conId))
-	for n := range conId {
-		nombres = append(nombres, n)
+	nombres := make([]claveAtributoID, 0, len(conId))
+	for clave := range conId {
+		nombres = append(nombres, clave)
 	}
-	sort.Slice(nombres, func(i, j int) bool { return conId[nombres[i]] < conId[nombres[j]] })
+	sort.Slice(nombres, func(i, j int) bool {
+		if nombres[i].id != nombres[j].id {
+			return nombres[i].id < nombres[j].id
+		}
+		return nombres[i].nombre < nombres[j].nombre
+	})
 	resto := make([]string, 0, len(demas))
 	for s := range demas {
 		resto = append(resto, s)
 	}
 	sort.Strings(resto)
-	cadenas := append(append([]string{}, nombres...), resto...)
+	cadenas := make([]string, 0, len(nombres)+len(resto)+1)
+	for _, clave := range nombres {
+		cadenas = append(cadenas, clave.nombre)
+	}
+	cadenas = append(cadenas, resto...)
 	if hayTextoVacio {
 		cadenas = append(cadenas, "")
 	}
@@ -209,13 +258,23 @@ func escribeAXML(doc documentoAXML) ([]byte, error) {
 			posicion[s] = i
 		}
 	}
-	w := escritoAXML{posicion: posicion, uri: uris}
+	posicionSinID := map[string]int{}
+	for i, s := range resto {
+		if _, ok := posicionSinID[s]; !ok {
+			posicionSinID[s] = len(nombres) + i
+		}
+	}
+	atributoID := map[claveAtributoID]int{}
+	for i, clave := range nombres {
+		atributoID[clave] = i
+	}
+	w := escritoAXML{posicion: posicion, posicionSinID: posicionSinID, atributoID: atributoID, uri: uris}
 
 	pool := escribePool(cadenas, doc.utf8)
 
 	mapa := trozoCabecera(trozoMapaRec, 8, 8+4*len(nombres))
 	for _, n := range nombres {
-		mapa = putU32(mapa, conId[n])
+		mapa = putU32(mapa, n.id)
 	}
 
 	nodos := []byte{}
@@ -247,8 +306,7 @@ func escribeAXML(doc documentoAXML) ([]byte, error) {
 }
 
 // ordenarAtributos reproduce el orden de salida de aapt2: los atributos con namespace por su id de
-// recurso y despues los sin namespace por su nombre. Estable, porque dos atributos de un mismo
-// elemento no comparten nombre.
+// recurso y despues los sin namespace por su nombre. Es estable para atributos con ids iguales.
 func ordenarAtributos(attrs []atributoEscribir) []atributoEscribir {
 	out := append([]atributoEscribir{}, attrs...)
 	clave := func(a atributoEscribir) string {
@@ -313,7 +371,7 @@ func inicioTag(w escritoAXML, e *elementoEscribir, attrs []atributoEscribir, id,
 	b = putU16(b, estilo)
 	for _, a := range attrs {
 		b = putU32(b, w.nsDe(a.ns))
-		b = putU32(b, w.idx(a.nombre))
+		b = putU32(b, w.idxAtributo(a.nombre, a.id))
 		datos := a.datos
 		if a.tipo == tipoCadena {
 			// crudo y tipado apuntan a la MISMA cadena del pool, medido en los dos ficheros

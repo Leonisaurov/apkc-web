@@ -142,6 +142,254 @@ func TestAABManifiestoAssetPackOnDemandYFastFollow(t *testing.T) {
 	}
 }
 
+func TestAABFusionaManifiestosFeatureYEliminaMetadataDeSplit(t *testing.T) {
+	android := namespaceAndroidAAB
+	dist := namespaceDistribucionAAB
+	activity := func(name string) []byte {
+		return elementoManifestTest("", "activity", [][]byte{aabAttrIDTest(android, "name", name, 0x01010003)})
+	}
+	baseApp := elementoManifestTest("", "application", [][]byte{aabAttrIDTest(android, "name", "example.App", 0x01010003)}, activity("example.Main"))
+	baseDist := elementoManifestTest(dist, "module", [][]byte{aabAttrTest(dist, "instant", "true")})
+	base := documentoManifestTest(elementoManifestTest("", "manifest", [][]byte{aabAttrTest("", "package", "example.app")},
+		baseDist, baseApp))
+	featureApp := elementoManifestTest("", "application", [][]byte{aabAttrIDTest(android, "label", "Feature", 0x01010001)}, activity("example.Feature"))
+	feature := documentoManifestTest(elementoManifestTest("", "manifest", [][]byte{aabAttrTest("", "package", "example.app")},
+		elementoManifestTest("", "uses-split", [][]byte{aabAttrIDTest(android, "name", "base", 0x01010003)}),
+		elementoManifestTest(dist, "module", nil), featureApp))
+
+	merged, err := fusionaManifiestosAAB([][]byte{base, feature})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := arbolManifestProtoAAB(merged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(tree.hijos); got != 1 || tree.hijos[0].nombre != "application" {
+		t.Fatalf("el manifest fusionado conservó metadata de split o perdió application: %+v", tree.hijos)
+	}
+	app := tree.hijos[0]
+	if len(app.hijos) != 2 || app.hijos[0].nombre != "activity" || app.hijos[1].nombre != "activity" {
+		t.Fatalf("el manifest fusionado no reunió las dos actividades: %+v", app.hijos)
+	}
+	if _, ok := app.atributo(android, "label"); !ok {
+		t.Fatal("el atributo android:label de la feature no se fusionó")
+	}
+	if _, err := xmlProtoAXML(merged, nil, false); err != nil {
+		t.Fatalf("xmlProtoAXML rechazó el manifest fusionado: %v", err)
+	}
+}
+
+func TestAABFusionaManifiestosReales(t *testing.T) {
+	entrada := os.Getenv("APKC_AAB_MULTI_MODULE")
+	if entrada == "" {
+		t.Skip("requiere AAB externo vía APKC_AAB_MULTI_MODULE")
+	}
+	zr, err := zip.OpenReader(entrada)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	manifests := map[string][]byte{}
+	for _, f := range zr.File {
+		if strings.HasSuffix(f.Name, "/manifest/AndroidManifest.xml") {
+			r, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := io.ReadAll(r)
+			_ = r.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			parts := strings.Split(f.Name, "/")
+			manifests[parts[0]] = data
+		}
+	}
+	base, ok := manifests["base"]
+	if !ok {
+		t.Fatal("el AAB no contiene manifest base")
+	}
+	feature := manifests["initialInstall"]
+	if len(feature) == 0 {
+		t.Skip("el AAB de la fixture no contiene initialInstall")
+	}
+	merged, err := fusionaManifiestosAAB([][]byte{base, feature})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output := os.Getenv("APKC_AAB_MERGED_MANIFEST_OUTPUT"); output != "" {
+		if err := os.WriteFile(output+".pb", merged, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		axml, err := xmlProtoAXML(merged, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := leeAXML(axml)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prefixes := map[string]string{}
+		for _, node := range parsed.nodos {
+			if node.tipo == trozoInicioNS {
+				prefixes[parsed.nombreDe(int32(node.ns))] = parsed.nombreDe(node.nombre)
+			}
+		}
+		if prefixes["android"] != namespaceAndroidAAB || prefixes["dist"] != namespaceDistribucionAAB {
+			t.Fatalf("el AXML fusionado perdió namespaces: %v", prefixes)
+		}
+		if err := os.WriteFile(output, axml, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAABConversionMultiModuloConPerfilReal(t *testing.T) {
+	entrada := os.Getenv("APKC_AAB_MULTI_MODULE")
+	if entrada == "" {
+		t.Skip("requiere AAB externo vía APKC_AAB_MULTI_MODULE")
+	}
+	salida := os.Getenv("APKC_AAB_MULTI_MODULE_OUTPUT")
+	if salida == "" {
+		salida = filepath.Join(t.TempDir(), "seleccionada.apk")
+	}
+	if err := convertirAABConPerfil(entrada, salida, 35, nil); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.OpenReader(salida)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	seen := map[string]bool{}
+	for _, f := range zr.File {
+		seen[f.Name] = true
+	}
+	for _, required := range []string{"AndroidManifest.xml", "resources.arsc", "classes.dex", "classes2.dex", "res/layout/activity_initial_install.xml"} {
+		if !seen[required] {
+			t.Errorf("la APK seleccionada no contiene %s", required)
+		}
+	}
+	if seen["res/layout/activity_feature_java.xml"] {
+		t.Error("la APK seleccionada incorporó el módulo java on-demand que el perfil no solicitó")
+	}
+	apk, err := os.ReadFile(salida)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := modeloVistaDeAPKCon(apk, "", false)
+	if err != nil {
+		t.Fatalf("el preview Go rechazó la APK fusionada: %v", err)
+	}
+	if model.Actividad != "com.google.android.samples.dynamicfeatures.MainActivity" ||
+		model.Layout != "res/layout/activity_main.xml" || model.Nodos != 18 {
+		t.Fatalf("el preview de la APK fusionada no coincide con la portada del bundletool: actividad=%q layout=%q nodos=%d", model.Actividad, model.Layout, model.Nodos)
+	}
+	javaAPK := salida + ".java.apk"
+	if err := convertirAABConPerfil(entrada, javaAPK, 35, []string{"java"}); err != nil {
+		t.Fatalf("no se pudo convertir la feature on-demand solicitada: %v", err)
+	}
+	javaZip, err := zip.OpenReader(javaAPK)
+	if err != nil {
+		t.Fatal(err)
+	}
+	javaSeen := map[string]bool{}
+	for _, f := range javaZip.File {
+		javaSeen[f.Name] = true
+	}
+	if err := javaZip.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !javaSeen["res/layout/activity_feature_java.xml"] {
+		t.Fatal("la selección explícita de java no incorporó activity_feature_java.xml")
+	}
+	assetAPK := salida + ".assets.apk"
+	err = convertirAABConPerfil(entrada, assetAPK, 35, []string{"assets"})
+	if err == nil || !strings.Contains(err.Error(), "aún no admite asset packs") {
+		t.Fatalf("la selección de asset pack no se rechazó con su límite: %v", err)
+	}
+	if _, statErr := os.Stat(assetAPK); !os.IsNotExist(statErr) {
+		t.Fatalf("el rechazo del asset pack dejó una APK escrita: stat=%v", statErr)
+	}
+}
+
+func TestAABConversionRuntimeConBibliotecasNativasReales(t *testing.T) {
+	entrada := os.Getenv("APKC_AAB_RUNTIME_NATIVE")
+	if entrada == "" {
+		t.Skip("requiere AAB real vía APKC_AAB_RUNTIME_NATIVE")
+	}
+	salida := filepath.Join(t.TempDir(), "watch-sdk32.apk")
+	if err := convertirAABConPerfil(entrada, salida, 32, nil); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.OpenReader(salida)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, f := range zr.File {
+		seen[f.Name] = true
+	}
+	if err := zr.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, required := range []string{
+		"AndroidManifest.xml", "resources.arsc", "classes.dex", "classes2.dex", "classes3.dex",
+		"lib/arm64-v8a/libglide-webp.so", "lib/armeabi-v7a/libglide-webp.so",
+		"lib/armeabi/libglide-webp.so", "lib/x86/libglide-webp.so", "lib/x86_64/libglide-webp.so",
+	} {
+		if !seen[required] {
+			t.Errorf("la APK de base+runtime no contiene %s", required)
+		}
+	}
+	apk, err := os.ReadFile(salida)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := modeloVistaDeAPKCon(apk, "", false)
+	if err != nil {
+		t.Fatalf("el preview Go rechazó la APK con runtime: %v", err)
+	}
+	if model.Paquete != "com.watchfacestudio.testinstall" ||
+		model.Actividad != "com.samsung.android.wearable.watchfacestudio.editor.EditorActivity" {
+		t.Fatalf("el preview perdió el manifiesto base del watch: paquete=%q actividad=%q", model.Paquete, model.Actividad)
+	}
+	if model.Ejecucion == nil || model.Ejecucion.Error != "" {
+		if model.Ejecucion == nil {
+			t.Fatal("el preview del AAB real no publicó la ejecución de onCreate")
+		}
+		t.Fatalf("el onCreate del AAB real terminó con error tras %d pasos: %s",
+			model.Ejecucion.Pasos, model.Ejecucion.Error)
+	}
+	if len(model.Nativos) != 5 {
+		t.Fatalf("el preview enumera %d bibliotecas nativas; se esperaban 5: %+v", len(model.Nativos), model.Nativos)
+	}
+	for _, lib := range model.Nativos {
+		if lib.Inspeccion.Estado != "compatible" {
+			t.Errorf("la cabecera ELF de %s no coincide con su ABI: %+v", lib.Ruta, lib.Inspeccion)
+		}
+	}
+	const featureWearConfig = "com.samsung.android.watch.watchface.config.vi.launching"
+	perfilWear, err := modeloVistaDeAPKConOpciones(apk, opcionesPreview{
+		caracteristicas: []string{featureWearConfig},
+	})
+	if err != nil {
+		t.Fatalf("el preview con la feature Wear declarada falló: %v", err)
+	}
+	if perfilWear.Layout != "res/layout/config_activity_main.xml" || perfilWear.Nodos != 4 {
+		t.Fatalf("la feature Wear no abrió la pantalla de configuración: layout=%q nodos=%d",
+			perfilWear.Layout, perfilWear.Nodos)
+	}
+	if perfilWear.Configuracion == nil || len(perfilWear.Configuracion.Caracteristicas) != 1 ||
+		perfilWear.Configuracion.Caracteristicas[0] != featureWearConfig {
+		t.Fatalf("el modelo no publicó la característica del dispositivo: %+v", perfilWear.Configuracion)
+	}
+	if perfilWear.Ejecucion == nil || perfilWear.Ejecucion.Error != "" {
+		t.Fatalf("la ruta de configuración Wear terminó con error: %+v", perfilWear.Ejecucion)
+	}
+}
+
 func TestAABManifiestoProtoRechazaArbolProfundo(t *testing.T) {
 	var child []byte = elementoManifestTest("", "leaf", nil)
 	for i := 0; i < maxProfundidadManifestAAB+2; i++ {
@@ -610,6 +858,15 @@ func aabAttrTest(namespace, name, value string) []byte {
 	}
 	out = append(out, aabBytesFieldTest(2, []byte(name))...)
 	return append(out, aabBytesFieldTest(3, []byte(value))...)
+}
+
+func aabAttrIDTest(namespace, name, value string, id uint32) []byte {
+	attr := aabAttrTest(namespace, name, value)
+	return append(attr, aabU32FieldTest(5, id)...)
+}
+
+func aabU32FieldTest(number int, value uint32) []byte {
+	return append(aabVarintTest(uint64(number<<3)), aabVarintTest(uint64(value))...)
 }
 
 func elementoManifestTest(namespace, name string, attrs [][]byte, children ...[]byte) []byte {
