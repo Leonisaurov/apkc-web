@@ -2097,3 +2097,14 @@ suite amplia 133.520 s con seis exclusiones externas; Chromium **270/0**, 603 so
 cero WebSockets. APK 2.114 B (`1144b368…`), DSO 4.928 B (`0d5f9e40…`), WASM 20.081.037 B
 (`0fbc1746…`) y gzip 4.961.850 B (`05966577…`). Evidencia:
 [`docs/evidencia/164-jni-string-contains-callback.md`](evidencia/164-jni-string-contains-callback.md).
+
+## §564 — callback JNI a `String.lastIndexOf(String)`
+
+El stub agrega `lastIndexOf(String)I` y `lastIndexOf(String,int)I` al `lastIndexOf(int)` existente.
+Busca por unidades UTF-16, limita la posición con `fromIndex`, maneja aguja vacía y lanza NPE para
+null. Una DSO ARM64 llama `CallIntMethodA`; DEX verifica el último emoji de `a😀b😀` (índice 4),
+el punto de `leeme.txt` (índice 5), no encontrado y aguja vacía (`1,1,1,1`). Focal nativa 0.027 s,
+grupo JNI WASM/Node 1.653 s, suite amplia 132.281 s con seis exclusiones; Chromium **270/0**, 574
+solicitudes locales y cero WebSockets. APK 2.159 B (`3c364ca3…`), DSO 4.928 B (`3417f9bf…`),
+WASM 20.084.374 B (`d5204cb1…`) y gzip 4.962.114 B (`173822d2…`). Evidencia:
+[`docs/evidencia/165-jni-string-lastindexof-callback.md`](evidencia/165-jni-string-lastindexof-callback.md).

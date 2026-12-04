@@ -520,6 +520,15 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `node prueba.js` y Chromium pasan. Suite: 133.520 s y seis exclusiones externas; Chromium 270/0,
     603 solicitudes locales y cero WebSockets. APK `1144b368…`, DSO `0d5f9e40…`, WASM `0fbc1746…`.
     Evidencia: `docs/evidencia/164-jni-string-contains-callback.md`.
+    Actualización (§564, callback JNI a `String.lastIndexOf(String)`, fecha 2026-12-04): pin vigente
+    del emulador `b9dc3e1495573d06762f22f9519c9075155baaf5`, gitlink vigente de Studio
+    `931134808a752e7815de039b6cabd4b70be3645b`; las guardias deben coincidir. La DSO llama `lastIndexOf(String)`
+    por `CallIntMethodA`; DEX valida el punto de una extensión, búsqueda por emoji UTF-16, -1 y
+    aguja vacía. La prueba directa cubre también `fromIndex`, null y `lastIndexOf(int)`. Go nativo,
+    WASM/Node, suite amplia, build, `node prueba.js` y Chromium pasan. Suite: 132.281 s con seis
+    exclusiones externas; Chromium 270/0, 574 solicitudes locales y cero WebSockets. APK
+    `3c364ca3…`, DSO `3417f9bf…`, WASM `d5204cb1…`. Evidencia:
+    `docs/evidencia/165-jni-string-lastindexof-callback.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

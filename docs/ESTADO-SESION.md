@@ -7,7 +7,20 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §563 — callback JNI a `String.contains(CharSequence)`
+### Entrega más reciente: §564 — callback JNI a `String.lastIndexOf(String)`
+
+Se añadieron las sobrecargas String a `lastIndexOf(int)`: la DSO invoca `lastIndexOf(String)` por
+`CallIntMethodA`; DEX confirma el punto de `leeme.txt`, emoji en unidades UTF-16, no encontrado y
+aguja vacía (`1,1,1,1`). Pruebas directas cubren `fromIndex`, null y la sobrecarga int. Focal nativa
+0.027 s; grupo JNI WASM/Node 1.653 s; suite amplia 132.281 s con seis exclusiones; Chromium 270/0,
+574 solicitudes locales y cero WebSockets. APK `3c364ca3…`, DSO `3417f9bf…`, WASM `d5204cb1…`.
+El emulador queda fijado en `b9dc3e1495573d06762f22f9519c9075155baaf5` y Studio en
+`931134808a752e7815de039b6cabd4b70be3645b`. Evidencia:
+[`docs/evidencia/165-jni-string-lastindexof-callback.md`](evidencia/165-jni-string-lastindexof-callback.md).
+
+El siguiente corte añade `String.endsWith(String)Z` con callback booleano JNI.
+
+### Entrega anterior: §563 — callback JNI a `String.contains(CharSequence)`
 
 Una DSO ARM64 llama a `contains(CharSequence)Z` por `CallBooleanMethodA` con un `jstring`; el
 descriptor de interfaz llega al stub, que busca en unidades UTF-16, incluye el caso vacío y lanza
@@ -17,10 +30,6 @@ locales y cero WebSockets. APK `1144b368…`, DSO `0d5f9e40…`, WASM `0fbc1746�
 fijado en `63432a125aa523d8b5bbb570e3bd82a9dd45ac44` y Studio en
 `b00640c37e4e98b5ddde959c85862847b75a2b03`. Evidencia:
 [`docs/evidencia/164-jni-string-contains-callback.md`](evidencia/164-jni-string-contains-callback.md).
-
-El siguiente corte amplía `String.lastIndexOf(int)` existente con `lastIndexOf(String)` y
-`lastIndexOf(String,int)`. La matriz histórica de ApkShare identifica esa sobrecarga al recortar
-extensiones de archivo.
 
 ### Entrega anterior: §562 — callback JNI a `String.compareTo(String)`
 
