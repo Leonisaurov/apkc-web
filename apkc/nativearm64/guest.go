@@ -137,6 +137,17 @@ type VirtualSubprocessRequest struct {
 	Environment      []string
 }
 
+// VirtualPTYSession describes an open guest PTY attached to a Go virtual subprocess.
+type VirtualPTYSession struct {
+	FD      int
+	PID     int
+	Rows    uint16
+	Columns uint16
+	XPixels uint16
+	YPixels uint16
+	Running bool
+}
+
 type guestPTY struct {
 	rows, columns, xPixels, yPixels uint16
 	inputFlags                      uint32
@@ -153,7 +164,8 @@ type guestPTYSide uint8
 const (
 	guestPTYMaster guestPTYSide = iota
 	guestPTYSlave
-	maxGuestPTYQueueBytes = 1 << 20
+	VirtualPTYBufferLimit = 1 << 20
+	maxGuestPTYQueueBytes = VirtualPTYBufferLimit
 )
 
 const (
@@ -4607,6 +4619,24 @@ func (r *Guest) finishVirtualChild(pid, exitCode int) {
 func (r *Guest) VirtualChildRunning(pid int) bool {
 	process, exists := r.processes[pid]
 	return exists && !process.exited
+}
+
+// VirtualPTYSessions lists open PTY masters that belong to virtual subprocesses.
+func (r *Guest) VirtualPTYSessions() []VirtualPTYSession {
+	var sessions []VirtualPTYSession
+	for fd, file := range r.fileDescriptors {
+		if file.pty == nil || file.ptySide != guestPTYMaster || file.pty.childPID <= 0 {
+			continue
+		}
+		process, exists := r.processes[file.pty.childPID]
+		sessions = append(sessions, VirtualPTYSession{
+			FD: fd, PID: file.pty.childPID, Rows: file.pty.rows, Columns: file.pty.columns,
+			XPixels: file.pty.xPixels, YPixels: file.pty.yPixels,
+			Running: exists && !process.exited,
+		})
+	}
+	sort.Slice(sessions, func(i, j int) bool { return sessions[i].FD < sessions[j].FD })
+	return sessions
 }
 
 // SetNextVirtualSubprocess supplies command data for the next guest fork. The request is consumed

@@ -7,7 +7,29 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §586 — sesión interactiva Go con DEX/DSO reales de Termux
+### Entrega más reciente: §587 — transporte de terminal en `preview --sesion`
+
+La sesión persistente ahora acepta `--pty-escribir FD:PID:base64`, comprueba que la identidad de
+PTY siga abierta, y publica bytes, dimensiones y estado en JSON. Limita cada carga y transcript a
+1 MiB y retiene como máximo 16 sesiones recientes. La prueba usa el DEX y `libtermux.so` reales:
+`printf Termux` y `exit 7` cruzan la sesión; el cierre conserva la salida y una entrada con fd/PID
+obsoletos se rechaza. Esto conecta el protocolo Go/WASM, no los controles de Studio ni el flujo normal
+de la Activity Termux.
+
+Pruebas focales nativas y Go/WASM/Node: **PASS**. Suite amplia: `apkc` 133,098 s y `nativearm64`
+0,252 s, con tres exclusiones por `android-stub-34-full.jar` ausente. WASM de producción:
+21.042.249 bytes, SHA-256 `8f2b01853463e058912d2cbd87c94dafeae1f44a59ac2836257154e7a9470af5`; gzip:
+5.248.549 bytes, SHA-256 `a7867191df97534b3354abbf133eb02573d91a6698ecf04d12b7607a940de2da`.
+
+Evidencia: [§587](evidencia/188-termux-preview-session-pty-transport.md); fixtures persistentes en
+`/workspace/.cache/apkc-web/fixtures/`.
+
+Siguiente corte: mostrar `terminales` en la vista del editor, enviar teclado por FD/PID y pintar la
+salida sin alterar el documento. Después, modelar el `startService`/`bindService`, binder y callbacks
+que necesita la Activity de Termux para llegar a `createSubprocess`. Después ampliar shell, PTY,
+filesystem y ABI con fixtures medidos.
+
+### Entrega anterior: §586 — sesión interactiva Go con DEX/DSO reales de Termux
 
 La APK Termux oficial ejecuta su método DEX/DSO real `createSubprocess` con `/system/bin/sh -l`.
 El proceso Go conserva la sesión viva, acepta `printf Termux` y `exit 7` por una PTY y devuelve el

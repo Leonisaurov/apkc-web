@@ -505,12 +505,14 @@ comportamiento; fallos con stack y método de DEX identificables.
    sigue siendo un corte AArch64 y RELA, no cubre formatos de relocación compactados. La ruta sigue
    siendo un subconjunto ARM64 con límites explícitos.
 9. Resolver señales, syscalls, memoria y concurrencia por hitos explícitos. §586 ya mantiene una
-   sesión interactiva Go y mueve entrada/salida por una PTY al ejecutar el DEX/DSO reales. El siguiente
-   corte debe conectar `WriteVirtualPTYInput` y `ReadVirtualPTYOutput` al control del terminal de Studio
-   y pintar la salida, luego conducir la ruta normal de `TermuxActivity` hasta `createSubprocess`.
-   Después añadir disciplina de terminal, señales y cierre de sesión. La prueba debe incluir salida,
-   entrada, código de salida, errores, cierre y límites de memoria. No marcar Terminal hasta que el
-   botón de la APK llegue a esa ruta. Probar
+   sesión interactiva Go y mueve entrada/salida por una PTY al ejecutar el DEX/DSO reales; §587
+   conecta ese transporte al protocolo persistente WASM, con FD/PID para impedir reutilización
+   accidental de descriptores y una transcripción limitada por sesión. El siguiente corte es mostrar
+   `terminales` en la vista de Studio y enviar el teclado; en paralelo, modelar `startService`,
+   `bindService`, el binder local y los callbacks que llevan la Activity real de Termux hasta
+   `createSubprocess`. Después añadir disciplina de terminal, señales y cierre de sesión. La prueba
+   debe incluir salida, entrada, código de salida, errores, cierre y límites de memoria. No marcar
+   Terminal hasta que el botón de la APK llegue a esa ruta. Probar
    x86_64 después de estabilizar ARM64; Godot y un juego son pruebas de estrés. Termux requiere
    además filesystem virtual y más Bionic. El host no tiene ART, adb, emulator ni KVM.
 

@@ -86,7 +86,7 @@ que se mide cada fase; nada de lo que sigue se da por bueno sin su comando.
 | Límite | Consecuencia para el usuario |
 | --- | --- |
 | Android Runtime y framework completos | Solo se ejecuta el intérprete y los stubs implementados; las APIs desconocidas dejan avisos o no producen el efecto real |
-| JNI y bibliotecas `.so` | Go/WASM ejecuta un subconjunto ARM64 medido. La DSO real AndroidX decodifica WebP en fixtures; la APK Termux real abre un shell virtual persistente `sh -l`, recibe entrada por PTY y cruza DEX/JNI, `waitFor` y `close` (§586). El runtime y las APIs siguen siendo parciales; la Activity Termux normal, Godot y `.so` arbitrarias aún no se ejecutan de extremo a extremo |
+| JNI y bibliotecas `.so` | Go/WASM ejecuta un subconjunto ARM64 medido. La DSO real AndroidX decodifica WebP en fixtures; la APK Termux real abre un shell virtual persistente `sh -l`, recibe entrada por PTY y cruza DEX/JNI, `waitFor` y `close` (§586). `preview --sesion` transporta la entrada por FD/PID y publica la salida PTY con límites de memoria (§587); Studio aún no conecta ese JSON al teclado/canvas. El runtime y las APIs siguen siendo parciales; la Activity Termux normal, Godot y `.so` arbitrarias aún no se ejecutan de extremo a extremo |
 | Compose/Kotlin general | Hay recorridos Compose medidos, no un runtime Kotlin/Compose completo |
 | Layouts Android completos | `RelativeLayout` cubre siete reglas; `ConstraintLayout`, temas del sistema, fuentes, animaciones y otras reglas siguen fuera |
 | APIs de sistema, Google y red | Permisos, servicios externos, cámara, ubicación, Play Services y llamadas de red no se simulan |

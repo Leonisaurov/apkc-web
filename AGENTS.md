@@ -555,6 +555,15 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     gitlink de Studio `1af9e113b43dc26ab4defd3ffa8605c6a88138ed`. APK `9fa3441b…`, DSO
     `a3e547b4…`, WASM `04ff474c…`.
     Evidencia: `docs/evidencia/168-jni-string-regionmatches-callback.md`.
+    Actualización (§587, transporte de terminal PTY de Termux por la sesión persistente, fecha
+    2026-12-04): `preview --sesion` acepta bytes por FD/PID, publica salida UTF-8 o Base64, conserva
+    hasta 1 MiB por terminal y 16 instantáneas, y rechaza entradas a descriptores obsoletos. La
+    prueba con el DEX y DSO reales, la suite Go amplia y el build WASM pasan con tres exclusiones
+    por `android-stub-34-full.jar` ausente. Pin del emulador
+    `a8e4ea822d19a8a295a1fc48680d087679cf38fe`, gitlink de Studio
+    `24e7c99612db0a5f6f2a31a5fc279b5c33b8ad35`. WASM
+    `8f2b01853463e058912d2cbd87c94dafeae1f44a59ac2836257154e7a9470af5`. Evidencia:
+    `docs/evidencia/188-termux-preview-session-pty-transport.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
