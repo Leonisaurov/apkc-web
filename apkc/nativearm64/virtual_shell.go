@@ -9,26 +9,29 @@ import (
 )
 
 type virtualShellResult struct {
-	stdout   []byte
-	stderr   []byte
-	exitCode int
-	running  bool
-	session  *virtualShellSession
+	stdout     []byte
+	stderr     []byte
+	exitCode   int
+	running    bool
+	session    *virtualShellSession
+	dispatched []VirtualShellCommandTrace
 }
 
 // VirtualProcessResult is the bounded output of a one-shot command run by the Go shell guest.
 // It contains no host process handle and does not expose host files or environment variables.
 type VirtualProcessResult struct {
-	Stdout   []byte
-	Stderr   []byte
-	ExitCode int
+	Stdout     []byte
+	Stderr     []byte
+	ExitCode   int
+	Dispatched []VirtualShellCommandTrace `json:"-"`
 }
 
 // RunVirtualProcess evaluates the supported subset of a one-shot shell request entirely in Go.
 // Callers that need an interactive terminal should use the guest PTY API instead.
 func RunVirtualProcess(request VirtualSubprocessRequest) VirtualProcessResult {
 	result := runVirtualShell(request)
-	return VirtualProcessResult{Stdout: result.stdout, Stderr: result.stderr, ExitCode: result.exitCode}
+	return VirtualProcessResult{Stdout: result.stdout, Stderr: result.stderr, ExitCode: result.exitCode,
+		Dispatched: cloneVirtualShellTrace(result.dispatched)}
 }
 
 type virtualShellSession struct {
@@ -36,6 +39,8 @@ type virtualShellSession struct {
 	environment  map[string]string
 	workingDir   string
 	filesystem   VirtualFileSystem
+	guestUID     int32
+	positional   []string
 	input        []byte
 	lastStatus   int
 	exitCode     int
@@ -149,7 +154,7 @@ func runVirtualShell(request VirtualSubprocessRequest) virtualShellResult {
 	}
 	workingDirectory = path.Clean(workingDirectory)
 	session := &virtualShellSession{name: name, environment: environment, workingDir: workingDirectory,
-		filesystem: request.Filesystem}
+		filesystem: request.Filesystem, guestUID: request.GuestUID}
 	if !hasCommand && scriptPath == "" {
 		return virtualShellResult{stdout: []byte("$ "), running: true, session: session}
 	}
@@ -166,8 +171,14 @@ func runVirtualShell(request VirtualSubprocessRequest) virtualShellResult {
 		for index, argument := range scriptArguments {
 			environment[strconv.Itoa(index+1)] = argument
 		}
+		session.positional = append([]string(nil), scriptArguments...)
 	}
-	result := session.execute(script)
+	var result virtualShellResult
+	if !hasCommand && name == "bash" {
+		result = session.executeBashScript(script, scriptPath)
+	} else {
+		result = session.execute(script)
+	}
 	session.exited = true
 	return result
 }

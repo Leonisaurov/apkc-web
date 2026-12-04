@@ -142,7 +142,10 @@ type VirtualSubprocessRequest struct {
 	WorkingDirectory string
 	Arguments        []string
 	Environment      []string
-	Filesystem       VirtualFileSystem
+	// GuestUID is the modeled UID of the Android application process. It is guest
+	// metadata and must never be filled from the host process identity.
+	GuestUID   int32
+	Filesystem VirtualFileSystem
 }
 
 // VirtualSubprocessExecution is a bounded diagnostic record for a command run by the Go shell.
@@ -151,9 +154,19 @@ type VirtualSubprocessExecution struct {
 	Executable       string
 	WorkingDirectory string
 	Arguments        []string
+	GuestUID         int32 `json:"-"`
 	Stdout           []byte
 	Stderr           []byte
 	ExitCode         int
+	// Dispatched records command names and option flags only. It omits operands
+	// and is hidden from JSON because process arguments may contain private data.
+	Dispatched []VirtualShellCommandTrace `json:"-"`
+}
+
+// VirtualShellCommandTrace is a bounded, non-sensitive record of a command dispatch.
+type VirtualShellCommandTrace struct {
+	Name    string
+	Options []string
 }
 
 const (
@@ -4791,8 +4804,9 @@ func (r *Guest) recordVirtualSubprocess(request VirtualSubprocessRequest, result
 	}
 	entry := VirtualSubprocessExecution{
 		Executable: request.Executable, WorkingDirectory: request.WorkingDirectory,
-		Arguments: append([]string(nil), request.Arguments...),
-		Stdout:    copyOutput(result.stdout), Stderr: copyOutput(result.stderr), ExitCode: result.exitCode,
+		Arguments: append([]string(nil), request.Arguments...), GuestUID: request.GuestUID,
+		Stdout: copyOutput(result.stdout), Stderr: copyOutput(result.stderr), ExitCode: result.exitCode,
+		Dispatched: cloneVirtualShellTrace(result.dispatched),
 	}
 	if len(r.virtualSubprocesses) == maxVirtualSubprocessHistory {
 		copy(r.virtualSubprocesses, r.virtualSubprocesses[1:])
@@ -4813,6 +4827,7 @@ func (r *Guest) VirtualSubprocessExecutions() []VirtualSubprocessExecution {
 		entries[index].Arguments = append([]string(nil), entry.Arguments...)
 		entries[index].Stdout = append([]byte(nil), entry.Stdout...)
 		entries[index].Stderr = append([]byte(nil), entry.Stderr...)
+		entries[index].Dispatched = cloneVirtualShellTrace(entry.Dispatched)
 	}
 	return entries
 }
