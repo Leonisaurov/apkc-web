@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 536 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 537 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -546,6 +546,15 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     gitlink de Studio `9c61576d16240aadc77740ba84c54edb8e7c7a27`. APK `9a61e376…`, DSO
     `f60ae50c…`, WASM `3afd4a57…`. Evidencia:
     `docs/evidencia/167-jni-string-equalsignorecase-callback.md`.
+    Actualización (§567, callback JNI a `String.regionMatches`, fecha 2026-12-04): ambos overloads
+    comparan slices UTF-16; el overload `ignoreCase` trata pares suplementarios y aplica el mapeo
+    simple de casing. La DSO llama `(ZILjava/lang/String;II)Z` por `CallBooleanMethodA`; DEX
+    devuelve `1,1,0`. Tests nativos, WASM/Node, build WASM, suite amplia, `node prueba.js` y
+    Chromium 270/0 pasan; seis pruebas de fixtures externos quedan excluidas. Chromium registra 604
+    peticiones locales y cero WebSockets. Pin del emulador `5a7622ba57fad2de3c9ab722055b90fc9473a5b0`,
+    gitlink de Studio `1af9e113b43dc26ab4defd3ffa8605c6a88138ed`. APK `9fa3441b…`, DSO
+    `a3e547b4…`, WASM `04ff474c…`.
+    Evidencia: `docs/evidencia/168-jni-string-regionmatches-callback.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

@@ -7,20 +7,21 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §566 — callback JNI a `String.equalsIgnoreCase(String)`
+### Entrega más reciente: §567 — callback JNI a `String.regionMatches`
 
-La DSO ARM64 llama `equalsIgnoreCase(String)Z` por `GetMethodID`/`CallBooleanMethodA`; DEX devuelve
-`1,1,1,1,0` para mezcla de mayúsculas, sigma final, `I`/`ı`, Kelvin y diferencia. El primer intento
-con `strings.EqualFold` falló frente al oráculo Java 17; el algoritmo corregido compara mapeos
-simples y null como `false`. El test directo agrega `ß`/`ẞ`, Deseret, cadenas vacías y `ß`/`SS`.
-Focal nativa 0.023 s; WASM/Node 2.567 s; suite amplia 137.841 s con seis exclusiones; Chromium
-270/0, 632 solicitudes locales y cero WebSockets. `node prueba.js` y build WASM pasan. APK
-`9a61e376…`, DSO `f60ae50c…`, WASM `3afd4a57…`. El emulador queda fijado en
-`b691bdf06f1f6ac22c58c172441b931b19dc3e9c` y Studio en
-`9c61576d16240aadc77740ba84c54edb8e7c7a27`. Evidencia:
-[`docs/evidencia/167-jni-string-equalsignorecase-callback.md`](evidencia/167-jni-string-equalsignorecase-callback.md).
+Se añadieron ambos overloads de `regionMatches`, con límites y comparación en unidades UTF-16,
+región vacía, longitud negativa de Java 17, null y case folding en puntos suplementarios. La DSO
+ARM64 llama `regionMatches(ZILjava/lang/String;II)Z` con `CallBooleanMethodA`; DEX devuelve `1,1,0`
+para sigma, I/dotless-i y diferencia. El fallo inicial confirmó que el método externo no estaba
+implementado; una corrección del código ARM64 de la fixture reparó la longitud que llegaba en los
+`jvalue`. Focal nativa 0.011 s; WASM/Node 1.835 s; suite amplia 138.495 s con seis exclusiones;
+Chromium 270/0, 604 solicitudes locales y cero WebSockets. `node prueba.js` y build WASM pasan. APK
+`9fa3441b…`, DSO `a3e547b4…`, WASM `04ff474c…`. El emulador queda fijado en
+`5a7622ba57fad2de3c9ab722055b90fc9473a5b0` y Studio en
+`1af9e113b43dc26ab4defd3ffa8605c6a88138ed`. Evidencia:
+[`docs/evidencia/168-jni-string-regionmatches-callback.md`](evidencia/168-jni-string-regionmatches-callback.md).
 
-El siguiente corte prueba `String.regionMatches` por callback JNI.
+Siguiente frente: F2.2, convertir un AAB externo en APK(s) utilizables por preview y compilar una app.
 
 ### Entrega anterior: §564 — callback JNI a `String.lastIndexOf(String)`
 

@@ -81,13 +81,14 @@ de la plantilla verifican estos contratos en §476-§484 de
 La ruta JNI de callbacks a APIs Java externas sigue acotada a métodos de `String` con stub probado:
 `length()`, `charAt(int)`, `equals(Object)`, `startsWith(String)`, `indexOf(String)` y
 `substring(int)`, `concat(String)`, `compareTo(String)`, `contains(CharSequence)` y
-`lastIndexOf(String[,int])`, `endsWith(String)` y `equalsIgnoreCase(String)` (§555-§566).
+`lastIndexOf(String[,int])`, `endsWith(String)`, `equalsIgnoreCase(String)` y ambos overloads de
+`regionMatches` (§555-§567).
 DEX/DSO verifica longitudes e índices UTF-16, unidades `char`, argumentos `jstring`/null, prefijos,
 retorno booleano/entero, retorno String como objeto JNI, orden UTF-16, descriptor de interfaz y
 equivalencia de mapeos Unicode simples probados con Java 17 en Go, WASM/Node y Chromium. Esto no
 equivale a resolución general de APIs externas ni a ART; las tablas Unicode de Go pueden divergir de
 Java 17 para caracteres añadidos posteriormente. Véase
-[`docs/evidencia/167-jni-string-equalsignorecase-callback.md`](evidencia/167-jni-string-equalsignorecase-callback.md).
+[`docs/evidencia/168-jni-string-regionmatches-callback.md`](evidencia/168-jni-string-regionmatches-callback.md).
 
 1. Guardar fixtures legales/reproducibles o un procedimiento de obtención, SHA-256 y versiones de
    cada APK objetivo. Los hashes de F-Droid, NewPipe, Termux y Godot son históricos; falta disponer

@@ -112,7 +112,7 @@ ofrece Studio.
   §549 completa las variantes base y `V` de `CallBoolean/Byte/Char/Short/Int/Long/Float/Double/VoidMethod`;
   pruebas directas cubren 27 slots, bancos ARM64, `va_list`, promoción `float` y retornos, y dos DSOs
   verifican que DEX reciba `37` por `CallIntMethod` y `CallIntMethodV`.
-  La ruta de callbacks a APIs Java externas aún cubre un subconjunto de `String` (§555-§566), no
+  La ruta de callbacks a APIs Java externas aún cubre un subconjunto de `String` (§555-§567), no
   la resolución general del framework. Matrices aparte de `float[]`,
   dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports ajenos a la
   lista Go y otros ABI también siguen pendientes.
@@ -414,10 +414,10 @@ comportamiento; fallos con stack y método de DEX identificables.
   `lastIndexOf(String,int)`; la DSO busca el punto de `leeme.txt` y DEX verifica el último emoji,
   y el test directo comprueba `fromIndex`. §565 añade `String.endsWith(String)Z` con callback
   booleano y pruebas de UTF-16, vacío y null en Go, WASM/Node y Chromium. §566 añade
-  `String.equalsIgnoreCase(String)Z` con `GetMethodID`/`CallBooleanMethodA`; DEX y Chromium verifican
-  `1,1,1,1,0`, incluido el caso `I`/`ı` que difiere de `strings.EqualFold`. El algoritmo usa mapeos
-  simples, no expansiones; las tablas Unicode de Go pueden divergir de Java 17 en caracteres nuevos.
-  El siguiente corte prueba `String.regionMatches`; siguen pendientes la resolución general de
+  `String.equalsIgnoreCase(String)Z`; §567 añade ambos overloads de `String.regionMatches`, con
+  DEX/DSO para la forma case-insensitive. Los índices siguen unidades UTF-16; la región negativa
+  coincide con Java 17, y los casos `I`/`ı`, sigma y Deseret usan mapeos simples. Las tablas Unicode
+  de Go pueden divergir de Java 17 en caracteres nuevos. Siguen pendientes la resolución general de
   métodos externos y la equivalencia de inicialización con ART.
   Los fallos internos sin `Throwable` Java conservan el fallback tolerante del preview para no romper apps que
   llaman APIs de framework aún no modeladas.
@@ -486,13 +486,13 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-La secuencia JNI de callbacks externos llega a `String.equalsIgnoreCase(String)` en §566; la próxima
-unidad acotada es `String.regionMatches`, con DEX/DSO y oráculo Java en Go, WASM/Node y Chromium.
-Después se retoma F2.2: conseguir un AAB ajeno reproducible, inspeccionar sus módulos/splits y
-construir una ruta de conversión a APK verificable. F0 sigue activo: el fixture de F-Droid con SHA
-histórico, Termux, ApkShare, explorador y Godot deben repetirse con artefactos disponibles; no se
-afirma que esos recorridos estén cerrados. Para F4 faltan capturas ART y comparación de pixels; F7
-conserva pendiente el contrato de resultado de build, un perfil seleccionable y la separación del
-materializador. Las mediciones Compose, Google On Demand y Watch siguen acotadas a sus APKs y
-pantallas registradas; Watch aún falla durante la coroutine de `onCreate`, y On Demand no demuestra
-instalación de dynamic features.
+La secuencia JNI de callbacks externos cubre `String.regionMatches` hasta §567; sigue siendo un
+subconjunto, no resolución general de métodos del framework. El siguiente trabajo retoma F2.2:
+conseguir un AAB externo reproducible, inspeccionar módulos/splits y construir APKs que el preview
+pueda ejecutar con hashes y validación de manifiesto/recursos. F0 sigue activo: F-Droid, Termux,
+ApkShare, explorador y Godot deben repetirse con artefactos disponibles; no se afirma que esos
+recorridos estén cerrados. Para F4 faltan capturas ART y comparación de pixels; F7 conserva pendiente
+el contrato de resultado de build, un perfil seleccionable y la separación del materializador. Las
+mediciones Compose, Google On Demand y Watch siguen acotadas a sus APKs y pantallas registradas;
+Watch aún falla durante la coroutine de `onCreate`, y On Demand no demuestra instalación de dynamic
+features.
