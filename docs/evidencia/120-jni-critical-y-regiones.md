@@ -47,7 +47,7 @@ CHROME_BIN=/usr/bin/chromium \
   node studio/prueba-pestana.js
 
 cd /workspace/apkc-web/apkc
-APKC_NATIVE_GLIDE_WEBP_FIXTURE=/tmp/apkc-native/libglide-webp.so \
+APKC_NATIVE_GLIDE_WEBP_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libglide-webp.so \
   go test ./... -count=1 \
   -skip='^(TestLaPrimeraOrdenConservaLaPortadaDeCompose|TestLaEvidenciaDelCuartoApk|TestComposeSetContentPublicaTexto|TestSAMDelStubSinSignatureCoincideConJavac17|TestFalsificacionDelStubRestauraElBloqueo|TestInterfazConDosAbstractosSeSigueRechazando)$'
 ```

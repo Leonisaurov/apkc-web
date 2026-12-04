@@ -34,12 +34,12 @@ cd /workspace/apkc-web
 sh tools/materializar-emulador.sh
 cd apkc
 
-APKC_NATIVE_GLIDE_WEBP_FIXTURE=/tmp/apkc-native/libglide-webp.so \
+APKC_NATIVE_GLIDE_WEBP_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libglide-webp.so \
 APKC_NATIVE_GLIDE_WEBP_APK_OUT=/tmp/apkc-browser-glide-imageview.apk \
   go test -run '^(TestDexLoadRealGlideWebpDecodesByteArray|TestDimensionesMuestreoImagenRespetanElPresupuesto|TestImageViewReemplazoVacioLimpiaImagenDelLayout)$' -count=1 -v .
 
 GOOS=js GOARCH=wasm CGO_ENABLED=0 \
-APKC_NATIVE_GLIDE_WEBP_FIXTURE=/tmp/apkc-native/libglide-webp.so \
+APKC_NATIVE_GLIDE_WEBP_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libglide-webp.so \
   go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" \
   -run '^(TestDexLoadRealGlideWebpDecodesByteArray|TestDimensionesMuestreoImagenRespetanElPresupuesto|TestImageViewReemplazoVacioLimpiaImagenDelLayout)$' -count=1 -v .
 
@@ -58,7 +58,7 @@ CHROME_BIN=/usr/bin/chromium \
   node studio/prueba-pestana.js
 
 cd /workspace/apkc-web/apkc
-APKC_NATIVE_GLIDE_WEBP_FIXTURE=/tmp/apkc-native/libglide-webp.so \
+APKC_NATIVE_GLIDE_WEBP_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libglide-webp.so \
   go test ./... -count=1 \
   -skip='^(TestLaPrimeraOrdenConservaLaPortadaDeCompose|TestLaEvidenciaDelCuartoApk|TestComposeSetContentPublicaTexto|TestSAMDelStubSinSignatureCoincideConJavac17|TestFalsificacionDelStubRestauraElBloqueo|TestInterfazConDosAbstractosSeSigueRechazando)$'
 ```

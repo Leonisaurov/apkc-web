@@ -117,7 +117,14 @@ ofrece Studio.
   modeladas, APS2/RELR, TLS, imports ajenos a la lista Go y otros ABI también siguen pendientes.
   §581 carga la DSO ARM64 AndroidX sin section headers cuando `PT_DYNAMIC` ofrece `DT_HASH` o
   `DT_GNU_HASH` y tablas RELA; ELF sin límites dinámicos de símbolos, otras relocaciones y variantes
-  de empaquetado todavía requieren soporte.
+  de empaquetado todavía requieren soporte. §582 carga la DSO JNI ARM64 real `libtermux.so`, resuelve
+  su `GLOB_DAT(stderr)` con una celda de datos invitada y localiza los cinco exports JNI; `JNI_close`
+  ejecuta seis instrucciones y cierra un fd virtual Go. `JNI_setPtyWindowSize` ejecuta `ioctl`
+  `TIOCSWINSZ` y la PTY virtual devuelve las dimensiones por `TIOCGWINSZ`; ioctl ajeno responde
+  `ENOTTY`. `JNI_setPtyUTF8Mode` modifica `c_iflag` mediante `TCGETS`/`TCSETS`, incluido `IUTF8`;
+  el resto de `termios` sigue fuera. `close` inválido devuelve `EBADF` por `__errno`. Aún no hay
+  I/O, señal `SIGWINCH`, shell ni proceso. APS2/RELR siguen pendientes: no apareció una tabla
+  comprimida en las 50 bibliotecas APK/AAB montadas.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -549,13 +556,20 @@ callback DEX `doFrame` por `Choreographer`; la fixture lo solicita invocando dir
 callbacks SAX DEX; no se han medido pixels y el recorrido sigue registrando `intentos JNI=[]`. §581
 prioriza F6 y carga/ejecuta la DSO AndroidX ARM64 real sin section headers, con el mismo golden JNI
 en Go nativo, Go/WASM/Node y Chromium. El gate Chromium terminó 270/0, con 602 peticiones locales y
-cero WebSockets. El siguiente corte F6 debe usar una DSO real con APS2 o RELR como
-fixture y añadir el formato que allí aparezca.
-Faltan asset packs, condiciones de entrega y firma/verificación desde el diálogo. La suite amplia
-Go de §581 pasó (`apkc` 132.751 s y `nativearm64` 0.103 s), con dos `-skip` por falta del JAR
-`android-stub-34-full.jar`; los tres casos ELF focales pasaron en Go/WASM/Node (0.505 s), y Chromium
-terminó 270/0 con la DSO sin secciones: 602 solicitudes del mismo origen y cero WebSockets.
-Tres pruebas omiten sus aserciones únicamente cuando faltan `APK_FDROID` o `preview-post.json`.
+cero WebSockets. §582 también carga el DSO JNI real de Termux en Go nativo y WASM/Node; `JNI_close`
+ejecuta seis instrucciones y cierra fd 64 en una tabla virtual Go. Cerrar dos veces devuelve
+`EBADF` por `__errno` en TLS invitado. `JNI_setPtyWindowSize` modifica la winsize de una PTY virtual
+Go mediante `TIOCSWINSZ` y `TIOCGWINSZ`; `JNI_setPtyUTF8Mode` actualiza `c_iflag` con `TCGETS` y
+`TCSETS`. No se modela el resto de `termios`, no se transmite `SIGWINCH` ni se implementa I/O o
+proceso. Como no hay una DSO APS2/RELR entre las fixtures montadas, se conserva ese formato como
+pendiente.
+Faltan asset packs, condiciones de entrega y firma/verificación desde el diálogo. Seis pruebas
+Termux/AndroidX pasan en Go/WASM/Node (0,506 s); la suite amplia pasa (`apkc` 128,969 s,
+`nativearm64` 0,106 s) con dos exclusiones justificadas por la fixture defectuosa `android-stub-34-full.jar`
+ausente. Tres pruebas omiten aserciones por fixtures APK/JSON no disponibles. Chromium pasa 284/0,
+607 peticiones del mismo origen y cero WebSockets; el JNI de Chromium es la DSO AndroidX, no la DSO
+Termux. Evidencia y artefactos reproducibles: `docs/evidencia/183-termux-bionic-stdio-jni.md` y
+`/workspace/.cache/apkc-web/fixtures/`.
 La secuencia JNI de callbacks externos cubre
 `String.regionMatches` hasta §567; sigue siendo un subconjunto, no resolución general de métodos del
 framework. F0 sigue activo: F-Droid, Termux,

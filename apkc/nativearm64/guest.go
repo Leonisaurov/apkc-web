@@ -28,10 +28,14 @@ const (
 	probeTLS                       = uint64(0x25000000)
 	probeMethodIDBase              = uint64(0x26000000)
 	probeFieldIDBase               = uint64(0x27000000)
+	probePlatformGlobalBase        = uint64(0x28000000)
+	probePlatformFileBase          = uint64(0x28001000)
+	probeErrnoOffset               = uint64(0x100)
 	probeHeapSize                  = uint64(1 << 20)
 	maxGuestImageMemory     uint64 = 128 << 20
 	maxGuestLocalRefs              = 4096
 	maxGuestGlobalRefs             = 4096
+	maxGuestFileDescriptors        = 4096
 	maxGuestPthreadKeys     uint32 = 1024
 	maxGuestMemoryOperation        = uint64(16 << 20)
 )
@@ -112,6 +116,25 @@ type guestPendingException struct {
 	message string
 	object  any
 }
+
+type guestFileDescriptor struct {
+	kind string
+	pty  *guestPTY
+}
+
+type guestPTY struct {
+	rows, columns, xPixels, yPixels uint16
+	inputFlags                      uint32
+}
+
+const (
+	guestTIOCGWINSZ          = uint64(0x5413)
+	guestTIOCSWINSZ          = uint64(0x5414)
+	guestTCGETS              = uint64(0x5401)
+	guestTCSETS              = uint64(0x5402)
+	guestTermiosSize         = 36
+	guestTermiosIUTF8 uint32 = 1 << 14
+)
 
 type guestObjectArray struct {
 	values  []any
@@ -363,6 +386,8 @@ type Guest struct {
 	doubleArrays          map[uint64][]float64
 	arrayData             map[uint64]uint64
 	stringBuffers         map[uint64]any
+	fileDescriptors       map[int]guestFileDescriptor
+	nextFileDescriptor    int
 	registered            []NativeMethod
 	logs                  []GuestLog
 	nextRef               uint64
@@ -388,7 +413,11 @@ func NewGuest(api int) (*Guest, error) {
 		localRefPositions: map[uint64]localRefPosition{}, localRefLive: map[uint64]bool{},
 		arrays: map[uint64][]float32{}, byteArrays: map[uint64][]byte{}, intArrays: map[uint64][]int32{}, longArrays: map[uint64][]int64{}, shortArrays: map[uint64][]uint16{}, doubleArrays: map[uint64][]float64{}, arrayData: map[uint64]uint64{},
 		stringBuffers: map[uint64]any{},
-		loaded:        map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{},
+		fileDescriptors: map[int]guestFileDescriptor{
+			0: {kind: "stdin"}, 1: {kind: "stdout"}, 2: {kind: "stderr"},
+		},
+		nextFileDescriptor: 64,
+		loaded:             map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{},
 		jniLoaded: map[string]bool{}, initDone: map[string]bool{}, libraryNeeded: map[string][]string{},
 		pthreadKeys: map[uint32]uint64{}, pthreadValues: map[uint32]uint64{}, nextPthreadKey: 1,
 		pthreadMutexes: map[uint64]bool{},
@@ -405,8 +434,15 @@ func NewGuest(api int) (*Guest, error) {
 	}{
 		{probeStubBase, 1 << 20}, {probeStop, 4096}, {probeVM, 1 << 18},
 		{probeStack, 1 << 20}, {probeHeap, int(probeHeapSize)}, {probeTLS, 4096},
+		{probePlatformGlobalBase, 1 << 14},
 	} {
 		if err := r.memory.Map(mapSpec.base, make([]byte, mapSpec.size)); err != nil {
+			return nil, err
+		}
+	}
+	for index := uint64(0); index < 3; index++ {
+		if err := r.memory.WriteUint(probePlatformGlobalBase+index*8, 8,
+			probePlatformFileBase+index*0x100); err != nil {
 			return nil, err
 		}
 	}
@@ -436,6 +472,9 @@ func (r *Guest) stub(name string) uint64 {
 // LoadELF maps an ELF shared object without calling its constructors or JNI_OnLoad.
 func (r *Guest) LoadELF(data []byte) (*Image, error) {
 	img, err := LoadAt(data, r.nextBase, func(name string) (uint64, bool) {
+		if address, ok := platformDataSymbolAddress(name); ok {
+			return address, true
+		}
 		if !resolvableGuestImport(name) {
 			return 0, false
 		}
@@ -507,7 +546,7 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.ReleaseFloatArrayElements", "JNIEnv.ReleasePrimitiveArrayCritical",
 		"JNIEnv.GetFloatArrayRegion", "JNIEnv.SetFloatArrayRegion",
 		"pthread_getspecific", "pthread_key_create", "pthread_key_delete", "pthread_setspecific",
-		"__system_property_get", "atoi", "malloc", "free", "__cxa_atexit",
+		"__errno", "__system_property_get", "atoi", "malloc", "free", "close", "ioctl", "__cxa_atexit",
 		"__cxa_finalize", "__stack_chk_fail":
 		return true
 	default:
@@ -521,8 +560,11 @@ func supportedGuestImport(name string) bool {
 func deferredGuestImport(name string) bool {
 	switch name {
 	case "__google_potentially_blocking_region_begin",
-		"__google_potentially_blocking_region_end", "__sF", "abort", "dl_iterate_phdr",
-		"fputc", "fputs", "fwrite", "pthread_cond_destroy",
+		"__google_potentially_blocking_region_end", "__register_atfork", "__sF", "_exit",
+		"__open_2", "abort", "asprintf", "chdir", "clearenv", "closedir", "dirfd",
+		"dl_iterate_phdr", "dup2", "execvp", "exit", "fflush", "fork", "fputc", "fputs",
+		"fwrite", "grantpt", "opendir", "perror", "ptsname_r", "putenv", "readdir",
+		"setsid", "sigfillset", "sigprocmask", "strdup", "unlockpt", "waitpid", "pthread_cond_destroy",
 		"pthread_cond_init", "pthread_cond_signal", "pthread_cond_wait", "pthread_create",
 		"pthread_join", "pthread_once", "pthread_setspecific", "sprintf", "strerror", "syscall", "vsnprintf", "write":
 		return true
@@ -533,6 +575,22 @@ func deferredGuestImport(name string) bool {
 
 func resolvableGuestImport(name string) bool {
 	return supportedGuestImport(name) || deferredGuestImport(name)
+}
+
+// platformDataSymbolAddress returns guest addresses for Bionic's process-wide stdio globals.
+// Each exported symbol is a pointer-sized cell containing an opaque FILE token in guest memory;
+// the token is not a host FILE and stdio calls still need an explicit guest implementation.
+func platformDataSymbolAddress(name string) (uint64, bool) {
+	switch name {
+	case "stdin":
+		return probePlatformGlobalBase, true
+	case "stdout":
+		return probePlatformGlobalBase + 8, true
+	case "stderr":
+		return probePlatformGlobalBase + 16, true
+	default:
+		return 0, false
+	}
 }
 
 // LoadLibrary loads one root DSO and its APK-packaged dependencies, runs constructors, then calls
@@ -770,6 +828,9 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, symbol string
 	if len(matches) == 1 {
 		return matches[0], true, nil
 	}
+	if address, ok := platformDataSymbolAddress(symbol); ok {
+		return address, true, nil
+	}
 	if resolvableGuestImport(symbol) {
 		return r.stub(symbol), true, nil
 	}
@@ -951,6 +1012,14 @@ func (r *Guest) registerImport(name string, addr uint64) {
 		return
 	}
 	r.cpu.Imports[addr] = func(c *CPU) error { return r.callImport(c, name) }
+}
+
+func (r *Guest) failGuestSyscall(c *CPU, errno uint32) error {
+	if err := c.Memory.WriteUint(c.TLS+probeErrnoOffset, 4, uint64(errno)); err != nil {
+		return fmt.Errorf("write guest errno %d: %w", errno, err)
+	}
+	c.X[0] = uint64(uint32(0xffffffff))
+	return nil
 }
 
 func (r *Guest) callImport(c *CPU, name string) error {
@@ -2776,6 +2845,88 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = uint64(len(value))
+	case "__errno":
+		c.X[0] = c.TLS + probeErrnoOffset
+	case "close":
+		fd := int(int32(x0))
+		if _, open := r.fileDescriptors[fd]; !open {
+			if err := r.failGuestSyscall(c, 9); err != nil { // EBADF
+				return fmt.Errorf("close(%d): %w", fd, err)
+			}
+			break
+		}
+		delete(r.fileDescriptors, fd)
+		c.X[0] = 0
+	case "ioctl":
+		fd := int(int32(x0))
+		file, open := r.fileDescriptors[fd]
+		if !open {
+			if err := r.failGuestSyscall(c, 9); err != nil { // EBADF
+				return fmt.Errorf("ioctl(%d): %w", fd, err)
+			}
+			break
+		}
+		if file.pty == nil {
+			if err := r.failGuestSyscall(c, 25); err != nil { // ENOTTY
+				return fmt.Errorf("ioctl(%d, %#x): %w", fd, x1, err)
+			}
+			break
+		}
+		switch x1 {
+		case guestTIOCSWINSZ:
+			winsize := make([]byte, 8)
+			err := c.Memory.Read(x2, winsize)
+			if err != nil {
+				if writeErr := r.failGuestSyscall(c, 14); writeErr != nil { // EFAULT
+					return fmt.Errorf("ioctl(TIOCSWINSZ) pointer: %w", writeErr)
+				}
+				break
+			}
+			file.pty.rows = binary.LittleEndian.Uint16(winsize[0:2])
+			file.pty.columns = binary.LittleEndian.Uint16(winsize[2:4])
+			file.pty.xPixels = binary.LittleEndian.Uint16(winsize[4:6])
+			file.pty.yPixels = binary.LittleEndian.Uint16(winsize[6:8])
+			r.fileDescriptors[fd] = file
+			c.X[0] = 0
+		case guestTIOCGWINSZ:
+			winsize := make([]byte, 8)
+			binary.LittleEndian.PutUint16(winsize[0:2], file.pty.rows)
+			binary.LittleEndian.PutUint16(winsize[2:4], file.pty.columns)
+			binary.LittleEndian.PutUint16(winsize[4:6], file.pty.xPixels)
+			binary.LittleEndian.PutUint16(winsize[6:8], file.pty.yPixels)
+			if err := c.Memory.Write(x2, winsize); err != nil {
+				if writeErr := r.failGuestSyscall(c, 14); writeErr != nil { // EFAULT
+					return fmt.Errorf("ioctl(TIOCGWINSZ) pointer: %w", writeErr)
+				}
+				break
+			}
+			c.X[0] = 0
+		case guestTCGETS:
+			termios := make([]byte, guestTermiosSize)
+			binary.LittleEndian.PutUint32(termios[0:4], file.pty.inputFlags)
+			if err := c.Memory.Write(x2, termios); err != nil {
+				if writeErr := r.failGuestSyscall(c, 14); writeErr != nil { // EFAULT
+					return fmt.Errorf("ioctl(TCGETS) pointer: %w", writeErr)
+				}
+				break
+			}
+			c.X[0] = 0
+		case guestTCSETS:
+			termios := make([]byte, guestTermiosSize)
+			if err := c.Memory.Read(x2, termios); err != nil {
+				if writeErr := r.failGuestSyscall(c, 14); writeErr != nil { // EFAULT
+					return fmt.Errorf("ioctl(TCSETS) pointer: %w", writeErr)
+				}
+				break
+			}
+			file.pty.inputFlags = binary.LittleEndian.Uint32(termios[0:4])
+			r.fileDescriptors[fd] = file
+			c.X[0] = 0
+		default:
+			if err := r.failGuestSyscall(c, 25); err != nil { // ENOTTY
+				return fmt.Errorf("ioctl(%d, %#x): %w", fd, x1, err)
+			}
+		}
 	case "atoi":
 		value, err := readCString(c.Memory, x0)
 		if err != nil {
@@ -3984,6 +4135,58 @@ func (r *Guest) CallFloat64(entry uint64, args []uint64, floats []float64) (floa
 
 // Image returns the most recently loaded ELF image.
 func (r *Guest) Image() *Image { return r.image }
+
+// OpenVirtualFileDescriptor allocates a descriptor in the guest process without opening a host
+// file. OpenVirtualPTY adds bounded terminal state to a descriptor; a generic descriptor only
+// tracks its lifetime.
+func (r *Guest) OpenVirtualFileDescriptor(kind string) (int, error) {
+	if kind == "" {
+		return -1, fmt.Errorf("virtual file descriptor kind must not be empty")
+	}
+	if len(r.fileDescriptors) >= maxGuestFileDescriptors {
+		return -1, fmt.Errorf("guest file descriptor limit (%d) reached", maxGuestFileDescriptors)
+	}
+	if r.nextFileDescriptor < 3 {
+		r.nextFileDescriptor = 64
+	}
+	for attempts := 0; attempts < maxGuestFileDescriptors; attempts++ {
+		fd := r.nextFileDescriptor
+		r.nextFileDescriptor++
+		if _, exists := r.fileDescriptors[fd]; exists {
+			continue
+		}
+		r.fileDescriptors[fd] = guestFileDescriptor{kind: kind}
+		return fd, nil
+	}
+	return -1, fmt.Errorf("no guest file descriptor slot available")
+}
+
+// VirtualFileDescriptorOpen reports whether fd still belongs to this guest process.
+func (r *Guest) VirtualFileDescriptorOpen(fd int) bool {
+	_, open := r.fileDescriptors[fd]
+	return open
+}
+
+// OpenVirtualPTY creates one Go-owned pseudo-terminal endpoint with an 80×24 window.
+func (r *Guest) OpenVirtualPTY() (int, error) {
+	fd, err := r.OpenVirtualFileDescriptor("pty")
+	if err != nil {
+		return -1, err
+	}
+	file := r.fileDescriptors[fd]
+	file.pty = &guestPTY{rows: 24, columns: 80}
+	r.fileDescriptors[fd] = file
+	return fd, nil
+}
+
+// VirtualPTYWindowSize returns the stored row, column and pixel dimensions for a virtual PTY.
+func (r *Guest) VirtualPTYWindowSize(fd int) (rows, columns, xPixels, yPixels uint16, ok bool) {
+	file, open := r.fileDescriptors[fd]
+	if !open || file.pty == nil {
+		return 0, 0, 0, 0, false
+	}
+	return file.pty.rows, file.pty.columns, file.pty.xPixels, file.pty.yPixels, true
+}
 
 // SetStaticFieldAccess attaches the DEX storage adapter used by JNI static field slots.
 func (r *Guest) SetStaticFieldAccess(access JNIStaticFieldAccess) {

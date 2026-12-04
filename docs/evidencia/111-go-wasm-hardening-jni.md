@@ -49,9 +49,9 @@ Comandos de reproducción en `apkc/`:
 
 ```sh
 source /workspace/.cache/apkc-env/env.sh
-APKC_NATIVE_ELF_FIXTURE=/tmp/apkc-native/libandroidx.graphics.path-arm64.so \
+APKC_NATIVE_ELF_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libandroidx.graphics.path-arm64.so \
   go test . ./nativearm64 -run 'Test(DescriptoresFirmaJNI|PuenteJNICubreNulosYRechazaRetornosAntesDeEjecutar|PreviewDispatchesACCNativeIntoGoARM64Guest|DexLoadLibraryYDespachaMetodoNativoDeAPK|MalformedELFRelocationsReturnErrors|AbsoluteELFSymbolIsNotRebased|GuestRejectsELFWhenAggregateImageBudgetIsFull|LoadLibraryCachesFailureAndDoesNotRetryAValidReplacement|GuestHeapIsBoundedAndReusesDeletedArrayBuffers|GuestHeapRejectsOverflowAndUnsupportedImports|LoadLibraryRejectsUnsupportedJNIVersions|AArch64SignedByteHalfAndWordLoadsExtendCorrectly)$' -count=1
-APKC_NATIVE_ELF_FIXTURE=/tmp/apkc-native/libandroidx.graphics.path-arm64.so \
+APKC_NATIVE_ELF_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libandroidx.graphics.path-arm64.so \
   GOOS=js GOARCH=wasm CGO_ENABLED=0 \
   go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" . ./nativearm64 \
   -run 'Test(DescriptoresFirmaJNI|PuenteJNICubreNulosYRechazaRetornosAntesDeEjecutar|PreviewDispatchesACCNativeIntoGoARM64Guest|DexLoadLibraryYDespachaMetodoNativoDeAPK|MalformedELFRelocationsReturnErrors|AbsoluteELFSymbolIsNotRebased|GuestRejectsELFWhenAggregateImageBudgetIsFull|LoadLibraryCachesFailureAndDoesNotRetryAValidReplacement|GuestHeapIsBoundedAndReusesDeletedArrayBuffers|GuestHeapRejectsOverflowAndUnsupportedImports|LoadLibraryRejectsUnsupportedJNIVersions|AArch64SignedByteHalfAndWordLoadsExtendCorrectly)$' -count=1
@@ -77,7 +77,7 @@ La suite amplia Go se corrió por separado con los seis tests de insumos ausente
 
 ```sh
 cd /workspace/apkc-web/apkc
-APKC_NATIVE_ELF_FIXTURE=/tmp/apkc-native/libandroidx.graphics.path-arm64.so \
+APKC_NATIVE_ELF_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libandroidx.graphics.path-arm64.so \
   go test ./... -count=1 -skip '^(TestSAMDelStubSinSignatureCoincideConJavac17|TestFalsificacionDelStubRestauraElBloqueo|TestInterfazConDosAbstractosSeSigueRechazando|TestLaPrimeraOrdenConservaLaPortadaDeCompose|TestLaEvidenciaDelCuartoApk|TestComposeSetContentPublicaTexto)$'
 ```
 

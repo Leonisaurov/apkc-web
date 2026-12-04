@@ -16,7 +16,7 @@ La entrada fue `navigation-fixture.apk`, SHA-256
 Desde `apkc/`, con la DSO extraída del APK:
 
 ```sh
-APKC_NATIVE_ELF_FIXTURE=/tmp/apkc-native-audit/libandroidx.graphics.path.so \
+APKC_NATIVE_ELF_FIXTURE=/workspace/.cache/apkc-web/native-audit/libandroidx.graphics.path.so \
   go test ./nativearm64 -run '^(TestLoadRealAndroidXARM64ImageWithoutSectionHeaders|TestGoARM64RuntimeExecutesAndroidXImageWithoutSectionHeaders|TestMalformedELFRelocationsReturnErrors)$' -count=1 -v
 ```
 
@@ -24,7 +24,7 @@ Resultado Go nativo: tres pruebas pasan en 0,003 s. Go/WASM bajo Node, mismo com
 
 ```sh
 go_js_wasm_exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
-APKC_NATIVE_ELF_FIXTURE=/tmp/apkc-native-audit/libandroidx.graphics.path.so \
+APKC_NATIVE_ELF_FIXTURE=/workspace/.cache/apkc-web/native-audit/libandroidx.graphics.path.so \
   GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$go_js_wasm_exec" \
   -run '^(TestLoadRealAndroidXARM64ImageWithoutSectionHeaders|TestGoARM64RuntimeExecutesAndroidXImageWithoutSectionHeaders|TestMalformedELFRelocationsReturnErrors)$' \
   ./nativearm64

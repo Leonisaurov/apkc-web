@@ -28,11 +28,11 @@ Comprobaciones en Go 1.24.0:
 
 ```sh
 source /workspace/.cache/apkc-env/env.sh
-APKC_NATIVE_ELF_FIXTURE=/tmp/apkc-native/libandroidx.graphics.path-arm64.so \
+APKC_NATIVE_ELF_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libandroidx.graphics.path-arm64.so \
   go test . -run 'TestDescriptoresFirmaJNI|TestPreviewDispatchesACCNativeIntoGoARM64Guest|TestDexLoadLibraryYDespachaMetodoNativoDeAPK' -count=1
-APKC_NATIVE_ELF_FIXTURE=/tmp/apkc-native/libandroidx.graphics.path-arm64.so \
+APKC_NATIVE_ELF_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libandroidx.graphics.path-arm64.so \
   go test ./... -count=1 -skip '^(TestSAMDelStubSinSignatureCoincideConJavac17|TestFalsificacionDelStubRestauraElBloqueo|TestInterfazConDosAbstractosSeSigueRechazando|TestLaPrimeraOrdenConservaLaPortadaDeCompose|TestLaEvidenciaDelCuartoApk|TestComposeSetContentPublicaTexto)$'
-APKC_NATIVE_ELF_FIXTURE=/tmp/apkc-native/libandroidx.graphics.path-arm64.so \
+APKC_NATIVE_ELF_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libandroidx.graphics.path-arm64.so \
   GOOS=js GOARCH=wasm CGO_ENABLED=0 \
   go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" . \
   -run 'TestDescriptoresFirmaJNI|TestPreviewDispatchesACCNativeIntoGoARM64Guest|TestDexLoadLibraryYDespachaMetodoNativoDeAPK' -count=1

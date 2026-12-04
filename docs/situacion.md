@@ -2338,3 +2338,23 @@ Bionic general y otras ABI siguen pendientes. Evidencia:
 [`docs/evidencia/182-elf-sectionless-androidx.md`](evidencia/182-elf-sectionless-androidx.md).
 La misma fixture corre en Chromium desde el worker Go/WASM y devuelve `2` y `1.6`; el gate completo
 terminó 270/0, con 602 solicitudes locales, cero WebSockets, OPFS y `crossOriginIsolated`.
+
+## §582 — DSO JNI de Termux y PTY virtual Bionic
+
+La APK ARM64 oficial Termux 0.118.3 tiene SHA-256 `72fdb596045116bf5ba1b5bdf5b26fddb9acc0bd074ad9f2da9eb0ae85e83a4e`.
+El guest carga su `libtermux.so` real de 9.008 bytes (SHA-256
+`41fad4b73caa033dc4b3de113f743efbd0039af6889ae7dd40ecb739fef17242`), aplica 3 RELATIVE, un
+GLOB_DAT `stderr` y 32 JUMP_SLOT; los cinco símbolos JNI quedan resolubles en Go nativo y
+WASM/Node. `JNI_close` ejecuta seis instrucciones ARM64 y cierra el descriptor virtual 64 en la
+tabla Go del guest. Un segundo cierre devuelve `-1`/`EBADF` por `__errno` en TLS invitado, sin I/O
+ni descriptores del host. `JNI_setPtyWindowSize` cambia dimensiones mediante `TIOCSWINSZ`; `TIOCGWINSZ`
+devuelve el struct desde la PTY virtual Go. `JNI_setPtyUTF8Mode(I)V` lee `c_iflag` con `TCGETS` y
+activa `IUTF8` con `TCSETS`; el resto de `termios` sigue sin modelo. No se transmite `SIGWINCH` ni
+se implementan I/O, shell o procesos. La APK completa se modela con 13 nodos; el clic sobre
+`id/new_session_button` llega a 8.075 pasos, pero registra las `.so` como
+no ejecutadas. Seis Termux/AndroidX Go/WASM/Node pasan en 0,506 s; suite amplia pasa en `apkc`
+128,969 s y `nativearm64` 0,106 s, con dos exclusiones del test de stub sin su fixture exacta y tres
+pruebas que omiten aserciones por APK/JSON externos ausentes. Chromium pasa 284/0, 607 peticiones
+locales, cero WebSockets; su caso JNI carga AndroidX, no Termux. WASM: 21.214.036 bytes, SHA-256
+`458bfecddfea1ca14fd78540c438ae4d3fb9a4ea740b259dd62c93d05b06f24c`. Evidencia:
+[`docs/evidencia/183-termux-bionic-stdio-jni.md`](evidencia/183-termux-bionic-stdio-jni.md).

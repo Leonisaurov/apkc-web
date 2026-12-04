@@ -19,7 +19,7 @@ La misma prueba completa pasó compilada y ejecutada como Go/WASM bajo Node:
 
 ```sh
 source /workspace/.cache/apkc-env/env.sh
-APKC_NATIVE_ELF_FIXTURE=/tmp/apkc-native/libandroidx.graphics.path-arm64.so \
+APKC_NATIVE_ELF_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libandroidx.graphics.path-arm64.so \
   GOOS=js GOARCH=wasm CGO_ENABLED=0 \
   go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 \
   -run TestGoARM64RuntimeExecutesAndroidXJNIOnLoadAndConic -v ./nativearm64

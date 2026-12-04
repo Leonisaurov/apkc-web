@@ -32,9 +32,9 @@ GOOS=js GOARCH=wasm CGO_ENABLED=0 \
   go test -run '^(TestDexLoadLibraryResuelveDependenciaDTNeededDeAPK|TestGuestDependencyLoadRejectsMissingLibraryAndSymbol|TestAPKNativeLibraryResolverRejectsDuplicateBasenames)$' \
   -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 .
 
-APKC_NATIVE_ELF_FIXTURE=/tmp/apkc-native/libandroidx.graphics.path-arm64.so \
+APKC_NATIVE_ELF_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libandroidx.graphics.path-arm64.so \
   go test -run '^TestDexLoadLibraryYDespachaMetodoNativoDeAPK$' -count=1 .
-APKC_NATIVE_ELF_FIXTURE=/tmp/apkc-native/libandroidx.graphics.path-arm64.so \
+APKC_NATIVE_ELF_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libandroidx.graphics.path-arm64.so \
   GOOS=js GOARCH=wasm CGO_ENABLED=0 \
   go test -run '^TestDexLoadLibraryYDespachaMetodoNativoDeAPK$' \
   -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 .

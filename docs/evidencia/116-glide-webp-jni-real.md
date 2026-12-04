@@ -42,23 +42,23 @@ export HOME=/workspace/.userhome
 cd /workspace/apkc-web
 mkdir -p /tmp/apkc-native
 unzip -p /workspace/.cache/apkc-env/fixtures/watch-base-runtime.apk \
-  lib/arm64-v8a/libglide-webp.so > /tmp/apkc-native/libglide-webp.so
+  lib/arm64-v8a/libglide-webp.so > /workspace/.cache/apkc-web/nativeprobe/libglide-webp.so
 unzip -p /workspace/.cache/apkc-env/fixtures/navigation-fixture.apk \
-  lib/arm64-v8a/libandroidx.graphics.path.so > /tmp/apkc-native/libandroidx.graphics.path-arm64.so
+  lib/arm64-v8a/libandroidx.graphics.path.so > /workspace/.cache/apkc-web/nativeprobe/libandroidx.graphics.path-arm64.so
 cd apkc
-APKC_NATIVE_GLIDE_WEBP_FIXTURE=/tmp/apkc-native/libglide-webp.so \
+APKC_NATIVE_GLIDE_WEBP_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libglide-webp.so \
 APKC_NATIVE_GLIDE_WEBP_APK_OUT=/tmp/apkc-browser-jni-glide.apk \
   go test -run '^TestDexLoadRealGlideWebpRegistersJNIFromAPK$' -count=1 -v .
 
-APKC_NATIVE_GLIDE_WEBP_FIXTURE=/tmp/apkc-native/libglide-webp.so \
+APKC_NATIVE_GLIDE_WEBP_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libglide-webp.so \
   GOOS=js GOARCH=wasm CGO_ENABLED=0 \
   go test -run '^TestDexLoadRealGlideWebpRegistersJNIFromAPK$' \
   -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 .
 
 unset APK_FDROID APKC_STUB_JAR
 APKC_COMPOSE_APK=/workspace/.cache/apkc-env/fixtures/navigation-fixture.apk \
-APKC_NATIVE_ELF_FIXTURE=/tmp/apkc-native/libandroidx.graphics.path-arm64.so \
-APKC_NATIVE_GLIDE_WEBP_FIXTURE=/tmp/apkc-native/libglide-webp.so \
+APKC_NATIVE_ELF_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libandroidx.graphics.path-arm64.so \
+APKC_NATIVE_GLIDE_WEBP_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libglide-webp.so \
 go test ./... \
   -skip='^(TestSAMDelStubSinSignatureCoincideConJavac17|TestFalsificacionDelStubRestauraElBloqueo|TestInterfazConDosAbstractosSeSigueRechazando|TestLaPrimeraOrdenConservaLaPortadaDeCompose|TestLaEvidenciaDelCuartoApk|TestComposeSetContentPublicaTexto)$' -count=1
 

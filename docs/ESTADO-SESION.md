@@ -7,32 +7,57 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §581 — ELF dinámico sin tabla de secciones
+### Entrega más reciente: §582 — DSO JNI de Termux y PTY virtual Bionic
 
-El guest ARM64 ahora lee `.dynsym` y relocaciones desde `PT_DYNAMIC`, acotando símbolos con
-`DT_HASH`/`DT_GNU_HASH` y aplicando `DT_RELA`/`DT_JMPREL`. Una copia de la DSO AndroidX real pierde
-solo `e_shoff`, `e_shentsize`, `e_shnum` y `e_shstrndx`; conserva segmentos, código y tablas dinámicas.
-El guest ejecuta `JNI_OnLoad` (`0x10006`), registra `internalConicToQuadratics` y el callback JNI
-devuelve `2` y `[2, 3, 1.6, 2.4, 0.8, 1.2]`. El foco pasa en Go nativo y Go/WASM/Node.
+La APK oficial ARM64 Termux 0.118.3 (35.106.607 bytes; SHA-256
+`72fdb596045116bf5ba1b5bdf5b26fddb9acc0bd074ad9f2da9eb0ae85e83a4e`) contiene `libtermux.so`, una
+DSO de 9.008 bytes. El guest ahora resuelve el import global `stderr` con una celda y un `FILE`
+opaco en memoria Go; no comparte punteros con libc anfitrión. La biblioteca carga en Go nativo y
+Go/WASM/Node, reubica 3 `RELATIVE`, un `GLOB_DAT` y 32 `JUMP_SLOT`, y expone los cinco métodos JNI
+del paquete Termux.
 
-La fixture de la misma DSO sin secciones también corre desde el worker WASM de Chromium: carga
-`libandroidx.graphics.path.so` desde la APK y obtiene `2` y `1.6`. El gate Chromium completo terminó
-270/0 con OPFS, `crossOriginIsolated: true`, 602 solicitudes del mismo origen y cero WebSockets; las
-cinco comprobaciones de idioma también pasaron con su APK traducida explícita. El WASM de producción
-mide 21.173.071 bytes, SHA-256 `f324aff00069c4030988a598d4ae68bd2f49451c436ebf0e271dc2eb1ec5e4a1`.
+La llamada JNI `close` ejecuta seis instrucciones ARM64 reales y cierra el descriptor virtual 64
+en una tabla Go del guest. Repetir el cierre devuelve `-1` y publica `EBADF` por `__errno` en el TLS
+invitado. La DSO real también ejecuta `setPtyWindowSize(IIIII)V`: `TIOCSWINSZ` guarda filas,
+columnas y píxeles en una PTY virtual Go; `TIOCGWINSZ` devuelve el mismo struct. `setPtyUTF8Mode(I)V`
+lee `c_iflag` con `TCGETS` y activa `IUTF8` con `TCSETS`; el resto de `termios` no está modelado.
+Las peticiones ioctl restantes responden `ENOTTY`; no hay I/O, `SIGWINCH`, shell ni proceso. La APK
+completa todavía solo entrega la pantalla aproximada de `TermuxActivity` (13 nodos); pulsar
+`id/new_session_button` suma 15 pasos (8.075) pero no cambia la pantalla ni carga la DSO desde su
+recorrido normal.
 
-La suite completa Go pasó: `apkc` 132.751 s y `nativearm64` 0.103 s; se excluyeron solo las dos
-pruebas que requieren `android-stub-34-full.jar`, ausente en este entorno. La fixture opcional
-F-Droid y `preview-post.json` tampoco están montadas. Evidencia: [§581](evidencia/182-elf-sectionless-androidx.md).
-§580 conserva el progreso del Watch: 15 elementos XML, 32 callbacks SAX DEX, un callback de superficie
-y un frame; sin pixels medidos y con `intentos JNI=[]`.
+Seis pruebas de guest AndroidX/Termux pasan en WASM/Node (0,506 s), incluidas las dos llamadas JNI
+de PTY. La suite amplia pasa en `apkc` 128,969 s y `nativearm64` 0,106 s, con dos pruebas del stub
+Lambda excluidas porque falta su fixture `android-stub-34-full.jar`; tres pruebas más omiten
+aserciones al faltar APK/JSON externos. El WASM de producción mide 21.214.036 bytes, SHA-256
+`458bfecddfea1ca14fd78540c438ae4d3fb9a4ea740b259dd62c93d05b06f24c`.
 
-Siguiente corte, siguiendo F6: usar una DSO Android real que contenga APS2 o RELR y añadir únicamente
-el formato observado, con pruebas Go y WASM. Después ampliar el puente JNI DEX↔DSO a imports y
-callbacks aún no cubiertos. APS2/RELR, TLS general, versiones de símbolos, Bionic general,
-concurrencia y ABI distintas de ARM64 siguen pendientes. F-Droid, Termux, ApkShare, explorador y
-Godot siguen sin recorridos completos; AAB aún requiere asset packs, condiciones de entrega completas
-y firma/verificación desde el diálogo. No se afirma compatibilidad universal ni equivalencia con ART.
+Se inyectó `APKC_TERMUX_ELF_FIXTURE` para ejecutar el test contra la DSO real. La fixture F-Droid y
+`preview-post.json` siguen sin montarse. Evidencia:
+[§582](evidencia/183-termux-bionic-stdio-jni.md).
+
+El gate Chromium 284/0 pasó con 607 peticiones locales y cero WebSockets; repitió la DSO AndroidX
+sin section headers con el WASM actual de §582. La llamada Termux `setPtyWindowSize` queda cubierta
+en WASM/Node, no en Chromium ni en la ruta normal de la APK. §581 ejecuta
+`JNI_OnLoad` de AndroidX (`0x10006`) y devuelve `2` y `[2, 3, 1.6, 2.4, 0.8, 1.2]`; §580 registra
+15 elementos XML y 32 callbacks SAX DEX del Watch, sin pixels ni intentos JNI en el servicio.
+
+Siguiente corte: abrir la ruta de PTY con recursos virtuales Go sin crear procesos del host y
+continuar la ejecución real de Termux tras cada API. APS2/RELR sigue pendiente:
+el barrido encontró RELA en las 50 bibliotecas APK/AAB montadas y ninguna tabla comprimida. También
+siguen abiertos Bionic general, TLS, versiones de símbolos, concurrencia, otras ABI, F-Droid,
+ApkShare, explorador, Godot y los bordes de entrega/asset packs AAB. No se afirma compatibilidad
+universal ni equivalencia con ART.
+
+### Entrega anterior: §581 — ELF dinámico sin tabla de secciones
+
+El guest lee `.dynsym` y relocaciones desde `PT_DYNAMIC`, con límite de símbolos por `DT_HASH` o
+`DT_GNU_HASH` y aplicación de `DT_RELA`/`DT_JMPREL`. La copia de la DSO AndroidX real pierde solo
+los campos de tabla de secciones; `JNI_OnLoad` devuelve `0x10006` y el callback conic devuelve `2` y
+`[2, 3, 1.6, 2.4, 0.8, 1.2]` en Go nativo y WASM/Node. Chromium cargó la misma ruta desde el worker
+WASM: gate 270/0, 602 peticiones locales y cero WebSockets. La suite de aquel corte pasó en 132.751 s
+con dos exclusiones por el JAR personalizado ausente. Evidencia:
+[§581](evidencia/182-elf-sectionless-androidx.md).
 
 ### Entrega anterior: §571 — fusión de tablas de recursos AAB por módulo
 

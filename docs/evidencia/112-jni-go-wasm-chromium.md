@@ -31,10 +31,10 @@ source /workspace/.cache/apkc-env/env.sh
 cd /workspace/apkc-web
 sh tools/materializar-emulador.sh
 cd apkc
-APKC_NATIVE_ELF_FIXTURE=/tmp/apkc-native/libandroidx.graphics.path-arm64.so \
+APKC_NATIVE_ELF_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libandroidx.graphics.path-arm64.so \
 APKC_NATIVE_APK_FIXTURE_OUT=/tmp/apkc-browser-native.apk \
   go test . -run '^TestDexLoadLibraryYDespachaMetodoNativoDeAPK$' -count=1
-APKC_NATIVE_ELF_FIXTURE=/tmp/apkc-native/libandroidx.graphics.path-arm64.so \
+APKC_NATIVE_ELF_FIXTURE=/workspace/.cache/apkc-web/nativeprobe/libandroidx.graphics.path-arm64.so \
   go run . preview /tmp/apkc-browser-native.apk
 GOOS=js GOARCH=wasm CGO_ENABLED=0 \
   go build -trimpath -o /tmp/apkc-preview-native-final.wasm .
