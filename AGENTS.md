@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 540 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 560 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -564,6 +564,18 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `24e7c99612db0a5f6f2a31a5fc279b5c33b8ad35`. WASM
     `8f2b01853463e058912d2cbd87c94dafeae1f44a59ac2836257154e7a9470af5`. Evidencia:
     `docs/evidencia/188-termux-preview-session-pty-transport.md`.
+    Actualización (§589-§590, bootstrap Termux y controles PTY de Studio, fecha 2026-12-04): la
+    APK real supera HiddenApiBypass, inicia y enlaza el servicio, ejecuta la DSO bootstrap `getZip`
+    y lee el script de segunda etapa desde la ROM Go; Termux se detiene en `2>&1` y limpia el
+    prefijo. Studio muestra sesiones PTY y envía texto por FD/PID en sus dos superficies, pero falta
+    la prueba end-to-end desde la APK Termux real en navegador. Focales nativas, WASM/Node,
+    `node prueba.js` y Chromium pasan; suite nativa restante pasa excluyendo 111 casos por falta de
+    JDK 17 y `android-stub-34-full.jar`. Pin del emulador
+    `d033bd24a87658f45647a51898a4e7c8b3195c67`, gitlink de Studio
+    `c2ba17b7b7ddb74bd28666c09cc1f682c04967b7`. WASM de producción
+    `98f1249322faf584b17b2e96a958266d50f879f03bd2137808e613c7ff41c98e`. Evidencia:
+    `docs/evidencia/190-termux-bootstrap-shell-runtime.md` y
+    `docs/evidencia/191-studio-terminal-pty.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

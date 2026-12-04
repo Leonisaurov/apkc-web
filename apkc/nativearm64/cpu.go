@@ -28,6 +28,45 @@ func (m *Memory) Map(base uint64, data []byte) error {
 	return nil
 }
 
+// Grow expands one existing mapping in place from the guest's point of view. It keeps every byte
+// already written and checks the enlarged range against all other mappings before publishing it.
+func (m *Memory) Grow(base uint64, size int) error {
+	if size <= 0 {
+		return fmt.Errorf("cannot grow a guest region to %d bytes", size)
+	}
+	for i := range m.regions {
+		region := &m.regions[i]
+		if region.base != base {
+			continue
+		}
+		if size < len(region.data) {
+			return fmt.Errorf("guest region at %#x cannot shrink from %d to %d bytes", base, len(region.data), size)
+		}
+		if size == len(region.data) {
+			return nil
+		}
+		if uint64(size) > math.MaxUint64-base {
+			return fmt.Errorf("guest mapping overflows address space")
+		}
+		end := base + uint64(size)
+		for j, other := range m.regions {
+			if j == i {
+				continue
+			}
+			otherEnd := other.base + uint64(len(other.data))
+			if base < otherEnd && other.base < end {
+				return fmt.Errorf("grown guest mapping [%#x,%#x) overlaps [%#x,%#x)",
+					base, end, other.base, otherEnd)
+			}
+		}
+		grown := make([]byte, size)
+		copy(grown, region.data)
+		region.data = grown
+		return nil
+	}
+	return fmt.Errorf("guest region at %#x is not mapped", base)
+}
+
 func (m *Memory) checkMap(base uint64, size int) error {
 	if size <= 0 {
 		return fmt.Errorf("cannot map an empty guest region")

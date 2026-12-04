@@ -2409,6 +2409,31 @@ amplia termina `apkc` en 135,985 s y `nativearm64` en 0,144 s, con tres pruebas 
 Studio todavía no conecta la entrada ni pinta esa PTY, y el flujo normal de `TermuxActivity` no
 alcanza `createSubprocess`. Comandos y límites: [`docs/evidencia/187-termux-interactive-pty-session.md`](evidencia/187-termux-interactive-pty-session.md).
 
+## §589 — Termux alcanza el script real de segunda etapa
+
+La APK ARM64 oficial supera el inicializador DEX de HiddenApiBypass con metadatos invitados, crea y
+enlaza `TermuxService`, entrega su binder a `TermuxActivity.onServiceConnected` y ejecuta el
+`Runtime.exec` real hacia el backend de proceso Go. Este backend lee el script de segunda etapa
+desde la ROM privada siguiendo su shebang; no consulta el filesystem ni ejecuta procesos del host.
+El parser detiene la ejecución en `2>&1` con status 2 y Termux limpia `usr`/`usr-staging`, por lo que
+la APK no queda instalada. La DSO `libtermux-bootstrap.so` devuelve por JNI un ZIP válido de
+29.388.903 bytes/3.490 entradas. Los focos nativos, WASM/Node y el resto de la suite salvo 111
+pruebas que requieren JDK 17 o `android-stub-34-full.jar` pasan. WASM de producción mide
+21.460.503 bytes (gzip 5.354.553), SHA-256
+`98f1249322faf584b17b2e96a958266d50f879f03bd2137808e613c7ff41c98e`. Comandos y límites:
+[`docs/evidencia/190-termux-bootstrap-shell-runtime.md`](evidencia/190-termux-bootstrap-shell-runtime.md).
+
+## §590 — Studio presenta sesiones PTY y permite enviar entrada por línea
+
+El panel del editor y la vista Pantalla incluyen una pestaña Terminal. La superficie muestra sesiones
+PTY publicadas por Go, salida acotada y una entrada de texto UTF-8 que añade retorno de carro y envía
+por FD/PID. La UI limita cada envío a 64 KiB y la salida visible a 131.072 unidades; no es un terminal
+de teclado byte a byte ni salida en streaming. `node prueba.js` valida el protocolo/modelo y Chromium
+prueba la alternancia de pestañas, pero ninguno envía texto desde el DOM a una PTY Termux real. El
+bootstrap de Termux aún se detiene en `2>&1` y limpia su prefijo.
+
+Evidencia: [`docs/evidencia/191-studio-terminal-pty.md`](evidencia/191-studio-terminal-pty.md).
+
 ## §583 — Canales de bytes entre extremos de una PTY virtual
 
 El guest implementa `read`/`write` Bionic para descriptores PTY y ofrece `OpenVirtualPTYPair()` para

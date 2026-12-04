@@ -16,28 +16,30 @@ import (
 )
 
 const (
-	probeStubBase                  = uint64(0x20000000)
-	probeStop                      = uint64(0x21000000)
-	probeVM                        = uint64(0x22000000)
-	probeJNIEnv                    = uint64(0x22001000)
-	probeVMTable                   = uint64(0x22002000)
-	probeJNITable                  = uint64(0x22003000)
-	probeRefs                      = uint64(0x22010000)
-	probeStack                     = uint64(0x23000000)
-	probeHeap                      = uint64(0x24000000)
-	probeTLS                       = uint64(0x25000000)
-	probeMethodIDBase              = uint64(0x26000000)
-	probeFieldIDBase               = uint64(0x27000000)
-	probePlatformGlobalBase        = uint64(0x28000000)
-	probePlatformFileBase          = uint64(0x28001000)
-	probeErrnoOffset               = uint64(0x100)
-	probeHeapSize                  = uint64(1 << 20)
-	maxGuestImageMemory     uint64 = 128 << 20
-	maxGuestLocalRefs              = 4096
-	maxGuestGlobalRefs             = 4096
-	maxGuestFileDescriptors        = 4096
-	maxGuestPthreadKeys     uint32 = 1024
-	maxGuestMemoryOperation        = uint64(16 << 20)
+	probeStubBase                   = uint64(0x20000000)
+	probeStop                       = uint64(0x21000000)
+	probeVM                         = uint64(0x22000000)
+	probeJNIEnv                     = uint64(0x22001000)
+	probeVMTable                    = uint64(0x22002000)
+	probeJNITable                   = uint64(0x22003000)
+	probeRefs                       = uint64(0x22010000)
+	probeStack                      = uint64(0x23000000)
+	probeHeap                       = uint64(0x24000000)
+	maxGuestHeapSize                = uint64(64 << 20)
+	maxGuestJNIByteArraySize        = maxGuestHeapSize - 4096
+	probeTLS                        = uint64(0x29000000)
+	probeMethodIDBase               = uint64(0x2a000000)
+	probeFieldIDBase                = uint64(0x2b000000)
+	probePlatformGlobalBase         = uint64(0x28000000)
+	probePlatformFileBase           = uint64(0x28001000)
+	probeErrnoOffset                = uint64(0x100)
+	probeHeapSize                   = uint64(1 << 20)
+	maxGuestImageMemory      uint64 = 128 << 20
+	maxGuestLocalRefs               = 4096
+	maxGuestGlobalRefs              = 4096
+	maxGuestFileDescriptors         = 4096
+	maxGuestPthreadKeys      uint32 = 1024
+	maxGuestMemoryOperation         = uint64(16 << 20)
 )
 
 // NativeMethod is a native function resolved through RegisterNatives or a Java_* ELF export.
@@ -130,12 +132,34 @@ type guestProcess struct {
 
 // VirtualSubprocessRequest describes one command passed to the Go guest process backend.
 // Executable, arguments, environment and working directory stay guest data; no host process is run.
+type VirtualFileSystem interface {
+	// ReadFile reads a guest path. The implementation must not consult host paths.
+	ReadFile(path string) ([]byte, error)
+}
+
 type VirtualSubprocessRequest struct {
 	Executable       string
 	WorkingDirectory string
 	Arguments        []string
 	Environment      []string
+	Filesystem       VirtualFileSystem
 }
+
+// VirtualSubprocessExecution is a bounded diagnostic record for a command run by the Go shell.
+// Environment values are intentionally omitted because they can contain app credentials.
+type VirtualSubprocessExecution struct {
+	Executable       string
+	WorkingDirectory string
+	Arguments        []string
+	Stdout           []byte
+	Stderr           []byte
+	ExitCode         int
+}
+
+const (
+	maxVirtualSubprocessHistory = 16
+	maxVirtualSubprocessOutput  = 4096
+)
 
 // VirtualPTYSession describes an open guest PTY attached to a Go virtual subprocess.
 type VirtualPTYSession struct {
@@ -440,6 +464,7 @@ type Guest struct {
 	processes             map[int]guestProcess
 	nextProcessID         int
 	nextSubprocess        *VirtualSubprocessRequest
+	virtualSubprocesses   []VirtualSubprocessExecution
 	subprocessPTYMasterFD int
 	registered            []NativeMethod
 	logs                  []GuestLog
@@ -1858,13 +1883,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		c.X[0] = 0
 	case "JNIEnv.NewByteArray":
 		length := int64(x1)
-		if length < 0 || uint64(length) > probeHeapSize {
+		if length < 0 || uint64(length) > maxGuestJNIByteArraySize {
 			return fmt.Errorf("JNI NewByteArray length %d is outside the guest limit", length)
 		}
-		ref, err := r.NewByteArray(make([]byte, int(length)))
-		if err != nil {
-			return err
-		}
+		ref := r.newByteArrayLength(int(length))
 		if err := r.trackNewArrayRef(ref); err != nil {
 			return err
 		}
@@ -2522,18 +2544,16 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			if ptr == 0 {
 				return fmt.Errorf("JNI ReleaseByteArrayElements without GetByteArrayElements")
 			}
-			updated := make([]byte, len(values))
-			if err := c.Memory.Read(x2, updated); err != nil {
+			if err := c.Memory.Read(x2, values); err != nil {
 				return err
 			}
 			if wantClass == "[Z" {
-				for i, value := range updated {
+				for i, value := range values {
 					if value != 0 {
-						updated[i] = 1
+						values[i] = 1
 					}
 				}
 			}
-			copy(values, updated)
 		}
 	case "JNIEnv.GetBooleanArrayRegion", "JNIEnv.SetBooleanArrayRegion", "JNIEnv.GetByteArrayRegion", "JNIEnv.SetByteArrayRegion":
 		if r.deletedArrayRefs[x1] {
@@ -2554,7 +2574,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		if strings.HasPrefix(name, "JNIEnv.Get") {
 			return c.Memory.Write(x4, values[start:start+count])
 		}
-		updated := make([]byte, count)
+		updated := values[start : start+count]
 		if err := c.Memory.Read(x4, updated); err != nil {
 			return err
 		}
@@ -4106,11 +4126,50 @@ func (r *Guest) allocate(size uint64) (uint64, error) {
 	}
 	ptr := (r.heapNext + 15) &^ 15
 	if ptr > r.heapLimit || size > r.heapLimit-ptr {
-		return 0, fmt.Errorf("guest heap exhausted: requested %d bytes, %d remain", size, r.heapLimit-minU64(ptr, r.heapLimit))
+		if size > math.MaxUint64-ptr {
+			return 0, fmt.Errorf("guest heap allocation size overflows: %d", size)
+		}
+		if err := r.growHeap(ptr + size); err != nil {
+			return 0, fmt.Errorf("guest heap exhausted: requested %d bytes, %d remain (%v)",
+				size, r.heapLimit-minU64(ptr, r.heapLimit), err)
+		}
 	}
 	r.heapNext = ptr + size
 	r.heapAllocs[ptr] = size
 	return ptr, nil
+}
+
+func (r *Guest) growHeap(requiredEnd uint64) error {
+	if requiredEnd < probeHeap {
+		return fmt.Errorf("requested heap end %#x precedes the heap", requiredEnd)
+	}
+	needed := requiredEnd - probeHeap
+	if needed > maxGuestHeapSize {
+		return fmt.Errorf("requested heap size %d exceeds the %d-byte process limit", needed, maxGuestHeapSize)
+	}
+	current := r.heapLimit - probeHeap
+	if current >= needed {
+		return nil
+	}
+	grown := current
+	for grown < needed {
+		if grown > maxGuestHeapSize/2 {
+			grown = maxGuestHeapSize
+			break
+		}
+		grown *= 2
+	}
+	if grown == 0 {
+		grown = needed
+	}
+	if grown < needed {
+		return fmt.Errorf("requested heap size %d exceeds the %d-byte process limit", needed, maxGuestHeapSize)
+	}
+	if err := r.memory.Grow(probeHeap, int(grown)); err != nil {
+		return err
+	}
+	r.heapLimit = probeHeap + grown
+	return nil
 }
 
 func (r *Guest) release(ptr uint64) {
@@ -4352,6 +4411,24 @@ func (r *Guest) newFloatArray(values []float32) uint64 {
 }
 
 func (r *Guest) newByteArray(values []byte) uint64 {
+	ref := r.nextArrayReference()
+	r.byteArrays[ref] = append([]byte(nil), values...)
+	r.arrayRoots[ref] = ref
+	delete(r.deletedArrayRefs, ref)
+	r.objectRefs[ref] = guestObjectRef{identity: ref, class: "[B"}
+	return ref
+}
+
+func (r *Guest) newByteArrayLength(length int) uint64 {
+	ref := r.nextArrayReference()
+	r.byteArrays[ref] = make([]byte, length)
+	r.arrayRoots[ref] = ref
+	delete(r.deletedArrayRefs, ref)
+	r.objectRefs[ref] = guestObjectRef{identity: ref, class: "[B"}
+	return ref
+}
+
+func (r *Guest) nextArrayReference() uint64 {
 	var ref uint64
 	if len(r.freeRefs) != 0 {
 		ref = r.freeRefs[len(r.freeRefs)-1]
@@ -4360,10 +4437,6 @@ func (r *Guest) newByteArray(values []byte) uint64 {
 		ref = r.nextRef
 		r.nextRef += 0x100
 	}
-	r.byteArrays[ref] = append([]byte(nil), values...)
-	r.arrayRoots[ref] = ref
-	delete(r.deletedArrayRefs, ref)
-	r.objectRefs[ref] = guestObjectRef{identity: ref, class: "[B"}
 	return ref
 }
 
@@ -4684,6 +4757,7 @@ func (r *Guest) startVirtualSubprocess() (pid int, errno uint32, err error) {
 		return -1, 11, nil // EAGAIN: bounded guest process table is full.
 	}
 	result := runVirtualShell(*request)
+	r.recordVirtualSubprocess(*request, result)
 	output := append(append([]byte(nil), result.stdout...), result.stderr...)
 	if len(output) > maxGuestPTYQueueBytes {
 		output = output[:maxGuestPTYQueueBytes]
@@ -4703,6 +4777,44 @@ func (r *Guest) startVirtualSubprocess() (pid int, errno uint32, err error) {
 	}
 	r.CancelNextVirtualSubprocess()
 	return pid, 0, nil
+}
+
+func (r *Guest) recordVirtualSubprocess(request VirtualSubprocessRequest, result virtualShellResult) {
+	if r == nil {
+		return
+	}
+	copyOutput := func(output []byte) []byte {
+		if len(output) > maxVirtualSubprocessOutput {
+			output = output[:maxVirtualSubprocessOutput]
+		}
+		return append([]byte(nil), output...)
+	}
+	entry := VirtualSubprocessExecution{
+		Executable: request.Executable, WorkingDirectory: request.WorkingDirectory,
+		Arguments: append([]string(nil), request.Arguments...),
+		Stdout:    copyOutput(result.stdout), Stderr: copyOutput(result.stderr), ExitCode: result.exitCode,
+	}
+	if len(r.virtualSubprocesses) == maxVirtualSubprocessHistory {
+		copy(r.virtualSubprocesses, r.virtualSubprocesses[1:])
+		r.virtualSubprocesses = r.virtualSubprocesses[:maxVirtualSubprocessHistory-1]
+	}
+	r.virtualSubprocesses = append(r.virtualSubprocesses, entry)
+}
+
+// VirtualSubprocessExecutions returns the bounded diagnostics for guest shell commands.
+// Captured output is capped per stream, and environment values are never recorded.
+func (r *Guest) VirtualSubprocessExecutions() []VirtualSubprocessExecution {
+	if r == nil || len(r.virtualSubprocesses) == 0 {
+		return nil
+	}
+	entries := make([]VirtualSubprocessExecution, len(r.virtualSubprocesses))
+	for index, entry := range r.virtualSubprocesses {
+		entries[index] = entry
+		entries[index].Arguments = append([]string(nil), entry.Arguments...)
+		entries[index].Stdout = append([]byte(nil), entry.Stdout...)
+		entries[index].Stderr = append([]byte(nil), entry.Stderr...)
+	}
+	return entries
 }
 
 // VirtualFileDescriptorOpen reports whether fd still belongs to this guest process.
@@ -6225,10 +6337,23 @@ func (r *Guest) FloatArray(ref uint64) []float32 { return append([]float32(nil),
 
 // NewByteArray creates a bounded guest JNI byte-array handle for a host-provided value slice.
 func (r *Guest) NewByteArray(values []byte) (uint64, error) {
-	if len(values) > int(probeHeapSize) {
-		return 0, fmt.Errorf("JNI byte array length %d exceeds guest limit %d", len(values), probeHeapSize)
+	if len(values) > int(maxGuestJNIByteArraySize) {
+		return 0, fmt.Errorf("JNI byte array length %d exceeds process limit %d", len(values), maxGuestJNIByteArraySize)
 	}
 	return r.newByteArray(values), nil
+}
+
+// PrimitiveByteArray returns a copy of a native-created JNI byte[] without materializing one Go
+// interface value per byte, which keeps large APK assets proportional to their actual size.
+func (r *Guest) PrimitiveByteArray(ref uint64) ([]byte, bool) {
+	if ref == 0 || r.deletedArrayRefs[ref] || r.objectRefs[ref].class != "[B" {
+		return nil, false
+	}
+	values, ok := r.byteArrays[ref]
+	if !ok {
+		return nil, false
+	}
+	return append([]byte(nil), values...), true
 }
 
 // ByteArray returns a copy of a guest JNI byte array.
@@ -6801,8 +6926,8 @@ func (r *Guest) SetByteArray(ref uint64, values []byte) error {
 	if _, ok := r.byteArrays[ref]; !ok {
 		return fmt.Errorf("unknown guest JNI byte-array reference %#x", ref)
 	}
-	if len(values) > int(probeHeapSize) {
-		return fmt.Errorf("JNI byte array length %d exceeds guest limit %d", len(values), probeHeapSize)
+	if len(values) > int(maxGuestJNIByteArraySize) {
+		return fmt.Errorf("JNI byte array length %d exceeds process limit %d", len(values), maxGuestJNIByteArraySize)
 	}
 	copyValues := append([]byte(nil), values...)
 	root := r.arrayRoots[ref]

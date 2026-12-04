@@ -129,11 +129,19 @@ ofrece Studio.
   hijo de prueba ya completado. §585 ejecuta `createSubprocess` con `/system/bin/sh -c 'printf
   Termux'`. §586 deja vivo `sh -l` en un estado de sesión Go: la entrada PTY hace eco, ejecuta
   `printf Termux`, conserva el cwd entre órdenes y `exit 7` llega por el `waitFor` DEX/JNI real.
-  Ambas rutas pasan en Go nativo y Go/WASM/Node. El shell y sus comandos siguen limitados; no ejecuta
-  la rama hija ARM64 ni procesos arbitrarios. La API de entrada/salida aún no está conectada al
-  teclado/canvas de Studio y la ruta normal de `TermuxActivity` todavía no alcanza JNI. Faltan
-  señales, `SIGWINCH`, filesystem y `termios` completo. APS2/RELR siguen pendientes: no apareció una
-  tabla comprimida en las 50 bibliotecas APK/AAB montadas.
+  §589 perfila Android 15/API 35 arm64, supera el `<clinit>` de HiddenApiBypass con metadatos Go,
+  completa `startService`/`bindService` y entrega el binder a `TermuxActivity.onServiceConnected`.
+  `TermuxInstaller` alcanza el script bootstrap real por shebang desde la ROM privada; la DSO ARM64
+  real devuelve el ZIP de 29.388.903 bytes/3.490 entradas. El parser se detiene en `2>&1` con salida
+  2 y Termux limpia `usr`/`usr-staging`, así que no se instala el prefijo. El filesystem de proceso
+  lee nodos de la ROM sin abrir rutas del host, y las pruebas focales pasan en Go nativo y
+  WASM/Node. El siguiente trabajo es un parser AST Go y tuberías virtuales Go, redirecciones,
+  sustituciones, expansión, control de flujo y comandos invitados; luego FS de escritura y ejecución
+  de ELF ARM64 para `dpkg` y herramientas del bootstrap. La librería `mvdan.cc/sh/v3/interp` se
+  descartó: su ejecución de tuberías usa `os.Pipe`, que no está implementado por el runtime WASM
+  aquí. §590 conecta las dos superficies de Studio con PTY ya publicadas y pasa pruebas del modelo y navegador, pero no conduce la APK Termux real desde el DOM. Faltan señales, `SIGWINCH`, `termios` completo
+  y procesos arbitrarios. APS2/RELR siguen pendientes: no apareció una tabla comprimida en las 50
+  bibliotecas APK/AAB montadas.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -504,17 +512,23 @@ comportamiento; fallos con stack y método de DEX identificables.
    `PT_DYNAMIC`, usa `DT_HASH` o `DT_GNU_HASH` y carga la DSO AndroidX real aun sin section headers;
    sigue siendo un corte AArch64 y RELA, no cubre formatos de relocación compactados. La ruta sigue
    siendo un subconjunto ARM64 con límites explícitos.
-9. Resolver señales, syscalls, memoria y concurrencia por hitos explícitos. §586 ya mantiene una
-   sesión interactiva Go y mueve entrada/salida por una PTY al ejecutar el DEX/DSO reales; §587
-   conecta ese transporte al protocolo persistente WASM, con FD/PID para impedir reutilización
-   accidental de descriptores y una transcripción limitada por sesión. El siguiente corte es mostrar
-   `terminales` en la vista de Studio y enviar el teclado; en paralelo, modelar `startService`,
-   `bindService`, el binder local y los callbacks que llevan la Activity real de Termux hasta
-   `createSubprocess`. Después añadir disciplina de terminal, señales y cierre de sesión. La prueba
-   debe incluir salida, entrada, código de salida, errores, cierre y límites de memoria. No marcar
-   Terminal hasta que el botón de la APK llegue a esa ruta. Probar
-   x86_64 después de estabilizar ARM64; Godot y un juego son pruebas de estrés. Termux requiere
-   además filesystem virtual y más Bionic. El host no tiene ART, adb, emulator ni KVM.
+9. Resolver shell, filesystem, señales, syscalls, memoria y concurrencia por hitos explícitos. §586
+   mantiene una sesión Go y mueve entrada/salida por PTY; §587 conecta el transporte al protocolo
+   persistente WASM con FD/PID y transcripción limitada; §589 ya llega desde la APK real a
+   `onServiceConnected`, ejecuta el DSO `getZip` y lee el script bootstrap por shebang desde la ROM
+   privada. §590 presenta PTY publicadas en el panel Terminal de Studio, aunque aún falta probar la
+   APK real desde navegador. El límite medido es `2>&1`: el parser lineal devuelve 2 y Termux limpia
+   el prefijo.
+   Implementar parser/evaluador AST Go para las 466 líneas del script real, incluso ramas inactivas;
+   el primer vertical es `uid="$(id -u 2>&1)"` con command substitution, redirección virtual e `id`
+   Go. Después el límite real es `ln -s` para el lock, que requiere un filesystem invitado escribible.
+   Validar redirecciones y sustituciones contra shell y mantener open/stat/read/write/glob en el FS
+   virtual. Luego añadir `chmod`, `dpkg`, `head`, `sed` por el backend Go y ejecutar ELF ARM64
+   con syscalls invitados para herramientas compiladas. Cada paso debe probar el script real de
+   Termux y sus postinsts; una terminal solo se marca cuando el APK instala y luego acepta
+   entrada/salida/código de salida por la UI Studio con la APK real. Después, señales, `termios`, `SIGWINCH`,
+   concurrencia y x86_64; Godot y un juego son pruebas de estrés. El host de este entorno no tiene
+   ART, adb, emulator ni KVM.
 
 
 **Criterio de cierre:** la primera prueba mínima ya pasa con la APK fixture Glide de §§516-517: la

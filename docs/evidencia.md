@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§587` (557 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§590` (560 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -602,6 +602,9 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §585 | La APK Termux real llama `createSubprocess`; el shell virtual Go devuelve salida por PTY y DEX espera y cierra ese proceso | [186-termux-virtual-create-subprocess.md](evidencia/186-termux-virtual-create-subprocess.md) |
 | §586 | El DEX/DSO real de Termux mantiene un shell `sh -l` vivo; entrada PTY ejecuta comandos, `exit 7` y `waitFor` recoge el estado | [187-termux-interactive-pty-session.md](evidencia/187-termux-interactive-pty-session.md) |
 | §587 | `preview --sesion` acepta bytes PTY por FD/PID y conserva una transcripción acotada y serializable | [188-termux-preview-session-pty-transport.md](evidencia/188-termux-preview-session-pty-transport.md) |
+| §588 | El perfil Android 15 arm64 y los procesos Go modelados permiten llegar al bind real de Termux; `onServiceConnected` deja como próximo bloqueo `Unsafe.getUnsafe` ausente | [189-termux-activity-service-runtime.md](evidencia/189-termux-activity-service-runtime.md) |
+| §589 | La APK Termux real supera HiddenApiBypass, llega al script bootstrap por shebang y queda detenida en una redirección Bash no implementada; el proceso Go usa solo la ROM invitada | [190-termux-bootstrap-shell-runtime.md](evidencia/190-termux-bootstrap-shell-runtime.md) |
+| §590 | Studio muestra sesiones PTY y permite enviar texto identificado por FD/PID en sus dos superficies; las pruebas no conectan una PTY Termux real al navegador | [191-studio-terminal-pty.md](evidencia/191-studio-terminal-pty.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

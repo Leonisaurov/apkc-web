@@ -12,12 +12,22 @@ func TestGuestHeapIsBoundedAndReusesDeletedArrayBuffers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ptr, err := r.allocate(probeHeapSize)
+	ptr, err := r.allocate(probeHeapSize + 1)
 	if err != nil || ptr != probeHeap {
-		t.Fatalf("full heap allocation=(%#x,%v), want (%#x,nil)", ptr, err, probeHeap)
+		t.Fatalf("heap growth allocation=(%#x,%v), want (%#x,nil)", ptr, err, probeHeap)
+	}
+	if r.heapLimit <= probeHeap+probeHeapSize {
+		t.Fatalf("guest heap did not grow past its initial mapping: limit=%#x", r.heapLimit)
+	}
+	remaining := maxGuestHeapSize - (r.heapNext - probeHeap)
+	if _, err := r.allocate(remaining); err != nil {
+		t.Fatalf("allocation to the process heap limit: %v", err)
+	}
+	if r.heapLimit != probeHeap+maxGuestHeapSize {
+		t.Fatalf("grown heap limit=%#x, want %#x", r.heapLimit, probeHeap+maxGuestHeapSize)
 	}
 	if _, err := r.allocate(1); err == nil || !strings.Contains(err.Error(), "heap exhausted") {
-		t.Fatalf("allocation past heap limit error=%v", err)
+		t.Fatalf("allocation past process heap limit error=%v", err)
 	}
 
 	r, err = NewGuest(34)

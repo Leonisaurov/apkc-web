@@ -16,10 +16,26 @@ type virtualShellResult struct {
 	session  *virtualShellSession
 }
 
+// VirtualProcessResult is the bounded output of a one-shot command run by the Go shell guest.
+// It contains no host process handle and does not expose host files or environment variables.
+type VirtualProcessResult struct {
+	Stdout   []byte
+	Stderr   []byte
+	ExitCode int
+}
+
+// RunVirtualProcess evaluates the supported subset of a one-shot shell request entirely in Go.
+// Callers that need an interactive terminal should use the guest PTY API instead.
+func RunVirtualProcess(request VirtualSubprocessRequest) VirtualProcessResult {
+	result := runVirtualShell(request)
+	return VirtualProcessResult{Stdout: result.stdout, Stderr: result.stderr, ExitCode: result.exitCode}
+}
+
 type virtualShellSession struct {
 	name         string
 	environment  map[string]string
 	workingDir   string
+	filesystem   VirtualFileSystem
 	input        []byte
 	lastStatus   int
 	exitCode     int
@@ -27,13 +43,68 @@ type virtualShellSession struct {
 	ignoreNextLF bool
 }
 
+var virtualAndroidProperties = []struct{ key, value string }{
+	{"ro.build.id", "APKC-VIRTUAL"},
+	{"ro.build.display.id", "APKC Android 15"},
+	{"ro.build.version.codename", "REL"},
+	{"ro.build.version.sdk", "35"},
+	{"ro.build.version.release", "15"},
+	{"ro.build.version.incremental", "apkc-virtual"},
+	{"ro.build.type", "userdebug"},
+	{"ro.product.brand", "APKC"},
+	{"ro.product.device", "apkc_arm64"},
+	{"ro.product.name", "apkc_arm64"},
+	{"ro.product.board", "apkc"},
+	{"ro.hardware", "apkc"},
+	{"ro.product.cpu.abi", "arm64-v8a"},
+	{"ro.product.cpu.abilist", "arm64-v8a"},
+	{"ro.product.cpu.abilist64", "arm64-v8a"},
+	{"ro.product.cpu.abilist32", ""},
+	{"ro.product.manufacturer", "APKC"},
+	{"ro.product.model", "APKC Virtual Device"},
+	{"ro.debuggable", "1"},
+	{"ro.boot.qemu", "1"},
+}
+
 func runVirtualShell(request VirtualSubprocessRequest) virtualShellResult {
 	name := path.Base(request.Executable)
-	if name != "sh" && name != "bash" && name != "ash" {
+	if name == "getprop" {
+		arguments := request.Arguments
+		if len(arguments) != 0 && path.Base(arguments[0]) == "getprop" {
+			arguments = arguments[1:]
+		}
+		return runVirtualGetprop(arguments)
+	}
+	if !esIntérpreteShell(name) && request.Filesystem != nil {
+		contenido, err := request.Filesystem.ReadFile(request.Executable)
+		if err == nil {
+			primeraLinea := string(contenido)
+			if fin := strings.IndexByte(primeraLinea, '\n'); fin >= 0 {
+				primeraLinea = primeraLinea[:fin]
+			}
+			if strings.HasPrefix(primeraLinea, "#!") {
+				interprete := strings.Fields(strings.TrimSpace(strings.TrimPrefix(primeraLinea, "#!")))
+				if len(interprete) != 0 && esIntérpreteShell(path.Base(interprete[0])) {
+					argumentos := []string{interprete[0]}
+					argumentos = append(argumentos, interprete[1:]...)
+					argumentos = append(argumentos, request.Executable)
+					if len(request.Arguments) > 1 {
+						argumentos = append(argumentos, request.Arguments[1:]...)
+					}
+					request.Arguments = argumentos
+					request.Executable = interprete[0]
+					name = path.Base(interprete[0])
+				}
+			}
+		}
+	}
+	if !esIntérpreteShell(name) {
 		return virtualShellResult{stderr: []byte("apkc: unsupported executable: " + request.Executable + "\n"), exitCode: 127}
 	}
 	var script string
 	hasCommand := false
+	scriptPath := ""
+	var scriptArguments []string
 	for index := 1; index < len(request.Arguments); index++ {
 		argument := request.Arguments[index]
 		switch argument {
@@ -44,9 +115,22 @@ func runVirtualShell(request VirtualSubprocessRequest) virtualShellResult {
 			script = request.Arguments[index+1]
 			hasCommand = true
 			index++
-		case "-l", "-i", "--login":
+		case "-l", "-i", "--login", "-e", "-u", "-x", "-n":
+		case "--":
+			if index+1 < len(request.Arguments) {
+				scriptPath = request.Arguments[index+1]
+				scriptArguments = append(scriptArguments, request.Arguments[index+2:]...)
+				index = len(request.Arguments)
+			}
 		default:
-			return virtualShellResult{stderr: []byte(name + ": unsupported option " + argument + "\n"), exitCode: 2}
+			if strings.HasPrefix(argument, "-") {
+				return virtualShellResult{stderr: []byte(name + ": unsupported option " + argument + "\n"), exitCode: 2}
+			}
+			if scriptPath == "" {
+				scriptPath = argument
+			} else {
+				scriptArguments = append(scriptArguments, argument)
+			}
 		}
 	}
 	environment := make(map[string]string, len(request.Environment))
@@ -64,13 +148,32 @@ func runVirtualShell(request VirtualSubprocessRequest) virtualShellResult {
 		workingDirectory = "/" + workingDirectory
 	}
 	workingDirectory = path.Clean(workingDirectory)
-	session := &virtualShellSession{name: name, environment: environment, workingDir: workingDirectory}
-	if !hasCommand {
+	session := &virtualShellSession{name: name, environment: environment, workingDir: workingDirectory,
+		filesystem: request.Filesystem}
+	if !hasCommand && scriptPath == "" {
 		return virtualShellResult{stdout: []byte("$ "), running: true, session: session}
+	}
+	if !hasCommand {
+		if request.Filesystem == nil {
+			return virtualShellResult{stderr: []byte(name + ": guest filesystem is unavailable\n"), exitCode: 126}
+		}
+		contenido, err := request.Filesystem.ReadFile(scriptPath)
+		if err != nil {
+			return virtualShellResult{stderr: []byte(name + ": " + scriptPath + ": " + err.Error() + "\n"), exitCode: 127}
+		}
+		script = string(contenido)
+		environment["0"] = scriptPath
+		for index, argument := range scriptArguments {
+			environment[strconv.Itoa(index+1)] = argument
+		}
 	}
 	result := session.execute(script)
 	session.exited = true
 	return result
+}
+
+func esIntérpreteShell(name string) bool {
+	return name == "sh" || name == "bash" || name == "ash"
 }
 
 func (session *virtualShellSession) execute(script string) virtualShellResult {
@@ -189,7 +292,15 @@ func splitVirtualShellCommands(script string) ([][]string, error) {
 			words = nil
 		}
 	}
+	comentario := false
 	for _, character := range script {
+		if comentario {
+			if character == '\n' {
+				comentario = false
+				flushCommand()
+			}
+			continue
+		}
 		if escaped {
 			word.WriteRune(character)
 			started = true
@@ -216,6 +327,12 @@ func splitVirtualShellCommands(script string) ([][]string, error) {
 			continue
 		}
 		switch character {
+		case '#':
+			if !started {
+				comentario = true
+			} else {
+				word.WriteRune(character)
+			}
 		case '\'':
 			singleQuoted, started = true, true
 		case '"':
@@ -343,10 +460,39 @@ func executeVirtualShellCommand(result *virtualShellResult, words []string, envi
 			result.stdout = append(result.stdout, []byte("Linux\n")...)
 		}
 		return 0, false
+	case "getprop":
+		getprop := runVirtualGetprop(arguments)
+		result.stdout = append(result.stdout, getprop.stdout...)
+		result.stderr = append(result.stderr, getprop.stderr...)
+		return getprop.exitCode, false
 	default:
 		result.stderr = append(result.stderr, []byte(words[0]+": command not found\n")...)
 		return 127, false
 	}
+}
+
+func runVirtualGetprop(arguments []string) virtualShellResult {
+	var result virtualShellResult
+	if len(arguments) == 0 {
+		for _, property := range virtualAndroidProperties {
+			result.stdout = append(result.stdout, []byte("["+property.key+"]: ["+property.value+"]\n")...)
+		}
+		return result
+	}
+	if len(arguments) == 1 {
+		for _, property := range virtualAndroidProperties {
+			if arguments[0] == property.key {
+				result.stdout = append(result.stdout, property.value...)
+				result.stdout = append(result.stdout, '\n')
+				return result
+			}
+		}
+		result.stdout = []byte("\n")
+		return result
+	}
+	result.stderr = append(result.stderr, []byte("getprop: unsupported arguments\n")...)
+	result.exitCode = 2
+	return result
 }
 
 func runVirtualPrintf(format string, arguments []string) ([]byte, error) {

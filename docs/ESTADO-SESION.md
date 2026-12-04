@@ -7,27 +7,62 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §587 — transporte de terminal en `preview --sesion`
+### Entrega más reciente: §590 — Studio presenta sesiones PTY
 
-La sesión persistente ahora acepta `--pty-escribir FD:PID:base64`, comprueba que la identidad de
-PTY siga abierta, y publica bytes, dimensiones y estado en JSON. Limita cada carga y transcript a
-1 MiB y retiene como máximo 16 sesiones recientes. La prueba usa el DEX y `libtermux.so` reales:
-`printf Termux` y `exit 7` cruzan la sesión; el cierre conserva la salida y una entrada con fd/PID
-obsoletos se rechaza. Esto conecta el protocolo Go/WASM, no los controles de Studio ni el flujo normal
-de la Activity Termux.
+El editor y la vista Pantalla muestran las PTY del modelo, salida acotada y un formulario para enviar
+texto UTF-8 más retorno de carro mediante FD/PID. La UI limita una entrada a 64 KiB y la salida en
+pantalla a 131.072 unidades; el helper de protocolo admite hasta 1 MiB. `node prueba.js` y Chromium
+pasan para modelo, límites y navegación entre pestañas. No prueban el envío a una PTY real desde el
+navegador; Termux todavía se detiene en `2>&1` y limpia su prefijo. Evidencia:
+[§590](evidencia/191-studio-terminal-pty.md).
 
-Pruebas focales nativas y Go/WASM/Node: **PASS**. Suite amplia: `apkc` 133,098 s y `nativearm64`
-0,252 s, con tres exclusiones por `android-stub-34-full.jar` ausente. WASM de producción:
-21.042.249 bytes, SHA-256 `8f2b01853463e058912d2cbd87c94dafeae1f44a59ac2836257154e7a9470af5`; gzip:
-5.248.549 bytes, SHA-256 `a7867191df97534b3354abbf133eb02573d91a6698ecf04d12b7607a940de2da`.
+### Entrega anterior: §589 — Termux alcanza el script real de segunda etapa
+
+El perfil invitado ahora informa Android 15/API 35 arm64 de forma coherente en `Build`, `getprop` y
+`System.getProperty`; además se cubren constantes POSIX, `sysconf(_SC_PAGESIZE)`, reflexión de campos
+DEX, `Math.round` Java, `TypedValue.applyDimension` mdpi y causas de `ExceptionInInitializerError`.
+`Runtime.exec` y `ProcessBuilder` usan exclusivamente el proceso shell Go virtual.
+
+La APK Termux oficial ejecuta `startService`/`bindService`, crea `TermuxService`, supera el
+`<clinit>` real de HiddenApiBypass con metadatos invitados y entrega el binder DEX a
+`TermuxActivity.onServiceConnected`. `Runtime.exec` ya conserva `String[]` desde
+`ArrayList.toArray(String[])`, y el ejecutor Go lee el script real de segunda etapa por shebang desde
+la ROM privada. Termux limpia `usr` y `usr-staging` cuando el parser se detiene en `2>&1` porque aún
+no se implementan redirecciones Bash; el prefijo no queda instalado.
+
+La APK oficial `libtermux-bootstrap.so` ARM64 ejecuta su JNI real `getZip`: ZIP válido de 29.388.903
+bytes y 3.490 entradas. Focales nativos y WASM/Node pasan. La suite restante pasa en nativo al
+excluir 111 pruebas que requieren JDK 17 o `android-stub-34-full.jar`, ausentes aquí; la suite sin
+filtro no queda verde. WASM de producción: 21.460.503 bytes (gzip 5.354.553), SHA-256
+`98f1249322faf584b17b2e96a958266d50f879f03bd2137808e613c7ff41c98e`. No se ejecutaron Chromium ni
+ART. Evidencia: [§589](evidencia/190-termux-bootstrap-shell-runtime.md).
+
+Siguiente corte: parsear las 466 líneas del script Termux real a un AST Go, incluidas ramas que el
+perfil apt no toma, sin delegar ejecución al host. El primer vertical debe completar
+`uid="$(id -u 2>&1)"` con sustitución de comandos, redirección virtual y `id` Go; el siguiente límite
+real es `ln -s` del lock y exige enlaces en un filesystem invitado escribible. Probar esos pasos en
+nativo y WASM, luego implementar las demás operaciones y herramientas por cada error real del
+bootstrap, ejecutar ELF ARM64 guest y conservar la prueba de limpieza ante fallos. Después publicar la
+PTY desde el flujo normal y verificar entrada/salida/estado desde Studio con la APK real; ampliar
+señales, `termios` y ABI con fixtures medidos.
+
+### Entrega anterior: §588 — perfil Android invitado y ciclo normal del servicio
+
+El perfil Android 15/API 35 arm64, las constantes POSIX, la reflexión DEX y `Runtime.exec` virtual
+quedaron medidos. La corrida de §588 llegaba al bind de Termux y fallaba en `Unsafe.getUnsafe`; §589
+resuelve esa inicialización con metadatos invitados y sigue hasta el script bootstrap real. Evidencia:
+[§588](evidencia/189-termux-activity-service-runtime.md).
+
+### Entrega anterior: §587 — transporte de terminal en `preview --sesion`
+
+La sesión persistente acepta `--pty-escribir FD:PID:base64`, comprueba que la identidad de PTY siga
+abierta y publica bytes, dimensiones y estado en JSON. Cada carga y transcripción está limitada a
+1 MiB; se retienen como máximo 16 sesiones recientes. `printf Termux` y `exit 7` cruzan la PTY con el
+DEX y `libtermux.so` reales; el cierre conserva salida y rechaza FD/PID obsoletos. No conecta todavía
+los controles de Studio con la Activity.
 
 Evidencia: [§587](evidencia/188-termux-preview-session-pty-transport.md); fixtures persistentes en
 `/workspace/.cache/apkc-web/fixtures/`.
-
-Siguiente corte: mostrar `terminales` en la vista del editor, enviar teclado por FD/PID y pintar la
-salida sin alterar el documento. Después, modelar el `startService`/`bindService`, binder y callbacks
-que necesita la Activity de Termux para llegar a `createSubprocess`. Después ampliar shell, PTY,
-filesystem y ABI con fixtures medidos.
 
 ### Entrega anterior: §586 — sesión interactiva Go con DEX/DSO reales de Termux
 

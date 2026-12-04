@@ -1,6 +1,20 @@
 package nativearm64
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+type testVirtualFiles map[string][]byte
+
+func (files testVirtualFiles) ReadFile(path string) ([]byte, error) {
+	contents, ok := files[path]
+	if !ok {
+		return nil, fmt.Errorf("guest path %q does not exist", path)
+	}
+	return append([]byte(nil), contents...), nil
+}
 
 func TestRunVirtualShellSupportedCommandsAndExitCodes(t *testing.T) {
 	tests := []struct {
@@ -55,6 +69,106 @@ func TestRunVirtualShellSupportedCommandsAndExitCodes(t *testing.T) {
 					result.stdout, result.stderr, result.exitCode, test.stdout, test.stderr, test.status)
 			}
 		})
+	}
+}
+
+func TestRunVirtualProcessReturnsOwnedCommandOutput(t *testing.T) {
+	result := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: "/system/bin/sh", Arguments: []string{"sh", "-c", "printf '%s' guest"},
+	})
+	if string(result.Stdout) != "guest" || len(result.Stderr) != 0 || result.ExitCode != 0 {
+		t.Fatalf("virtual process result = stdout %q stderr %q exit %d",
+			result.Stdout, result.Stderr, result.ExitCode)
+	}
+	unsupported := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: "/system/bin/unknown", Arguments: []string{"unknown"},
+	})
+	if unsupported.ExitCode != 127 || len(unsupported.Stderr) == 0 {
+		t.Fatalf("unsupported guest executable result = stdout %q stderr %q exit %d",
+			unsupported.Stdout, unsupported.Stderr, unsupported.ExitCode)
+	}
+}
+
+func TestVirtualSubprocessExecutionRetainsBoundedGuestDiagnostics(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	master, _, err := runtime.OpenVirtualPTYPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.subprocessPTYMasterFD = master
+	if err := runtime.SetNextVirtualSubprocess(VirtualSubprocessRequest{
+		Executable: "/system/bin/sh", WorkingDirectory: "/data/user/0/app",
+		Arguments:   []string{"sh", "-c", "printf '%s' bootstrap"},
+		Environment: []string{"TOKEN=private-value"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, errno, err := runtime.startVirtualSubprocess(); err != nil || errno != 0 {
+		t.Fatalf("startVirtualSubprocess() errno=%d err=%v", errno, err)
+	}
+	entries := runtime.VirtualSubprocessExecutions()
+	if len(entries) != 1 {
+		t.Fatalf("virtual execution diagnostics = %+v, want one child", entries)
+	}
+	entry := entries[0]
+	if entry.Executable != "/system/bin/sh" || entry.WorkingDirectory != "/data/user/0/app" ||
+		len(entry.Arguments) != 3 || entry.ExitCode != 0 || string(entry.Stdout) != "bootstrap" ||
+		len(entry.Stderr) != 0 {
+		t.Fatalf("virtual execution diagnostic = %+v", entry)
+	}
+	entry.Arguments[0] = "changed"
+	entry.Stdout[0] = '!'
+	entries = runtime.VirtualSubprocessExecutions()
+	if entries[0].Arguments[0] != "sh" || string(entries[0].Stdout) != "bootstrap" {
+		t.Fatalf("virtual execution diagnostics share mutable backing data: %+v", entries[0])
+	}
+}
+
+func TestRunVirtualProcessDispatchesGuestScriptShebangInGo(t *testing.T) {
+	const scriptPath = "/data/user/0/app/files/bin/setup.sh"
+	filesystem := testVirtualFiles{scriptPath: []byte("#!/system/bin/sh\necho script-ran\n")}
+	result := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: scriptPath, Arguments: []string{scriptPath}, Filesystem: filesystem,
+	})
+	if result.ExitCode != 0 || string(result.Stdout) != "script-ran\n" || len(result.Stderr) != 0 {
+		t.Fatalf("script shebang result = stdout %q stderr %q exit %d",
+			result.Stdout, result.Stderr, result.ExitCode)
+	}
+
+	result = RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: "/system/bin/bash", Arguments: []string{"bash", scriptPath}, Filesystem: filesystem,
+	})
+	if result.ExitCode != 0 || string(result.Stdout) != "script-ran\n" || len(result.Stderr) != 0 {
+		t.Fatalf("explicit shell script result = stdout %q stderr %q exit %d",
+			result.Stdout, result.Stderr, result.ExitCode)
+	}
+}
+
+func TestRunVirtualProcessGetpropUsesAndroidGuestProfile(t *testing.T) {
+	result := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: "/system/bin/getprop", Arguments: []string{"/system/bin/getprop"},
+	})
+	if result.ExitCode != 0 || !strings.Contains(string(result.Stdout), "[ro.build.version.sdk]: [35]\n") ||
+		!strings.Contains(string(result.Stdout), "[ro.build.version.release]: [15]\n") ||
+		!strings.Contains(string(result.Stdout), "[ro.product.cpu.abi]: [arm64-v8a]\n") ||
+		!strings.Contains(string(result.Stdout), "[ro.product.model]: [APKC Virtual Device]\n") {
+		t.Fatalf("getprop result = stdout %q stderr %q exit %d", result.Stdout, result.Stderr, result.ExitCode)
+	}
+
+	result = RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: "/system/bin/getprop", Arguments: []string{"/system/bin/getprop", "ro.product.cpu.abilist"},
+	})
+	if result.ExitCode != 0 || string(result.Stdout) != "arm64-v8a\n" || len(result.Stderr) != 0 {
+		t.Fatalf("getprop key result = stdout %q stderr %q exit %d", result.Stdout, result.Stderr, result.ExitCode)
+	}
+	result = RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: "/system/bin/getprop", Arguments: []string{"/system/bin/getprop", "ro.apkc.unknown"},
+	})
+	if result.ExitCode != 0 || string(result.Stdout) != "\n" {
+		t.Fatalf("getprop unknown property = stdout %q exit %d, want an empty line", result.Stdout, result.ExitCode)
 	}
 }
 

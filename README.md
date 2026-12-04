@@ -39,10 +39,14 @@ casos; no incluye el runtime general de Kotlin/Compose. F-Droid y ApkShare tiene
 concretos medidos, pero eso no garantiza compatibilidad completa de esas apps. El emulador Go ya
 carga y ejecuta un subconjunto medido de JNI y `.so` ARM64. La APK Termux oficial se probó desde su
 DEX y su DSO reales: `createSubprocess` abrió un `sh -l` invitado, una orden entró por la PTY y
-`waitFor` recogió el código al salir (§586). La sesión `preview --sesion` ahora acepta bytes PTY
-identificados por FD/PID y devuelve una transcripción acotada que conserva la salida tras cerrar el
-descriptor (§587). La sesión es persistente en el guest Go, pero Studio aún no le conecta teclado ni
-salida del canvas y la Activity normal de Termux tampoco alcanza JNI.
+`waitFor` recogió el código al salir (§586). `preview --sesion` acepta bytes PTY identificados por
+FD/PID y devuelve una transcripción acotada que conserva la salida tras cerrar el descriptor (§587).
+El ciclo normal de Termux ya supera `HiddenApiBypass`, enlaza el servicio real y lee el script de
+segunda etapa desde la ROM invitada (§589). La instalación se detiene porque el parser Go todavía no
+admite `2>&1`; Termux limpia el prefijo parcial y no queda instalado. Studio ya muestra PTY publicadas
+y permite enviar texto por línea a una sesión activa (§590), pero no es entrada de teclado en
+streaming y todavía no se ha probado con una sesión Termux real en navegador. Termux no queda
+funcional.
 Esto no equivale a Bionic/ART completos. Godot, juegos
 nativos y APKs arbitrarias no se consideran compatibles como apps funcionales. Studio puede
 compilar, firmar, descargar y verificar AAB con el backend Go; aún no los convierte en APK
