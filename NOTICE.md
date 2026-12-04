@@ -27,8 +27,9 @@ binario `apkc` compilado desde el fork (medición en `docs/evidencia/15-apps-rea
 - `mvdan.cc/sh/v3` v3.12.0, licencia BSD de tres cláusulas, Copyright (c) 2016, Daniel Martí
   <mvdan@mvdan.cc>. Se usa solo el paquete `syntax`; `interp` no se importa ni se usa.
 
-Cada una viaja con el texto de su licencia en el módulo del que se descarga; no se copia a este
-repositorio.
+El aviso íntegro de `mvdan.cc/sh/v3` se copia a `studio/NOTICE.md`, que es el aviso incluido en el
+sitio publicado. Los textos de las demás licencias permanecen en sus módulos de origen y no se
+copian a este repositorio.
 
 ## SDK de Android
 
