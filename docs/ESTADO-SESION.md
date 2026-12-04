@@ -7,22 +7,30 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §577 — perfil de features y pantalla de configuración Watch
+### Entrega más reciente: §578 — identidad de Activity e inicialización estática para JNI real
 
-Studio y CLI permiten configurar `PackageManager.hasSystemFeature` en Go/WASM. La feature Samsung
-`com.samsung.android.watch.watchface.config.vi.launching` cambia el Watch de un marco vacío a
-`res/layout/config_activity_main.xml` con cuatro nodos; `onCreate` termina sin error a 5.872 pasos.
-El camino no solicita `System.loadLibrary`; sus cinco `.so` siguen siendo solo inventario. La suite
-amplia terminó `apkc` 126.254 s y `nativearm64` 0.133 s, con seis exclusiones por fixtures externas.
-Build Go/WASM: 20.969.739 bytes, SHA-256
-`7a747c02644d8afee3eee4a31bb86cf14a86883ebd0f4b43ca05cb462386452c`. Las dos pruebas Glide reales
-pasaron en WASM/Node; `node prueba.js` y Chromium pasaron, incluido el control de features. Evidencia:
-[§576](evidencia/177-watch-r8-coroutines.md) y [§577](evidencia/178-device-features-watch.md).
+`check-cast` ya no cambia la identidad runtime publicada ni los callbacks de Activity; `invoke-static`
+inicializa la clase que declara el método antes de ejecutarlo. Con el AAB Watch real, el preview
+termina `EditorActivity` sin error y muestra cuatro nodos. El caller de integración usa los DEX
+originales de Glide y `libglide-webp.so` ARM64 original: JNI registra diez métodos y decodifica un
+WebP 2×2. `TestComposeNavigationFixtureReal` también vuelve a pasar: `ClassLoader.loadClass` y una
+reflexión acotada recuperan el propietario Lifecycle; el estado cambia y Navigation llega a
+`Detalle 7`/`Volver`. WASM: 20.992.484 bytes; SHA-256
+`81c582a98e8ec95b097f692eebf22899da9558cf43b860cccb956c6b369a0dc8`.
 
-§574 terminó el selector de perfil/módulos AAB en Studio; §575 restableció la inspección de la ABI
-legada `armeabi`. El siguiente frente es seguir la pantalla Watch hasta una solicitud real de JNI y
-ejecutar la DSO en el flujo de la app. Asset packs, condiciones de entrega y firma/verificación desde
-el diálogo AAB siguen pendientes.
+La Activity Watch real todavía no solicita la biblioteca durante este recorrido: la JNI se comprueba
+desde una Activity mínima que invoca el método nativo declarado en el DEX real. La suite Go amplia
+terminó en verde: `apkc` 138.220 s y `nativearm64` 0.246 s, con `-skip` para las dos pruebas que
+requieren `android-stub-34-full.jar`, un artefacto externo ausente. Tres pruebas que necesitan
+`APK_FDROID` o `preview-post.json` se omiten al faltar esos insumos; `APK_FDROID` no está configurado.
+Chromium repitió 270/0 con el WASM de esta revisión; el gzip servido mide 5.175.972 bytes y su hash
+está en la evidencia. `node prueba.js` terminó `prueba: todo en orden` (13 verificaciones declaradas
+como no aplicables por falta de sus fixtures opcionales). Evidencia y comandos:
+[§578](evidencia/179-watch-glide-real-dex-invoke-static.md).
+
+El siguiente frente es seguir `bindService` y `WatchFaceStudioRuntime` desde la app real hasta la
+solicitud JNI, y medir la pantalla completa. Asset packs, condiciones de entrega y firma/verificación
+desde el diálogo AAB siguen pendientes.
 
 ### Entrega anterior: §571 — fusión de tablas de recursos AAB por módulo
 

@@ -265,10 +265,12 @@ conversión; el perfil global del preview sigue fijo.
    little-endian, EM_ARM). Asset packs y condiciones hardware/país se rechazan antes de escribir.
 7. `preview` abre las APKs convertidas y publica sus límites. §573 ejecuta en una Activity fixture la
    Glide ARM64 real de ese AAB, registra diez natives, decodifica WebP y publica los píxeles desde
-   Go/WASM. §576 adapta JobSupport minificado por R8 y `Context.getMainExecutor`; el `onCreate` de
-   Watch termina sin error. §577 añade la feature Samsung seleccionable y publica `config_activity_main.xml`
-   con cuatro nodos a los 5.872 pasos; no solicita ninguna `.so`. Studio ya permite elegir módulos
-   AAB (§574); la salida importada todavía no se firma ni se instala en ART.
+   Go/WASM. §576 adapta JobSupport minificado por R8; §577 añade la feature Samsung y publica
+   `config_activity_main.xml` con cuatro nodos. §578 corrige la identidad de Activity tras
+   `check-cast` y la inicialización de clase para `invoke-static`; el DEX real de Glide y su DSO
+   decodifican WebP en una Activity fixture tanto en Go como en Chromium. La Activity Watch real
+   termina sin error, pero aún no solicita JNI en este recorrido. La salida importada no se firma ni
+   instala en ART.
 
 **Criterio de cierre:** Studio permite elegir perfil y módulos, convierte un AAB propio y al menos un
 AAB externo a APK firmado y verificable, y ofrece la salida al preview. Los manifests, recursos y DEX
@@ -367,8 +369,9 @@ comportamiento; fallos con stack y método de DEX identificables.
    diez métodos en §515. §516 ejecuta `nativeDecodeByteArray`, que devuelve un `Bitmap` NDK; §517
    conserva esa referencia al pasar por `ImageView.setImageBitmap` y publica los píxeles en el modelo.
    §573 repite ese recorrido con la DSO ARM64 extraída del AAB Watch: una Activity fixture carga
-   Glide, decodifica WebP y publica el `ImageView` en Go nativo y Go/WASM bajo Node. La APK Watch
-   completa aún falla antes de solicitar esa DSO.
+   Glide, decodifica WebP y publica el `ImageView` en Go nativo y Go/WASM bajo Node. §578 añade el
+   DEX Glide original y prueba la misma llamada en Chromium. La Activity Watch real completa
+   `onCreate` y muestra su layout, pero aún no solicita esa DSO ni recorre su servicio.
    `setImageBitmap(null)`, `setImageResource(0)` y un Drawable opaco también reemplazan el `src` XML.
    §518 implementa `NewString`, `NewStringUTF`, longitudes UTF-16/modified-UTF-8 y las vistas
    `GetString*Chars` con liberación; la APK fixture consulta `GetStringUTFLength` desde una DSO en
@@ -519,15 +522,19 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 El importador Go/WASM de §568 convierte un módulo base y se probó desde Studio hasta el preview.
 §572 integra selección por SDK y features al conversor CLI; §574 expone esa selección en el diálogo
-AAB de Studio. §573 ejecuta la DSO Glide real en una Activity fixture y §576 permite que el `onCreate`
-Watch minificado termine sin error. Faltan asset packs, condiciones de dispositivo y
-firma/verificación desde el diálogo. El frente de ejecución inmediato es seguir el scheduler Watch
-hasta que solicite la DSO y demostrar ese flujo en su Activity real; el preview todavía no publica
-layout XML ni una llamada `System.loadLibrary` para esa app. La secuencia JNI de callbacks externos cubre
+AAB de Studio. §573 ejecuta la DSO Glide real en una Activity fixture, §576 adapta coroutines R8,
+§577 publica el layout de configuración Watch y §578 prueba en Chromium los DEX originales de Glide
+con la DSO original. El frente inmediato es seguir `bindService` y `WatchFaceStudioRuntime` desde la
+Activity Watch real hasta la solicitud JNI, y después medir interacciones de esa pantalla. La Activity
+ya muestra `config_activity_main.xml`, pero no solicita `System.loadLibrary` en el recorrido actual.
+Faltan asset packs, condiciones de entrega y firma/verificación desde el diálogo. La suite amplia
+Go terminó verde en este corte (`apkc` 138.220 s y `nativearm64` 0.246 s), excluyendo con `-skip`
+solo dos pruebas que necesitan el `android-stub-34-full.jar` no montado; tres pruebas omiten sus
+aserciones únicamente cuando faltan `APK_FDROID` o `preview-post.json`. La secuencia JNI de callbacks externos cubre
 `String.regionMatches` hasta §567; sigue siendo un subconjunto, no resolución general de métodos del
 framework. F0 sigue activo: F-Droid, Termux,
 ApkShare, explorador y Godot deben repetirse con artefactos disponibles; no se afirma que esos
 recorridos estén cerrados. Para F4 faltan capturas ART y comparación de pixels; F7 conserva pendiente
 el contrato de resultado de build, un perfil seleccionable y la separación del materializador. Las
 mediciones Compose, Google On Demand y Watch siguen acotadas a sus APKs y pantallas registradas;
-Watch completa `onCreate` tras el soporte R8 de §576, pero aún no demuestra pantalla ni JNI; On Demand tampoco demuestra instalación de dynamic features.
+Watch muestra cuatro nodos en su pantalla de configuración, pero la app real aún no alcanza JNI; On Demand tampoco demuestra instalación de dynamic features.

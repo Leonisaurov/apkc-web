@@ -2250,3 +2250,37 @@ base/multi-módulo y el control del perfil. Build Go/WASM: 20.969.739 bytes, SHA
 Límite: las features son una lista explícita, no una imagen de sistema Android. La sobrecarga
 `hasSystemFeature(String,int)`, un perfil de pantalla/densidad/API completo, JNI solicitado desde la
 app y firma del APK importado siguen pendientes.
+
+## §578 — identidad de Activity e inicialización estática con Glide del AAB Watch
+
+La auditoría encontró que `check-cast` podía dejar en `actividad.clase` el tipo estático de un cast,
+aunque `claseConcreta` conserva el tipo runtime. El ciclo de vida, el resultado, los diagnósticos y
+los callbacks de permiso ahora despachan y publican la clase runtime. También se corrige
+`invoke-static`: antes de ejecutar el cuerpo, inicializa la clase que declara el método y su jerarquía.
+La prueba con el AAB Watch real conserva `EditorActivity`, termina sin error y muestra
+`res/layout/config_activity_main.xml` con cuatro nodos a 6.502 pasos.
+
+La misma auditoría encontró un bloqueo real en la fixture Compose Navigation: el `<clinit>` de
+`LocalLifecycleOwnerKt` usa `ClassLoader.loadClass`, `Class.getMethod`, `Method.getAnnotations` e
+`Method.invoke` para elegir el `CompositionLocal` compatible. Go resuelve la clase solo si aparece en
+los DEX, obtiene el método público declarado allí y ejecuta su cuerpo estático. La
+`TestComposeNavigationFixtureReal` pasa: publica la portada, actualiza `Pulsos: 0` a `Pulsos: 1` al
+pulsar y navega a `Detalle 7` con `Volver`.
+
+Una fixture de integración usa los tres DEX reales extraídos del AAB, la clase
+`WebpBitmapFactory` original y la DSO ARM64 `libglide-webp.so` original. El `<clinit>` real carga la
+DSO, `JNI_OnLoad` registra diez natives y `nativeDecodeByteArray` convierte un WebP 2×2 en una
+Bitmap que conserva sus cuatro píxeles rojos en `ImageView`. La misma APK fixture pasa en el worker
+Go/WASM de Chromium: 270 comprobaciones, cero fallos, OPFS activo y `crossOriginIsolated: true`.
+WASM: 20.992.484 bytes, SHA-256
+`81c582a98e8ec95b097f692eebf22899da9558cf43b860cccb956c6b369a0dc8`; el gzip servido en Chromium
+mide 5.175.972 bytes, SHA-256
+`7fbcac010d7efce05a1c5ca66407462349b57f79e26cb65c5bede2ef8701c336`.
+
+La Activity Watch real no solicita Glide en el recorrido medido; la llamada JNI se inicia desde una
+Activity fixture, no desde el servicio Watch Face. La suite amplia terminó verde: `apkc` 138.220 s y
+`nativearm64` 0.246 s, excluyendo con `-skip` las dos pruebas que requieren el JAR personalizado
+`android-stub-34-full.jar`, ausente del entorno. Tres pruebas se omiten solo si faltan `APK_FDROID` o
+`preview-post.json`; si están montados se ejecutan sus aserciones. Las tres pruebas focales AAB/JNI,
+`TestComposeNavigationFixtureReal`, `node prueba.js` y Chromium 270/0 pasaron. Detalle, comandos y
+límites: [`docs/evidencia/179-watch-glide-real-dex-invoke-static.md`](evidencia/179-watch-glide-real-dex-invoke-static.md).

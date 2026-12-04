@@ -388,6 +388,10 @@ func TestAABConversionRuntimeConBibliotecasNativasReales(t *testing.T) {
 	if perfilWear.Ejecucion == nil || perfilWear.Ejecucion.Error != "" {
 		t.Fatalf("la ruta de configuración Wear terminó con error: %+v", perfilWear.Ejecucion)
 	}
+	if perfilWear.Ejecucion.Actividad != perfilWear.Actividad {
+		t.Fatalf("el intérprete ejecutó %s aunque la actividad declarada es %s",
+			perfilWear.Ejecucion.Actividad, perfilWear.Actividad)
+	}
 }
 
 func TestAABManifiestoProtoRechazaArbolProfundo(t *testing.T) {
