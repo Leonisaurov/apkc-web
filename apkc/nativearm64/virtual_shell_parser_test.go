@@ -226,3 +226,43 @@ func TestParseVirtualShellScriptPreflightKeepsCasePatternParensInsideCommandSubs
 		})
 	}
 }
+
+func TestParseVirtualShellScriptPreflightsExpansionsAfterCaseBracketPatterns(t *testing.T) {
+	limits := DefaultVirtualShellScriptParseLimits()
+	limits.MaxParserNesting = 8
+	nestedSubstitutions := strings.Repeat("$(", 9) + "printf x" + strings.Repeat(")", 9)
+	tests := []struct {
+		name    string
+		pattern string
+	}{
+		{name: "literal opening bracket", pattern: "[[]*"},
+		{name: "literal closing bracket first", pattern: "[]]*"},
+		{name: "negated closing bracket first", pattern: "[!]]*"},
+		{name: "POSIX character class", pattern: "[[:alpha:]]*"},
+		{name: "POSIX collating symbol", pattern: "[[.ch.]]*"},
+		{name: "POSIX equivalence class", pattern: "[[=a=]]*"},
+		{name: "reserved word inside bracket pattern", pattern: "[esac]"},
+		{name: "reserved word prefix", pattern: "esac*"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			source := "case '[' in " + test.pattern + ") printf %s " + nestedSubstitutions + ";; esac\n"
+			_, err := ParseVirtualShellScriptWithLimits([]byte(source), "case-expansion.sh", limits)
+			parseErr, ok := err.(*VirtualShellScriptParseError)
+			if !ok || !strings.Contains(parseErr.Message, "shell parser nesting") {
+				t.Fatalf("case-arm expansion preflight error = %#v (%v), want parser-nesting error", err, err)
+			}
+		})
+	}
+}
+
+func TestParseVirtualShellScriptPreflightResumesAfterCaseEndingCommandSubstitution(t *testing.T) {
+	limits := DefaultVirtualShellScriptParseLimits()
+	limits.MaxParserNesting = 2
+	source := "echo $(case x in x) : ;; esac)\necho $( $( $(printf x)))\n"
+	_, err := ParseVirtualShellScriptWithLimits([]byte(source), "case-command-substitution-end.sh", limits)
+	parseErr, ok := err.(*VirtualShellScriptParseError)
+	if !ok || !strings.Contains(parseErr.Message, "shell parser nesting") {
+		t.Fatalf("post-case command substitution preflight error = %#v (%v), want parser-nesting error", err, err)
+	}
+}

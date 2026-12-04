@@ -29,11 +29,14 @@ type shellHereDoc struct {
 }
 
 type shellCaseState struct {
-	awaitingIn   bool
-	awaitingArm  bool
-	inPattern    bool
-	parenDepth   int
-	bracketDepth int
+	awaitingIn              bool
+	awaitingArm             bool
+	inPattern               bool
+	parenDepth              int
+	bracketDepth            int
+	bracketFirstCharacter   bool
+	bracketCanNegate        bool
+	bracketSpecialDelimiter byte
 }
 
 func preflightVirtualShellNesting(source []byte, filename string, maxDepth int) error {
@@ -232,10 +235,39 @@ func (p *shellNestingPreflight) scanShell(start int, stop byte) (int, error) {
 					i += 2
 					continue
 				}
-				if c == '[' {
-					state.bracketDepth++
-				} else if c == ']' {
-					state.bracketDepth--
+				if state.bracketSpecialDelimiter != 0 {
+					if c == state.bracketSpecialDelimiter && i+1 < len(p.source) && p.source[i+1] == ']' {
+						state.bracketSpecialDelimiter = 0
+						i += 2
+						continue
+					}
+					i++
+					continue
+				}
+				if c == '[' && i+1 < len(p.source) && (p.source[i+1] == ':' || p.source[i+1] == '.' || p.source[i+1] == '=') {
+					state.bracketSpecialDelimiter = p.source[i+1]
+					state.bracketFirstCharacter = false
+					state.bracketCanNegate = false
+					i += 2
+					continue
+				}
+				if state.bracketFirstCharacter {
+					if state.bracketCanNegate && (c == '!' || c == '^') {
+						state.bracketCanNegate = false
+						i++
+						continue
+					}
+					if c == ']' {
+						state.bracketFirstCharacter = false
+						state.bracketCanNegate = false
+						i++
+						continue
+					}
+					state.bracketFirstCharacter = false
+					state.bracketCanNegate = false
+				}
+				if c == ']' {
+					state.bracketDepth = 0
 				}
 				i++
 				continue
@@ -245,6 +277,8 @@ func (p *shellNestingPreflight) scanShell(start int, stop byte) (int, error) {
 					return 0, err
 				}
 				state.bracketDepth = 1
+				state.bracketFirstCharacter = true
+				state.bracketCanNegate = true
 				i++
 				continue
 			}
