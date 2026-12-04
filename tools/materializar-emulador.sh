@@ -29,12 +29,12 @@ if [ ! -d "$SUBMODULO" ]; then
 fi
 mkdir -p "$DESTINO"
 
-# El número está fijado a propósito: 11 de producción y 34 tests, incluidos los fixtures de
-# Compose, URI, regex y propietarios de vista. Si falta uno o aparece otro, esto falla en vez de
-# compilar a ciegas.
+# El número está fijado a propósito: 12 ficheros de producción y 34 tests, incluidos los fixtures
+# de Compose, URI, regex, propietarios de vista y el parser XML del runtime. Si falta uno o aparece
+# otro, esto falla en vez de compilar a ciegas.
 set -- "$SUBMODULO"/preview*.go
-if [ "$#" -ne 45 ]; then
-	printf 'emulador: esperados 45 ficheros preview*.go en %s, encontrados %s\n' "$SUBMODULO" "$#" >&2
+if [ "$#" -ne 46 ]; then
+	printf 'emulador: esperados 46 ficheros preview*.go en %s, encontrados %s\n' "$SUBMODULO" "$#" >&2
   exit 2
 fi
 

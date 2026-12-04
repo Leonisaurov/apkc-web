@@ -327,6 +327,45 @@ func TestAABConversionRuntimeConBibliotecasNativasReales(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	manifestBytes, err := entradaDeZip(&zr.Reader, "AndroidManifest.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	axml, err := leeAXML(manifestBytes)
+	if err != nil {
+		t.Fatalf("el manifiesto fusionado del Watch no se pudo leer: %v", err)
+	}
+	ctx := &contextoVista{axml: axml}
+	arbol, err := ctx.arbol()
+	if err != nil {
+		t.Fatalf("el manifiesto fusionado del Watch no formó árbol: %v", err)
+	}
+	app := arbol.hijo("application")
+	servicioWatchDeclarado := false
+	if app != nil {
+		for _, hijo := range app.hijos {
+			if hijo.nombre != "service" ||
+				ctx.textoDeAtributo(hijo, uriDeRecursos, "name") !=
+					"com.samsung.android.wearable.watchfacestudio.WatchFaceStudioRuntime" {
+				continue
+			}
+			for _, filtro := range hijo.hijos {
+				if filtro.nombre != "intent-filter" {
+					continue
+				}
+				for _, accion := range filtro.hijos {
+					if accion.nombre == "action" &&
+						ctx.textoDeAtributo(accion, uriDeRecursos, "name") ==
+							"android.service.wallpaper.WallpaperService" {
+						servicioWatchDeclarado = true
+					}
+				}
+			}
+		}
+	}
+	if !servicioWatchDeclarado {
+		t.Fatal("la APK fusionada perdió WatchFaceStudioRuntime o su acción WallpaperService")
+	}
 	seen := map[string]bool{}
 	for _, f := range zr.File {
 		seen[f.Name] = true
@@ -355,6 +394,211 @@ func TestAABConversionRuntimeConBibliotecasNativasReales(t *testing.T) {
 		model.Actividad != "com.samsung.android.wearable.watchfacestudio.editor.EditorActivity" {
 		t.Fatalf("el preview perdió el manifiesto base del watch: paquete=%q actividad=%q", model.Paquete, model.Actividad)
 	}
+	apkZip, err := zip.NewReader(bytes.NewReader(apk), int64(len(apk)))
+	if err != nil {
+		t.Fatalf("el ZIP de la APK convertida no se pudo releer: %v", err)
+	}
+	arsc, err := entradaDeZip(apkZip, "resources.arsc")
+	if err != nil {
+		t.Fatalf("la APK convertida perdió la tabla de recursos del Watch: %v", err)
+	}
+	watchTable, err := leeTabla(arsc)
+	if err != nil {
+		t.Fatalf("la tabla de recursos del Watch no se pudo leer: %v", err)
+	}
+	watchFaceID, ok := watchTable.idDeNombre("raw", "watchface")
+	if !ok {
+		t.Fatal("resources.arsc perdió el recurso raw/watchface declarado por el AAB real")
+	}
+	watchFaceValue, ok := watchTable.valorDeId(watchFaceID)
+	if !ok || watchFaceValue.tipo != tipoCadena || int(watchFaceValue.datos) >= len(watchTable.global.cadenas) {
+		t.Fatalf("raw/watchface no conserva la ruta de su archivo: valor=%+v existe=%v", watchFaceValue, ok)
+	}
+	ctx.tabla = watchTable
+	watchFacePath := watchTable.global.cadenas[watchFaceValue.datos]
+	if _, err := entradaDeZip(apkZip, watchFacePath); err != nil {
+		t.Fatalf("la ruta declarada por raw/watchface no está en la APK: %s: %v", watchFacePath, err)
+	}
+	dxs, _, _, err := dexDelApkConNombres(apkZip)
+	if err != nil {
+		t.Fatalf("los DEX fusionados del Watch no se pudieron cargar: %v", err)
+	}
+	prog, err := cargaPrograma(dxs...)
+	if err != nil {
+		t.Fatalf("no se pudo indexar el runtime del Watch: %v", err)
+	}
+	if prog.clases["Lcom/samsung/android/wearable/watchfacestudio/WatchFaceStudioRuntime;"] == nil {
+		t.Fatal("la APK fusionada declara WatchFaceStudioRuntime pero perdió su clase DEX")
+	}
+	const serviceClass = "Lcom/samsung/android/wearable/watchfacestudio/WatchFaceStudioRuntime;"
+	service := &objetoDalvik{clase: serviceClass, campos: map[string]any{"esContexto": true}}
+	machine := nuevaMaquina(prog, watchTable)
+	machine.apk = apkZip
+	machine.apkPackage = model.Paquete
+	machine.manifest = ctx
+	serviceInfo := machine.infoServicioSintetico(&objetoDalvik{clase: "Landroid/content/ComponentName;", campos: map[string]any{
+		"component.package": model.Paquete,
+		"component.class":   serviceClass,
+	}})
+	metadata, _ := serviceInfo.campos["Landroid/content/pm/ServiceInfo;.metaData"].(*objetoDalvik)
+	metadataID, metadataExiste := metadata.bundle["android.service.wallpaper"].(int32)
+	if !metadataExiste {
+		t.Fatalf("el PackageManager sintético no leyó android.service.wallpaper del servicio Watch: bundle=%v", metadata.bundle)
+	}
+	metadataTipo, _, metadataRecursoExiste := watchTable.nombreDeId(uint32(metadataID))
+	if !metadataRecursoExiste || metadataTipo != "xml" {
+		t.Fatalf("la metadata del servicio Watch no apunta a un recurso XML real: id=%#08x tipo=%q existe=%v",
+			uint32(metadataID), metadataTipo, metadataRecursoExiste)
+	}
+	machine.wallpaperVisible = true
+	ctor := machine.buscaMetodo(serviceClass, "<init>", "()V")
+	if ctor == nil {
+		t.Fatal("WatchFaceStudioRuntime perdió su constructor DEX")
+	}
+	if _, err := machine.ejecutaCuerpo(serviceClass, ctor, []any{service}, []string{serviceClass}); err != nil {
+		t.Fatalf("el constructor del servicio Watch real falló: %v", err)
+	}
+	engineEntry := machine.buscaMetodo(serviceClass, "onCreateEngine",
+		"()Landroid/service/wallpaper/WallpaperService$Engine;")
+	if engineEntry == nil {
+		t.Fatal("la jerarquía del servicio Watch no resolvió WallpaperService.onCreateEngine")
+	}
+	engineValue, err := machine.ejecutaCuerpo(serviceClass, engineEntry,
+		[]any{service}, []string{serviceClass})
+	if err != nil {
+		t.Fatalf("onCreateEngine del Watch real falló: %v", err)
+	}
+	engine, ok := engineValue.(*objetoDalvik)
+	if !ok || engine.clase != "Lg1/q0$c;" {
+		t.Fatalf("onCreateEngine devolvió %T (%v), se esperaba el Engine DEX g1.q0$c", engineValue, engineValue)
+	}
+	onCreateEngine := machine.buscaMetodo(engine.clase, "onCreate", "(Landroid/view/SurfaceHolder;)V")
+	if onCreateEngine == nil {
+		t.Fatal("el Engine DEX del Watch perdió onCreate(SurfaceHolder)")
+	}
+	holder := &objetoDalvik{clase: "Landroid/view/SurfaceHolder;", campos: map[string]any{}}
+	if _, err := machine.ejecutaCuerpo(engine.clase, onCreateEngine,
+		[]any{engine, holder}, []string{engine.clase, holder.clase}); err != nil {
+		t.Fatalf("onCreate(SurfaceHolder) del Engine Watch falló: %v", err)
+	}
+	callbacks, ok := holder.campos["surface.callbacks"].([]*objetoDalvik)
+	if !ok || len(callbacks) != 1 || callbacks[0].clase != "Lg1/q0$c$r;" {
+		t.Fatalf("Engine.onCreate no registró el callback de superficie DEX: %v", holder.campos["surface.callbacks"])
+	}
+	callback := callbacks[0]
+	for _, evento := range []struct {
+		nombre string
+		proto  string
+		args   []any
+		tipos  []string
+	}{
+		{"surfaceCreated", "(Landroid/view/SurfaceHolder;)V", []any{holder}, []string{holder.clase}},
+		{"surfaceChanged", "(Landroid/view/SurfaceHolder;III)V", []any{holder, int32(0), int32(320), int32(320)}, []string{holder.clase, "I", "I", "I"}},
+	} {
+		met := machine.buscaMetodo(callback.clase, evento.nombre, evento.proto)
+		if met == nil {
+			t.Fatalf("el callback real perdió %s%s", evento.nombre, evento.proto)
+		}
+		if _, err := machine.ejecutaCuerpo(callback.clase, met,
+			append([]any{callback}, evento.args...), append([]string{callback.clase}, evento.tipos...)); err != nil {
+			t.Fatalf("%s del callback de superficie falló: %v", evento.nombre, err)
+		}
+	}
+	visibilityChanged := machine.buscaMetodo(engine.clase, "onVisibilityChanged", "(Z)V")
+	if visibilityChanged == nil {
+		t.Fatal("el Engine DEX del Watch perdió onVisibilityChanged(boolean)")
+	}
+	if _, err := machine.ejecutaCuerpo(engine.clase, visibilityChanged,
+		[]any{engine, int32(1)}, []string{engine.clase, "Z"}); err != nil {
+		t.Fatalf("onVisibilityChanged(true) del Engine Watch falló: %v", err)
+	}
+	deviceConfig := &objetoDalvik{clase: "Landroidx/wear/watchface/data/DeviceConfig;", campos: map[string]any{}}
+	deviceCtor := machine.buscaMetodo(deviceConfig.clase, "<init>", "(ZZJJ)V")
+	if deviceCtor == nil {
+		t.Fatal("DeviceConfig perdió su constructor Parcelable del runtime Watch")
+	}
+	if _, err := machine.ejecutaCuerpo(deviceConfig.clase, deviceCtor,
+		[]any{deviceConfig, int32(0), int32(0), int64(0), int64(0)},
+		[]string{deviceConfig.clase, "Z", "Z", "J", "J"}); err != nil {
+		t.Fatalf("DeviceConfig sintético del perfil falló: %v", err)
+	}
+	uiState := &objetoDalvik{clase: "Landroidx/wear/watchface/data/WatchUiState;", campos: map[string]any{}}
+	uiCtor := machine.buscaMetodo(uiState.clase, "<init>", "(IZ)V")
+	if uiCtor == nil {
+		t.Fatal("WatchUiState perdió su constructor Parcelable del runtime Watch")
+	}
+	if _, err := machine.ejecutaCuerpo(uiState.clase, uiCtor,
+		[]any{uiState, int32(0), int32(0)}, []string{uiState.clase, "I", "Z"}); err != nil {
+		t.Fatalf("WatchUiState sintético del perfil falló: %v", err)
+	}
+	style := &objetoDalvik{clase: "Landroidx/wear/watchface/style/data/UserStyleWireFormat;", campos: map[string]any{}}
+	styleCtor := machine.buscaMetodo(style.clase, "<init>", "()V")
+	if styleCtor == nil {
+		t.Fatal("UserStyleWireFormat perdió su constructor vacío")
+	}
+	if _, err := machine.ejecutaCuerpo(style.clase, styleCtor,
+		[]any{style}, []string{style.clase}); err != nil {
+		t.Fatalf("UserStyleWireFormat sintético del perfil falló: %v", err)
+	}
+	paramsClass := "Landroidx/wear/watchface/control/data/WallpaperInteractiveWatchFaceInstanceParams;"
+	params := &objetoDalvik{clase: paramsClass, campos: map[string]any{}}
+	paramsCtor := machine.buscaMetodo(paramsClass, "<init>", "()V")
+	if paramsCtor == nil {
+		t.Fatal("WallpaperInteractiveWatchFaceInstanceParams perdió su constructor vacío")
+	}
+	if _, err := machine.ejecutaCuerpo(paramsClass, paramsCtor,
+		[]any{params}, []string{paramsClass}); err != nil {
+		t.Fatalf("params sintéticos del perfil Watch fallaron: %v", err)
+	}
+	params.campos[paramsClass+".f"] = cadenaObjeto("preview-instance")
+	params.campos[paramsClass+".g"] = deviceConfig
+	params.campos[paramsClass+".h"] = uiState
+	params.campos[paramsClass+".i"] = style
+	createInstance := machine.buscaMetodo(engine.clase, "u", "(Landroidx/wear/watchface/control/data/WallpaperInteractiveWatchFaceInstanceParams;Ljava/lang/String;)Lk1/f0;")
+	if createInstance == nil {
+		t.Fatal("el Engine DEX del Watch perdió createInteractiveInstance")
+	}
+	if _, err := machine.ejecutaCuerpo(engine.clase, createInstance,
+		[]any{engine, params, cadenaObjeto("preview")}, []string{engine.clase, paramsClass, "Ljava/lang/String;"}); err != nil {
+		t.Fatalf("createInteractiveInstance DEX del Watch falló: %v", err)
+	}
+	requestFrame := machine.buscaMetodo(engine.clase, "e", "()V")
+	if requestFrame == nil {
+		t.Fatal("el Engine DEX del Watch perdió su solicitud de frame")
+	}
+	if _, err := machine.ejecutaCuerpo(engine.clase, requestFrame,
+		[]any{engine}, []string{engine.clase}); err != nil {
+		t.Fatalf("la solicitud DEX de frame del Engine Watch falló: %v", err)
+	}
+	frameEncolado := false
+	for _, tarea := range machine.cola {
+		if tarea.origen == "Choreographer.doFrame" {
+			frameEncolado = true
+			break
+		}
+	}
+	if !frameEncolado {
+		t.Fatal("el Engine DEX no programó su callback Choreographer.doFrame")
+	}
+	if err := machine.avanza(16); err != nil {
+		t.Fatalf("el reloj no alcanzó el primer frame del Engine Watch: %v", err)
+	}
+	for machine.vence(machine.ahora()) {
+	}
+	if machine.tareas == 0 {
+		t.Fatal("Choreographer.doFrame no ejecutó el callback DEX del Engine Watch")
+	}
+	if machine.intentosSAX != 1 || machine.elementosSAX != 15 || machine.callbacksSAX == 0 || machine.errorSAX != "" {
+		t.Fatalf("el parser SAX no ejecutó elementos del watchface.xml del AAB: intentos=%d error=%q raw abiertos=%v tareas=%d avisos=%v",
+			machine.intentosSAX, machine.errorSAX, machine.recursosRawAbiertos, machine.tareas, machine.avisos)
+	}
+	if len(machine.recursosRawAbiertos) == 0 || machine.recursosRawAbiertos[len(machine.recursosRawAbiertos)-1] != watchFacePath {
+		t.Fatalf("el Engine no abrió el recurso raw del AAB: rutas=%v esperada=%s",
+			machine.recursosRawAbiertos, watchFacePath)
+	}
+	t.Logf("Engine Watch: instancia=%s raw=%s elementos XML=%d callbacks DEX SAX=%d callbacks superficie=%d frames=%d intentos JNI=%+v avisos=%v",
+		engine.clase, watchFacePath, machine.elementosSAX, machine.callbacksSAX, len(callbacks), machine.tareas,
+		machine.intentosNativos, machine.avisos)
 	if model.Ejecucion == nil || model.Ejecucion.Error != "" {
 		if model.Ejecucion == nil {
 			t.Fatal("el preview del AAB real no publicó la ejecución de onCreate")

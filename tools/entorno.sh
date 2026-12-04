@@ -152,7 +152,7 @@ tcr_o_directo() {
 # El único emulador vive en el submódulo apkc-emulador/ de studio/ (§357); sus
 # fuentes se materializan en apkc/ antes de cualquier compilación. Los cuatro puntos que compilan
 # (test, wasm, gate y sitio/publicar) pasan por aquí, así que ningún camino puede quedarse sin los
-# 44 ficheros preview*.go. APKC_EMULADOR_DIR permite apuntar a otro árbol (por ejemplo el del
+# 46 ficheros preview*.go. APKC_EMULADOR_DIR permite apuntar a otro árbol (por ejemplo el del
 # vigilante, que trabaja en un temporal).
 materializar_emulador() {
   sh "$RAIZ/tools/materializar-emulador.sh" "$RAIZ" "${APKC_EMULADOR_DIR:-}"
@@ -408,7 +408,7 @@ AYUDA
     printf 'export APKC_HARNESS=%s\n' "$APKC_HARNESS"
     ;;
   --)
-    # Un `go test` suelto también compila apkc/: sin los 44 preview*.go materializados puede
+    # Un `go test` suelto también compila apkc/: sin los 46 preview*.go materializados puede
     # quedarse con copias viejas o fallar en el setup. Materializar antes de ejecutar el mando.
     # El mando pasa por tcr_o_directo igual que las tareas: un `go test ./...` suelto no puede
     # compilar sin la guardia de memoria y de un solo núcleo (la semántica de tcr_o_directo no cambia).

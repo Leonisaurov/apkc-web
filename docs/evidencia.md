@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§578` (548 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§581` (551 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -593,6 +593,9 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §576 | Coroutines R8 y `Context.getMainExecutor` permiten que el `onCreate` Watch termine sin error | [177-watch-r8-coroutines.md](evidencia/177-watch-r8-coroutines.md) |
 | §577 | Perfil configurable de features Android; habilitar la feature Samsung publica la pantalla de configuración Watch | [178-device-features-watch.md](evidencia/178-device-features-watch.md) |
 | §578 | `invoke-static` inicializa su clase; la clase runtime de Activity sobrevive a `check-cast`; Glide DEX/DSO Watch ejecuta JNI y decodifica WebP en Chromium | [179-watch-glide-real-dex-invoke-static.md](evidencia/179-watch-glide-real-dex-invoke-static.md) |
+| §579 | El Watch real entra por WallpaperService; se corrige `instance-of` transitivo, y la ruta Go/WASM/Chromium pasa 270/0 | [180-watchface-wallpaper-service-entry.md](evidencia/180-watchface-wallpaper-service-entry.md) |
+| §580 | El AAB Watch abre su XML raw y corre 32 callbacks SAX DEX en el Engine; un frame termina con cero intentos JNI | [181-watchface-xml-sax-parser.md](evidencia/181-watchface-xml-sax-parser.md) |
+| §581 | El guest ARM64 carga la DSO AndroidX real sin section headers y devuelve el golden JNI en Go, WASM/Node y Chromium | [182-elf-sectionless-androidx.md](evidencia/182-elf-sectionless-androidx.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

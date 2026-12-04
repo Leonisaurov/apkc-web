@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"debug/elf"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -51,6 +52,11 @@ type dynSymbol struct {
 }
 
 const shnAbs = 0xfff1
+
+var (
+	errNoPTDynamic          = errors.New("ELF has no PT_DYNAMIC segment")
+	errNoDynamicSymbolBound = errors.New("ELF has no DT_HASH or DT_GNU_HASH symbol bound")
+)
 
 // Load maps PT_LOAD segments and applies the AArch64 relocations currently needed by the real
 // AndroidX fixture. It intentionally rejects unknown machines, imports, or relocation kinds.
@@ -122,23 +128,28 @@ func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
 		}
 	}
 
-	dynsymIndex := -1
-	var dynsym, dynstr *elf.Section
-	for i, s := range f.Sections {
-		if s.Name == ".dynsym" {
-			dynsymIndex, dynsym = i, s
-			if uint64(s.Link) < uint64(len(f.Sections)) {
-				dynstr = f.Sections[s.Link]
-			}
-			break
+	dynamic, dynamicErr := readDynamicInfo(f.Progs)
+	var symbols []dynSymbol
+	var relaTables []relaTable
+	if errors.Is(dynamicErr, errNoPTDynamic) {
+		symbols, relaTables, err = readSectionELFData(f)
+		if err != nil {
+			return nil, err
 		}
-	}
-	if dynsym == nil || dynstr == nil || dynsym.Entsize != 24 {
-		return nil, fmt.Errorf("ELF has no supported .dynsym/.dynstr table")
-	}
-	symbols, err := readDynSymbols(dynsym, dynstr)
-	if err != nil {
-		return nil, err
+	} else if dynamicErr != nil {
+		return nil, dynamicErr
+	} else {
+		symbols, err = readDynamicSymbols(img, dynamic)
+		if errors.Is(err, errNoDynamicSymbolBound) && len(f.Sections) != 0 {
+			symbols, err = readSectionSymbols(f)
+		}
+		if err != nil {
+			return nil, err
+		}
+		relaTables, err = dynamicRelocationTables(img, dynamic)
+		if err != nil {
+			return nil, err
+		}
 	}
 	imports := map[string]bool{}
 	for _, sym := range symbols {
@@ -158,25 +169,16 @@ func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
 		}
 	}
 
-	for _, sec := range f.Sections {
-		if sec.Type != elf.SHT_RELA || uint64(sec.Link) != uint64(dynsymIndex) {
-			continue
-		}
-		if sec.Entsize != 24 {
-			return nil, fmt.Errorf("unsupported RELA entry size %d in %s", sec.Entsize, sec.Name)
-		}
-		b, err := sec.Data()
-		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", sec.Name, err)
-		}
-		if len(b)%24 != 0 {
-			return nil, fmt.Errorf("truncated RELA table %s: %d trailing byte(s)", sec.Name, len(b)%24)
-		}
-		for off := 0; off < len(b); off += 24 {
+	for _, table := range relaTables {
+		for off := 0; off < len(table.data); off += 24 {
+			b := table.data
 			rOffset := binary.LittleEndian.Uint64(b[off:])
 			rInfo := binary.LittleEndian.Uint64(b[off+8:])
 			rAddend := int64(binary.LittleEndian.Uint64(b[off+16:]))
 			symIndex, kind := uint32(rInfo>>32), uint32(rInfo)
+			if rOffset > math.MaxUint64-img.Base {
+				return nil, fmt.Errorf("relocation target %#x overflows guest address", rOffset)
+			}
 			target := img.Base + rOffset
 			var value uint64
 			switch kind {
@@ -185,7 +187,7 @@ func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
 				img.Relocations.Relative++
 			case 1025, 1026, 257: // GLOB_DAT, JUMP_SLOT, ABS64
 				if uint64(symIndex) >= uint64(len(symbols)) {
-					return nil, fmt.Errorf("relocation %s refers to dynsym %d of %d", sec.Name, symIndex, len(symbols))
+					return nil, fmt.Errorf("relocation %s refers to dynsym %d of %d", table.name, symIndex, len(symbols))
 				}
 				sym := symbols[symIndex]
 				address := uint64(0)
@@ -212,7 +214,7 @@ func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
 					img.Relocations.Abs64++
 				}
 			default:
-				return nil, fmt.Errorf("unsupported AArch64 relocation %d in %s", kind, sec.Name)
+				return nil, fmt.Errorf("unsupported AArch64 relocation %d in %s", kind, table.name)
 			}
 			var word [8]byte
 			binary.LittleEndian.PutUint64(word[:], value)
@@ -228,38 +230,337 @@ func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
 	return img, nil
 }
 
+type dynamicInfo map[elf.DynTag]uint64
+
+type relaTable struct {
+	name string
+	data []byte
+}
+
+// readDynamicInfo reads PT_DYNAMIC instead of relying on section headers, which Android's linker
+// does not require in a shared object shipped in an APK.
+func readDynamicInfo(progs []*elf.Prog) (dynamicInfo, error) {
+	info := dynamicInfo{}
+	found := false
+	for _, p := range progs {
+		if p.Type != elf.PT_DYNAMIC {
+			continue
+		}
+		found = true
+		if p.Filesz > maxImageSpan || p.Filesz%16 != 0 {
+			return nil, fmt.Errorf("invalid PT_DYNAMIC size %d", p.Filesz)
+		}
+		data, err := io.ReadAll(p.Open())
+		if err != nil {
+			return nil, fmt.Errorf("read PT_DYNAMIC: %w", err)
+		}
+		if uint64(len(data)) != p.Filesz {
+			return nil, fmt.Errorf("truncated PT_DYNAMIC: read %d of %d bytes", len(data), p.Filesz)
+		}
+		terminated := false
+		for off := 0; off < len(data); off += 16 {
+			tag := elf.DynTag(int64(binary.LittleEndian.Uint64(data[off:])))
+			value := binary.LittleEndian.Uint64(data[off+8:])
+			if tag == elf.DT_NULL {
+				terminated = true
+				break
+			}
+			// DT_NEEDED may repeat. The loader currently consumes only singleton address/size tags.
+			if _, exists := info[tag]; !exists {
+				info[tag] = value
+			}
+		}
+		if !terminated {
+			return nil, fmt.Errorf("PT_DYNAMIC has no DT_NULL terminator")
+		}
+	}
+	if !found {
+		return nil, errNoPTDynamic
+	}
+	return info, nil
+}
+
+func readDynamicSymbols(img *Image, dynamic dynamicInfo) ([]dynSymbol, error) {
+	symtab, hasSymtab := dynamic[elf.DT_SYMTAB]
+	strtab, hasStrtab := dynamic[elf.DT_STRTAB]
+	strsz, hasStrsz := dynamic[elf.DT_STRSZ]
+	syment, hasSyment := dynamic[elf.DT_SYMENT]
+	if !hasSymtab || !hasStrtab || !hasStrsz || !hasSyment || syment != 24 {
+		return nil, fmt.Errorf("ELF has no supported PT_DYNAMIC symbol/string tables")
+	}
+	count, err := dynamicSymbolCount(img, dynamic)
+	if err != nil {
+		return nil, err
+	}
+	if count == 0 || count > maxImageSpan/24 {
+		return nil, fmt.Errorf("invalid dynamic symbol count %d", count)
+	}
+	if strsz == 0 || strsz > maxImageSpan {
+		return nil, fmt.Errorf("invalid dynamic string table size %d", strsz)
+	}
+	symbolData, err := img.readVirtual(symtab, count*24)
+	if err != nil {
+		return nil, fmt.Errorf("read dynamic symbols: %w", err)
+	}
+	stringData, err := img.readVirtual(strtab, strsz)
+	if err != nil {
+		return nil, fmt.Errorf("read dynamic strings: %w", err)
+	}
+	symbols := make([]dynSymbol, int(count))
+	for i := range symbols {
+		row := symbolData[i*24 : (i+1)*24]
+		nameOff := binary.LittleEndian.Uint32(row)
+		if uint64(nameOff) >= uint64(len(stringData)) {
+			return nil, fmt.Errorf("dynsym %d has invalid name offset %d", i, nameOff)
+		}
+		symbols[i] = dynSymbol{
+			name:       cString(stringData[nameOff:]),
+			shndx:      binary.LittleEndian.Uint16(row[6:]),
+			value:      binary.LittleEndian.Uint64(row[8:]),
+			info:       row[4],
+			visibility: elf.SymVis(row[5] & 0x3),
+		}
+	}
+	return symbols, nil
+}
+
+func dynamicSymbolCount(img *Image, dynamic dynamicInfo) (uint64, error) {
+	if addr, ok := dynamic[elf.DT_HASH]; ok {
+		data, err := img.readVirtual(addr, 8)
+		if err != nil {
+			return 0, fmt.Errorf("read DT_HASH header: %w", err)
+		}
+		buckets := uint64(binary.LittleEndian.Uint32(data))
+		chains := uint64(binary.LittleEndian.Uint32(data[4:]))
+		if buckets > maxImageSpan/4 || chains > maxImageSpan/4 {
+			return 0, fmt.Errorf("invalid DT_HASH dimensions buckets=%d chains=%d", buckets, chains)
+		}
+		if _, err := img.readVirtual(addr, 8+(buckets+chains)*4); err != nil {
+			return 0, fmt.Errorf("read DT_HASH table: %w", err)
+		}
+		return chains, nil
+	}
+	addr, ok := dynamic[elf.DT_GNU_HASH]
+	if !ok {
+		return 0, errNoDynamicSymbolBound
+	}
+	data, err := img.virtualView(addr)
+	if err != nil {
+		return 0, fmt.Errorf("read DT_GNU_HASH: %w", err)
+	}
+	if len(data) < 16 {
+		return 0, fmt.Errorf("truncated DT_GNU_HASH header")
+	}
+	buckets := uint64(binary.LittleEndian.Uint32(data))
+	symbolOffset := uint64(binary.LittleEndian.Uint32(data[4:]))
+	bloomSize := uint64(binary.LittleEndian.Uint32(data[8:]))
+	if buckets == 0 || bloomSize == 0 || buckets > maxImageSpan/4 || bloomSize > maxImageSpan/8 {
+		return 0, fmt.Errorf("invalid DT_GNU_HASH dimensions buckets=%d bloom=%d", buckets, bloomSize)
+	}
+	bucketStart := uint64(16) + bloomSize*8
+	chainStart := bucketStart + buckets*4
+	if chainStart > uint64(len(data)) {
+		return 0, fmt.Errorf("truncated DT_GNU_HASH buckets")
+	}
+	var count uint64 = symbolOffset
+	for i := uint64(0); i < buckets; i++ {
+		bucket := uint64(binary.LittleEndian.Uint32(data[bucketStart+i*4:]))
+		if bucket == 0 {
+			continue
+		}
+		if bucket < symbolOffset {
+			return 0, fmt.Errorf("DT_GNU_HASH bucket %d precedes symbol offset %d", bucket, symbolOffset)
+		}
+		index := bucket
+		for {
+			chainIndex := index - symbolOffset
+			chainOff := chainStart + chainIndex*4
+			if chainOff > uint64(len(data)) || uint64(len(data))-chainOff < 4 || index >= maxImageSpan/24 {
+				return 0, fmt.Errorf("DT_GNU_HASH chain for symbol %d exceeds loaded image", index)
+			}
+			chain := binary.LittleEndian.Uint32(data[chainOff:])
+			if index+1 > count {
+				count = index + 1
+			}
+			if chain&1 != 0 {
+				break
+			}
+			index++
+		}
+	}
+	return count, nil
+}
+
+func dynamicRelocationTables(img *Image, dynamic dynamicInfo) ([]relaTable, error) {
+	if dynamic[elf.DT_REL] != 0 || dynamic[elf.DT_RELSZ] != 0 {
+		return nil, fmt.Errorf("unsupported ELF REL relocation table")
+	}
+	for _, tag := range []elf.DynTag{35, 36, 37} { // DT_RELRSZ, DT_RELR, DT_RELRENT
+		if value, ok := dynamic[tag]; ok && value != 0 {
+			return nil, fmt.Errorf("unsupported ELF RELR relocations (dynamic tag %#x)", uint64(tag))
+		}
+	}
+	for _, tag := range []elf.DynTag{0x6000000f, 0x60000010, 0x60000011, 0x60000012} {
+		if value, ok := dynamic[tag]; ok && value != 0 {
+			return nil, fmt.Errorf("unsupported Android APS2 packed relocations (dynamic tag %#x)", uint64(tag))
+		}
+	}
+	type tableSpec struct {
+		name           string
+		addressTag     elf.DynTag
+		sizeTag        elf.DynTag
+		entrySizeTag   elf.DynTag
+		entrySizeFixed uint64
+	}
+	specs := []tableSpec{
+		{name: "DT_RELA", addressTag: elf.DT_RELA, sizeTag: elf.DT_RELASZ, entrySizeTag: elf.DT_RELAENT, entrySizeFixed: 24},
+		{name: "DT_JMPREL", addressTag: elf.DT_JMPREL, sizeTag: elf.DT_PLTRELSZ, entrySizeFixed: 24},
+	}
+	if pltRel, ok := dynamic[elf.DT_PLTREL]; ok && pltRel != uint64(elf.DT_RELA) {
+		if size := dynamic[elf.DT_PLTRELSZ]; size != 0 {
+			return nil, fmt.Errorf("unsupported DT_PLTREL format %d", pltRel)
+		}
+	}
+	tables := make([]relaTable, 0, len(specs))
+	for _, spec := range specs {
+		address, hasAddress := dynamic[spec.addressTag]
+		size, hasSize := dynamic[spec.sizeTag]
+		if !hasAddress && !hasSize {
+			continue
+		}
+		if !hasAddress || !hasSize {
+			return nil, fmt.Errorf("incomplete %s dynamic relocation table", spec.name)
+		}
+		entrySize := spec.entrySizeFixed
+		if spec.entrySizeTag != 0 {
+			var ok bool
+			entrySize, ok = dynamic[spec.entrySizeTag]
+			if !ok {
+				return nil, fmt.Errorf("%s has no entry size", spec.name)
+			}
+		}
+		if entrySize != 24 {
+			return nil, fmt.Errorf("unsupported RELA entry size %d in %s", entrySize, spec.name)
+		}
+		if size > maxImageSpan || size%24 != 0 {
+			return nil, fmt.Errorf("invalid RELA table size %d in %s", size, spec.name)
+		}
+		if size == 0 {
+			continue
+		}
+		data, err := img.readVirtual(address, size)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", spec.name, err)
+		}
+		tables = append(tables, relaTable{name: spec.name, data: append([]byte(nil), data...)})
+	}
+	return tables, nil
+}
+
+func (i *Image) virtualView(vaddr uint64) ([]byte, error) {
+	if vaddr > math.MaxUint64-i.Base {
+		return nil, fmt.Errorf("ELF virtual address %#x overflows guest address", vaddr)
+	}
+	off, err := i.offset(i.Base+vaddr, 0)
+	if err != nil {
+		return nil, err
+	}
+	return i.Memory[off:], nil
+}
+
+func (i *Image) readVirtual(vaddr, size uint64) ([]byte, error) {
+	if size > maxImageSpan || size > uint64(math.MaxInt) {
+		return nil, fmt.Errorf("ELF virtual read size %d exceeds bounds", size)
+	}
+	if vaddr > math.MaxUint64-i.Base {
+		return nil, fmt.Errorf("ELF virtual address %#x overflows guest address", vaddr)
+	}
+	off, err := i.offset(i.Base+vaddr, int(size))
+	if err != nil {
+		return nil, err
+	}
+	return i.Memory[off : off+int(size)], nil
+}
+
+func readSectionELFData(f *elf.File) ([]dynSymbol, []relaTable, error) {
+	symbols, dynsymIndex, err := readSectionSymbolsWithIndex(f)
+	if err != nil {
+		return nil, nil, err
+	}
+	tables := make([]relaTable, 0)
+	for _, sec := range f.Sections {
+		if sec.Type != elf.SHT_RELA || int(sec.Link) != dynsymIndex {
+			continue
+		}
+		if sec.Entsize != 24 {
+			return nil, nil, fmt.Errorf("unsupported RELA entry size %d in %s", sec.Entsize, sec.Name)
+		}
+		data, err := sec.Data()
+		if err != nil {
+			return nil, nil, fmt.Errorf("read %s: %w", sec.Name, err)
+		}
+		if len(data)%24 != 0 {
+			return nil, nil, fmt.Errorf("truncated RELA table %s: %d trailing byte(s)", sec.Name, len(data)%24)
+		}
+		tables = append(tables, relaTable{name: sec.Name, data: data})
+	}
+	return symbols, tables, nil
+}
+
+func readSectionSymbols(f *elf.File) ([]dynSymbol, error) {
+	symbols, _, err := readSectionSymbolsWithIndex(f)
+	return symbols, err
+}
+
+func readSectionSymbolsWithIndex(f *elf.File) ([]dynSymbol, int, error) {
+	for i, sec := range f.Sections {
+		if sec.Name != ".dynsym" {
+			continue
+		}
+		if uint64(sec.Link) >= uint64(len(f.Sections)) || sec.Entsize != 24 {
+			return nil, -1, fmt.Errorf("ELF has no supported .dynsym/.dynstr table")
+		}
+		symbols, err := readDynSymbols(sec, f.Sections[sec.Link])
+		return symbols, i, err
+	}
+	return nil, -1, fmt.Errorf("ELF has no supported .dynsym/.dynstr table")
+}
+
+func readDynSymbols(symsec, strsec *elf.Section) ([]dynSymbol, error) {
+	symbolData, err := symsec.Data()
+	if err != nil {
+		return nil, fmt.Errorf("read .dynsym: %w", err)
+	}
+	stringData, err := strsec.Data()
+	if err != nil {
+		return nil, fmt.Errorf("read .dynstr: %w", err)
+	}
+	if len(symbolData)%24 != 0 {
+		return nil, fmt.Errorf("truncated .dynsym table")
+	}
+	symbols := make([]dynSymbol, len(symbolData)/24)
+	for i := range symbols {
+		row := symbolData[i*24 : (i+1)*24]
+		nameOff := binary.LittleEndian.Uint32(row)
+		if uint64(nameOff) >= uint64(len(stringData)) {
+			return nil, fmt.Errorf("dynsym %d has invalid name offset %d", i, nameOff)
+		}
+		symbols[i] = dynSymbol{
+			name:       cString(stringData[nameOff:]),
+			shndx:      binary.LittleEndian.Uint16(row[6:]),
+			value:      binary.LittleEndian.Uint64(row[8:]),
+			info:       row[4],
+			visibility: elf.SymVis(row[5] & 0x3),
+		}
+	}
+	return symbols, nil
+}
+
 func symbolAddress(base uint64, sym dynSymbol) uint64 {
 	if sym.shndx == shnAbs {
 		return sym.value
 	}
 	return base + sym.value
-}
-
-func readDynSymbols(symsec, strsec *elf.Section) ([]dynSymbol, error) {
-	symbols, err := symsec.Data()
-	if err != nil {
-		return nil, fmt.Errorf("read .dynsym: %w", err)
-	}
-	strings, err := strsec.Data()
-	if err != nil {
-		return nil, fmt.Errorf("read .dynstr: %w", err)
-	}
-	if len(symbols)%24 != 0 {
-		return nil, fmt.Errorf("truncated .dynsym table")
-	}
-	out := make([]dynSymbol, len(symbols)/24)
-	for i := range out {
-		row := symbols[i*24 : (i+1)*24]
-		nameOff := binary.LittleEndian.Uint32(row)
-		shndx := binary.LittleEndian.Uint16(row[6:])
-		value := binary.LittleEndian.Uint64(row[8:])
-		if uint64(nameOff) >= uint64(len(strings)) {
-			return nil, fmt.Errorf("dynsym %d has invalid name offset %d", i, nameOff)
-		}
-		name := cString(strings[nameOff:])
-		out[i] = dynSymbol{name: name, value: value, shndx: shndx, info: row[4], visibility: elf.SymVis(row[5] & 0x3)}
-	}
-	return out, nil
 }
 
 func (s dynSymbol) binding() elf.SymBind { return elf.SymBind(s.info >> 4) }

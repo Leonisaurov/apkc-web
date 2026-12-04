@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"debug/elf"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"testing"
 )
@@ -65,6 +66,66 @@ func TestLoadRealAndroidXARM64Image(t *testing.T) {
 	}
 }
 
+func TestLoadRealAndroidXARM64ImageWithoutSectionHeaders(t *testing.T) {
+	path := os.Getenv("APKC_NATIVE_ELF_FIXTURE")
+	if path == "" {
+		t.Skip("set APKC_NATIVE_ELF_FIXTURE to the Android ARM64 .so extracted from navigation-fixture.apk")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = withoutELFSectionHeaders(data)
+	f, err := elf.NewFile(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("ELF without section headers is malformed: %v", err)
+	}
+	if len(f.Sections) != 0 {
+		t.Fatalf("stripped fixture still exposes %d sections", len(f.Sections))
+	}
+	strippedImports := map[string]uint64{
+		"__cxa_finalize":        0x20000000,
+		"__cxa_atexit":          0x20000004,
+		"__stack_chk_fail":      0x20000008,
+		"__system_property_get": 0x2000000c,
+		"atoi":                  0x20000010,
+		"malloc":                0x20000014,
+		"free":                  0x20000018,
+	}
+	image, err := Load(data, func(name string) (uint64, bool) {
+		addr, ok := strippedImports[name]
+		return addr, ok
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image.Relocations.Relative != 48 || image.Relocations.JumpSlot != 7 {
+		t.Fatalf("sectionless dynamic relocations=%+v, want 48 relative and 7 jump slots", image.Relocations)
+	}
+	if got, want := image.ExportedSymbols["JNI_OnLoad"], image.Base+0x16c8; got != want {
+		t.Fatalf("sectionless JNI_OnLoad=%#x, want %#x", got, want)
+	}
+	dynamic, err := readDynamicInfo(f.Progs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(dynamic, elf.DT_HASH)
+	symbols, err := readDynamicSymbols(image, dynamic)
+	if err != nil {
+		t.Fatalf("GNU hash fallback failed: %v", err)
+	}
+	found := false
+	for _, symbol := range symbols {
+		if symbol.name == "JNI_OnLoad" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("GNU hash fallback lost JNI_OnLoad")
+	}
+}
+
 func TestOnlyVisibleGlobalFunctionsAreJNIExports(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -121,54 +182,50 @@ func TestMalformedELFRelocationsReturnErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dynsym := -1
-	for i, sec := range parsed.Sections {
-		if sec.Name == ".dynsym" {
-			dynsym = i
-			break
-		}
+	dynamic, err := readDynamicInfo(parsed.Progs)
+	if err != nil {
+		t.Fatal(err)
 	}
-	rela := -1
-	for i, sec := range parsed.Sections {
-		if sec.Type == elf.SHT_RELA && int(sec.Link) == dynsym {
-			rela = i
-			break
-		}
+	relaAddress, hasRela := dynamic[elf.DT_RELA]
+	relaSize, hasRelaSize := dynamic[elf.DT_RELASZ]
+	if !hasRela || !hasRelaSize || relaSize == 0 {
+		t.Fatal("fixture lacks PT_DYNAMIC DT_RELA/DT_RELASZ")
 	}
-	if dynsym < 0 || rela < 0 {
-		t.Fatal("fixture lacks linked .dynsym and RELA sections")
-	}
-	shoff := binary.LittleEndian.Uint64(original[40:48])
-	shentsize := uint64(binary.LittleEndian.Uint16(original[58:60]))
-	sh := shoff + uint64(rela)*shentsize
-	if sh+64 > uint64(len(original)) {
-		t.Fatal("invalid section header table in fixture")
+	relaOffset, err := fileOffsetForVirtual(parsed, relaAddress)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	t.Run("truncated_rela", func(t *testing.T) {
 		data := append([]byte(nil), original...)
-		binary.LittleEndian.PutUint64(data[sh+32:sh+40], 1)
-		assertELFLoadErrors(t, data, "truncated RELA")
+		if !setDynamicTag(t, parsed, data, elf.DT_RELASZ, relaSize-1) {
+			t.Fatal("fixture has no DT_RELASZ entry to corrupt")
+		}
+		assertELFLoadErrors(t, data, "invalid RELA table size")
 	})
 	t.Run("high_bit_symbol_index", func(t *testing.T) {
 		data := append([]byte(nil), original...)
 		found := false
-		for _, sec := range parsed.Sections {
-			if sec.Type != elf.SHT_RELA || int(sec.Link) != dynsym {
-				continue
+		tables := []struct{ address, size uint64 }{{relaAddress, relaSize}}
+		if address, ok := dynamic[elf.DT_JMPREL]; ok {
+			tables = append(tables, struct{ address, size uint64 }{address, dynamic[elf.DT_PLTRELSZ]})
+		}
+		for _, table := range tables {
+			tableOffset := relaOffset
+			if table.address != relaAddress {
+				tableOffset, err = fileOffsetForVirtual(parsed, table.address)
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
-			entries, err := sec.Data()
-			if err != nil {
-				t.Fatal(err)
-			}
-			for off := 0; off+24 <= len(entries); off += 24 {
-				info := binary.LittleEndian.Uint64(entries[off+8:])
+			for off := uint64(0); off+24 <= table.size; off += 24 {
+				infoOffset := tableOffset + off + 8
+				info := binary.LittleEndian.Uint64(data[infoOffset : infoOffset+8])
 				kind := uint32(info)
 				if kind != 1025 && kind != 1026 && kind != 257 {
 					continue
 				}
-				fileOff := sec.Offset + uint64(off+8)
-				binary.LittleEndian.PutUint64(data[fileOff:fileOff+8], uint64(0x80000000)<<32|uint64(kind))
+				binary.LittleEndian.PutUint64(data[infoOffset:infoOffset+8], uint64(0x80000000)<<32|uint64(kind))
 				found = true
 				break
 			}
@@ -177,10 +234,52 @@ func TestMalformedELFRelocationsReturnErrors(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Fatal("fixture has no symbol relocation to corrupt")
+			t.Fatal("fixture PT_DYNAMIC RELA table has no symbol relocation to corrupt")
 		}
 		assertELFLoadErrors(t, data, "dynsym")
 	})
+}
+
+func withoutELFSectionHeaders(data []byte) []byte {
+	stripped := append([]byte(nil), data...)
+	if len(stripped) < 64 || !bytes.HasPrefix(stripped, []byte{0x7f, 'E', 'L', 'F'}) {
+		return stripped
+	}
+	binary.LittleEndian.PutUint64(stripped[40:48], 0) // e_shoff
+	binary.LittleEndian.PutUint16(stripped[58:60], 0) // e_shentsize
+	binary.LittleEndian.PutUint16(stripped[60:62], 0) // e_shnum
+	binary.LittleEndian.PutUint16(stripped[62:64], 0) // e_shstrndx
+	return stripped
+}
+
+func fileOffsetForVirtual(f *elf.File, address uint64) (uint64, error) {
+	for _, p := range f.Progs {
+		if p.Type == elf.PT_LOAD && address >= p.Vaddr && address-p.Vaddr < p.Filesz {
+			return p.Off + (address - p.Vaddr), nil
+		}
+	}
+	return 0, fmt.Errorf("virtual address %#x has no file-backed PT_LOAD segment", address)
+}
+
+func setDynamicTag(t *testing.T, f *elf.File, data []byte, wanted elf.DynTag, value uint64) bool {
+	t.Helper()
+	for _, p := range f.Progs {
+		if p.Type != elf.PT_DYNAMIC {
+			continue
+		}
+		for off := uint64(0); off+16 <= p.Filesz; off += 16 {
+			at := p.Off + off
+			tag := elf.DynTag(int64(binary.LittleEndian.Uint64(data[at : at+8])))
+			if tag == elf.DT_NULL {
+				break
+			}
+			if tag == wanted {
+				binary.LittleEndian.PutUint64(data[at+8:at+16], value)
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func assertELFLoadErrors(t *testing.T, data []byte, want string) {

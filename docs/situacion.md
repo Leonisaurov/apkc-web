@@ -2284,3 +2284,57 @@ Activity fixture, no desde el servicio Watch Face. La suite amplia terminó verd
 `preview-post.json`; si están montados se ejecutan sus aserciones. Las tres pruebas focales AAB/JNI,
 `TestComposeNavigationFixtureReal`, `node prueba.js` y Chromium 270/0 pasaron. Detalle, comandos y
 límites: [`docs/evidencia/179-watch-glide-real-dex-invoke-static.md`](evidencia/179-watch-glide-real-dex-invoke-static.md).
+
+## §579 — entrada WallpaperService y frame del Watch real
+
+La inspección del AAB Watch corrigió el supuesto de que `EditorActivity` enlaza
+`WatchFaceStudioRuntime` con `bindService`: el servicio declara la acción
+`android.service.wallpaper.WallpaperService`. La prueba de `TestAABConversionRuntimeConBibliotecasNativasReales`
+convierte ese AAB a SDK 32, ejecuta el constructor DEX del servicio y `onCreateEngine()`, que devuelve
+`Lg1/q0$c;`. `Engine.onCreate(SurfaceHolder)` registra el callback DEX real `Lg1/q0$c$r;`; se corren
+`surfaceCreated` y `surfaceChanged`. La prueba solicita un frame con el método DEX `Engine.e()` y el
+callback DEX de `Choreographer.doFrame(J)` termina: `callbacks=1`, `frames=1`. Es ejecución del
+callback, no una prueba de pixels ni de una carátula renderizada.
+
+El error anterior de coroutine (`t7.c has completed normally`) reveló que `instance-of` solo seguía
+superclases. El estado `Empty` activo de JobSupport implementa la interfaz DEX `Lt7/v0;`; al no
+consultarla, el intérprete lo confundía con un Job completado. `esCadenaDe` ahora evalúa interfaces y
+superclases transitivas. `TestCargaProgramaConservaInterfacesYJerarquiaDEX` verifica el caso de una
+clase que hereda la implementación de una interfaz de su superclase.
+
+El perfil de preview permite fijar visibilidad, Keyguard desbloqueado y un WakeLock lógico;
+no simula ventana, Surface, ServiceManager, hardware de energía ni threads concurrentes. El servicio
+real sigue sin solicitar Glide: el registro de esta ejecución es `intentos JNI=[]`. La carga de
+`libglide-webp.so` permanece medida en la Activity de integración de §578, no en el Watch real.
+Cinco pruebas focales pasaron (`apkc` 0.345 s): el recorrido AAB/Engine, la asignabilidad de
+interfaces DEX, la visibilidad del perfil, Keyguard y WakeLock. Evidencia y comando:
+[`docs/evidencia/180-watchface-wallpaper-service-entry.md`](evidencia/180-watchface-wallpaper-service-entry.md).
+
+La suite amplia pasó: `apkc` 132.476 s y `nativearm64` 0.077 s. Se excluyeron con `-skip` las dos
+pruebas que requieren el JAR personalizado `android-stub-34-full.jar`; las fixtures opcionales
+`APK_FDROID` y `preview-post.json` no están montadas. Las cinco pruebas focales también pasaron bajo
+WASM/Node (`GOOS=js GOARCH=wasm`, 4.594 s). El WASM mide 21.014.629 bytes, SHA-256
+`60f457535c4d69513e8eea2f8f9be1ba125d329598e9b884adfdca41023aa46c`; Chromium terminó 270/0 con
+OPFS y JNI Glide real de la fixture §578. Gzip: 5.182.150 bytes, SHA-256
+`8484e6513206257b88b535b4254e1a5df9f7c1608fb3c20dd26ef5035235c8ed`. La prueba nativa del
+servicio sigue con cero intentos JNI. El gate Chromium completo no ejecuta el callback de servicio
+Watch; verifica el build de Studio/WASM y la fixture de DSO registrada en §578.
+
+## §580 — parser SAX del XML raw Watch
+
+El AAB real conserva `res/raw/watchface.xml`. Go lo lee desde el ZIP y despacha al handler DEX los
+eventos de `encoding/xml`; la prueba registra 15 elementos y 32 callbacks SAX DEX, además de un
+callback de superficie y un frame DEX. Pasa en Go nativo (0.394 s) y Go/WASM/Node (0.390 s). El
+recorrido aún registra `intentos JNI=[]`; no mide pixels ni un administrador Android de servicio,
+ventanas o superficies. Evidencia: [`docs/evidencia/181-watchface-xml-sax-parser.md`](evidencia/181-watchface-xml-sax-parser.md).
+
+## §581 — loader ELF con PT_DYNAMIC sin section headers
+
+El loader ARM64 ahora obtiene símbolos/relocaciones de `PT_DYNAMIC`, con límites por `DT_HASH` o
+`DT_GNU_HASH`, y aplica `DT_RELA`/`DT_JMPREL`. Una copia de la DSO AndroidX real pierde solo los
+campos de la tabla de secciones; Go ejecuta su `JNI_OnLoad` y el conic callback devuelve `2` y
+`[2, 3, 1.6, 2.4, 0.8, 1.2]` en Go nativo y WASM/Node. APS2/RELR, TLS general, versiones de símbolos,
+Bionic general y otras ABI siguen pendientes. Evidencia:
+[`docs/evidencia/182-elf-sectionless-androidx.md`](evidencia/182-elf-sectionless-androidx.md).
+La misma fixture corre en Chromium desde el worker Go/WASM y devuelve `2` y `1.6`; el gate completo
+terminó 270/0, con 602 solicitudes locales, cero WebSockets, OPFS y `crossOriginIsolated`.

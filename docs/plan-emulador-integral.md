@@ -113,9 +113,11 @@ ofrece Studio.
   pruebas directas cubren 27 slots, bancos ARM64, `va_list`, promoción `float` y retornos, y dos DSOs
   verifican que DEX reciba `37` por `CallIntMethod` y `CallIntMethodV`.
   La ruta de callbacks a APIs Java externas aún cubre un subconjunto de `String` (§555-§567), no
-  la resolución general del framework. Matrices aparte de `float[]`,
-  dependencias de sistema no modeladas, ELF sin section headers, APS2/RELR, TLS, imports ajenos a la
-  lista Go y otros ABI también siguen pendientes.
+  la resolución general del framework. Matrices aparte de `float[]`, dependencias de sistema no
+  modeladas, APS2/RELR, TLS, imports ajenos a la lista Go y otros ABI también siguen pendientes.
+  §581 carga la DSO ARM64 AndroidX sin section headers cuando `PT_DYNAMIC` ofrece `DT_HASH` o
+  `DT_GNU_HASH` y tablas RELA; ELF sin límites dinámicos de símbolos, otras relocaciones y variantes
+  de empaquetado todavía requieren soporte.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -135,11 +137,25 @@ compañera de un AAB propio (F2.1) y la prueba de viabilidad de Kotlin (F3.1) pu
 propias fixtures mientras F0 conserva una base mínima de regresión. Cada entrega sigue siendo un
 cambio pequeño, con su resultado medido y sus límites escritos.
 
-Antes de ampliar más formatos y motores, adelantar el primer corte arquitectónico de F7: acordar un
-resultado de build que distinga APK/AAB y un sobre de preview versionado que Studio pueda consumir
-sin depender de tipos privados de Go. Esto fija la frontera entre el emulador, el editor y cada
-toolchain; la separación en paquetes y la retirada del materializador quedan para después de medir
-paridad nativa y WASM.
+## Prioridad acordada para las siguientes entregas
+
+1. **Ejecución ELF/`.so`:** ampliar el cargador y la CPU ARM64 con una brecha por entrega, usando
+   bibliotecas reales y fixtures reproducibles. Un inventario de bibliotecas no cuenta como ejecución.
+2. **JNI:** avanzar después por las llamadas entre DEX y DSO, incluyendo registros, referencias,
+   errores y APIs nativas necesarias para las apps objetivo. Mantener explícito el subconjunto medido.
+3. **AAB:** completar selección/fusión de módulos y la entrega segura a APK/preview, verificando cada
+   resultado contra bundletool y artefactos reales.
+4. **Compatibilidad de apps:** volver a F-Droid, Termux, ApkShare, exploradores, Compose y Godot con
+   APKs fijadas; publicar solo el alcance probado de cada recorrido.
+
+La prioridad ordena el trabajo, no declara cerrada ninguna fase: siguen vigentes los criterios y
+dependencias de F0–F7.
+
+Después de avanzar ELF/`.so` y el puente JNI prioritarios, adelantar el primer corte arquitectónico
+de F7: acordar un resultado de build que distinga APK/AAB y un sobre de preview versionado que Studio
+pueda consumir sin depender de tipos privados de Go. Esto fija la frontera entre el emulador, el
+editor y cada toolchain; la separación en paquetes y la retirada del materializador quedan para
+después de medir paridad nativa y WASM.
 
 ## Orden de implementación
 
@@ -455,7 +471,7 @@ comportamiento; fallos con stack y método de DEX identificables.
   métodos externos y la equivalencia de inicialización con ART.
   Los fallos internos sin `Throwable` Java conservan el fallback tolerante del preview para no romper apps que
   llaman APIs de framework aún no modeladas.
-8. **Implementado parcialmente en §515.** El resolver de la APK busca nombres exactos bajo
+8. **Implementado parcialmente en §§515, 581.** El resolver de la APK busca nombres exactos bajo
    `lib/arm64-v8a/`, rechaza basenames duplicados y carga el grafo `DT_NEEDED` de forma recursiva.
    Primero prepara y reubica todas las ELF; luego mapea, registra símbolos y corre constructores en
    orden de dependencia. Los imports se buscan solo en las dependencias de cada DSO o en stubs Go
@@ -468,7 +484,9 @@ comportamiento; fallos con stack y método de DEX identificables.
    DSO real. §§516-517 decodifican por Glide un WebP lossless RGBA_8888 y conectan su Bitmap a un
    `ImageView`; el JSON muestrea como máximo 4096 píxeles. Siguen pendientes el linker Android
    general, la mayoría de APIs Bionic, concurrencia, otros formatos y rutas de bitmap, símbolos
-   versionados, APS2/RELR, ELF sin section headers, TLS general y selección de ABI. La ruta sigue
+   versionados, APS2/RELR, TLS general y selección de ABI. §581 obtiene `.dynsym` y relocaciones de
+   `PT_DYNAMIC`, usa `DT_HASH` o `DT_GNU_HASH` y carga la DSO AndroidX real aun sin section headers;
+   sigue siendo un corte AArch64 y RELA, no cubre formatos de relocación compactados. La ruta sigue
    siendo un subconjunto ARM64 con límites explícitos.
 9. Resolver señales, syscalls, memoria y concurrencia por hitos explícitos. Probar x86_64 después de
    ARM64; Godot y un juego son pruebas de estrés. Termux requiere además shell, pseudo terminal y
@@ -523,14 +541,22 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 El importador Go/WASM de §568 convierte un módulo base y se probó desde Studio hasta el preview.
 §572 integra selección por SDK y features al conversor CLI; §574 expone esa selección en el diálogo
 AAB de Studio. §573 ejecuta la DSO Glide real en una Activity fixture, §576 adapta coroutines R8,
-§577 publica el layout de configuración Watch y §578 prueba en Chromium los DEX originales de Glide
-con la DSO original. El frente inmediato es seguir `bindService` y `WatchFaceStudioRuntime` desde la
-Activity Watch real hasta la solicitud JNI, y después medir interacciones de esa pantalla. La Activity
-ya muestra `config_activity_main.xml`, pero no solicita `System.loadLibrary` en el recorrido actual.
+§577 publica el layout de configuración Watch, §578 prueba los DEX originales de Glide con la DSO
+original, y §579 corrige la entrada del Watch: declara `WallpaperService`, no un `bindService` desde
+`EditorActivity`. El modelo crea el Engine DEX, registra y ejecuta callbacks de superficie y corre el
+callback DEX `doFrame` por `Choreographer`; la fixture lo solicita invocando directamente el método
+`Engine.e()`. §580 abre `res/raw/watchface.xml` desde el ZIP y ejecuta 15 elementos XML con 32
+callbacks SAX DEX; no se han medido pixels y el recorrido sigue registrando `intentos JNI=[]`. §581
+prioriza F6 y carga/ejecuta la DSO AndroidX ARM64 real sin section headers, con el mismo golden JNI
+en Go nativo, Go/WASM/Node y Chromium. El gate Chromium terminó 270/0, con 602 peticiones locales y
+cero WebSockets. El siguiente corte F6 debe usar una DSO real con APS2 o RELR como
+fixture y añadir el formato que allí aparezca.
 Faltan asset packs, condiciones de entrega y firma/verificación desde el diálogo. La suite amplia
-Go terminó verde en este corte (`apkc` 138.220 s y `nativearm64` 0.246 s), excluyendo con `-skip`
-solo dos pruebas que necesitan el `android-stub-34-full.jar` no montado; tres pruebas omiten sus
-aserciones únicamente cuando faltan `APK_FDROID` o `preview-post.json`. La secuencia JNI de callbacks externos cubre
+Go de §581 pasó (`apkc` 132.751 s y `nativearm64` 0.103 s), con dos `-skip` por falta del JAR
+`android-stub-34-full.jar`; los tres casos ELF focales pasaron en Go/WASM/Node (0.505 s), y Chromium
+terminó 270/0 con la DSO sin secciones: 602 solicitudes del mismo origen y cero WebSockets.
+Tres pruebas omiten sus aserciones únicamente cuando faltan `APK_FDROID` o `preview-post.json`.
+La secuencia JNI de callbacks externos cubre
 `String.regionMatches` hasta §567; sigue siendo un subconjunto, no resolución general de métodos del
 framework. F0 sigue activo: F-Droid, Termux,
 ApkShare, explorador y Godot deben repetirse con artefactos disponibles; no se afirma que esos

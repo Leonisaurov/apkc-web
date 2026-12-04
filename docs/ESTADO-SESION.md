@@ -7,30 +7,32 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-04
 
-### Entrega más reciente: §578 — identidad de Activity e inicialización estática para JNI real
+### Entrega más reciente: §581 — ELF dinámico sin tabla de secciones
 
-`check-cast` ya no cambia la identidad runtime publicada ni los callbacks de Activity; `invoke-static`
-inicializa la clase que declara el método antes de ejecutarlo. Con el AAB Watch real, el preview
-termina `EditorActivity` sin error y muestra cuatro nodos. El caller de integración usa los DEX
-originales de Glide y `libglide-webp.so` ARM64 original: JNI registra diez métodos y decodifica un
-WebP 2×2. `TestComposeNavigationFixtureReal` también vuelve a pasar: `ClassLoader.loadClass` y una
-reflexión acotada recuperan el propietario Lifecycle; el estado cambia y Navigation llega a
-`Detalle 7`/`Volver`. WASM: 20.992.484 bytes; SHA-256
-`81c582a98e8ec95b097f692eebf22899da9558cf43b860cccb956c6b369a0dc8`.
+El guest ARM64 ahora lee `.dynsym` y relocaciones desde `PT_DYNAMIC`, acotando símbolos con
+`DT_HASH`/`DT_GNU_HASH` y aplicando `DT_RELA`/`DT_JMPREL`. Una copia de la DSO AndroidX real pierde
+solo `e_shoff`, `e_shentsize`, `e_shnum` y `e_shstrndx`; conserva segmentos, código y tablas dinámicas.
+El guest ejecuta `JNI_OnLoad` (`0x10006`), registra `internalConicToQuadratics` y el callback JNI
+devuelve `2` y `[2, 3, 1.6, 2.4, 0.8, 1.2]`. El foco pasa en Go nativo y Go/WASM/Node.
 
-La Activity Watch real todavía no solicita la biblioteca durante este recorrido: la JNI se comprueba
-desde una Activity mínima que invoca el método nativo declarado en el DEX real. La suite Go amplia
-terminó en verde: `apkc` 138.220 s y `nativearm64` 0.246 s, con `-skip` para las dos pruebas que
-requieren `android-stub-34-full.jar`, un artefacto externo ausente. Tres pruebas que necesitan
-`APK_FDROID` o `preview-post.json` se omiten al faltar esos insumos; `APK_FDROID` no está configurado.
-Chromium repitió 270/0 con el WASM de esta revisión; el gzip servido mide 5.175.972 bytes y su hash
-está en la evidencia. `node prueba.js` terminó `prueba: todo en orden` (13 verificaciones declaradas
-como no aplicables por falta de sus fixtures opcionales). Evidencia y comandos:
-[§578](evidencia/179-watch-glide-real-dex-invoke-static.md).
+La fixture de la misma DSO sin secciones también corre desde el worker WASM de Chromium: carga
+`libandroidx.graphics.path.so` desde la APK y obtiene `2` y `1.6`. El gate Chromium completo terminó
+270/0 con OPFS, `crossOriginIsolated: true`, 602 solicitudes del mismo origen y cero WebSockets; las
+cinco comprobaciones de idioma también pasaron con su APK traducida explícita. El WASM de producción
+mide 21.173.071 bytes, SHA-256 `f324aff00069c4030988a598d4ae68bd2f49451c436ebf0e271dc2eb1ec5e4a1`.
 
-El siguiente frente es seguir `bindService` y `WatchFaceStudioRuntime` desde la app real hasta la
-solicitud JNI, y medir la pantalla completa. Asset packs, condiciones de entrega y firma/verificación
-desde el diálogo AAB siguen pendientes.
+La suite completa Go pasó: `apkc` 132.751 s y `nativearm64` 0.103 s; se excluyeron solo las dos
+pruebas que requieren `android-stub-34-full.jar`, ausente en este entorno. La fixture opcional
+F-Droid y `preview-post.json` tampoco están montadas. Evidencia: [§581](evidencia/182-elf-sectionless-androidx.md).
+§580 conserva el progreso del Watch: 15 elementos XML, 32 callbacks SAX DEX, un callback de superficie
+y un frame; sin pixels medidos y con `intentos JNI=[]`.
+
+Siguiente corte, siguiendo F6: usar una DSO Android real que contenga APS2 o RELR y añadir únicamente
+el formato observado, con pruebas Go y WASM. Después ampliar el puente JNI DEX↔DSO a imports y
+callbacks aún no cubiertos. APS2/RELR, TLS general, versiones de símbolos, Bionic general,
+concurrencia y ABI distintas de ARM64 siguen pendientes. F-Droid, Termux, ApkShare, explorador y
+Godot siguen sin recorridos completos; AAB aún requiere asset packs, condiciones de entrega completas
+y firma/verificación desde el diálogo. No se afirma compatibilidad universal ni equivalencia con ART.
 
 ### Entrega anterior: §571 — fusión de tablas de recursos AAB por módulo
 
