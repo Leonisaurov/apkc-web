@@ -2074,3 +2074,15 @@ suite amplia 129.664 s con seis exclusiones; Chromium **270/0**, 596 solicitudes
 WebSockets. APK 2.154 B (`8931f46a…`), DSO 4.928 B (`983439e1…`) y WASM 20.076.370 B
 (`7ae72f49…`); gzip servido 4.961.153 B (`172ceff2…`). Evidencia:
 [`docs/evidencia/162-jni-string-concat-callback.md`](evidencia/162-jni-string-concat-callback.md).
+
+## §562 — callback JNI a `String.compareTo(String)`
+
+El stub compara unidades UTF-16 y devuelve la diferencia de la primera unidad distinta o de las
+longitudes; null produce `NullPointerException`. Una DSO ARM64 obtiene el método con `GetMethodID` y
+llama por `CallIntMethodA`; DEX verifica ambos órdenes, igualdad y pares sustitutos (`1,1,1,1`). La
+prueba directa cubre también prefijos y las representaciones `nil`/cero de null. Focal nativa
+0.032 s, grupo JNI WASM/Node 1.760 s, suite amplia 131.149 s con seis exclusiones por fixtures
+externas ausentes; Chromium **270/0**, 601 solicitudes locales y cero WebSockets. APK 2.145 B
+(`7fca005a…`), DSO 4.928 B (`194315b4…`), WASM 20.078.993 B (`73cdc9de…`) y gzip 4.961.195 B
+(`dbd31dd6…`). Evidencia:
+[`docs/evidencia/163-jni-string-compareto-callback.md`](evidencia/163-jni-string-compareto-callback.md).

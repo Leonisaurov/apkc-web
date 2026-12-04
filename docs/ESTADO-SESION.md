@@ -1,13 +1,27 @@
-# ESTADO-SESION — traspaso para una sesión limpia (2026-12-03)
+# ESTADO-SESION — traspaso para una sesión limpia (2026-12-04)
 
 Este fichero no es una medición nueva: es el índice operativo de lo que ya está en disco y de lo que
  quedaba en marcha al cortar la sesión. Las cifras y los comandos de cada línea están en el `§` que se
  cita, en `docs/evidencia.md` y en `docs/evidencia/NN-*.md`; la tabla de fases vigente es `docs/plan.md`
  y el recap histórico, `docs/situacion.md`. Nada de aquí se da por verde por analogía (regla 11).
 
-## Actualización al 2026-12-03
+## Actualización al 2026-12-04
 
-### Entrega más reciente: §561 — callback JNI a `String.concat(String)`
+### Entrega más reciente: §562 — callback JNI a `String.compareTo(String)`
+
+Una DSO ARM64 llama `String.compareTo(String)I` por `CallIntMethodA`; DEX verifica ambos órdenes,
+igualdad y la comparación de pares sustitutos (`1,1,1,1`). La prueba directa cubre prefijos, UTF-16 y
+NPE. Grupo JNI WASM/Node: 1.760 s; suite amplia: 131.149 s con seis exclusiones; Chromium: 270/0,
+601 solicitudes locales y cero WebSockets. APK `7fca005a…`, DSO `194315b4…`, WASM de producción
+`73cdc9de…`. El emulador queda fijado en `90de0cde46d3f89046798d9d149acd75c520f138` y Studio en
+`fb219dc276c80829c2f9c3c974e557a703b71617`. Evidencia:
+[`docs/evidencia/163-jni-string-compareto-callback.md`](evidencia/163-jni-string-compareto-callback.md).
+
+El siguiente corte añade `String.contains(CharSequence)Z` y verificará el despacho de un argumento
+con descriptor interfaz y retorno booleano; después se amplía la cobertura externa con la misma
+prueba DEX/DSO/WASM/Chromium.
+
+### Entrega anterior: §561 — callback JNI a `String.concat(String)`
 
 Una DSO ARM64 pasa un `jstring` a `String.concat(String)` por `CallObjectMethodA`; el objeto devuelto
 regresa a DEX y `equals` valida concatenación con ñ, emoji y receptor vacío (`1,1,1`). Go nativo,

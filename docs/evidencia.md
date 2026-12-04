@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§561` (531 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§562` (532 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -576,6 +576,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §559 | Una DSO ARM64 llama `String.indexOf(String)` por `CallIntMethodA`; índices, emoji y `fromIndex` cuentan unidades UTF-16 | [160-jni-string-indexof-callback.md](evidencia/160-jni-string-indexof-callback.md) |
 | §560 | Una DSO ARM64 devuelve el objeto de `String.substring(int)` por `CallObjectMethodA` y lo valida en DEX | [161-jni-string-substring-object-callback.md](evidencia/161-jni-string-substring-object-callback.md) |
 | §561 | Una DSO ARM64 pasa un segundo `jstring` a `String.concat(String)` y devuelve el objeto por `CallObjectMethodA` | [162-jni-string-concat-callback.md](evidencia/162-jni-string-concat-callback.md) |
+| §562 | Una DSO ARM64 compara `String` con `CallIntMethodA`; DEX valida orden lexicográfico UTF-16 | [163-jni-string-compareto-callback.md](evidencia/163-jni-string-compareto-callback.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

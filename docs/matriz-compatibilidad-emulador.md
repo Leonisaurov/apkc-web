@@ -80,10 +80,11 @@ de la plantilla verifican estos contratos en §476-§484 de
 
 La ruta JNI de callbacks a APIs Java externas sigue acotada a métodos de `String` con stub probado:
 `length()`, `charAt(int)`, `equals(Object)`, `startsWith(String)`, `indexOf(String)` y
-`substring(int)` y `concat(String)` (§555-§561). DEX/DSO verifica longitudes e índices UTF-16,
-unidades `char`, argumentos `jstring`/null, prefijos, retorno booleano/entero y retorno String como
-objeto JNI en Go, WASM/Node y Chromium. Esto no equivale a resolución general de APIs externas ni a
-ART; véase [`docs/evidencia/162-jni-string-concat-callback.md`](evidencia/162-jni-string-concat-callback.md).
+`substring(int)`, `concat(String)` y `compareTo(String)` (§555-§562). DEX/DSO verifica longitudes e
+índices UTF-16, unidades `char`, argumentos `jstring`/null, prefijos, retorno booleano/entero,
+retorno String como objeto JNI y orden UTF-16 en Go, WASM/Node y Chromium. Esto no equivale a
+resolución general de APIs externas ni a ART; véase
+[`docs/evidencia/163-jni-string-compareto-callback.md`](evidencia/163-jni-string-compareto-callback.md).
 
 1. Guardar fixtures legales/reproducibles o un procedimiento de obtención, SHA-256 y versiones de
    cada APK objetivo. Los hashes de F-Droid, NewPipe, Termux y Godot son históricos; falta disponer

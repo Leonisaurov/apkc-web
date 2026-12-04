@@ -407,8 +407,10 @@ comportamiento; fallos con stack y método de DEX identificables.
   contenido con `equals`, incluso para un emoji y cadena vacía. El siguiente corte prueba
   `String.concat(String)String` para combinar argumento `jstring` y retorno objeto. §561 verifica
   `CallObjectMethodA`, contenido Unicode y cadena vacía con objeto String de vuelta en DEX. El
-  siguiente corte cubre `String.compareTo(String)I`, comparación lexicográfica UTF-16 y retorno
-  entero por JNI; siguen pendientes la resolución completa de métodos externos y la equivalencia de
+  §562 cubre `String.compareTo(String)I`: `CallIntMethodA` y DEX verifican orden lexicográfico
+  UTF-16, prefijos, igualdad, null y pares sustitutos en Go nativo, WASM/Node y Chromium. El
+  siguiente corte cubre `String.contains(CharSequence)Z`, que prueba un argumento declarado como
+  interfaz; siguen pendientes la resolución completa de métodos externos y la equivalencia de
   inicialización con ART.
   Los fallos internos sin `Throwable` Java conservan el fallback tolerante del preview para no romper apps que
   llaman APIs de framework aún no modeladas.

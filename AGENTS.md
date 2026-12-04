@@ -502,6 +502,15 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     129.664 s con seis exclusiones; Chromium 270/0, 596 solicitudes locales y cero WebSockets.
     APK `8931f46a…`, DSO `983439e1…`, WASM `7ae72f49…`. Evidencia:
     `docs/evidencia/162-jni-string-concat-callback.md`.
+    Actualización (§562, callback JNI a `String.compareTo(String)`, fecha 2026-12-04): pin vigente del
+    emulador `90de0cde46d3f89046798d9d149acd75c520f138`, gitlink vigente de Studio
+    `fb219dc276c80829c2f9c3c974e557a703b71617`; las guardias deben coincidir. La DSO obtiene
+    `compareTo(Ljava/lang/String;)I` por `GetMethodID` y lo ejecuta con `CallIntMethodA`; DEX
+    comprueba ambos órdenes, igualdad y orden de unidades sustitutas UTF-16 (`1,1,1,1`). Go nativo,
+    WASM/Node, suite amplia, build WASM, `node prueba.js` y Chromium pasan. La suite amplia tarda
+    131.149 s con seis exclusiones por insumos ausentes; Chromium termina 270/0, 601 solicitudes
+    locales y cero WebSockets. APK `7fca005a…`, DSO `194315b4…`, WASM `73cdc9de…`. Evidencia:
+    `docs/evidencia/163-jni-string-compareto-callback.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
