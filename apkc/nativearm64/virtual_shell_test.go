@@ -16,6 +16,10 @@ func (files testVirtualFiles) ReadFile(path string) ([]byte, error) {
 	return append([]byte(nil), contents...), nil
 }
 
+func (files testVirtualFiles) ReadProcessFile(path string) ([]byte, error) {
+	return files.ReadFile(path)
+}
+
 func TestRunVirtualShellSupportedCommandsAndExitCodes(t *testing.T) {
 	tests := []struct {
 		name    string

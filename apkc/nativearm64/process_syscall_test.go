@@ -1,6 +1,125 @@
 package nativearm64
 
-import "testing"
+import (
+	"encoding/binary"
+	"testing"
+)
+
+func TestProcessSyscallsReadGuestFilesWithRelativePaths(t *testing.T) {
+	const (
+		pathAddress = uint64(0x1000)
+		buffer      = uint64(0x2000)
+		statBuffer  = uint64(0x2800)
+	)
+	memory := NewMemory()
+	if err := memory.Map(pathAddress, make([]byte, 0x2000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Write(pathAddress, []byte("notes.txt\x00")); err != nil {
+		t.Fatal(err)
+	}
+	cpu := NewCPU(memory)
+	filesystem := testVirtualFiles{"/data/app/files/notes.txt": []byte("hello guest")}
+	result := &ProcessResult{}
+	cpu.X[8], cpu.X[0], cpu.X[1], cpu.X[2] = linuxSysOpenAt, ^uint64(99), pathAddress, 0x80000 // AT_FDCWD | O_CLOEXEC
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/data/app/files"); stop || err != nil {
+		t.Fatalf("openat stop=%v err=%v", stop, err)
+	}
+	fd := cpu.X[0]
+	if fd != 3 || len(result.MissingPaths) != 0 || result.openFiles[fd].path != "/data/app/files/notes.txt" {
+		t.Fatalf("openat fd=%d file=%+v missing=%q", fd, result.openFiles[fd], result.MissingPaths)
+	}
+	cpu.X[8], cpu.X[0], cpu.X[1] = linuxSysFstat, fd, statBuffer
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/data/app/files"); stop || err != nil || cpu.X[0] != 0 {
+		t.Fatalf("fstat result=%#x stop=%v err=%v", cpu.X[0], stop, err)
+	}
+	stat := make([]byte, 128)
+	if err := memory.Read(statBuffer, stat); err != nil {
+		t.Fatal(err)
+	}
+	if gotSize := binary.LittleEndian.Uint64(stat[48:]); gotSize != uint64(len("hello guest")) {
+		t.Fatalf("fstat st_size=%d, want %d", gotSize, len("hello guest"))
+	}
+	if inode := binary.LittleEndian.Uint64(stat[8:]); inode != processGuestInode("/data/app/files/notes.txt") {
+		t.Fatalf("fstat st_ino=%d, want stable guest inode %d", inode, processGuestInode("/data/app/files/notes.txt"))
+	}
+	if mode := binary.LittleEndian.Uint32(stat[16:]); mode&0xf000 != 0x8000 {
+		t.Fatalf("fstat st_mode=%#o, want regular file", mode)
+	}
+	cpu.X[8], cpu.X[0], cpu.X[1], cpu.X[2] = linuxSysRead, fd, buffer, 5
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/data/app/files"); stop || err != nil || cpu.X[0] != 5 {
+		t.Fatalf("first read count=%d stop=%v err=%v", cpu.X[0], stop, err)
+	}
+	first := make([]byte, 5)
+	if err := memory.Read(buffer, first); err != nil || string(first) != "hello" {
+		t.Fatalf("first read data=%q err=%v", first, err)
+	}
+	cpu.X[8], cpu.X[0], cpu.X[1], cpu.X[2] = linuxSysLseek, fd, 0, 0 // rewind
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/data/app/files"); stop || err != nil || cpu.X[0] != 0 {
+		t.Fatalf("lseek result=%d stop=%v err=%v", cpu.X[0], stop, err)
+	}
+	cpu.X[8], cpu.X[0], cpu.X[1], cpu.X[2] = linuxSysRead, fd, buffer, 64
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/data/app/files"); stop || err != nil || cpu.X[0] != uint64(len("hello guest")) {
+		t.Fatalf("full read count=%d stop=%v err=%v", cpu.X[0], stop, err)
+	}
+	full := make([]byte, len("hello guest"))
+	if err := memory.Read(buffer, full); err != nil || string(full) != "hello guest" {
+		t.Fatalf("full read data=%q err=%v", full, err)
+	}
+	cpu.X[8], cpu.X[0] = linuxSysClose, fd
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/data/app/files"); stop || err != nil || cpu.X[0] != 0 {
+		t.Fatalf("close result=%d stop=%v err=%v", cpu.X[0], stop, err)
+	}
+	if result.openFileBytes != 0 {
+		t.Fatalf("close retained %d bytes in the process file cache", result.openFileBytes)
+	}
+	cpu.X[8], cpu.X[0], cpu.X[1], cpu.X[2] = linuxSysRead, fd, buffer, 1
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/data/app/files"); stop || err != nil || cpu.X[0] != ^uint64(8) {
+		t.Fatalf("read after close result=%#x stop=%v err=%v", cpu.X[0], stop, err)
+	}
+	cpu.X[8], cpu.X[0], cpu.X[1] = linuxSysFstat, fd, statBuffer
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/data/app/files"); stop || err != nil || cpu.X[0] != ^uint64(8) {
+		t.Fatalf("fstat after close result=%#x stop=%v err=%v", cpu.X[0], stop, err)
+	}
+}
+
+func TestProcessSyscallNewfstatAtUsesGuestFilesystemAndPath(t *testing.T) {
+	const (
+		pathAddress = uint64(0x1000)
+		statBuffer  = uint64(0x2000)
+	)
+	memory := NewMemory()
+	if err := memory.Map(pathAddress, make([]byte, 0x2000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Write(pathAddress, []byte("data.db\x00")); err != nil {
+		t.Fatal(err)
+	}
+	cpu := NewCPU(memory)
+	filesystem := testVirtualFiles{"/data/app/files/data.db": []byte("database")}
+	result := &ProcessResult{}
+	cpu.X[8], cpu.X[0], cpu.X[1], cpu.X[2], cpu.X[3] = linuxSysNewfstatAt, linuxATFDCWD, pathAddress, statBuffer, 0
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/data/app/files"); stop || err != nil || cpu.X[0] != 0 {
+		t.Fatalf("newfstatat result=%#x stop=%v err=%v", cpu.X[0], stop, err)
+	}
+	stat := make([]byte, 128)
+	if err := memory.Read(statBuffer, stat); err != nil {
+		t.Fatal(err)
+	}
+	if size := binary.LittleEndian.Uint64(stat[48:]); size != 8 {
+		t.Fatalf("newfstatat st_size=%d, want 8", size)
+	}
+	if inode := binary.LittleEndian.Uint64(stat[8:]); inode != processGuestInode("/data/app/files/data.db") {
+		t.Fatalf("newfstatat st_ino=%d, want stable guest inode %d", inode, processGuestInode("/data/app/files/data.db"))
+	}
+	if mode := binary.LittleEndian.Uint32(stat[16:]); mode&0xf000 != 0x8000 {
+		t.Fatalf("newfstatat st_mode=%#o, want regular file", mode)
+	}
+	cpu.X[0], cpu.X[3] = linuxATFDCWD, 0x100 // AT_SYMLINK_NOFOLLOW is not modeled
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/data/app/files"); stop || err != nil || cpu.X[0] != ^uint64(21) {
+		t.Fatalf("unsupported newfstatat flags result=%#x stop=%v err=%v", cpu.X[0], stop, err)
+	}
+}
 
 func TestProcessSyscallClockGetTimeUsesBoundedGuestTicks(t *testing.T) {
 	memory := NewMemory()

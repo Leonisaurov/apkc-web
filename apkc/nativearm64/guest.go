@@ -137,6 +137,12 @@ type VirtualFileSystem interface {
 	ReadFile(path string) ([]byte, error)
 }
 
+// VirtualProcessFileSystem optionally gives a native process a larger bounded file budget than
+// shell source reads. Implementations must keep the same guest-only namespace as VirtualFileSystem.
+type VirtualProcessFileSystem interface {
+	ReadProcessFile(path string) ([]byte, error)
+}
+
 // VirtualSymlinkFileSystem is an optional guest-filesystem capability for creating symbolic
 // links. Read-only filesystems can keep implementing VirtualFileSystem without mutation methods.
 type VirtualSymlinkFileSystem interface {
@@ -149,11 +155,12 @@ type VirtualAlternativeFileSystem interface {
 	InstallAlternative(name, link, target string, priority int32) error
 }
 
-// VirtualPathInfo is the guest-only metadata needed by shell file tests such as `-d`/`-x` and
-// direct script execute checks.
+// VirtualPathInfo is guest-only metadata for shell predicates and process stat calls.
 type VirtualPathInfo struct {
 	IsDir        bool
 	IsExecutable bool
+	Size         uint64
+	Mode         uint32
 }
 
 // VirtualStatFileSystem is an optional metadata capability. VirtualFileSystem implementations

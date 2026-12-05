@@ -7,16 +7,15 @@ import (
 )
 
 const (
-	processProbeBase       = uint64(0x01000000)
-	processLibraryBase     = uint64(0x50000000)
-	processImageGap        = uint64(0x10000)
-	processMaxLibraries    = 128
-	processMaxFileBytes    = 128 << 20
-	processMaxMappedBytes  = 256 << 20
-	processMaxLibraryEnd   = processStackBase - processStackSize
-	processTLSBase         = uint64(0x71000000)
-	processThreadBase      = uint64(0x71100000)
-	processTLSSize         = 4096
+	processProbeBase      = uint64(0x01000000)
+	processLibraryBase    = uint64(0x50000000)
+	processImageGap       = uint64(0x10000)
+	processMaxLibraries   = 128
+	processMaxMappedBytes = 256 << 20
+	processMaxLibraryEnd  = processStackBase - processStackSize
+	processTLSBase        = uint64(0x71000000)
+	processThreadBase     = uint64(0x71100000)
+	processTLSSize        = 4096
 )
 
 // ProcessLibraryRequest gives a Go guest filesystem enough context to implement Android's
@@ -45,8 +44,10 @@ type ProcessBuiltinLibrary struct {
 
 // ProcessLinkOptions supplies guest ELF files and Go-backed shared libraries to LinkDynamicProcess.
 type ProcessLinkOptions struct {
-	OpenLibrary ProcessLibraryOpener
-	Builtins    []ProcessBuiltinLibrary
+	OpenLibrary      ProcessLibraryOpener
+	Builtins         []ProcessBuiltinLibrary
+	Filesystem       VirtualFileSystem
+	WorkingDirectory string
 }
 
 // LinkedProcess owns the main image, the recursively loaded ELF dependency graph, guest memory and
@@ -63,6 +64,8 @@ type LinkedProcess struct {
 	StackPointer     uint64
 	TLS              uint64
 	Imports          map[uint64]ImportFunc
+	Filesystem       VirtualFileSystem
+	WorkingDirectory string
 }
 
 type processLinkNode struct {
@@ -92,8 +95,8 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 	if !info.HasDynamicTable {
 		return nil, fmt.Errorf("dynamic Android process linker requires PT_DYNAMIC")
 	}
-	if uint64(len(data)) > processMaxFileBytes {
-		return nil, fmt.Errorf("main process ELF is %d bytes; limit is %d", len(data), processMaxFileBytes)
+	if uint64(len(data)) > MaxProcessFileBytes {
+		return nil, fmt.Errorf("main process ELF is %d bytes; limit is %d", len(data), MaxProcessFileBytes)
 	}
 	if len(argv) == 0 || len(argv) > processMaxArgs || len(envp) > processMaxEnv {
 		return nil, fmt.Errorf("invalid process argument/environment counts: argv=%d envp=%d", len(argv), len(envp))
@@ -154,9 +157,9 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		if len(libraryData) == 0 {
 			return fmt.Errorf("resolve DT_NEEDED %s from %s: guest library is empty", needed, requester.SONAME)
 		}
-		if uint64(len(libraryData)) > processMaxFileBytes {
+		if uint64(len(libraryData)) > MaxProcessFileBytes {
 			return fmt.Errorf("resolve DT_NEEDED %s from %s: guest ELF is %d bytes; limit is %d",
-				needed, requester.SONAME, len(libraryData), processMaxFileBytes)
+				needed, requester.SONAME, len(libraryData), MaxProcessFileBytes)
 		}
 		probe, err := LoadAtVersioned(libraryData, processProbeBase, probeResolver)
 		if err != nil {
@@ -278,7 +281,8 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 	return &LinkedProcess{
 		Info: info, Interpreter: info.Interpreter, Main: mainImage, Libraries: libraries,
 		BuiltinLibraries: builtinList, Memory: memory, Entry: entry, StackPointer: stackPointer,
-		TLS: processTLSBase, Imports: imports,
+		TLS: processTLSBase, Imports: imports, Filesystem: options.Filesystem,
+		WorkingDirectory: options.WorkingDirectory,
 	}, nil
 }
 
@@ -319,7 +323,7 @@ func RunLinkedProcess(process *LinkedProcess) (*ProcessResult, error) {
 		if immediate != 0 {
 			return false, fmt.Errorf("unsupported SVC immediate %#x", immediate)
 		}
-		return handleProcessSyscall(cpu, result)
+		return handleProcessSyscallWithFilesystem(cpu, result, process.Filesystem, process.WorkingDirectory)
 	}); err != nil {
 		return nil, err
 	}

@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 571 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 572 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -690,6 +690,14 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     gitlink de Studio `6bbdce81e13ee49ee6c5908d8546914f211a83e1`, commit raíz de implementación
     `546e6f53a0f50f6cac74ee968d94ab370b059655`. Evidencia:
     `docs/evidencia/202-termux-process-entry-go.md`.
+
+    Actualización (§602, lectura de VFS desde procesos dinámicos, fecha 2026-12-05):
+    `openat`/`read`/`lseek`/`close`/`fstat`/`newfstatat` usan la VFS guest con límites explícitos;
+    un PIE sintético la lee y el PIE Termux real conserva el pase `--help`. Suites `nativearm64`
+    nativa y WASM/Node pasan; la suite amplia deja tres fallos por el `android-stub-34-full.jar`
+    ausente. Pin vigente del emulador `d88265693f9b62f11bfaa7f43739c32e7a8622f3`, gitlink de Studio
+    `7fc62b419a5df941c22d9387be568cf24a28e010`. Evidencia:
+    `docs/evidencia/203-termux-process-vfs-go.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

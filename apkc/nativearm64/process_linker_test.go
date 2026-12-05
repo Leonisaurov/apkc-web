@@ -232,6 +232,74 @@ func TestRunDynamicallyLinkedPIEThroughGoImportHandler(t *testing.T) {
 		result.Steps)
 }
 
+func TestRunDynamicallyLinkedPIEReadsAttachedGuestFilesystem(t *testing.T) {
+	data := minimalDynamicPIEWithBuiltinImport()
+	const (
+		entry      = 0x100
+		pathOffset = 0x180
+		buffer     = 0x1c0
+	)
+	program := []uint32{
+		0x58000510, // ldr x16, [literal GOT slot]
+		0xd2800540, // movz x0, #42
+		0xd63f0200, // blr x16
+		0x92800c60, // movn x0, #99 (AT_FDCWD)
+		0xd2803001, // movz x1, #pathOffset
+		0xf2a80001, // movk x1, #0x4000, lsl #16
+		0xd2800002, // movz x2, #0 (O_RDONLY)
+		0xd2800708, // movz x8, #56 (openat)
+		0xd4000001, // svc #0
+		0xaa0003f3, // mov x19, x0 (save fd)
+		0xd2803801, // movz x1, #buffer
+		0xf2a80001, // movk x1, #0x4000, lsl #16
+		0xd2800162, // movz x2, #11
+		0xd28007e8, // movz x8, #63 (read)
+		0xd4000001, // svc #0
+		0xaa0003e2, // mov x2, x0 (bytes read)
+		0xd2800020, // movz x0, #1 (stdout)
+		0xd2800808, // movz x8, #64 (write)
+		0xd4000001, // svc #0
+		0xaa1303e0, // mov x0, x19
+		0xd2800728, // movz x8, #57 (close)
+		0xd4000001, // svc #0
+		0xd2800000, // movz x0, #0
+		0xd2800ba8, // movz x8, #93 (exit)
+		0xd4000001, // svc #0
+	}
+	for i, word := range program {
+		binary.LittleEndian.PutUint32(data[entry+i*4:], word)
+	}
+	copy(data[pathOffset:], "/data/app/files/notes.txt\x00")
+	filesystem := testVirtualFiles{"/data/app/files/notes.txt": []byte("hello guest")}
+	linked, err := LinkDynamicProcess(data, []string{"/data/app/bin/probe"}, nil, ProcessLinkOptions{
+		Filesystem: filesystem, WorkingDirectory: "/data/app/files",
+		Builtins: []ProcessBuiltinLibrary{{
+			SONAME: "libgo.so",
+			Exports: map[SymbolVersion]DynamicSymbol{
+				{Name: "guest_log"}: {Address: 0x30000000, Type: elf.STT_FUNC, Binding: elf.STB_GLOBAL, Visibility: elf.STV_DEFAULT},
+			},
+			Functions: map[uint64]ImportFunc{0x30000000: func(cpu *CPU) error {
+				if cpu.X[0] != 42 {
+					return fmt.Errorf("guest_log received %#x, want 42", cpu.X[0])
+				}
+				cpu.X[0] = 0
+				return nil
+			}},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("link dynamic PIE with guest filesystem: %v", err)
+	}
+	result, err := RunLinkedProcess(linked)
+	if err != nil {
+		t.Fatalf("run dynamic PIE with guest filesystem: %v", err)
+	}
+	if result.ExitCode != 0 || string(result.Stdout) != "hello guest" || len(result.Stderr) != 0 || len(result.MissingPaths) != 0 {
+		t.Fatalf("dynamic PIE guest file result: exit=%d stdout=%q stderr=%q missing=%q",
+			result.ExitCode, result.Stdout, result.Stderr, result.MissingPaths)
+	}
+}
+
 func minimalDynamicPIEWithBuiltinImport() []byte {
 	const (
 		fileSize     = 0x400
