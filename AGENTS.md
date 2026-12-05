@@ -630,6 +630,19 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `d61af7c7fa8d298836d6890a4376162d68bb7eb7`. Evidencia:
     `docs/evidencia/197-termux-pie-real-relocations-go.md`.
 
+    Actualización (§597, importación ELF versionada, fecha 2026-12-05): el loader Go lee
+    `DT_VERSYM`/`DT_VERNEED`/`DT_VERDEF` sin section headers y carga el PIE Termux real con 64
+    imports `LIBC` de `libc.so`, tipo/binding/visibilidad contrastados, y direcciones guest inertes;
+    expone también las definiciones externas por versión para el linker siguiente. Suites
+    `nativearm64` nativa y WASM/Node pasan con AndroidX, Termux y `update-alternatives`; WASM de
+    producción 22.887.017 bytes, SHA-256
+    `057b1a1eb73214cc1aea6af3078f2678a428eacae753cc92f6587ecc058f9031`, gzip `-n -9` 5.579.797.
+    Sigue sin cargar linker64/libc ni ejecutar el entry. Pin del emulador
+    `cd3fe173a2a258d8308f53ce3caefa6e9054816a`, gitlink de Studio
+    `6bbdce81e13ee49ee6c5908d8546914f211a83e1`, commit raíz de implementación
+    `1b009dc108f752d46388998362ff9e6e246fe41c`. Evidencia:
+    `docs/evidencia/198-termux-symbol-version-go.md`.
+
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
     verificaciones, documentación y diagnóstico cuentan. No se dejan huecos por prudencia de
