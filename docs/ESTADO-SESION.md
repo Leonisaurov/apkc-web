@@ -20,9 +20,12 @@ los focos de escritura y renombrado Studio. El WASM de producción mide 24.869.3
 bytes, SHA-256 `a3a75cfe5c4e34f002a3e2b0c0e963dd8678f111aec4b4150126d4dbf235e6fc`.
 La VFS parte de unos pocos directorios y `nano`, no de una APK Termux instalada. El proceso aún no
 sale de `Runtime.exec` ni entrega esta salida a una PTY; la ROM no se guarda aquí. Detalle y comando:
-[§604](evidencia/205-termux-process-install-go.md). Gitlink Studio pendiente de registrar:
-`e1a4e774f10749bf05aa46399424ccbd87d702cd`; los commits de código/documentación de esta entrega
-quedan por crear.
+[§604](evidencia/205-termux-process-install-go.md). Gitlink Studio
+`2c601b18c1fa1a20f3b3f836a9c4d4a040edca41`; submódulo `apkc-emulador`
+`c691588292b221f5c6af2801cf9dbd762c75e997`; implementación raíz
+`5c155bbbcba6f4cc3a381cb33802a551d6eb715c`; evidencia/docs
+`6e407653d95dfa76098340112bb803249c8c4d89`; pin de Studio en raíz
+`26ba28ab59a273bebfaf8c629de9d585c1a23bed`.
 
 ### Entrega anterior: §603 — Escritura del proceso ARM64 a la ROM invitada
 
