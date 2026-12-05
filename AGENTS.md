@@ -585,6 +585,18 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     gzip `-9` 5.462.742 bytes, SHA-256
     `3a104a5c21f5a5b034efdc4bcaa6d262947e12e40e994b1d16f916f06989efa2`. Evidencia:
     `docs/evidencia/192-termux-rom-path-elf-frontier.md`.
+    Actualización (§592-§593, RELR y segunda etapa Termux, fecha 2026-12-05): el loader Go aplica
+    RELR directo/bitmap en un `ET_DYN` sintético sin secciones; la APK Termux real completa su
+    segunda etapa mediante applets ROM acotados y copia el preload sin cargarlo. Pasan las suites
+    `nativearm64` nativa y WASM/Node con DSO AndroidX/Termux reales, los tests focales de la APK y
+    la vista previa Go/WASM `--sin-ejecutar` del APK montado. El emulador sigue sin ejecutar el ELF
+    `update-alternatives` ni el DSO preload. El pin vigente del emulador es
+    `6e551c77170e5e97fe52cf8e1bc7a9f562442a70`, el gitlink vigente de Studio es
+    `2732e311e467b572d66770857963e69a40312357` y el commit raíz de implementación es
+    `b9b0ff2e6798879d538bcf89d3914490a9598f6a`. El WASM de producción mide 22.820.052 bytes,
+    SHA-256 `5db7db1f39fc2f16102692d3bc28885702d6a7eaa9038a8ed57c2948b4fbe236`, gzip `-n -9`
+    5.570.856 bytes. Evidencia: `docs/evidencia/193-elf-relr-go.md` y
+    `docs/evidencia/194-termux-second-stage-go-applets.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
