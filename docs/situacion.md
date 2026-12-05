@@ -2610,3 +2610,19 @@ La suite `nativearm64` pasa nativa y WASM/Node. `go test -C apkc ./... -count=1`
 tres por ausencia de `android-stub-34-full.jar` y uno por VCS stamping en `TestElBinarioDexa`. Esa
 prueba focal pasa con `GOFLAGS=-buildvcs=false`. La evidencia reproducible y los límites están en
 [`docs/evidencia/202-termux-process-entry-go.md`](evidencia/202-termux-process-entry-go.md).
+
+## §602 — El runner ARM64 lee y consulta archivos de la ROM invitada
+
+`ProcessLinkOptions` acepta la VFS privada y el directorio de trabajo; el `LinkedProcess` los conserva
+para sus syscalls. Un PIE ARM64 dinámico sintético abre una ruta relativa de la VFS, lee `hello guest`,
+escribe el resultado a stdout, cierra el descriptor y sale 0. El dispatcher implementa además
+`lseek`, `fstat` y `newfstatat`; la consulta de ruta lee tamaño, tipo y permisos del adaptador ROM.
+Los archivos de proceso tienen un límite de 128 MiB, el caché agregado de descriptores 128 MiB,
+256 archivos abiertos y 64 KiB por lectura. La lectura de shell conserva el límite de 1 MiB.
+
+Las suites `nativearm64` nativa y WASM/Node y los focos del filesystem pasan. El PIE real de Termux
+sigue pasando `--help` en 39.628 instrucciones, pero esa ayuda no abre archivos y el test no adjuntó
+la VFS. La suite Go amplia terminó con tres fallos por falta de `android-stub-34-full.jar`; el
+registro está en `docs/evidencia/203-termux-process-vfs-go.md`. Todavía no hay escritura de archivos,
+`mmap` file-backed, `getdents64`, `libdl` completa, constructores, procesos hijos ni conexión del runner
+a `Runtime.exec`/PTY. `--install` no está probado.

@@ -696,7 +696,8 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     un PIE sintético la lee y el PIE Termux real conserva el pase `--help`. Suites `nativearm64`
     nativa y WASM/Node pasan; la suite amplia deja tres fallos por el `android-stub-34-full.jar`
     ausente. Pin vigente del emulador `d88265693f9b62f11bfaa7f43739c32e7a8622f3`, gitlink de Studio
-    `7fc62b419a5df941c22d9387be568cf24a28e010`. Evidencia:
+    `7fc62b419a5df941c22d9387be568cf24a28e010`, commit raíz de implementación
+    `760cce664f1bed9530314f1be0a50e7e46d74ca7`. Evidencia:
     `docs/evidencia/203-termux-process-vfs-go.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8

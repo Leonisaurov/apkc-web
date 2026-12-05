@@ -7,7 +7,25 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-05
 
-### Entrega más reciente: §601 — El linker Go inicia un PIE real de Termux
+### Entrega más reciente: §602 — VFS de lectura para procesos ARM64
+
+El runner conserva `Filesystem` y `WorkingDirectory` hasta el despacho de syscalls. `openat`, `read`,
+`lseek`, `close`, `fstat` y `newfstatat` ya leen desde el ROM guest, con hasta 128 MiB por archivo y
+128 MiB agregados por descriptor; `read` limita cada llamada a 64 KiB. La VFS concreta entrega
+archivos del ROM privado y metadatos de tamaño/tipo/permisos; el shell conserva su presupuesto de
+1 MiB por fuente. Un PIE dinámico sintético lee `hello guest` desde una ruta guest y lo escribe a
+stdout. El ejecutable Termux real conserva el pase de `--help` (39.628 instrucciones, salida 0); esa
+ayuda no abre archivos. Suites completas `nativearm64` pasan en Go nativo y WASM/Node; las pruebas
+focales del adaptador pasan. Build WASM de producción: 22.925.189 bytes, SHA-256
+`75773d87d921e5e9f4128c5ed215e47da99fe39135d51640b35242fbe6c2e690`, gzip `-n -9` 5.590.604 bytes.
+La suite Go amplia termina en 127.434 s con tres fallos únicamente por
+`android-stub-34-full.jar` ausente. Mutaciones siguen en `EROFS`; no hay mmap file-backed, directorios,
+`libdl`, constructores, procesos hijos ni conexión a `Runtime.exec`/PTY. Evidencia:
+[§602](evidencia/203-termux-process-vfs-go.md). Pin del emulador `d88265693f9b62f11bfaa7f43739c32e7a8622f3`;
+gitlink de Studio `7fc62b419a5df941c22d9387be568cf24a28e010`; commit raíz de implementación
+`760cce664f1bed9530314f1be0a50e7e46d74ca7`.
+
+### Entrega anterior: §601 — El linker Go inicia un PIE real de Termux
 
 `update-alternatives --help` del paquete Termux 0.118.3 ahora corre como PIE dinámico real: el
 linker Go carga `libc.so` Android ARM64/API 26, aplica relocaciones, despacha la entrada del proceso

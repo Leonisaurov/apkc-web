@@ -169,7 +169,10 @@ ofrece Studio.
   libc Bionic Android 26 y TLS mínimo de un hilo, y ejecuta `update-alternatives --help`: 39.628
   instrucciones, 2.429 bytes de ayuda y salida 0. También corrige instrucciones ARM64 SIMD/producto
   alto observadas en Bionic y el conteo de mapas activos. No ejecuta linker64, constructores ni
-  `libdl` real; la namespace de archivos está vacía y no se probó `--install`.
+  `libdl` real; la ayuda no prueba acceso a archivos ni `--install`. §602 conecta la VFS privada al
+  runner y verifica con un PIE ARM64 sintético `openat`/`read`/`lseek`/`close` y metadata de archivo
+  (`fstat`/`newfstatat`); los datos conservan límites de ruta, 128 MiB por archivo y 128 MiB de
+  caché abierto. La VFS real del ROM aún no se ejercita desde el PIE Termux.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -555,10 +558,11 @@ comportamiento; fallos con stack y método de DEX identificables.
    `chmod` y `cd` solo cubren las operaciones probadas del perfil apt; no constituyen Bash completo.
    El FS invitado modela lecturas, metadatos, enlaces, glob y permisos acotados; no proporciona una
    raíz Android general.
-   §601 enlaza el PIE real y ejecuta `update-alternatives --help`, pero no su operación de instalación.
-   Siguiente (§602): montar un VFS Go sobre el filesystem privado del bootstrap y añadir
-   `openat`/`read`/`write`/`close`/`fstat`, `mmap` file-backed y operaciones de directorio acotadas;
-   repetir primero lecturas y `--version`, luego probar `--install` en un root guest temporal.
+   §601 enlaza el PIE real y ejecuta `update-alternatives --help`; §602 añade lectura y metadata de
+   archivos a un PIE sintético con límites. Siguiente (§603): conducir el ejecutable Termux real con
+   el VFS del bootstrap; primero medir lecturas de configuración y resolver el código de retorno de
+   rutas ausentes. Después añadir apertura/escritura transaccional, `write` de archivo y
+   `mmap` file-backed; cubrir directorios y probar `--install` solo dentro de una ROM temporal.
    Completar después funciones Go de `libdl.so`, `DT_INIT`/`DT_INIT_ARRAY`, TLS/estado de hilo y el
    resto de syscalls Bionic. Luego resolver hijos (`fork`/`waitpid`/`execvp`) y conectar el runner a
    `Runtime.exec`/Studio con entrada, salida y estado por PTY.
@@ -613,16 +617,18 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-El siguiente bloqueo del ejecutable Termux es el filesystem invitado. Implementar un VFS Go en el
-dispatcher de proceso, conectado a las rutas privadas ya extraídas por el bootstrap, y cubrir
-`openat`, `read`, `write`, `close`, `fstat`, `mmap` file-backed y operaciones de directorio con
-límites de ruta y bytes. Repetir `--version` y lecturas sobre esa namespace; después probar
-`--install` solo sobre un root guest temporal y comprobar los enlaces/archivos resultantes.
+El siguiente bloqueo es ejercitar la VFS del bootstrap con un ejecutable Termux real. §602 ya conecta
+el dispatcher con `VirtualFileSystem`/`VirtualProcessFileSystem` y cubre `openat`, `read`, `lseek`,
+`close`, `fstat` y `newfstatat` sobre una prueba PIE sintética; las mutaciones siguen cerradas. Primero
+conducir el binario real con la ROM privada y observar qué rutas pide. Después implementar escritura
+transaccional, `mmap` file-backed y lectura de directorios con límites de ruta y bytes, medir
+`--version`/lecturas y probar `--install` solo en una ROM invitada temporal.
 
 Después completar `libdl` Go con semántica de handle/símbolo, ejecutar `DT_INIT`/`DT_INIT_ARRAY` en
 orden de dependencias y ampliar TLS/estado de hilo usando pruebas Bionic reales. Luego implementar
 procesos hijos (`fork`/`waitpid`/`execve`/`execvp`) y conectar el runner con `Runtime.exec` y la PTY
-publicada en Studio. §601 solo ejecuta `update-alternatives --help`: no demuestra la instalación del
-bootstrap ni una terminal interactiva del proceso ELF. F0/F4/F7 siguen abiertos; F-Droid, ApkShare,
+publicada en Studio. §601 solo ejecuta `update-alternatives --help`; §602 prueba lectura de archivos
+en un PIE sintético y todavía no ejecuta la VFS desde Termux real. Ninguno demuestra la instalación
+del bootstrap ni una terminal interactiva del proceso ELF. F0/F4/F7 siguen abiertos; F-Droid, ApkShare,
 el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y recorridos, sin
 transferir compatibilidad por nombre.
