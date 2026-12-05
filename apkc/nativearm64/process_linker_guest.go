@@ -14,8 +14,19 @@ import (
 // absolute or working-directory-relative RUNPATH/RPATH entries. Android system libraries that are
 // not stored in the app ROM must be supplied by the Android guest profile's library opener.
 func NewGuestProcessLinkOptions(filesystem VirtualFileSystem, workingDirectory, executable string) ProcessLinkOptions {
+	return NewGuestProcessLinkOptionsWithSystemProfile(filesystem, workingDirectory, executable, nil)
+}
+
+// NewGuestProcessLinkOptionsWithSystemProfile keeps APK libraries in the app ROM and resolves
+// Android platform SONAMEs from the selected in-memory system profile.
+func NewGuestProcessLinkOptionsWithSystemProfile(filesystem VirtualFileSystem, workingDirectory, executable string,
+	profile *AndroidGuestSystemProfile) ProcessLinkOptions {
 	workingDirectory = cleanGuestWorkingDirectory(workingDirectory)
 	executable = cleanGuestExecutablePath(workingDirectory, executable)
+	builtins := []ProcessBuiltinLibrary{}
+	if profile == nil || !profile.HasLibrary("libdl.so") {
+		builtins = append(builtins, androidGuestLibdl())
+	}
 	return ProcessLinkOptions{
 		OpenLibrary: func(request ProcessLibraryRequest) ([]byte, error) {
 			if filesystem == nil {
@@ -74,7 +85,8 @@ func NewGuestProcessLinkOptions(filesystem VirtualFileSystem, workingDirectory, 
 			}
 			return nil, fmt.Errorf("%s has no bounded guest library search paths", request.Needed)
 		},
-		Builtins:         []ProcessBuiltinLibrary{androidGuestLibdl()},
+		Builtins:         builtins,
+		SystemProfile:    profile,
 		Filesystem:       filesystem,
 		WorkingDirectory: workingDirectory,
 	}

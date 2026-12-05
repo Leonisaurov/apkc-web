@@ -7,21 +7,23 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-05
 
-### Entrega más reciente: §606 — Termux ejecuta un PIE real desde la PTY
+### Entrega más reciente: §607 — Bionic resuelta desde el perfil de sistema Go
 
-El APK oficial Termux 0.118.3 crea el shell persistente por su método DEX/JNI ARM64 real. La PTY
-recibe `update-alternatives --help` y `--install` ejecutados por el PIE real; la misma ROM conserva
-94 bytes de estado, 290 de log y el enlace `editor`. El DEX/DSO real llama `waitFor` y recibe 7 tras
-`exit 7`. La libc Bionic ARM64/API 26 del SDK se inyecta en la VFS temporal de la prueba; no se inicia
-`TermuxActivity`. El proceso ELF es síncrono y la PTY no entrega stdin ni intercala stdout/stderr.
+El linker dinámico recibe `AndroidGuestSystemProfile` por API/ABI y carga sus bibliotecas desde
+memoria separada de la ROM de la app. La prueba real de Termux deja una libc falsa en el RUNPATH de
+la app y confirma que el perfil API 26 la ignora. El mismo perfil viaja por el método JNI real
+`createSubprocess`: la PTY ejecuta el PIE `update-alternatives`, guarda estado/log/enlace en la ROM
+privada, y `waitFor` recibe 7. Se confirma que `<usr>/lib/libc.so` no está en esa ROM. Go nativo y
+WASM/Node pasan; el bootstrap sin perfil conserva su fallback Go.
 
-Go nativo y Go/WASM/Node pasan el recorrido; las suites `nativearm64` completas pasan en ambos. La
-suite Go amplia pasa en 129,747 s con tres pruebas omitidas por falta de
-`android-stub-34-full.jar`. El build WASM de producción mide 22.837.814 bytes, SHA-256
-`2601cd4d9fee877faae4f1359ed0891204b7cdc37e232b7e1b6e6c9c91424571`; gzip `-n -9` mide 5.570.526
-bytes, SHA-256 `089c002819d470b6da114f4fb895516b9180eee8b813076909567521675247b5`. Detalle y comando:
-[§606](evidencia/207-termux-process-pty-elf-go.md). El siguiente paso es proveer Bionic mediante un
-perfil de sistema Android Go/WASM, sin introducir la libc por la ROM de prueba.
+El perfil actual se crea con bytes de la fixture SDK del hospedador al iniciar el test; aún no se
+empaqueta ni se entrega automáticamente al WASM del navegador. La libc es API 26 y el preview anuncia
+API 35; faltan los demás DSO del sistema y las funciones reales de `libdl`. El PIE termina en 39.634
+instrucciones y 2.429 bytes de ayuda. El build WASM mide 22.848.100 bytes, SHA-256
+`3dd781ed6e12d488b6198555b13cf8af58894bbbc1df7f20fe34a4316e089613`; gzip mide 5.574.193 bytes,
+SHA-256 `1f79194a6a8b6b58b84ff8ccff68a2ab12102318f1b662145abcff3d13143277`. Detalle:
+[§607](evidencia/208-android-system-profile-go.md). Siguiente: proveer al cliente WASM un perfil
+verificado que coincida con el API/ABI anunciado, sin leer el filesystem del hospedador.
 
 ### Entrega anterior: §603 — Escritura del proceso ARM64 a la ROM invitada
 

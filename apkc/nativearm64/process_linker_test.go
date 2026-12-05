@@ -157,13 +157,28 @@ func TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	profile, err := NewAndroidGuestSystemProfile(26, AndroidABIArm64V8A, map[string][]byte{"libc.so": libc})
+	if err != nil {
+		t.Fatalf("create Android Bionic system profile: %v", err)
+	}
+	libc[0] = 0
+	profileBytes, err := profile.OpenLibrary("libc.so")
+	if err != nil || !bytes.HasPrefix(profileBytes, []byte{0x7f, 'E', 'L', 'F'}) {
+		t.Fatalf("system profile did not keep its owned ELF bytes: prefix=%x err=%v", profileBytes[:min(4, len(profileBytes))], err)
+	}
+	profileBytes[0] = 0
+	profileBytes, err = profile.OpenLibrary("libc.so")
+	if err != nil || !bytes.HasPrefix(profileBytes, []byte{0x7f, 'E', 'L', 'F'}) {
+		t.Fatalf("system profile exposed mutable library bytes: prefix=%x err=%v", profileBytes[:min(4, len(profileBytes))], err)
+	}
 	const prefix = "/data/data/com.termux/files/usr"
 	const script = prefix + "/tmp/run-update-alternatives.sh"
 	const binary = prefix + "/bin/update-alternatives"
 	files := &testWritableProcessFiles{
 		files: map[string][]byte{
-			script: []byte("#!/system/bin/bash\nupdate-alternatives --help\n"),
-			binary: termux,
+			script:                  []byte("#!/system/bin/bash\nupdate-alternatives --help\n"),
+			binary:                  termux,
+			prefix + "/lib/libc.so": []byte("application ROM must not replace system libc"),
 		},
 		modes: map[string]uint32{binary: 0o755},
 		directories: map[string]bool{"/data": true, "/data/data": true, "/data/data/com.termux": true,
@@ -174,24 +189,38 @@ func TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker(t *testing.T) 
 		WorkingDirectory: prefix,
 		Environment:      []string{"HOME=" + prefix + "/home", "PREFIX=" + prefix, "PATH=" + prefix + "/bin"},
 		Filesystem:       files,
-		ProcessLinkOptions: &ProcessLinkOptions{
-			OpenLibrary: func(request ProcessLibraryRequest) ([]byte, error) {
-				if request.Needed != "libc.so" {
-					return nil, fmt.Errorf("fixture has no guest library %s", request.Needed)
-				}
-				return libc, nil
-			},
-			Builtins: []ProcessBuiltinLibrary{testBionicLibdlProvider()},
-		},
 	}
+	linkOptions := NewGuestProcessLinkOptionsWithSystemProfile(files, prefix, binary, profile)
+	request.ProcessLinkOptions = &linkOptions
 	result := RunVirtualProcess(request)
 	if result.ExitCode != 0 || !strings.Contains(string(result.Stdout), "Usage: update-alternatives") ||
 		!strings.Contains(string(result.Stdout), "Options:") || len(result.Stderr) != 0 || result.Steps < 12_000 {
 		t.Fatalf("shell-to-ELF process result: exit=%d steps=%d stdout=%q stderr=%q",
 			result.ExitCode, result.Steps, string(result.Stdout), string(result.Stderr))
 	}
-	t.Logf("shell dispatched and executed real Termux ELF through guest linker: exit=%d, %d ARM64 instructions, %d output bytes",
-		result.ExitCode, result.Steps, len(result.Stdout))
+	if linkOptions.SystemProfile != profile || profile.Identity() != "android-api26-arm64-v8a" ||
+		!equalStrings(profile.LibraryNames(), []string{"libc.so"}) ||
+		string(files.files[prefix+"/lib/libc.so"]) != "application ROM must not replace system libc" {
+		t.Fatalf("Android system profile resolution changed app ROM state: profile=%q libraries=%v",
+			profile.Identity(), profile.LibraryNames())
+	}
+	t.Logf("shell dispatched and executed real Termux ELF through %s without consuming app ROM libc: exit=%d, %d ARM64 instructions, %d output bytes",
+		profile.Identity(), result.ExitCode, result.Steps, len(result.Stdout))
+}
+
+func TestAndroidGuestSystemProfileRejectsInvalidIdentityAndNonPlatformSONAME(t *testing.T) {
+	if _, err := NewAndroidGuestSystemProfile(20, AndroidABIArm64V8A, map[string][]byte{"libc.so": []byte{1}}); err == nil ||
+		!strings.Contains(err.Error(), "API level") {
+		t.Fatalf("API 20 profile error=%v; want unsupported API level", err)
+	}
+	if _, err := NewAndroidGuestSystemProfile(26, "x86_64", map[string][]byte{"libc.so": []byte{1}}); err == nil ||
+		!strings.Contains(err.Error(), "ABI") {
+		t.Fatalf("x86_64 profile error=%v; want unsupported ABI", err)
+	}
+	if _, err := NewAndroidGuestSystemProfile(26, AndroidABIArm64V8A, map[string][]byte{"../libc.so": []byte{1}}); err == nil ||
+		!strings.Contains(err.Error(), "allowed Android system library SONAME") {
+		t.Fatalf("path-like system SONAME error=%v; want rejection", err)
+	}
 }
 
 func TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState(t *testing.T) {

@@ -1,5 +1,9 @@
 # §606 — Termux lanza un ELF ARM64 real desde su PTY
 
+**Nota histórica:** esta medición puso la libc API 26 en la ROM temporal. §607 cambió la ruta de
+prueba para resolverla desde un perfil Android Go separado y verificar que no aparece en la ROM.
+El comando y los resultados actuales están en [§607](208-android-system-profile-go.md).
+
 ## Recorrido
 
 La ruta JNI real de Termux `createSubprocess` entrega ahora la VFS privada y el resolvedor ELF al

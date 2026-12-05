@@ -47,6 +47,8 @@ type ProcessBuiltinLibrary struct {
 type ProcessLinkOptions struct {
 	OpenLibrary      ProcessLibraryOpener
 	Builtins         []ProcessBuiltinLibrary
+	// SystemProfile takes precedence for Android platform SONAMEs; app libraries remain in OpenLibrary.
+	SystemProfile    *AndroidGuestSystemProfile
 	Filesystem       VirtualFileSystem
 	WorkingDirectory string
 	ExecutablePath   string
@@ -143,19 +145,28 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 			ordered = append(ordered, node)
 			return nil
 		}
-		if options.OpenLibrary == nil {
+		var libraryData []byte
+		var err error
+		if options.SystemProfile != nil && isGuestSystemLibrary(needed) {
+			libraryData, err = options.SystemProfile.OpenLibrary(needed)
+			if err != nil {
+				return fmt.Errorf("resolve Android system dependency %s from %s using %s: %w",
+					needed, requester.SONAME, options.SystemProfile.Identity(), err)
+			}
+		} else if options.OpenLibrary == nil {
 			return fmt.Errorf("%s needs %s, but no guest library opener is configured", requester.SONAME, needed)
-		}
-		request := ProcessLibraryRequest{
-			RequesterSONAME: requester.SONAME,
-			ExecutablePath:  options.ExecutablePath,
-			Needed:          needed,
-			RunPath:         append([]string(nil), requester.RunPath...),
-			RPath:           append([]string(nil), requester.RPath...),
-		}
-		libraryData, err := options.OpenLibrary(request)
-		if err != nil {
-			return fmt.Errorf("resolve DT_NEEDED %s from %s: %w", needed, requester.SONAME, err)
+		} else {
+			request := ProcessLibraryRequest{
+				RequesterSONAME: requester.SONAME,
+				ExecutablePath:  options.ExecutablePath,
+				Needed:          needed,
+				RunPath:         append([]string(nil), requester.RunPath...),
+				RPath:           append([]string(nil), requester.RPath...),
+			}
+			libraryData, err = options.OpenLibrary(request)
+			if err != nil {
+				return fmt.Errorf("resolve DT_NEEDED %s from %s: %w", needed, requester.SONAME, err)
+			}
 		}
 		if len(libraryData) == 0 {
 			return fmt.Errorf("resolve DT_NEEDED %s from %s: guest library is empty", needed, requester.SONAME)

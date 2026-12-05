@@ -2703,6 +2703,23 @@ no está `android-stub-34-full.jar`. El WASM de producción mide 22.837.814 byte
 El test usa una ROM privada mínima y coloca en ella la libc Bionic ARM64/API 26 de la SDK. No inicia
 `TermuxActivity`; el perfil Android todavía no suministra Bionic del sistema automáticamente. El ELF
 corre síncrono: la PTY no entrega stdin y concatena stdout antes que stderr cuando termina. Tampoco
-hay `execve`/hijos, `mmap` file-backed ni compatibilidad general de shell. Detalle y reproducción:
-[§606](evidencia/207-termux-process-pty-elf-go.md). Siguiente: un perfil Go/WASM de sistema Android
-que resuelva Bionic por API y ABI sin copiar bibliotecas desde el hospedador.
+hay `execve`/hijos, `mmap` file-backed ni compatibilidad general de shell. Detalle histórico y
+reproducción de aquella medición: [§606](evidencia/207-termux-process-pty-elf-go.md). §607 añade el
+perfil de sistema Go separado de la ROM.
+
+## §607 — Bionic sale de la ROM privada
+
+`AndroidGuestSystemProfile` valida y conserva bibliotecas ARM64 ET_DYN en memoria Go bajo una
+identidad API/ABI. El linker resuelve allí los SONAME de Android antes de consultar rutas de la app;
+los DSO privados siguen viniendo de la ROM. Cuando se configura, la máquina Dalvik pasa el perfil
+por `Runtime.exec`, `ProcessBuilder.start` y el `createSubprocess` JNI de Termux. Con la libc Bionic API 26 del SDK, el
+PIE real de Termux ejecuta `--help` y `--install` desde la PTY DEX/JNI; quedan salida, estado, log y
+enlace en la ROM, y la ROM no contiene `libc.so`. Go nativo y WASM/Node pasan; el WASM de producción
+mide 22.848.100 bytes (gzip 5.574.193). El bootstrap sin perfil conserva su fallback Go.
+
+La prueba aún carga los bytes desde una fixture del SDK al iniciar el test; no hay paquete de
+sistema ni provisión automática para el navegador. Es una libc API 26 dentro de un preview que
+anuncia API 35, con una sola biblioteca incluida en el perfil y `libdl` Go parcial. No prueba el
+linker Android real ni compatibilidad general. La siguiente entrega debe proporcionar un perfil de
+API/ABI compatible al runtime WASM sin depender de rutas del hospedador, y después usarlo al
+conducir `TermuxActivity`. Detalle: [§607](evidencia/208-android-system-profile-go.md).

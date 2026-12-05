@@ -180,9 +180,10 @@ ofrece Studio.
   `ProcessBuilder.start`. §606 conecta la PTY de `createSubprocess` DEX/JNI real de Termux con el
   shell AST Go: el PIE `update-alternatives --help` escribe su salida en el maestro, `--install`
   escribe estado/log/enlace en esa ROM y `exit 7` llega a `waitFor`. La libc Bionic API 26 sigue
-  inyectada como archivo guest; no se arranca `TermuxActivity`, no se ejecuta linker64 y la PTY mezcla
-  stdout antes que stderr al terminar cada ELF síncrono. La prueba no es una instalación APK
-  completa.
+  inyectada como archivo guest en esa medición. §607 la resuelve desde `AndroidGuestSystemProfile`
+  en memoria Go y confirma que no está en la ROM privada; la fixture es API 26 aunque el preview
+  anuncia API 35. No se arranca `TermuxActivity`, no se ejecuta linker64 y la PTY mezcla stdout antes
+  que stderr al terminar cada ELF síncrono. La prueba no es una instalación APK completa.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -571,10 +572,11 @@ comportamiento; fallos con stack y método de DEX identificables.
    §601 enlaza el PIE real y ejecuta `update-alternatives --help`; §602 añade lectura y metadata de
    archivos a un PIE sintético con límites; §603 añade escritura; §604 completa el `--install` del
    PIE real en una VFS mínima; §605 conecta el runner con `Runtime.exec`; §606 ejecuta el mismo PIE
-   desde el PTY DEX/JNI real de Termux y conserva su estado en la ROM privada. Siguiente: definir un
-   perfil de sistema Android Go que provea Bionic invitada por API/ABI sin depender de archivos del
-   hospedador, y repetir este flujo sin inyectar `libc.so` al ROM de prueba. Después conducir esa
-   shell desde `TermuxActivity` y transportar stdin, salida intercalada y estado por la sesión PTY.
+   desde el PTY DEX/JNI real de Termux y conserva su estado en la ROM privada; §607 define y conecta
+   un perfil Go de sistema API/ABI, con libc Bionic en memoria y fuera de esa ROM. Siguiente: cargar
+   un perfil del mismo API/ABI que anuncia el runtime WASM desde un artefacto de origen confiable y
+   reproducible, sin depender de rutas del hospedador. Después conducir esa shell desde
+   `TermuxActivity` y transportar stdin, salida intercalada y estado por la sesión PTY.
    Implementar `execve`/hijos, `mmap` file-backed y persistencia según llamadas observadas. No
    presentar este fixture como instalación completa del bootstrap.
    Completar después funciones Go de `libdl.so`, `DT_INIT`/`DT_INIT_ARRAY`, TLS/estado de hilo y el
@@ -631,19 +633,18 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-§606 cerró el transporte de salida para el caso medido: la APK Termux crea `sh -l` por DEX/JNI; el
-shell resuelve y ejecuta el PIE `update-alternatives` real desde PATH; la PTY recibe `--help` y el
-mensaje de `--install`; la ROM conserva 94 bytes de estado, 290 bytes de log y el enlace `editor`; y
-`waitFor` devuelve 7 al salir. Go nativo y WASM/Node pasan el recorrido con fixtures reales. El test
-deja la libc Bionic API 26 en la ROM privada de prueba y llama `createSubprocess` desde el método DEX
-real, sin iniciar `TermuxActivity`. El siguiente corte es el perfil Android invitado: resolver Bionic
-por API/ABI como archivos del sistema Go/WASM, y repetir el PIE sin inyectar la libc en el ROM de la
-app. Luego conducir ese shell desde la Activity Termux y transportar stdin, salida intercalada y
-estado por la sesión PTY.
+§607 amplió §606: el linker resuelve `libc.so` por `AndroidGuestSystemProfile` fuera de la VFS privada;
+el mismo APK/DEX/DSO y PIE ejecutan por la PTY real y `waitFor` devuelve 7. El objeto comprueba ABI,
+API declarada, ELF, SONAME, tamaño y propiedad de bytes. El test carga el perfil desde la fixture
+SDK del hospedador al iniciar el proceso Go y no introduce la libc a la ROM. Todavía no hay un
+artefacto de perfil entregado al navegador; la libc medida es API 26 y el preview anuncia API 35.
+Siguiente: proporcionar un perfil compatible con el nivel API/ABI del runtime al Go/WASM desde un
+artefacto reproducible; después conducir el shell desde `TermuxActivity` y transportar stdin, salida
+intercalada y estado por la sesión PTY.
 
 Después ampliar `libdl` Go con semántica de handles, ejecutar `DT_INIT`/`DT_INIT_ARRAY` en orden de
 dependencias y ampliar TLS/estado de hilo con casos Bionic. `execve`/hijos, `mmap` file-backed,
-señales y `termios` siguen pendientes. §606 no demuestra el bootstrap Termux completo, soporte
+señales y `termios` siguen pendientes. §606-§607 no demuestran el bootstrap Termux completo, soporte
 arbitrario de ELFs, ART ni instalación Android. F0/F4/F7 siguen abiertos; F-Droid, ApkShare,
 el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y recorridos, sin
 transferir compatibilidad por nombre.
