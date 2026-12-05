@@ -2634,6 +2634,27 @@ de probar la ROM privada real. Tampoco hay `mmap` file-backed, lectura de direct
 `Runtime.exec`/PTY ni persistencia de la ROM en el editor. Evidencia:
 [`docs/evidencia/204-termux-process-vfs-write-go.md`](evidencia/204-termux-process-vfs-write-go.md).
 
+## §604 — Termux real instala una alternativa dentro de la VFS ARM64
+
+La fixture Termux 0.118.3 ahora completa `update-alternatives --install` con libc Bionic ARM64/API 26
+del SDK. Tras verificar los seis argumentos guest, el proceso ejecuta 142.910 instrucciones y sale
+0; escribe 94 bytes de estado, 290 bytes de log y crea los dos symlinks esperados. Se amplió el
+dispatcher con `getdents64`, `getrandom`, `unlinkat`, `symlinkat` y `renameat`; la enumeración de
+directorios y las mutaciones del adaptador quedan confinadas a la VFS privada. Una operación interna
+de Bionic marca con bit 55 un puntero de heap; el guest lo resuelve solo cuando quitar ese bit deja
+un rango ya mapeado.
+
+Las suites completas `nativearm64` pasan en Go nativo y WASM/Node, y pasan los focos Studio de
+escritura y renombrado. El WASM de producción mide 24.869.357 bytes, SHA-256
+`e17384a676155e86f4c9f8d5f5b1a029cf0d6e19c8e2ab36cd08fc0d246ec73a`; gzip mide 6.134.473 bytes,
+SHA-256 `a3a75cfe5c4e34f002a3e2b0c0e963dd8678f111aec4b4150126d4dbf235e6fc`.
+
+La prueba usa una VFS pequeña preparada con directorios y `nano`; no instala la APK Termux ni
+persiste una ROM en Studio. El proceso `Runtime.exec` normal todavía no arranca este PIE y la PTY no
+recibe esta salida. No ejecuta el linker Android, no tiene Bionic completo ni un scheduler de hijos.
+Próxima frontera: conectar el runner al proceso invitado y a la PTY, y repetirlo desde la ruta normal
+de Termux. Evidencia: [§604](evidencia/205-termux-process-install-go.md).
+
 ## §602 — El runner ARM64 lee y consulta archivos de la ROM invitada
 
 `ProcessLinkOptions` acepta la VFS privada y el directorio de trabajo; el `LinkedProcess` los conserva

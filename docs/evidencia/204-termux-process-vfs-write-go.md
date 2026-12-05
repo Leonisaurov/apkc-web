@@ -34,6 +34,10 @@ interactiva. El runner tampoco está conectado todavía a `Runtime.exec`/PTY del
 modificación se queda en la ROM en memoria de la corrida y el guardado/importación de esa ROM en
 Studio no se mide aquí.
 
+Esta es una medición histórica de la frontera antes de corregir `CCMP`, incorporar las syscalls que
+pedía el ELF y resolver el alias de memoria observado en Bionic. La prueba focal actual completa la
+operación; el resultado nuevo está en [§604](205-termux-process-install-go.md).
+
 Comprobaciones reproducibles en este workspace (Go 1.27.4, SDK/JDK cargados y temporales bajo
 `.cache`):
 
@@ -46,9 +50,9 @@ export APKC_TERMUX_ELF_FIXTURE=/workspace/.cache/apkc-web/fixtures/termux-0.118.
 export APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE=/workspace/.cache/apkc-web/fixtures/termux-0.118.3-arm64/update-alternatives
 export APKC_ANDROID_BIONIC_LIBC_FIXTURE=/workspace/.cache/apkc-env/android-sdk/build-tools/34.0.0/renderscript/lib/intermediates/arm64-v8a/libc.so
 go test -C apkc ./nativearm64 -count=1
-go test -C apkc ./nativearm64 -run '^TestRunRealTermuxUpdateAlternativesInstallFrontier$' -count=1 -v
+go test -C apkc ./nativearm64 -run '^TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState$' -count=1 -v
 GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -C apkc ./nativearm64 -count=1 -exec=/workspace/.toolchains/go1.27.4/lib/wasm/go_js_wasm_exec
-GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -C apkc ./nativearm64 -run '^TestRunRealTermuxUpdateAlternativesInstallFrontier$' -count=1 -exec=/workspace/.toolchains/go1.27.4/lib/wasm/go_js_wasm_exec -v
+GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -C apkc ./nativearm64 -run '^TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState$' -count=1 -exec=/workspace/.toolchains/go1.27.4/lib/wasm/go_js_wasm_exec -v
 go test -C apkc . -run 'TestFilesystemVirtualDalvikWritesProcessFilesOnlyInsidePrivateROM|TestFilesystemVirtualDalvikRejectsOversizedShellSourcesBeforeCopy' -count=1
 go test -C apkc ./... -count=1
 GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -C apkc -trimpath -ldflags='-s -w' -o /workspace/.cache/apkc-web/artifacts/apkc-termux-process-write.wasm .

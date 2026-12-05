@@ -46,7 +46,9 @@ segunda etapa desde la ROM invitada (§589). La instalación se detiene porque e
 admite `2>&1`; Termux limpia el prefijo parcial y no queda instalado. Studio ya muestra PTY publicadas
 y permite enviar texto por línea a una sesión activa (§590), pero no es entrada de teclado en
 streaming y todavía no se ha probado con una sesión Termux real en navegador. Termux no queda
-funcional.
+funcional. Un runner ARM64 separado ejecuta el binario real `update-alternatives --install` sobre una
+VFS pequeña y verifica el archivo de estado, el log y dos enlaces simbólicos (§604); esa ruta todavía
+no forma parte del ciclo normal de Termux.
 Esto no equivale a Bionic/ART completos. Godot, juegos
 nativos y APKs arbitrarias no se consideran compatibles como apps funcionales. Studio puede
 compilar, firmar, descargar y verificar AAB con el backend Go; aún no los convierte en APK

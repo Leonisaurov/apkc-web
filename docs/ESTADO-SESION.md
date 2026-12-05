@@ -7,25 +7,30 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-05
 
-### Entrega más reciente: §603 — Escritura del proceso ARM64 a la ROM invitada
+### Entrega más reciente: §604 — Termux real instala una alternativa en la VFS guest
 
-El runner tiene una capability opcional de escritura: conserva `EROFS` con filesystems de solo
-lectura, y admite `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`, `O_WRONLY`/`O_RDWR`, `umask` y `write`
-con límites por llamada, archivo, caché y cantidad de descriptores. El adaptador escribe solo en la
-ROM privada del paquete; resuelve symlinks dentro del paquete y no crea padres. Un PIE sintético
-crea `written.txt`, guarda `hello write` y sale 0; las pruebas verifican bytes/modo y los casos de
-truncado, append, exclusividad, acceso y rutas rechazadas. `nativearm64` pasa en Go nativo y
-WASM/Node; los focos Studio pasan. Build WASM: 24.859.320 bytes, SHA-256
-`bfeadc5f32e1e23b8870887c53f8a887116fd523201d932b60b084b49bcd7f44`, gzip `-n -9` 6.132.942 bytes.
-La suite amplia termina en 118.674 s con tres pruebas por el JAR Android stub ausente; detalles:
-[§603](evidencia/204-termux-process-vfs-write-go.md). `update-alternatives --install` sigue pendiente:
-el test de frontera ejecuta el ELF real con `--install`, confirma los seis argumentos en el stack y
-conecta una VFS de prueba; el binario retorna `Usage` 0 tras 39.615 instrucciones sin mutar `nano`,
-tanto nativo como WASM/Node. La instalación no se alcanza. Siguiente: diagnosticar por qué el ELF no
-despacha `--install`; después conducirlo contra ROM temporal y completar las operaciones que
-solicite. Pin del emulador `7e71aa5578d355de17d171c346e5194f02f8efe9`; gitlink de Studio
-`e1a4e774f10749bf05aa46399424ccbd87d702cd`; commit raíz de implementación
-`60b7ee4b53e500e42fc04bea480d8ac1fb3ebbe7`.
+`update-alternatives --install` del PIE Termux 0.118.3 ahora termina con código 0 tras 142.910
+instrucciones ARM64, deja 94 bytes de estado y 290 bytes de log, y crea los dos enlaces simbólicos
+esperados. La prueba usa la libc Bionic ARM64/API 26 real y seis argumentos verificados en el stack.
+Se añadieron enumeración limitada de directorios, `getrandom`, unlink, symlink y rename a las
+syscalls de proceso, junto con las instrucciones SIMD y la resolución acotada de punteros del
+asignador Bionic. Las suites completas `nativearm64` pasan en Go nativo y WASM/Node; pasan también
+los focos de escritura y renombrado Studio. El WASM de producción mide 24.869.357 bytes, SHA-256
+`e17384a676155e86f4c9f8d5f5b1a029cf0d6e19c8e2ab36cd08fc0d246ec73a`; gzip `-n -9` mide 6.134.473
+bytes, SHA-256 `a3a75cfe5c4e34f002a3e2b0c0e963dd8678f111aec4b4150126d4dbf235e6fc`.
+La VFS parte de unos pocos directorios y `nano`, no de una APK Termux instalada. El proceso aún no
+sale de `Runtime.exec` ni entrega esta salida a una PTY; la ROM no se guarda aquí. Detalle y comando:
+[§604](evidencia/205-termux-process-install-go.md). Gitlink Studio pendiente de registrar:
+`e1a4e774f10749bf05aa46399424ccbd87d702cd`; los commits de código/documentación de esta entrega
+quedan por crear.
+
+### Entrega anterior: §603 — Escritura del proceso ARM64 a la ROM invitada
+
+La capacidad de escritura conserva `EROFS` para VFS de solo lectura y limita operaciones y bytes.
+La prueba del PIE sintético escribe `written.txt`; el fixture real aún retornaba `Usage` en aquella
+medición. El diagnóstico y la ejecución completa de `--install` quedaron registrados después en
+[§604](evidencia/205-termux-process-install-go.md); el detalle histórico está en
+[§603](evidencia/204-termux-process-vfs-write-go.md).
 
 ### Entrega anterior: §602 — VFS de lectura para procesos ARM64
 
