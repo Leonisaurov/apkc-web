@@ -677,6 +677,20 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `1c7945979e4413c6feb015f3657e8d7f5c10d9d6`. Evidencia:
     `docs/evidencia/201-termux-bionic-memory-functions-go.md`.
 
+    Actualización (§601, entry dinámico real de Termux, fecha 2026-12-05): el linker Go carga el PIE
+    `update-alternatives`, libc Bionic ARM64/API 26 y TLS mínimo, y ejecuta `--help` en 39.628
+    instrucciones con salida 0 y 2.429 bytes. Se añaden `UMULH`/`SMULH`, SIMD `SHL`/`ADD`/lógica,
+    `UMOV` y `RBIT`; `mmap` ahora descuenta rangos liberados o reemplazados. Suites `nativearm64`
+    nativa y WASM/Node pasan con cuatro fixtures reales. WASM de producción 22.922.675 bytes,
+    SHA-256 `69ae204631a1e2c483eef075ff80b67bea578dc484e25ce56dae3e6dadf47e59`, gzip `-n -9`
+    5.590.097 bytes. El paquete raíz general tiene tres pruebas bloqueadas por
+    `android-stub-34-full.jar` ausente y `TestElBinarioDexa` por VCS stamping; esa focal pasa con
+    `GOFLAGS=-buildvcs=false`. Quedan VFS, instalación, `libdl` real, constructores, procesos hijos
+    y conexión a `Runtime.exec`/PTY. Pin del emulador `cd3fe173a2a258d8308f53ce3caefa6e9054816a`,
+    gitlink de Studio `6bbdce81e13ee49ee6c5908d8546914f211a83e1`, commit raíz de implementación
+    `546e6f53a0f50f6cac74ee968d94ab370b059655`. Evidencia:
+    `docs/evidencia/202-termux-process-entry-go.md`.
+
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
     verificaciones, documentación y diagnóstico cuentan. No se dejan huecos por prudencia de
