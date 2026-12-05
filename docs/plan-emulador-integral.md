@@ -144,6 +144,10 @@ ofrece Studio.
   señales, `SIGWINCH`, `termios` completo, scheduler y procesos arbitrarios. §592 implementa RELR
   dinámico con carga ET_DYN sintética sin section headers; el barrido de 50 bibliotecas reales no
   encontró RELR ni APS2. APS2 continúa pendiente.
+  §594 inspecciona el ELF real `bin/update-alternatives`: es PIE `ET_DYN`, entra en `0x5b50`, usa
+  `/system/bin/linker64`, necesita `libc.so` y tiene 84 relocaciones RELA, además de imports
+  `fork`/`waitpid`/`execvp`. No se ejecutó; el test exporta la misma fixture por una variable de
+  entorno para que `readelf` mida el binario extraído por JNI.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -529,10 +533,11 @@ comportamiento; fallos con stack y método de DEX identificables.
    `chmod` y `cd` solo cubren las operaciones probadas del perfil apt; no constituyen Bash completo.
    El FS invitado modela lecturas, metadatos, enlaces, glob y permisos acotados; no proporciona una
    raíz Android general.
-   Siguiente: fijar la inspección del ELF `update-alternatives` real (`e_type`, entrada, `PT_INTERP`,
-   `DT_NEEDED` y relocaciones); después cargar un `ET_EXEC` mínimo, formar `argv/envp/auxv` y probar un
-   ciclo AArch64 con `write`/`exit` Go antes del linker Android y las syscalls/Bionic. Luego avanzar
-   por cada error de bootstrap e integrar la PTY real con entrada/salida/estado en Studio. Después:
+   Siguiente (§594): lanzar un PIE sintético Go autocontenido sin imports ni `PT_INTERP`, construir
+   `argv/envp/auxv` y verificar `write`/`exit` con syscalls Go; comprobar que el ELF real que pide
+   `/system/bin/linker64` falla de forma explícita hasta integrar el linker invitado. Después abordar
+   las relocaciones/imports Bionic reales, `fork`/`waitpid`/`execvp`, el resto de errores bootstrap y
+   la integración de la PTY Termux con entrada/salida/estado en Studio. Después:
    señales, `termios`, `SIGWINCH`,
    concurrencia y x86_64; Godot y un juego son pruebas de estrés. El host de este entorno no tiene
    ART, adb, emulator ni KVM.

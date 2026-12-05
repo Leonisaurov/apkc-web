@@ -7,7 +7,21 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-05
 
-### Entrega más reciente: §593 — Termux completa la segunda etapa con applets Go acotados
+### Entrega más reciente: §594 — El ELF Termux real necesita linker64
+
+La APK oficial devuelve `bin/update-alternatives` desde el ZIP de `getZip` JNI. Su ELF ARM64 tiene
+42.480 bytes, SHA-256 `48f05e7daa2a947e063bdc6d478eede77619ac7d5aa2114c5bc92cf9c04d43ce`, es PIE
+`ET_DYN` con entry `0x5b50` y `PT_INTERP=/system/bin/linker64`. Importa `libc.so`, declara 24
+relocaciones `.rela.dyn` (20 `RELATIVE`, cuatro `GLOB_DAT`) y 60 `JUMP_SLOT`; además usa
+`fork`/`waitpid`/`execvp`. La prueba JNI exporta la fixture mediante
+`APKC_TERMUX_UPDATE_ALTERNATIVES_OUT`; `readelf -h -l -d -r` valida el inventario. No se ejecutó.
+
+Próximo corte: lanzar primero un PIE sintético Go autocontenido sin imports ni `PT_INTERP`, armar
+`argv/envp/auxv` y probar syscalls Go `write`/`exit`; rechazar por ahora el linker64 solicitado por
+el ejecutable real. Luego implementar el linker Android y Bionic suficiente para sus relocaciones e
+imports y modelar `fork`/`waitpid`/`execvp`. Evidencia: [§594](evidencia/195-termux-update-alternatives-elf.md).
+
+### Entrega anterior: §593 — Termux completa la segunda etapa con applets Go acotados
 
 La APK ARM64 oficial Termux 0.118.3 pasa el script de segunda etapa real con el AST Go y las
 operaciones ROM acotadas `update-alternatives --install`, `mkdir -p`, `rm -f` y `cp -a`. El estado
@@ -30,11 +44,9 @@ en `navegador-sim.js` el contrato v2 de la APK Termux real: layout, 13 nodos y m
 las bibliotecas AndroidX y Termux reales continúan pasando por RELA. APS2 sigue pendiente y aún no
 hay una fixture de tercero con RELR.
 
-Siguiente corte: fijar `e_type`, entrada, `PT_INTERP`, `DT_NEEDED` y relocaciones del ELF real de
-`update-alternatives`; luego cargar un `ET_EXEC` ARM64 mínimo, construir `argv/envp/auxv` y probar
-`write`/`exit` con syscalls Go antes de abordar el linker Android y Bionic. Después seguir con los
-postinsts pendientes e integrar la PTY de Termux con entrada/salida/estado en Studio. Evidencia:
-[§592](evidencia/193-elf-relr-go.md) y [§593](evidencia/194-termux-second-stage-go-applets.md).
+El detalle de §593 sigue siendo el límite de la ruta de instalación: el bootstrap termina, pero
+Termux no inicia aún su linker, el preload ni una terminal en el DOM. Véase el nuevo corte §594 para
+el orden de implementación del runner PIE.
 
 ### Entrega anterior: §591 — Termux llega al primer ELF del PATH ROM
 

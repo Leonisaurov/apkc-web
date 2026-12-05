@@ -2495,3 +2495,15 @@ instalación completa o una terminal conectada a la UI. Evidencia:
 El WASM de producción también se ejecutó contra esa APK montada en `shim/navegador-sim.js` y
 devolvió el contrato de vista previa v2, 13 nodos y metadatos de ambas `.so`. Fue `--sin-ejecutar`:
 no ejecuta el DEX ni código nativo y no sustituye las pruebas Go nativas del bootstrap.
+
+## §594 — `update-alternatives` real requiere el linker Android
+
+El test JNI exporta `bin/update-alternatives` desde el ZIP ARM64 real a una fixture bajo demanda.
+`readelf` confirma un PIE ELF64 little-endian AArch64 (`ET_DYN`), entry `0x5b50`,
+`PT_INTERP=/system/bin/linker64`, dependencia única `libc.so` y 84 relocaciones RELA: 20
+`RELATIVE`, cuatro `GLOB_DAT` y 60 `JUMP_SLOT`. El archivo mide 42.480 bytes, SHA-256
+`48f05e7daa2a947e063bdc6d478eede77619ac7d5aa2114c5bc92cf9c04d43ce`. Sus imports incluyen
+`fork`, `waitpid` y `execvp`, así que el runner inicial `write`/`exit` no completará por sí mismo
+este postinst. No se intentó ejecutar el binario. La siguiente prueba será un PIE sintético sin
+imports ni `PT_INTERP`, con pila inicial y syscalls Go; luego se abordará el linker solicitado por
+el ELF real. Evidencia y comando de extracción: [`docs/evidencia/195-termux-update-alternatives-elf.md`](evidencia/195-termux-update-alternatives-elf.md).
