@@ -643,6 +643,19 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `1b009dc108f752d46388998362ff9e6e246fe41c`. Evidencia:
     `docs/evidencia/198-termux-symbol-version-go.md`.
 
+    Actualización (§598, ejecución de Bionic real en el CPU Go, fecha 2026-12-05): con la `libc.so`
+    AArch64/API 26 del SDK, el loader mapea 1.848 relocaciones y conserva 1.313 exports; los cinco
+    imports versionados de `libdl.so` quedan como direcciones inertes. El CPU Go ejecuta el `strlen`,
+    `strcmp` y `strcpy` reales (9 bytes/20 instrucciones, comparación 0/-16 y copia de 10 bytes).
+    Se corrigen `BICS` y se añaden `REV`/`CLZ`. Suites `nativearm64` nativa y WASM/Node pasan con
+    AndroidX, Termux, el PIE real y la libc del SDK; WASM de producción 22.890.601 bytes, SHA-256
+    `26193b4cdd793be201849fc5735426a82df192e92366665d68b233c51eea60b8`, gzip `-n -9` 5.583.344.
+    No se ejecuta el proceso Termux ni se carga `libdl` real. Pin del emulador
+    `cd3fe173a2a258d8308f53ce3caefa6e9054816a`, gitlink de Studio
+    `6bbdce81e13ee49ee6c5908d8546914f211a83e1`, commit raíz
+    `f2a9651b818e01d6787f1f68f91108e8240c6048`. Evidencia:
+    `docs/evidencia/199-termux-bionic-string-functions-go.md`.
+
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
     verificaciones, documentación y diagnóstico cuentan. No se dejan huecos por prudencia de
