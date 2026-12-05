@@ -142,7 +142,7 @@ func TestRunRealTermuxUpdateAlternativesHelp(t *testing.T) {
 		result.ExitCode, result.Steps, len(result.Stdout))
 }
 
-func TestRunRealTermuxUpdateAlternativesInstallFrontier(t *testing.T) {
+func TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState(t *testing.T) {
 	termuxPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE")
 	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
 	if termuxPath == "" || libcPath == "" {
@@ -202,18 +202,43 @@ func TestRunRealTermuxUpdateAlternativesInstallFrontier(t *testing.T) {
 	if err != nil {
 		t.Fatalf("execute real Termux update-alternatives --install: %v", err)
 	}
-	if result.ExitCode != 0 || !strings.HasPrefix(string(result.Stdout), "Usage: update-alternatives") || len(result.Stderr) != 0 {
-		t.Fatalf("unexpected --install frontier: exit=%d steps=%d stdout=%q stderr=%q",
+	wantOutput := "update-alternatives: using " + nano + " to provide " + prefix + "/bin/editor (editor) in auto mode\n"
+	if result.ExitCode != 0 || string(result.Stdout) != wantOutput || len(result.Stderr) != 0 || result.Steps < 100_000 {
+		t.Fatalf("unexpected --install result: exit=%d steps=%d stdout=%q stderr=%q",
 			result.ExitCode, result.Steps, string(result.Stdout), string(result.Stderr))
 	}
-	if len(files.files) != 1 || string(files.files[nano]) != "#!/system/bin/sh\n" {
-		t.Fatalf("--install changed the guest filesystem before reaching its command: %v", files.files)
+	statePath := prefix + "/var/lib/dpkg/alternatives/editor"
+	logPath := prefix + "/var/log/alternatives.log"
+	if string(files.files[nano]) != "#!/system/bin/sh\n" || len(files.files[statePath]) == 0 || len(files.files[logPath]) == 0 {
+		t.Fatalf("--install did not persist all expected guest files: %v", files.files)
 	}
-	if !equalStrings(result.MissingPaths, []string{"/proc/sys/vm/overcommit_memory", "/sys/devices/system/cpu/online"}) {
+	wantLinks := map[string]string{
+		prefix + "/etc/alternatives/editor": prefix + "/bin/nano",
+		prefix + "/bin/editor":              prefix + "/etc/alternatives/editor",
+	}
+	if len(files.links) != len(wantLinks) {
+		t.Fatalf("guest alternatives links=%v; want %v", files.links, wantLinks)
+	}
+	for path, target := range wantLinks {
+		if files.links[path] != target {
+			t.Fatalf("guest link %q points to %q; want %q", path, files.links[path], target)
+		}
+	}
+	wantMissingPaths := []string{
+		"/proc/sys/vm/overcommit_memory",
+		"/sys/devices/system/cpu/online",
+		prefix + "/var/lib/dpkg/alternatives/editor",
+		prefix + "/etc/alternatives/editor",
+		prefix + "/etc/alternatives/editor",
+		prefix + "/etc/alternatives/editor",
+		prefix + "/bin/editor",
+		prefix + "/bin/editor",
+	}
+	if !equalStrings(result.MissingPaths, wantMissingPaths) {
 		t.Fatalf("--install queried unexpected missing guest paths: %v", result.MissingPaths)
 	}
-	t.Logf("real --install argv is intact, but current ELF execution returns usage after %d instructions without mutating the VFS",
-		result.Steps)
+	t.Logf("executed real Termux --install to completion: exit=%d, %d ARM64 instructions, %d state bytes, %d log bytes, %d guest symlinks",
+		result.ExitCode, result.Steps, len(files.files[statePath]), len(files.files[logPath]), len(files.links))
 }
 
 func TestLinkDynamicProcessRejectsUnavailableVersionedSymbol(t *testing.T) {

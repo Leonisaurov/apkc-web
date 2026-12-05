@@ -117,6 +117,8 @@ func (m *Memory) region(addr uint64, size int) (*memoryRegion, int, error) {
 	if size < 0 {
 		return nil, 0, fmt.Errorf("negative guest memory size")
 	}
+	// Android AArch64 enables top-byte-ignore for tagged user pointers.
+	addr &= 0x00ffffffffffffff
 	for i := range m.regions {
 		r := &m.regions[i]
 		if addr < r.base {
@@ -125,6 +127,22 @@ func (m *Memory) region(addr uint64, size int) (*memoryRegion, int, error) {
 		off := addr - r.base
 		if off <= uint64(len(r.data)) && uint64(size) <= uint64(len(r.data))-off {
 			return r, int(off), nil
+		}
+	}
+	// The real Bionic allocator used by Termux can form an internal heap lookup pointer with
+	// bit 55 set. Treat it as an alias only when clearing that bit resolves to an existing guest
+	// mapping; this never creates a mapping or widens the guest address space.
+	if addr&(1<<55) != 0 {
+		untagged := addr &^ (1 << 55)
+		for i := range m.regions {
+			r := &m.regions[i]
+			if untagged < r.base {
+				continue
+			}
+			off := untagged - r.base
+			if off <= uint64(len(r.data)) && uint64(size) <= uint64(len(r.data))-off {
+				return r, int(off), nil
+			}
 		}
 	}
 	return nil, 0, fmt.Errorf("unmapped guest address range %#x+%d", addr, size)
@@ -425,6 +443,15 @@ func (c *CPU) step() error {
 
 func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	rd, rn, rm := int(w&31), int((w>>5)&31), int((w>>16)&31)
+	if op == "LD1" {
+		return c.execSIMDStructureLoad(w, rn, rm, rd)
+	}
+	if op == "CMEQ" {
+		return c.execVectorCompareEqual(w, rn, rm, rd)
+	}
+	if op == "ADDP" {
+		return c.execVectorPairwiseAdd(w, rn, rm, rd)
+	}
 	width := 64
 	if w>>31 == 0 {
 		width = 32
@@ -913,10 +940,13 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		c.setAddSubFlags(a, b, result, true, width)
 		return true, nil
 	}
-	if op == "CCMP" { // conditional compare, immediate form used in compiler-generated range checks
+	if op == "CCMP" { // conditional compare, immediate or register form
 		cond := uint8((w >> 12) & 15)
 		if c.condition(cond) {
 			a, b := readX(rn), uint64((w>>16)&31)
+			if w&(1<<11) == 0 { // bit 11 selects the immediate form
+				b = readX(rm)
+			}
 			c.setAddSubFlags(a, b, a-b, true, width)
 		} else {
 			nzcv := uint8(w & 15)
@@ -1087,6 +1117,141 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		return true, err
 	}
 	return false, nil
+}
+
+func (c *CPU) execSIMDStructureLoad(w uint32, rn, rm, firstVector int) (bool, error) {
+	vectorCount := 0
+	switch w & 0xf000 {
+	case 0x7000:
+		vectorCount = 1
+	case 0xa000:
+		vectorCount = 2
+	case 0x6000:
+		vectorCount = 3
+	case 0x2000:
+		vectorCount = 4
+	default:
+		return false, nil
+	}
+	vectorSize := 8
+	if w&(1<<30) != 0 {
+		vectorSize = 16
+	}
+	address := c.X[rn]
+	if rn == 31 {
+		address = c.SP
+	}
+	for index := 0; index < vectorCount; index++ {
+		var value [16]byte
+		if err := c.Memory.Read(address+uint64(index*vectorSize), value[:vectorSize]); err != nil {
+			return false, fmt.Errorf("LD1 read vector %d at %#x: %w", index, address+uint64(index*vectorSize), err)
+		}
+		c.V[(firstVector+index)&31] = Vector(value)
+	}
+	if w&(1<<23) != 0 { // Post-indexed form; Rm=31 selects the immediate increment.
+		increment := uint64(vectorCount * vectorSize)
+		if rm != 31 {
+			increment = c.X[rm]
+		}
+		if rn == 31 {
+			c.SP += increment
+		} else {
+			c.X[rn] += increment
+		}
+	}
+	return true, nil
+}
+
+func (c *CPU) execVectorCompareEqual(w uint32, rn, rm, rd int) (bool, error) {
+	vectorBytes := 8
+	if w&(1<<30) != 0 {
+		vectorBytes = 16
+	}
+	elementBytes := 1 << ((w >> 22) & 3)
+	zeroCompare := w&0xbf3ffc00 == 0x0e209800
+	registerCompare := w&0xbf20fc00 == 0x2e208c00
+	if !zeroCompare && !registerCompare {
+		return false, nil
+	}
+	readElement := func(vector Vector, offset int) uint64 {
+		value := vector[offset : offset+elementBytes]
+		switch elementBytes {
+		case 1:
+			return uint64(value[0])
+		case 2:
+			return uint64(binary.LittleEndian.Uint16(value))
+		case 4:
+			return uint64(binary.LittleEndian.Uint32(value))
+		default:
+			return binary.LittleEndian.Uint64(value)
+		}
+	}
+	var output Vector
+	for offset := 0; offset < vectorBytes; offset += elementBytes {
+		left := readElement(c.V[rn], offset)
+		equal := left == 0
+		if registerCompare {
+			right := readElement(c.V[rm], offset)
+			equal = left == right
+		}
+		if equal {
+			for index := 0; index < elementBytes; index++ {
+				output[offset+index] = 0xff
+			}
+		}
+	}
+	c.V[rd] = output
+	return true, nil
+}
+
+func (c *CPU) execVectorPairwiseAdd(w uint32, rn, rm, rd int) (bool, error) {
+	if w&0xbf20fc00 != 0x0e20bc00 {
+		return false, nil
+	}
+	vectorBytes := 8
+	if w&(1<<30) != 0 {
+		vectorBytes = 16
+	}
+	elementBytes := 1 << ((w >> 22) & 3)
+	lanes := vectorBytes / elementBytes
+	if lanes < 2 || lanes%2 != 0 {
+		return false, nil
+	}
+	readElement := func(vector Vector, offset int) uint64 {
+		value := vector[offset : offset+elementBytes]
+		switch elementBytes {
+		case 1:
+			return uint64(value[0])
+		case 2:
+			return uint64(binary.LittleEndian.Uint16(value))
+		case 4:
+			return uint64(binary.LittleEndian.Uint32(value))
+		default:
+			return binary.LittleEndian.Uint64(value)
+		}
+	}
+	writeElement := func(vector *Vector, offset int, value uint64) {
+		switch elementBytes {
+		case 1:
+			vector[offset] = byte(value)
+		case 2:
+			binary.LittleEndian.PutUint16(vector[offset:offset+2], uint16(value))
+		case 4:
+			binary.LittleEndian.PutUint32(vector[offset:offset+4], uint32(value))
+		case 8:
+			binary.LittleEndian.PutUint64(vector[offset:offset+8], value)
+		}
+	}
+	var output Vector
+	for sourceIndex, source := range []Vector{c.V[rn], c.V[rm]} {
+		for lane := 0; lane < lanes/2; lane++ {
+			left := readElement(source, lane*2*elementBytes)
+			right := readElement(source, (lane*2+1)*elementBytes)
+			writeElement(&output, (sourceIndex*lanes/2+lane)*elementBytes, left+right)
+		}
+	}
+	c.V[rd] = output
+	return true, nil
 }
 
 func (c *CPU) execRegisterOffsetMem(w uint32, readX, readBase func(int) uint64, write func(int, uint64, int), writeSP func(int, uint64, int), writeV func(int, int, uint64)) error {

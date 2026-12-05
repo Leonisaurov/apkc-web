@@ -115,9 +115,10 @@ func TestProcessSyscallNewfstatAtUsesGuestFilesystemAndPath(t *testing.T) {
 	if mode := binary.LittleEndian.Uint32(stat[16:]); mode&0xf000 != 0x8000 {
 		t.Fatalf("newfstatat st_mode=%#o, want regular file", mode)
 	}
-	cpu.X[0], cpu.X[3] = linuxATFDCWD, 0x100 // AT_SYMLINK_NOFOLLOW is not modeled
-	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/data/app/files"); stop || err != nil || cpu.X[0] != ^uint64(21) {
-		t.Fatalf("unsupported newfstatat flags result=%#x stop=%v err=%v", cpu.X[0], stop, err)
+	cpu.X[0], cpu.X[3] = linuxATFDCWD, linuxATSymlinkNoFollow
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/data/app/files"); stop || err != nil || cpu.X[0] != ^uint64(95) {
+		t.Fatalf("newfstatat without Lstat capability result=%#x stop=%v err=%v; want -EOPNOTSUPP",
+			cpu.X[0], stop, err)
 	}
 }
 

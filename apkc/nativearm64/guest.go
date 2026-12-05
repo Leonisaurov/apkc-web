@@ -149,6 +149,19 @@ type VirtualProcessWriteFileSystem interface {
 	WriteProcessFile(path string, data []byte, mode uint32) error
 }
 
+// VirtualProcessDirectoryFileSystem enumerates direct children of one guest directory.
+// Entries are guest metadata and names; the implementation must never inspect host paths.
+type VirtualProcessDirectoryFileSystem interface {
+	ReadProcessDir(path string) ([]VirtualProcessDirEntry, error)
+}
+
+// VirtualProcessDirEntry describes one direct child returned by VirtualProcessDirectoryFileSystem.
+type VirtualProcessDirEntry struct {
+	Name  string
+	Mode  uint32
+	Inode uint64
+}
+
 // VirtualSymlinkFileSystem is an optional guest-filesystem capability for creating symbolic
 // links. Read-only filesystems can keep implementing VirtualFileSystem without mutation methods.
 type VirtualSymlinkFileSystem interface {
@@ -175,6 +188,11 @@ type VirtualStatFileSystem interface {
 	Stat(path string) (VirtualPathInfo, error)
 }
 
+// VirtualLstatFileSystem optionally inspects a final symbolic link without following it.
+type VirtualLstatFileSystem interface {
+	Lstat(path string) (VirtualPathInfo, error)
+}
+
 // VirtualGlobFileSystem is an optional, guest-only filename expansion capability. Implementations
 // must enumerate virtual guest directories and must never delegate patterns to the host filesystem.
 type VirtualGlobFileSystem interface {
@@ -195,6 +213,11 @@ type VirtualMkdirFileSystem interface {
 // VirtualRemoveFileSystem removes one non-directory guest file without following its final link.
 type VirtualRemoveFileSystem interface {
 	RemoveFile(path string) error
+}
+
+// VirtualRenameFileSystem renames one guest path within the same package-owned namespace.
+type VirtualRenameFileSystem interface {
+	RenameProcessPath(oldPath, newPath string) error
 }
 
 // VirtualCopyFileSystem copies a bounded regular guest file within the same package ROM.

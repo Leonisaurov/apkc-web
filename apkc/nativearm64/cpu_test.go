@@ -32,6 +32,181 @@ func TestCPUExecutesGuestCodeAgainstBoundedMemory(t *testing.T) {
 	}
 }
 
+func TestGuestMemoryIgnoresTaggedTopByteOnAArch64Pointers(t *testing.T) {
+	memory := NewMemory()
+	if err := memory.Map(0x1000, []byte{1, 2, 3, 4}); err != nil {
+		t.Fatal(err)
+	}
+	tagged := uint64(0xab00000000001001)
+	var read [2]byte
+	if err := memory.Read(tagged, read[:]); err != nil || read != [2]byte{2, 3} {
+		t.Fatalf("tagged guest read=%v, err=%v; want [2 3]", read, err)
+	}
+	if err := memory.Write(tagged, []byte{8, 9}); err != nil {
+		t.Fatal(err)
+	}
+	var untagged [4]byte
+	if err := memory.Read(0x1000, untagged[:]); err != nil || untagged != [4]byte{1, 8, 9, 4} {
+		t.Fatalf("untagged memory after tagged write=%v, err=%v", untagged, err)
+	}
+}
+
+func TestGuestMemoryResolvesBionicHeapLookupAliasOnlyForMappedMemory(t *testing.T) {
+	memory := NewMemory()
+	if err := memory.Map(0x74401000, make([]byte, 0x1000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Write(0x74401958, []byte("bionic!\x00")); err != nil {
+		t.Fatal(err)
+	}
+	var read [8]byte
+	if err := memory.Read(0x0080000074401958, read[:]); err != nil || string(read[:]) != "bionic!\x00" {
+		t.Fatalf("tagged Bionic heap lookup=%q err=%v", read[:], err)
+	}
+	if err := memory.Read(0x0080000075500000, read[:]); err == nil {
+		t.Fatal("unmapped bit-55 lookup resolved outside guest mappings")
+	}
+}
+
+func TestCPUConditionalCompareSupportsRegisterAndImmediateForms(t *testing.T) {
+	tests := []struct {
+		name        string
+		instruction uint32
+		left        uint64
+		right       uint64
+		carry       bool
+		wantNZCV    [4]bool
+	}{
+		{name: "ccmp w register", instruction: 0x7a432040, left: 0x100000005, right: 5, carry: true, wantNZCV: [4]bool{false, true, true, false}},
+		{name: "ccmp x register", instruction: 0xfa432040, left: 5, right: 5, carry: true, wantNZCV: [4]bool{false, true, true, false}},
+		{name: "ccmp w immediate", instruction: 0x7a43284a, left: 3, carry: true, wantNZCV: [4]bool{false, true, true, false}},
+		{name: "ccmp x immediate", instruction: 0xfa43284a, left: 3, carry: true, wantNZCV: [4]bool{false, true, true, false}},
+		{name: "ccmp failed condition uses fallback flags", instruction: 0x7a43204a, left: 5, right: 5, wantNZCV: [4]bool{true, false, true, false}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			memory := NewMemory()
+			var code [4]byte
+			binary.LittleEndian.PutUint32(code[:], test.instruction)
+			if err := memory.Map(0x1000, code[:]); err != nil {
+				t.Fatal(err)
+			}
+			cpu := NewCPU(memory)
+			cpu.PC = 0x1000
+			cpu.X[2], cpu.X[3] = test.left, test.right
+			cpu.C = test.carry
+			if err := cpu.step(); err != nil {
+				t.Fatal(err)
+			}
+			got := [4]bool{cpu.N, cpu.Z, cpu.C, cpu.VFlag}
+			if got != test.wantNZCV {
+				t.Fatalf("NZCV=%v; want %v", got, test.wantNZCV)
+			}
+		})
+	}
+}
+
+func TestCPULogicalShiftRightImmediateUsesEncodedShift(t *testing.T) {
+	memory := NewMemory()
+	var code [4]byte
+	binary.LittleEndian.PutUint32(code[:], 0xd377fd29) // lsr x9, x9, #55
+	if err := memory.Map(0x1000, code[:]); err != nil {
+		t.Fatal(err)
+	}
+	cpu := NewCPU(memory)
+	cpu.PC = 0x1000
+	cpu.X[9] = 0x03fffffffffffB4b
+	if err := cpu.step(); err != nil {
+		t.Fatal(err)
+	}
+	if cpu.X[9] != 7 {
+		t.Fatalf("lsr x9, x9, #55 = %#x; want 7", cpu.X[9])
+	}
+}
+
+func TestCPULD1LoadsTwoVectorsAndPostIncrementsBase(t *testing.T) {
+	memory := NewMemory()
+	var code [4]byte
+	binary.LittleEndian.PutUint32(code[:], 0x4cdfa041) // ld1 {v1.16b, v2.16b}, [x2], #32
+	if err := memory.Map(0x1000, code[:]); err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, 32)
+	for index := range data {
+		data[index] = byte(index + 1)
+	}
+	if err := memory.Map(0x3000, data); err != nil {
+		t.Fatal(err)
+	}
+	cpu := NewCPU(memory)
+	cpu.PC, cpu.X[2] = 0x1000, 0x3000
+	if err := cpu.step(); err != nil {
+		t.Fatal(err)
+	}
+	for index := 0; index < 16; index++ {
+		if cpu.V[1][index] != data[index] || cpu.V[2][index] != data[index+16] {
+			t.Fatalf("LD1 vectors differ at byte %d: v1=%#x v2=%#x", index, cpu.V[1][index], cpu.V[2][index])
+		}
+	}
+	if cpu.X[2] != 0x3020 {
+		t.Fatalf("LD1 post-indexed base=%#x; want %#x", cpu.X[2], uint64(0x3020))
+	}
+}
+
+func TestCPUCMEQProducesElementMasks(t *testing.T) {
+	for _, instruction := range []uint32{0x4e209823, 0x6e228c23} {
+		memory := NewMemory()
+		var code [4]byte
+		binary.LittleEndian.PutUint32(code[:], instruction)
+		if err := memory.Map(0x1000, code[:]); err != nil {
+			t.Fatal(err)
+		}
+		cpu := NewCPU(memory)
+		cpu.PC = 0x1000
+		cpu.V[1][3] = 1
+		cpu.V[2] = cpu.V[1]
+		cpu.V[2][3] = 2
+		if err := cpu.step(); err != nil {
+			t.Fatalf("CMEQ %#x: %v", instruction, err)
+		}
+		for index := 0; index < 16; index++ {
+			want := byte(0xff)
+			if index == 3 {
+				want = 0
+			}
+			if cpu.V[3][index] != want {
+				t.Fatalf("CMEQ %#x byte %d=%#x; want %#x", instruction, index, cpu.V[3][index], want)
+			}
+		}
+	}
+}
+
+func TestCPUADDPAddsAdjacentVectorElementsInBothInputs(t *testing.T) {
+	memory := NewMemory()
+	var code [4]byte
+	binary.LittleEndian.PutUint32(code[:], 0x4e32be31) // addp v17.16b, v17.16b, v18.16b
+	if err := memory.Map(0x1000, code[:]); err != nil {
+		t.Fatal(err)
+	}
+	cpu := NewCPU(memory)
+	cpu.PC = 0x1000
+	for index := 0; index < 16; index++ {
+		cpu.V[17][index] = byte(index + 1)
+		cpu.V[18][index] = byte(index + 101)
+	}
+	if err := cpu.step(); err != nil {
+		t.Fatal(err)
+	}
+	for index := 0; index < 8; index++ {
+		wantLeft := byte((index*2 + 1) + (index*2 + 2))
+		wantRight := byte((index*2 + 101) + (index*2 + 102))
+		if cpu.V[17][index] != wantLeft || cpu.V[17][index+8] != wantRight {
+			t.Fatalf("ADDP output lane %d=%#x/%#x; want %#x/%#x", index,
+				cpu.V[17][index], cpu.V[17][index+8], wantLeft, wantRight)
+		}
+	}
+}
+
 func TestAArch64ByteReverseOperations(t *testing.T) {
 	for _, test := range []struct {
 		name string

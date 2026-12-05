@@ -219,7 +219,8 @@ func TestLoadRealAndroidBionicLibcVersions(t *testing.T) {
 		if !ok {
 			t.Fatal("Bionic default-version strcmp function is missing")
 		}
-		left, right := stackBase+0x100, stackBase+0x200
+		// Different alignments exercise Bionic's bytewise CCMP path as well as its word path.
+		left, right := stackBase+0x101, stackBase+0x200
 		if err := memory.Write(left, []byte("bionic-go\x00")); err != nil {
 			t.Fatal(err)
 		}

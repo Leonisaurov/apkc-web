@@ -2,6 +2,7 @@ package nativearm64
 
 import (
 	"bytes"
+	"crypto/rand"
 	"debug/elf"
 	"encoding/binary"
 	"errors"
@@ -15,40 +16,44 @@ import (
 )
 
 const (
-	processImageBase         = uint64(0x40000000)
-	processStackBase         = uint64(0x70000000)
-	processStackSize         = 1 << 20
-	processMaxArgs           = 256
-	processMaxEnv            = 256
-	processMaxStringBytes    = 64 << 10
-	processMaxWriteBytes     = 64 << 10
-	processMaxOutputBytes    = 1 << 20
-	processMaxPathBytes      = 4096
-	processMaxMissingPaths   = 256
-	processMaxOpenFiles      = 256
-	processMaxOpenFileBytes  = 128 << 20
-	MaxProcessFileBytes      = 128 << 20
-	linuxATFDCWD             = ^uint64(99)
-	linuxATEmptyPath         = uint64(0x1000)
-	linuxOAccess             = uint64(3)
-	linuxOWriteOnly          = uint64(1)
-	linuxOReadWrite          = uint64(2)
-	linuxOCreate             = uint64(0x40)
-	linuxOExcl               = uint64(0x80)
-	linuxOTrunc              = uint64(0x200)
-	linuxOAppend             = uint64(0x400)
-	linuxONoCtty             = uint64(0x100)
-	linuxONonblock           = uint64(0x800)
-	linuxOLargeFile          = uint64(0x8000)
-	linuxOCloexec            = uint64(0x80000)
-	processMmapBase          = uint64(0x72000000)
-	processMaxMmapBytes      = uint64(256 << 20)
-	processGuestAddressLimit = uint64(1 << 32)
-	linuxMAPPrivate          = uint64(0x02)
-	linuxMAPFixed            = uint64(0x10)
-	linuxMAPAnonymous        = uint64(0x20)
-	linuxMAPNoReserve        = uint64(0x4000)
-	linuxMAPFixedNoReplace   = uint64(0x100000)
+	processImageBase              = uint64(0x40000000)
+	processStackBase              = uint64(0x70000000)
+	processStackSize              = 1 << 20
+	processMaxArgs                = 256
+	processMaxEnv                 = 256
+	processMaxStringBytes         = 64 << 10
+	processMaxWriteBytes          = 64 << 10
+	processMaxOutputBytes         = 1 << 20
+	processMaxPathBytes           = 4096
+	processMaxMissingPaths        = 256
+	processMaxOpenFiles           = 256
+	processMaxDirectoryEntries    = 4096
+	processMaxDirectoryEntryBytes = 1 << 20
+	processMaxOpenFileBytes       = 128 << 20
+	MaxProcessFileBytes           = 128 << 20
+	linuxATFDCWD                  = ^uint64(99)
+	linuxATSymlinkNoFollow        = uint64(0x100)
+	linuxATEmptyPath              = uint64(0x1000)
+	linuxOAccess                  = uint64(3)
+	linuxOWriteOnly               = uint64(1)
+	linuxOReadWrite               = uint64(2)
+	linuxOCreate                  = uint64(0x40)
+	linuxOExcl                    = uint64(0x80)
+	linuxOTrunc                   = uint64(0x200)
+	linuxOAppend                  = uint64(0x400)
+	linuxONoCtty                  = uint64(0x100)
+	linuxONonblock                = uint64(0x800)
+	linuxODirectory               = uint64(0x4000)
+	linuxOLargeFile               = uint64(0)
+	linuxOCloexec                 = uint64(0x80000)
+	processMmapBase               = uint64(0x72000000)
+	processMaxMmapBytes           = uint64(256 << 20)
+	processGuestAddressLimit      = uint64(1 << 32)
+	linuxMAPPrivate               = uint64(0x02)
+	linuxMAPFixed                 = uint64(0x10)
+	linuxMAPAnonymous             = uint64(0x20)
+	linuxMAPNoReserve             = uint64(0x4000)
+	linuxMAPFixedNoReplace        = uint64(0x100000)
 
 	linuxATNull   = 0
 	linuxATPHDR   = 3
@@ -65,10 +70,17 @@ const (
 
 	linuxSysOpenAt       = 56
 	linuxSysClose        = 57
+	linuxSysFsync        = 82
+	linuxSysFdatasync    = 83
+	linuxSysUnlinkAt     = 35
+	linuxSysSymlinkAt    = 36
+	linuxSysRenameAt     = 38
+	linuxSysGetdents64   = 61
 	linuxSysLseek        = 62
 	linuxSysRead         = 63
 	linuxSysNewfstatAt   = 79
 	linuxSysFstat        = 80
+	linuxSysGetrandom    = 169
 	linuxSysMmap         = 222
 	linuxSysMunmap       = 215
 	linuxSysPrctl        = 167
@@ -266,14 +278,18 @@ type ProcessResult struct {
 }
 
 type processGuestFile struct {
-	path     string
-	data     []byte
-	offset   int64
-	inode    uint64
-	mode     uint32
-	readable bool
-	writable bool
-	append   bool
+	path          string
+	data          []byte
+	offset        int64
+	inode         uint64
+	mode          uint32
+	readable      bool
+	writable      bool
+	append        bool
+	directory     bool
+	dirEntries    []VirtualProcessDirEntry
+	dirOffset     int64
+	dirEntryBytes uint64
 }
 
 type processGuestMapping struct {
@@ -603,8 +619,40 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 		}
 		cpu.X[0] = processOpenAt(cpu, result, filesystem, workingDirectory, path, cpu.X[0], cpu.X[2], cpu.X[3])
 		return false, nil
+	case linuxSysUnlinkAt:
+		guestPath, err := readGuestCString(cpu.Memory, cpu.X[1], processMaxPathBytes)
+		if err != nil {
+			cpu.X[0] = ^uint64(13) // -EFAULT
+			return false, nil
+		}
+		cpu.X[0] = processUnlinkAt(filesystem, workingDirectory, guestPath, cpu.X[0], cpu.X[2])
+		return false, nil
+	case linuxSysSymlinkAt:
+		target, targetErr := readGuestCString(cpu.Memory, cpu.X[0], processMaxPathBytes)
+		linkPath, linkErr := readGuestCString(cpu.Memory, cpu.X[2], processMaxPathBytes)
+		if targetErr != nil || linkErr != nil {
+			cpu.X[0] = ^uint64(13) // -EFAULT
+			return false, nil
+		}
+		cpu.X[0] = processSymlinkAt(filesystem, workingDirectory, target, linkPath, cpu.X[1])
+		return false, nil
+	case linuxSysRenameAt:
+		oldPath, oldErr := readGuestCString(cpu.Memory, cpu.X[1], processMaxPathBytes)
+		newPath, newErr := readGuestCString(cpu.Memory, cpu.X[3], processMaxPathBytes)
+		if oldErr != nil || newErr != nil {
+			cpu.X[0] = ^uint64(13) // -EFAULT
+			return false, nil
+		}
+		cpu.X[0] = processRenameAt(filesystem, workingDirectory, oldPath, cpu.X[0], newPath, cpu.X[2])
+		return false, nil
 	case linuxSysRead:
 		cpu.X[0] = processRead(cpu, result, cpu.X[0], cpu.X[1], cpu.X[2])
+		return false, nil
+	case linuxSysGetdents64:
+		cpu.X[0] = processGetdents64(cpu, result, cpu.X[0], cpu.X[1], cpu.X[2])
+		return false, nil
+	case linuxSysGetrandom:
+		cpu.X[0] = processGetrandom(cpu, cpu.X[0], cpu.X[1], cpu.X[2])
 		return false, nil
 	case linuxSysFstat:
 		cpu.X[0] = processFstat(cpu, result, cpu.X[0], cpu.X[1])
@@ -635,9 +683,13 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 			cpu.X[0] = ^uint64(8) // -EBADF
 			return false, nil
 		}
-		result.openFileBytes -= uint64(len(result.openFiles[fd].data))
+		file := result.openFiles[fd]
+		result.openFileBytes -= uint64(len(file.data)) + file.dirEntryBytes
 		delete(result.openFiles, fd)
 		cpu.X[0] = 0
+		return false, nil
+	case linuxSysFsync, linuxSysFdatasync:
+		cpu.X[0] = processSyncFile(result, cpu.X[0])
 		return false, nil
 	case linuxSysLseek:
 		fd, offset, whence := cpu.X[0], int64(cpu.X[1]), cpu.X[2]
@@ -646,6 +698,27 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 			return false, nil
 		}
 		file := result.openFiles[fd]
+		if file.directory {
+			entryCount := int64(len(file.dirEntries) + 2)
+			var base int64
+			switch whence {
+			case 0: // SEEK_SET
+			case 1: // SEEK_CUR
+				base = file.dirOffset
+			case 2: // SEEK_END
+				base = entryCount
+			default:
+				cpu.X[0] = ^uint64(21) // -EINVAL
+				return false, nil
+			}
+			if offset > 0 && base > math.MaxInt64-offset || offset < 0 && base < math.MinInt64-offset || base+offset < 0 || base+offset > entryCount {
+				cpu.X[0] = ^uint64(21) // -EINVAL
+				return false, nil
+			}
+			file.dirOffset = base + offset
+			cpu.X[0] = uint64(file.dirOffset)
+			return false, nil
+		}
 		var base int64
 		switch whence {
 		case 0: // SEEK_SET
@@ -675,13 +748,91 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 	}
 }
 
+func processSyncFile(result *ProcessResult, fd uint64) uint64 {
+	if result.closedFDs[fd] {
+		return ^uint64(8) // -EBADF
+	}
+	if fd <= 2 {
+		return ^uint64(21) // -EINVAL: standard streams are not regular files
+	}
+	if result.openFiles == nil || result.openFiles[fd] == nil {
+		return ^uint64(8) // -EBADF
+	}
+	// Every write syscall has already committed through the guest filesystem capability.
+	return 0
+}
+
+func processUnlinkAt(filesystem VirtualFileSystem, workingDirectory, guestPath string, dirfd, flags uint64) uint64 {
+	if flags != 0 {
+		return ^uint64(21) // -EINVAL; AT_REMOVEDIR is not modeled
+	}
+	resolvedPath, errno := processResolveAtPath(guestPath, workingDirectory, dirfd)
+	if errno != 0 {
+		return errno
+	}
+	if filesystem == nil {
+		return ^uint64(1) // -ENOENT
+	}
+	removeFilesystem, ok := filesystem.(VirtualRemoveFileSystem)
+	if !ok {
+		return ^uint64(29) // -EROFS
+	}
+	if err := removeFilesystem.RemoveFile(resolvedPath); err != nil {
+		return processFilesystemError(err)
+	}
+	return 0
+}
+
+func processSymlinkAt(filesystem VirtualFileSystem, workingDirectory, target, linkPath string, dirfd uint64) uint64 {
+	if target == "" || len(target) > processMaxPathBytes || strings.IndexByte(target, 0) >= 0 {
+		return ^uint64(21) // -EINVAL
+	}
+	resolvedPath, errno := processResolveAtPath(linkPath, workingDirectory, dirfd)
+	if errno != 0 {
+		return errno
+	}
+	if filesystem == nil {
+		return ^uint64(29) // -EROFS
+	}
+	symlinkFilesystem, ok := filesystem.(VirtualSymlinkFileSystem)
+	if !ok {
+		return ^uint64(29) // -EROFS
+	}
+	if err := symlinkFilesystem.Symlink(target, resolvedPath); err != nil {
+		return processFilesystemError(err)
+	}
+	return 0
+}
+
+func processRenameAt(filesystem VirtualFileSystem, workingDirectory, oldPath string, oldDirFD uint64, newPath string, newDirFD uint64) uint64 {
+	resolvedOld, errno := processResolveAtPath(oldPath, workingDirectory, oldDirFD)
+	if errno != 0 {
+		return errno
+	}
+	resolvedNew, errno := processResolveAtPath(newPath, workingDirectory, newDirFD)
+	if errno != 0 {
+		return errno
+	}
+	if filesystem == nil {
+		return ^uint64(29) // -EROFS
+	}
+	renameFilesystem, ok := filesystem.(VirtualRenameFileSystem)
+	if !ok {
+		return ^uint64(29) // -EROFS
+	}
+	if err := renameFilesystem.RenameProcessPath(resolvedOld, resolvedNew); err != nil {
+		return processFilesystemError(err)
+	}
+	return 0
+}
+
 func processOpenAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSystem, workingDirectory, guestPath string, dirfd, flags, modeArg uint64) uint64 {
 	access := flags & linuxOAccess
 	if access == 3 {
 		return ^uint64(21) // -EINVAL
 	}
 	allowedFlags := linuxOAccess | linuxOCreate | linuxOExcl | linuxOTrunc | linuxOAppend |
-		linuxOCloexec | linuxOLargeFile | linuxONoCtty | linuxONonblock
+		linuxOCloexec | linuxOLargeFile | linuxONoCtty | linuxONonblock | linuxODirectory
 	if flags & ^allowedFlags != 0 {
 		return ^uint64(21) // -EINVAL
 	}
@@ -706,13 +857,52 @@ func processOpenAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSystem
 	if statFilesystem, ok := filesystem.(VirtualStatFileSystem); ok {
 		info, statErr := statFilesystem.Stat(resolvedPath)
 		if statErr == nil {
-			if info.IsDir {
-				return ^uint64(20) // -EISDIR
-			}
 			statInfo, statKnown = info, true
 		} else if !errors.Is(statErr, fs.ErrNotExist) {
 			return processFilesystemError(statErr)
 		}
+	}
+	if statKnown && statInfo.IsDir {
+		if access != 0 || writeRequested {
+			return ^uint64(20) // -EISDIR
+		}
+		directoryFilesystem, ok := filesystem.(VirtualProcessDirectoryFileSystem)
+		if !ok {
+			return ^uint64(95) // -EOPNOTSUPP: the guest VFS cannot enumerate directories
+		}
+		entries, err := directoryFilesystem.ReadProcessDir(resolvedPath)
+		if err != nil {
+			return processFilesystemError(err)
+		}
+		if len(entries) > processMaxDirectoryEntries {
+			return ^uint64(6) // -E2BIG
+		}
+		entries = append([]VirtualProcessDirEntry(nil), entries...)
+		entryBytes := 0
+		for index, entry := range entries {
+			if !validProcessDirEntryName(entry.Name) {
+				return ^uint64(4) // -EIO: malformed guest directory entry
+			}
+			if len(entry.Name)+24 > processMaxDirectoryEntryBytes-entryBytes {
+				return ^uint64(6) // -E2BIG
+			}
+			entryBytes += len(entry.Name) + 24
+			if entry.Inode == 0 {
+				entries[index].Inode = processGuestInode(path.Join(resolvedPath, entry.Name))
+			}
+		}
+		if uint64(entryBytes) > processMaxOpenFileBytes-result.openFileBytes {
+			return ^uint64(11) // -ENOMEM: process-owned directory snapshot budget exhausted
+		}
+		fd := processAllocateOpenFile(result, &processGuestFile{
+			path: resolvedPath, inode: processGuestInode(resolvedPath), mode: processStatMode(statInfo),
+			readable: true, directory: true, dirEntries: entries, dirEntryBytes: uint64(entryBytes),
+		})
+		result.openFileBytes += uint64(entryBytes)
+		return fd
+	}
+	if flags&linuxODirectory != 0 && statKnown {
+		return ^uint64(20) // -ENOTDIR
 	}
 	contents, err := processReadGuestFile(filesystem, resolvedPath)
 	exists := err == nil
@@ -722,6 +912,12 @@ func processOpenAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSystem
 	}
 	if err != nil && statKnown {
 		return processFilesystemError(err)
+	}
+	if flags&linuxODirectory != 0 {
+		if !exists {
+			return ^uint64(1) // -ENOENT
+		}
+		return ^uint64(20) // -ENOTDIR
 	}
 	if exists {
 		if flags&linuxOCreate != 0 && flags&linuxOExcl != 0 {
@@ -779,6 +975,17 @@ func processOpenAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSystem
 	} else {
 		result.openFileBytes = projectedOpenBytes
 	}
+	file := &processGuestFile{
+		path: resolvedPath, data: cloneProcessFileBytes(contents), inode: processGuestInode(resolvedPath), mode: mode,
+		readable: access != linuxOWriteOnly, writable: access == linuxOWriteOnly || access == linuxOReadWrite,
+		append: flags&linuxOAppend != 0,
+	}
+	fd := processAllocateOpenFile(result, file)
+	result.openFileBytes += uint64(len(file.data))
+	return fd
+}
+
+func processAllocateOpenFile(result *ProcessResult, file *processGuestFile) uint64 {
 	if result.openFiles == nil {
 		result.openFiles = make(map[uint64]*processGuestFile)
 	}
@@ -786,13 +993,7 @@ func processOpenAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSystem
 	for result.openFiles[fd] != nil {
 		fd++
 	}
-	file := &processGuestFile{
-		path: resolvedPath, data: cloneProcessFileBytes(contents), inode: processGuestInode(resolvedPath), mode: mode,
-		readable: access != linuxOWriteOnly, writable: access == linuxOWriteOnly || access == linuxOReadWrite,
-		append: flags&linuxOAppend != 0,
-	}
 	result.openFiles[fd] = file
-	result.openFileBytes += uint64(len(file.data))
 	return fd
 }
 
@@ -873,6 +1074,9 @@ func processRead(cpu *CPU, result *ProcessResult, fd, address, count uint64) uin
 		return ^uint64(8) // -EBADF
 	}
 	file := result.openFiles[fd]
+	if file.directory {
+		return ^uint64(20) // -EISDIR
+	}
 	if !file.readable {
 		return ^uint64(8) // -EBADF
 	}
@@ -891,6 +1095,112 @@ func processRead(cpu *CPU, result *ProcessResult, fd, address, count uint64) uin
 	}
 	file.offset += int64(readCount)
 	return readCount
+}
+
+func processGetdents64(cpu *CPU, result *ProcessResult, fd, address, count uint64) uint64 {
+	if result.closedFDs[fd] {
+		return ^uint64(8) // -EBADF
+	}
+	if fd < 3 || result.openFiles == nil || result.openFiles[fd] == nil {
+		return ^uint64(8) // -EBADF
+	}
+	directory := result.openFiles[fd]
+	if !directory.directory {
+		return ^uint64(19) // -ENOTDIR
+	}
+	if !directory.readable {
+		return ^uint64(8) // -EBADF
+	}
+	if count == 0 {
+		return ^uint64(21) // -EINVAL: no dirent can fit
+	}
+	bufferLimit := min(count, uint64(processMaxWriteBytes))
+	buffer := make([]byte, 0, int(bufferLimit))
+	entryCount := int64(len(directory.dirEntries) + 2) // Linux directory streams include . and ..
+	position := directory.dirOffset
+	for position < entryCount {
+		entry := processDirectoryEntryAt(directory, position)
+		name := []byte(entry.Name)
+		recordSize := (19 + len(name) + 1 + 7) &^ 7
+		if uint64(recordSize) > bufferLimit-uint64(len(buffer)) {
+			if len(buffer) == 0 {
+				return ^uint64(21) // -EINVAL: buffer cannot fit one dirent
+			}
+			break
+		}
+		record := make([]byte, recordSize)
+		binary.LittleEndian.PutUint64(record[0:8], entry.Inode)
+		binary.LittleEndian.PutUint64(record[8:16], uint64(position+1))
+		binary.LittleEndian.PutUint16(record[16:18], uint16(recordSize))
+		record[18] = processDirectoryEntryType(entry.Mode)
+		copy(record[19:], name)
+		buffer = append(buffer, record...)
+		position++
+	}
+	if len(buffer) == 0 {
+		return 0
+	}
+	if err := cpu.Memory.Write(address, buffer); err != nil {
+		return ^uint64(13) // -EFAULT
+	}
+	directory.dirOffset = position
+	return uint64(len(buffer))
+}
+
+func processGetrandom(cpu *CPU, address, count, flags uint64) uint64 {
+	if flags&^uint64(0x7) != 0 {
+		return ^uint64(21) // -EINVAL
+	}
+	if count == 0 {
+		return 0
+	}
+	readCount := min(count, uint64(processMaxWriteBytes))
+	data := make([]byte, int(readCount))
+	if _, err := rand.Read(data); err != nil {
+		return ^uint64(4) // -EIO
+	}
+	if err := cpu.Memory.Write(address, data); err != nil {
+		return ^uint64(13) // -EFAULT
+	}
+	return readCount
+}
+
+func processDirectoryEntryAt(directory *processGuestFile, position int64) VirtualProcessDirEntry {
+	switch position {
+	case 0:
+		return VirtualProcessDirEntry{Name: ".", Mode: 0x4000, Inode: directory.inode}
+	case 1:
+		parent := path.Dir(directory.path)
+		return VirtualProcessDirEntry{Name: "..", Mode: 0x4000, Inode: processGuestInode(parent)}
+	default:
+		return directory.dirEntries[position-2]
+	}
+}
+
+func processDirectoryEntryType(mode uint32) byte {
+	switch mode & 0xf000 {
+	case 0x1000:
+		return 1 // DT_FIFO
+	case 0x2000:
+		return 2 // DT_CHR
+	case 0x4000:
+		return 4 // DT_DIR
+	case 0x6000:
+		return 6 // DT_BLK
+	case 0x8000:
+		return 8 // DT_REG
+	case 0xa000:
+		return 10 // DT_LNK
+	case 0xc000:
+		return 12 // DT_SOCK
+	default:
+		return 0 // DT_UNKNOWN
+	}
+}
+
+func validProcessDirEntryName(name string) bool {
+	return name != "" && name != "." && name != ".." && len(name) <= 255 &&
+		!strings.ContainsAny(name, "/\x00")
 }
 
 func processWrite(cpu *CPU, result *ProcessResult, filesystem VirtualFileSystem, fd, address, count uint64) uint64 {
@@ -927,6 +1237,9 @@ func processWrite(cpu *CPU, result *ProcessResult, filesystem VirtualFileSystem,
 		return ^uint64(8) // -EBADF
 	}
 	file := result.openFiles[fd]
+	if file.directory {
+		return ^uint64(20) // -EISDIR
+	}
 	if !file.writable {
 		return ^uint64(8) // -EBADF
 	}
@@ -986,7 +1299,7 @@ func processOpenFileBytesAfterReplacement(result *ProcessResult, guestPath strin
 		if file == nil || file.path != guestPath {
 			continue
 		}
-		oldSize := uint64(len(file.data))
+		oldSize := uint64(len(file.data)) + file.dirEntryBytes
 		if oldSize > projected {
 			return 0, false
 		}
@@ -1051,8 +1364,8 @@ func processFstat(cpu *CPU, result *ProcessResult, fd, address uint64) uint64 {
 }
 
 func processNewfstatAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSystem, workingDirectory, guestPath string, dirfd, address, flags uint64) uint64 {
-	if flags & ^linuxATEmptyPath != 0 {
-		return ^uint64(21) // -EINVAL; AT_SYMLINK_NOFOLLOW is not modeled
+	if flags & ^(linuxATEmptyPath|linuxATSymlinkNoFollow) != 0 {
+		return ^uint64(21) // -EINVAL
 	}
 	if guestPath == "" {
 		if flags&linuxATEmptyPath == 0 {
@@ -1070,7 +1383,13 @@ func processNewfstatAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSy
 	}
 	var info VirtualPathInfo
 	var err error
-	if statFilesystem, ok := filesystem.(VirtualStatFileSystem); ok {
+	if flags&linuxATSymlinkNoFollow != 0 {
+		lstatFilesystem, ok := filesystem.(VirtualLstatFileSystem)
+		if !ok {
+			return ^uint64(95) // -EOPNOTSUPP: final symlink metadata is unavailable
+		}
+		info, err = lstatFilesystem.Lstat(resolvedPath)
+	} else if statFilesystem, ok := filesystem.(VirtualStatFileSystem); ok {
 		info, err = statFilesystem.Stat(resolvedPath)
 	} else {
 		var contents []byte
@@ -1125,6 +1444,8 @@ func processFilesystemError(err error) uint64 {
 		return ^uint64(19) // -ENOTDIR
 	case errors.Is(err, syscall.EISDIR):
 		return ^uint64(20) // -EISDIR
+	case errors.Is(err, syscall.ENOTEMPTY):
+		return ^uint64(39) // -ENOTEMPTY
 	case errors.Is(err, ErrVirtualShellSourceTooLarge):
 		return ^uint64(26) // -EFBIG
 	default:
