@@ -7,7 +7,24 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-05
 
-### Entrega más reciente: §600 — La CPU Go ejecuta memoria Bionic real
+### Entrega más reciente: §601 — El linker Go inicia un PIE real de Termux
+
+`update-alternatives --help` del paquete Termux 0.118.3 ahora corre como PIE dinámico real: el
+linker Go carga `libc.so` Android ARM64/API 26, aplica relocaciones, despacha la entrada del proceso
+y sale con código 0 tras 39.628 instrucciones, con 2.429 bytes de ayuda y stderr vacío. El arranque
+crea stack/auxv y TLS Bionic mínimo de un solo hilo. `UMULH`, `SHL`/`ADD`/lógica SIMD, `UMOV` y
+`RBIT` se añadieron al interpretar el asignador real. `mmap` contabiliza rangos activos tras
+`munmap`/`MAP_FIXED`. `nativearm64` completo pasa en Go nativo y WASM/Node con las cuatro fixtures
+reales. WASM de producción: 22.922.675 bytes, SHA-256
+`69ae204631a1e2c483eef075ff80b67bea578dc484e25ce56dae3e6dadf47e59`, gzip `-n -9` 5.590.097.
+La suite amplia de `apkc` se corrió con cuatro fallos de entorno: tres pruebas requieren
+`android-stub-34-full.jar` ausente y `TestElBinarioDexa` falla por VCS stamping en el worktree; esa
+prueba focal pasa con `GOFLAGS=-buildvcs=false`. `nativearm64` sí pasó dentro de la suite amplia.
+El proceso aún no es una terminal ni ejecuta
+instalaciones: faltan VFS/escritura, `libdl` funcional, constructores, procesos hijos y conexión a
+`Runtime.exec`/PTY. Evidencia: [§601](evidencia/202-termux-process-entry-go.md).
+
+### Entrega anterior: §600 — La CPU Go ejecuta memoria Bionic real
 
 Además de `strlen`, `strcmp` y `strcpy` (§598), ahora se ejecutan los bytes reales ARM64 de `memcpy`,
 `memmove`, `memset` y `memcmp` desde la libc SDK API 26. Se comprueban 34 bytes copiados, el caso
@@ -15,8 +32,8 @@ solapado, el patrón `0xa5` y comparaciones iguales/distintas sobre memoria gues
 trato de `PRFM` como hint. Las suites `nativearm64` completas pasan nativas y WASM/Node con AndroidX,
 Termux, el PIE real y libc Bionic. WASM de producción: 22.901.072 bytes, SHA-256
 `c78ac081423bae11393936d20e70acfa58d34c93d82c9cb237d0d0ccc6f84d25`, gzip `-n -9` 5.586.611 bytes.
-El proceso Termux sigue sin ejecutarse; falta el linker del grafo dinámico, `libdl`, TLS, constructores
-y syscalls. Evidencia: [§600](evidencia/201-termux-bionic-memory-functions-go.md).
+El §601 posterior supera el linking del proceso y ejecuta `--help` del PIE real, aunque aún no
+implementa la ruta de instalación ni una shell interactiva. Evidencia: [§600](evidencia/201-termux-bionic-memory-functions-go.md).
 
 ### Entrega anterior: §599 — El PIE Termux se reubica contra exports Bionic reales
 

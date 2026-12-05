@@ -12,14 +12,24 @@ import (
 )
 
 const (
-	processImageBase      = uint64(0x40000000)
-	processStackBase      = uint64(0x70000000)
-	processStackSize      = 1 << 20
-	processMaxArgs        = 256
-	processMaxEnv         = 256
-	processMaxStringBytes = 64 << 10
-	processMaxWriteBytes  = 64 << 10
-	processMaxOutputBytes = 1 << 20
+	processImageBase         = uint64(0x40000000)
+	processStackBase         = uint64(0x70000000)
+	processStackSize         = 1 << 20
+	processMaxArgs           = 256
+	processMaxEnv            = 256
+	processMaxStringBytes    = 64 << 10
+	processMaxWriteBytes     = 64 << 10
+	processMaxOutputBytes    = 1 << 20
+	processMaxPathBytes      = 4096
+	processMaxMissingPaths   = 256
+	processMmapBase          = uint64(0x72000000)
+	processMaxMmapBytes      = uint64(256 << 20)
+	processGuestAddressLimit = uint64(1 << 32)
+	linuxMAPPrivate          = uint64(0x02)
+	linuxMAPFixed            = uint64(0x10)
+	linuxMAPAnonymous        = uint64(0x20)
+	linuxMAPNoReserve        = uint64(0x4000)
+	linuxMAPFixedNoReplace   = uint64(0x100000)
 
 	linuxATNull   = 0
 	linuxATPHDR   = 3
@@ -34,9 +44,15 @@ const (
 	linuxATEGID   = 14
 	linuxATExecFN = 31
 
-	linuxSysWrite     = 64
-	linuxSysExit      = 93
-	linuxSysExitGroup = 94
+	linuxSysOpenAt       = 56
+	linuxSysMmap         = 222
+	linuxSysMunmap       = 215
+	linuxSysPrctl        = 167
+	linuxSysUmask        = 166
+	linuxSysClockGetTime = 113
+	linuxSysWrite        = 64
+	linuxSysExit         = 93
+	linuxSysExitGroup    = 94
 )
 
 // ExecutableInfo contains bounded ELF metadata used before a guest process is launched.
@@ -210,10 +226,58 @@ func programHeaderAddress(f *elf.File, headerOffset uint64, headerSize, headerCo
 
 // ProcessResult is the bounded result of one standalone guest process.
 type ProcessResult struct {
-	ExitCode int32
-	Stdout   []byte
-	Stderr   []byte
-	Steps    uint64
+	ExitCode     int32
+	Stdout       []byte
+	Stderr       []byte
+	MissingPaths []string
+	Steps        uint64
+	mmapNext     uint64
+	mmapBytes    uint64
+	mmapRegions  []processGuestMapping
+	umask        uint32
+	umaskSet     bool
+}
+
+type processGuestMapping struct {
+	base uint64
+	end  uint64
+}
+
+func (result *ProcessResult) mappedOverlapBytes(base, end uint64) uint64 {
+	var overlap uint64
+	for _, region := range result.mmapRegions {
+		start := max(base, region.base)
+		stop := min(end, region.end)
+		if start < stop {
+			overlap += stop - start
+		}
+	}
+	return overlap
+}
+
+func (result *ProcessResult) unmapTrackedRange(base, end uint64) {
+	remaining := make([]processGuestMapping, 0, len(result.mmapRegions)+1)
+	for _, region := range result.mmapRegions {
+		start := max(base, region.base)
+		stop := min(end, region.end)
+		if start >= stop {
+			remaining = append(remaining, region)
+			continue
+		}
+		result.mmapBytes -= stop - start
+		if region.base < start {
+			remaining = append(remaining, processGuestMapping{base: region.base, end: start})
+		}
+		if stop < region.end {
+			remaining = append(remaining, processGuestMapping{base: stop, end: region.end})
+		}
+	}
+	result.mmapRegions = remaining
+}
+
+func (result *ProcessResult) trackMapping(base, size uint64) {
+	result.mmapRegions = append(result.mmapRegions, processGuestMapping{base: base, end: base + size})
+	result.mmapBytes += size
 }
 
 type initialStackAux struct {
@@ -377,6 +441,138 @@ func buildInitialProcessStack(memory *Memory, base uint64, size int, argv, envp 
 
 func handleProcessSyscall(cpu *CPU, result *ProcessResult) (bool, error) {
 	switch cpu.X[8] {
+	case linuxSysUmask:
+		if !result.umaskSet {
+			result.umask = 0o22
+			result.umaskSet = true
+		}
+		previous := result.umask
+		result.umask = uint32(cpu.X[0]) & 0o777
+		cpu.X[0] = uint64(previous)
+		return false, nil
+	case linuxSysMunmap:
+		address, length := cpu.X[0], cpu.X[1]
+		if address%pageSize != 0 || length == 0 || length > math.MaxUint64-(pageSize-1) {
+			cpu.X[0] = ^uint64(21) // -EINVAL
+			return false, nil
+		}
+		mappedSize := alignUp(length, pageSize)
+		if err := cpu.Memory.Unmap(address, mappedSize); err != nil {
+			cpu.X[0] = ^uint64(21) // -EINVAL
+			return false, nil
+		}
+		result.unmapTrackedRange(address, address+mappedSize)
+		cpu.X[0] = 0
+		return false, nil
+	case linuxSysClockGetTime:
+		clockID := int32(cpu.X[0])
+		switch clockID {
+		case 1, 2, 3, 4, 6, 7: // monotonic/process/thread CPU clocks; deterministic guest ticks
+		default:
+			cpu.X[0] = ^uint64(38) // -ENOSYS until a guest wall-clock provider is attached
+			return false, nil
+		}
+		nanoseconds := cpu.Steps * 1000
+		timespec := make([]byte, 16)
+		binary.LittleEndian.PutUint64(timespec[0:8], nanoseconds/1_000_000_000)
+		binary.LittleEndian.PutUint64(timespec[8:16], nanoseconds%1_000_000_000)
+		if err := cpu.Memory.Write(cpu.X[1], timespec); err != nil {
+			cpu.X[0] = ^uint64(13) // -EFAULT
+			return false, nil
+		}
+		cpu.X[0] = 0
+		return false, nil
+	case linuxSysPrctl:
+		if cpu.X[0] != 0x53564d41 || cpu.X[1] != 0 { // PR_SET_VMA / PR_SET_VMA_ANON_NAME
+			cpu.X[0] = ^uint64(21) // -EINVAL
+			return false, nil
+		}
+		if _, err := readGuestCString(cpu.Memory, cpu.X[4], 256); err != nil {
+			cpu.X[0] = ^uint64(13) // -EFAULT
+			return false, nil
+		}
+		cpu.X[0] = 0 // guest mapping names are advisory metadata
+		return false, nil
+	case linuxSysMmap:
+		length := cpu.X[1]
+		flags := cpu.X[3]
+		fixed := flags&linuxMAPFixed != 0
+		noReplace := flags&linuxMAPFixedNoReplace != 0
+		allowedFlags := linuxMAPPrivate | linuxMAPAnonymous | linuxMAPNoReserve | linuxMAPFixed | linuxMAPFixedNoReplace
+		if length == 0 || flags&(linuxMAPPrivate|linuxMAPAnonymous) != (linuxMAPPrivate|linuxMAPAnonymous) ||
+			flags&^allowedFlags != 0 || fixed && noReplace {
+			cpu.X[0] = ^uint64(21) // -EINVAL
+			return false, nil
+		}
+		if length > processMaxMmapBytes || length > math.MaxUint64-(pageSize-1) {
+			cpu.X[0] = ^uint64(11) // -ENOMEM
+			return false, nil
+		}
+		mappedSize := alignUp(length, pageSize)
+		base := result.mmapNext
+		if fixed || noReplace {
+			base = cpu.X[0]
+			if base == 0 || base%pageSize != 0 {
+				cpu.X[0] = ^uint64(21) // -EINVAL
+				return false, nil
+			}
+		} else if base == 0 {
+			base = processMmapBase
+		}
+		if base > processGuestAddressLimit || mappedSize > processGuestAddressLimit-base {
+			cpu.X[0] = ^uint64(11) // -ENOMEM
+			return false, nil
+		}
+		reclaimedBytes := uint64(0)
+		if fixed {
+			reclaimedBytes = result.mappedOverlapBytes(base, base+mappedSize)
+		}
+		activeBytes := result.mmapBytes - reclaimedBytes
+		if mappedSize > processMaxMmapBytes-activeBytes {
+			cpu.X[0] = ^uint64(11) // -ENOMEM
+			return false, nil
+		}
+		if fixed {
+			if err := cpu.Memory.Unmap(base, mappedSize); err != nil {
+				cpu.X[0] = ^uint64(11) // -ENOMEM
+				return false, nil
+			}
+			result.unmapTrackedRange(base, base+mappedSize)
+		}
+		if err := cpu.Memory.Map(base, make([]byte, int(mappedSize))); err != nil {
+			if noReplace {
+				cpu.X[0] = ^uint64(16) // -EEXIST
+			} else {
+				cpu.X[0] = ^uint64(11) // -ENOMEM
+			}
+			return false, nil
+		}
+		if !fixed && !noReplace {
+			result.mmapNext = alignUp(base+mappedSize+pageSize, pageSize)
+		}
+		result.trackMapping(base, mappedSize)
+		cpu.X[0] = base
+		return false, nil
+	case linuxSysOpenAt:
+		path, err := readGuestCString(cpu.Memory, cpu.X[1], processMaxPathBytes)
+		if err != nil {
+			cpu.X[0] = ^uint64(13) // -EFAULT
+			return false, nil
+		}
+		if path == "" {
+			cpu.X[0] = ^uint64(1) // -ENOENT
+			return false, nil
+		}
+		if len(result.MissingPaths) < processMaxMissingPaths {
+			result.MissingPaths = append(result.MissingPaths, path)
+		}
+		flags := cpu.X[2]
+		if flags&3 != 0 || flags&0x40 != 0 || flags&0x200 != 0 {
+			cpu.X[0] = ^uint64(29) // -EROFS: no guest filesystem is attached to this runner
+		} else {
+			cpu.X[0] = ^uint64(1) // -ENOENT: read-only lookup in the empty process namespace
+		}
+		return false, nil
 	case linuxSysWrite:
 		fd, address, count := cpu.X[0], cpu.X[1], cpu.X[2]
 		if fd != 1 && fd != 2 {
@@ -418,4 +614,22 @@ func handleProcessSyscall(cpu *CPU, result *ProcessResult) (bool, error) {
 	default:
 		return false, fmt.Errorf("unsupported AArch64 guest syscall %d", cpu.X[8])
 	}
+}
+
+func readGuestCString(memory *Memory, address uint64, limit int) (string, error) {
+	if memory == nil || address == 0 || limit <= 0 {
+		return "", fmt.Errorf("invalid guest string address or limit")
+	}
+	value := make([]byte, 0, min(limit, 128))
+	for offset := 0; offset < limit; offset++ {
+		byteValue, err := memory.ReadUint(address+uint64(offset), 1)
+		if err != nil {
+			return "", err
+		}
+		if byteValue == 0 {
+			return string(value), nil
+		}
+		value = append(value, byte(byteValue))
+	}
+	return "", fmt.Errorf("guest string at %#x exceeds %d bytes", address, limit)
 }

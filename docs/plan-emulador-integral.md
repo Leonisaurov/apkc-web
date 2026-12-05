@@ -6,7 +6,7 @@ es ART. El objetivo es cerrar brechas con cambios pequeños, medidos y visibles 
 declara compatibilidad por el nombre de una app: cada recorrido debe probarse con su APK/AAB y
 quedar clasificado como completo, parcial o no soportado.
 
-Fecha de revisión: 2026-12-04.
+Fecha de revisión: 2026-12-05.
 
 ## Objetivo y contrato
 
@@ -164,8 +164,12 @@ ofrece Studio.
   libc real; `SONAME`, `DT_NEEDED` y RUNPATH salen de `PT_DYNAMIC`. `libdl`, el entry y el proceso
   completo siguen sin ejecutarse.
   §600 ejecuta además `memcpy`, `memmove`, `memset` y `memcmp` de esa libc en buffers guest; al
-  recorrer el código real se corrigió `PRFM` para que no lea memoria. Esto no amplía el arranque del
-  PIE ni la cobertura a otras versiones Bionic.
+  recorrer el código real se corrigió `PRFM` para que no lea memoria. Esto no amplía la cobertura a
+  otras versiones Bionic. §601 carga con el linker Go el PIE real Termux `update-alternatives`, usa
+  libc Bionic Android 26 y TLS mínimo de un hilo, y ejecuta `update-alternatives --help`: 39.628
+  instrucciones, 2.429 bytes de ayuda y salida 0. También corrige instrucciones ARM64 SIMD/producto
+  alto observadas en Bionic y el conteo de mapas activos. No ejecuta linker64, constructores ni
+  `libdl` real; la namespace de archivos está vacía y no se probó `--install`.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -551,12 +555,13 @@ comportamiento; fallos con stack y método de DEX identificables.
    `chmod` y `cd` solo cubren las operaciones probadas del perfil apt; no constituyen Bash completo.
    El FS invitado modela lecturas, metadatos, enlaces, glob y permisos acotados; no proporciona una
    raíz Android general.
-   Siguiente (§601): construir el loader de proceso Go para satisfacer `PT_INTERP=/system/bin/linker64`
-   con `DT_NEEDED`, rutas RPATH/RUNPATH, SONAME, versiones y mapa de símbolos ya probado. Añadir
-   funciones Go semánticas de `libdl.so`, luego el resto de imports Bionic; integrar stack/auxv,
-   inicialización/TLS/constructores y syscalls antes del entry. Después resolver procesos hijos
-   (`fork`/`waitpid`/`execvp`) y volver a ejecutar el postinst real.
-   Conectar por separado la PTY de Termux a `Runtime.exec`/Studio con entrada, salida y estado.
+   §601 enlaza el PIE real y ejecuta `update-alternatives --help`, pero no su operación de instalación.
+   Siguiente (§602): montar un VFS Go sobre el filesystem privado del bootstrap y añadir
+   `openat`/`read`/`write`/`close`/`fstat`, `mmap` file-backed y operaciones de directorio acotadas;
+   repetir primero lecturas y `--version`, luego probar `--install` en un root guest temporal.
+   Completar después funciones Go de `libdl.so`, `DT_INIT`/`DT_INIT_ARRAY`, TLS/estado de hilo y el
+   resto de syscalls Bionic. Luego resolver hijos (`fork`/`waitpid`/`execvp`) y conectar el runner a
+   `Runtime.exec`/Studio con entrada, salida y estado por PTY.
    Después:
    señales, `termios`, `SIGWINCH`,
    concurrencia y x86_64; Godot y un juego son pruebas de estrés. El host de este entorno no tiene
@@ -608,39 +613,16 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-El importador Go/WASM de §568 convierte un módulo base y se probó desde Studio hasta el preview.
-§572 integra selección por SDK y features al conversor CLI; §574 expone esa selección en el diálogo
-AAB de Studio. §573 ejecuta la DSO Glide real en una Activity fixture, §576 adapta coroutines R8,
-§577 publica el layout de configuración Watch, §578 prueba los DEX originales de Glide con la DSO
-original, y §579 corrige la entrada del Watch: declara `WallpaperService`, no un `bindService` desde
-`EditorActivity`. El modelo crea el Engine DEX, registra y ejecuta callbacks de superficie y corre el
-callback DEX `doFrame` por `Choreographer`; la fixture lo solicita invocando directamente el método
-`Engine.e()`. §580 abre `res/raw/watchface.xml` desde el ZIP y ejecuta 15 elementos XML con 32
-callbacks SAX DEX; no se han medido pixels y el recorrido sigue registrando `intentos JNI=[]`. §581
-prioriza F6 y carga/ejecuta la DSO AndroidX ARM64 real sin section headers, con el mismo golden JNI
-en Go nativo, Go/WASM/Node y Chromium. El gate Chromium terminó 270/0, con 602 peticiones locales y
-cero WebSockets. §582 también carga el DSO JNI real de Termux en Go nativo y WASM/Node; `JNI_close`
-ejecuta seis instrucciones y cierra fd 64 en una tabla virtual Go. Cerrar dos veces devuelve
-`EBADF` por `__errno` en TLS invitado. `JNI_setPtyWindowSize` modifica la winsize de una PTY virtual
-Go mediante `TIOCSWINSZ` y `TIOCGWINSZ`; `JNI_setPtyUTF8Mode` actualiza `c_iflag` con `TCGETS` y
-`TCSETS`. No se modela el resto de `termios`. §583 añade canales de bytes en una PTY virtual Go; la
-prueba abre esa pareja explícitamente y verifica escritura parcial, colas de 1 MiB y errores guest.
-§584 usa la APK Termux real: su DEX ejecuta `System.loadLibrary`, carga su DSO y despacha
-`setPtyWindowSize`, `waitFor` y `close`. `waitFor` reapa un hijo ya terminado y registrado por Go;
-no se crea proceso ni se ejecuta comando. Siete pruebas Go/WASM/Node pasan en 0,551 s; la suite
-amplia posterior pasa (`apkc` 103,353 s, `nativearm64` 0,097 s) con dos exclusiones por falta de
-`android-stub-34-full.jar`; tres pruebas omiten aserciones por fixtures externos. Chromium pasa
-270/0, 600 peticiones locales y cero WebSockets; su JNI ejecuta AndroidX y devuelve `2`/`1.6`, no
-carga Termux. WASM: 21.225.758 bytes, SHA-256
-`356c6fd903574e6a31ef9fc2f4b7f360f0c79193bd1247634014caf4af598e1a`. También faltan asset packs,
-condiciones de entrega y firma/verificación desde el diálogo. Evidencia reproducible:
-`docs/evidencia/184-termux-virtual-pty-streams.md`,
-`docs/evidencia/185-termux-real-dex-jni-waitpid.md` y `/workspace/.cache/apkc-web/fixtures/`.
-La secuencia JNI de callbacks externos cubre
-`String.regionMatches` hasta §567; sigue siendo un subconjunto, no resolución general de métodos del
-framework. F0 sigue activo: F-Droid, Termux,
-ApkShare, explorador y Godot deben repetirse con artefactos disponibles; no se afirma que esos
-recorridos estén cerrados. Para F4 faltan capturas ART y comparación de pixels; F7 conserva pendiente
-el contrato de resultado de build, un perfil seleccionable y la separación del materializador. Las
-mediciones Compose, Google On Demand y Watch siguen acotadas a sus APKs y pantallas registradas;
-Watch muestra cuatro nodos en su pantalla de configuración, pero la app real aún no alcanza JNI; On Demand tampoco demuestra instalación de dynamic features.
+El siguiente bloqueo del ejecutable Termux es el filesystem invitado. Implementar un VFS Go en el
+dispatcher de proceso, conectado a las rutas privadas ya extraídas por el bootstrap, y cubrir
+`openat`, `read`, `write`, `close`, `fstat`, `mmap` file-backed y operaciones de directorio con
+límites de ruta y bytes. Repetir `--version` y lecturas sobre esa namespace; después probar
+`--install` solo sobre un root guest temporal y comprobar los enlaces/archivos resultantes.
+
+Después completar `libdl` Go con semántica de handle/símbolo, ejecutar `DT_INIT`/`DT_INIT_ARRAY` en
+orden de dependencias y ampliar TLS/estado de hilo usando pruebas Bionic reales. Luego implementar
+procesos hijos (`fork`/`waitpid`/`execve`/`execvp`) y conectar el runner con `Runtime.exec` y la PTY
+publicada en Studio. §601 solo ejecuta `update-alternatives --help`: no demuestra la instalación del
+bootstrap ni una terminal interactiva del proceso ELF. F0/F4/F7 siguen abiertos; F-Droid, ApkShare,
+el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y recorridos, sin
+transferir compatibilidad por nombre.

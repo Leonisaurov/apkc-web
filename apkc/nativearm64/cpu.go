@@ -67,6 +67,35 @@ func (m *Memory) Grow(base uint64, size int) error {
 	return fmt.Errorf("guest region at %#x is not mapped", base)
 }
 
+// Unmap removes the requested guest range and preserves any mapped bytes on either side. Like
+// Linux munmap, removing a range that is already unmapped succeeds; size must be nonzero and the
+// address range must not overflow.
+func (m *Memory) Unmap(base, size uint64) error {
+	if size == 0 || size > math.MaxUint64-base {
+		return fmt.Errorf("invalid guest unmap range %#x+%d", base, size)
+	}
+	end := base + size
+	remaining := make([]memoryRegion, 0, len(m.regions)+1)
+	for _, region := range m.regions {
+		regionEnd := region.base + uint64(len(region.data))
+		if base >= regionEnd || region.base >= end {
+			remaining = append(remaining, region)
+			continue
+		}
+		if region.base < base {
+			leftEnd := base
+			left := append([]byte(nil), region.data[:leftEnd-region.base]...)
+			remaining = append(remaining, memoryRegion{base: region.base, data: left})
+		}
+		if regionEnd > end {
+			right := append([]byte(nil), region.data[end-region.base:]...)
+			remaining = append(remaining, memoryRegion{base: end, data: right})
+		}
+	}
+	m.regions = remaining
+	return nil
+}
+
 func (m *Memory) checkMap(base uint64, size int) error {
 	if size <= 0 {
 		return fmt.Errorf("cannot map an empty guest region")
@@ -159,6 +188,34 @@ func (m *Memory) WriteUint(addr uint64, size int, v uint64) error {
 // Vector is the low-to-high byte representation of an ARM SIMD register.
 type Vector [16]byte
 
+func readVectorLane(vector Vector, offset, width int) uint64 {
+	switch width {
+	case 1:
+		return uint64(vector[offset])
+	case 2:
+		return uint64(binary.LittleEndian.Uint16(vector[offset : offset+2]))
+	case 4:
+		return uint64(binary.LittleEndian.Uint32(vector[offset : offset+4]))
+	case 8:
+		return binary.LittleEndian.Uint64(vector[offset : offset+8])
+	default:
+		return 0
+	}
+}
+
+func writeVectorLane(vector *Vector, offset, width int, value uint64) {
+	switch width {
+	case 1:
+		vector[offset] = byte(value)
+	case 2:
+		binary.LittleEndian.PutUint16(vector[offset:offset+2], uint16(value))
+	case 4:
+		binary.LittleEndian.PutUint32(vector[offset:offset+4], uint32(value))
+	case 8:
+		binary.LittleEndian.PutUint64(vector[offset:offset+8], value)
+	}
+}
+
 // ImportFunc emulates one explicitly approved guest import such as a Bionic or JNI function.
 // The callback may update general-purpose and vector registers and guest memory.
 type ImportFunc func(*CPU) error
@@ -191,6 +248,9 @@ type CPU struct {
 	decoded        map[uint64]decodedInstruction
 	syscallHandler SyscallHandler
 	halted         bool
+	exclusiveAddr  uint64
+	exclusiveSize  uint8
+	exclusiveValid bool
 }
 
 // ScalarFloatArgument is one AAPCS64 scalar argument in the SIMD/FP register bank.
@@ -232,12 +292,22 @@ func (c *CPU) Run(entry, stackPointer uint64, syscalls SyscallHandler) error {
 	}
 	c.N, c.Z, c.C, c.VFlag = false, false, false, false
 	c.SP, c.PC, c.Steps = stackPointer, entry, 0
+	c.exclusiveValid = false
 	c.syscallHandler = syscalls
 	c.halted = false
 	defer func() { c.syscallHandler = nil }()
 	for c.Steps < c.MaxSteps {
 		if c.halted {
 			return nil
+		}
+		if fn := c.Imports[c.PC]; fn != nil {
+			if err := fn(c); err != nil {
+				return fmt.Errorf("guest import at %#x (lr=%#x x0=%#x x1=%#x x2=%#x x3=%#x sp=%#x): %w",
+					c.PC, c.X[30], c.X[0], c.X[1], c.X[2], c.X[3], c.SP, err)
+			}
+			c.PC = c.X[30]
+			c.Steps++
+			continue
 		}
 		if err := c.step(); err != nil {
 			return err
@@ -299,6 +369,7 @@ func (c *CPU) CallWithFP(entry, stop, stackTop uint64, args []uint64, fpArgs []S
 		}
 	}
 	c.SP, c.PC, c.X[30], c.Steps = stackTop, entry, stop, 0
+	c.exclusiveValid = false
 	for c.Steps < c.MaxSteps {
 		if c.PC == stop {
 			return c.X[0], binary.LittleEndian.Uint64(c.V[0][:8]), nil
@@ -415,6 +486,15 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 			binary.LittleEndian.PutUint64(c.V[r][:8], v)
 		}
 	}
+	if op == "HINT" { // BTI and other architectural hints have no guest-state effect here
+		return true, nil
+	}
+	if handled, err := c.execAcquireRelease(w, readBase, write); handled || err != nil {
+		return handled, err
+	}
+	if handled, err := c.execExclusive(w, readBase, write); handled || err != nil {
+		return handled, err
+	}
 	if op == "SVC" {
 		if c.syscallHandler == nil {
 			return false, fmt.Errorf("SVC without an active guest process")
@@ -497,6 +577,12 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 
 	// Data-processing one-source byte reversals used by Bionic string routines.
 	switch w & 0xfffffc00 {
+	case 0xdac00000: // RBIT Xd, Xn.
+		write(rd, bits.Reverse64(readX(rn)), 64)
+		return true, nil
+	case 0x5ac00000: // RBIT Wd, Wn.
+		write(rd, uint64(bits.Reverse32(uint32(readX(rn)))), 32)
+		return true, nil
 	case 0xdac00c00: // REV Xd, Xn: reverse all bytes in a 64-bit register.
 		write(rd, bits.ReverseBytes64(readX(rn)), 64)
 		return true, nil
@@ -730,6 +816,22 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		write(rd, result, width)
 		return true, nil
 	}
+	if op == "UMULH" || op == "SMULH" {
+		left, right := readX(rn), readX(rm)
+		high, _ := bits.Mul64(left, right)
+		if op == "SMULH" {
+			// The unsigned product has a different high half only when either
+			// operand is negative in two's-complement representation.
+			if left>>63 != 0 {
+				high -= right
+			}
+			if right>>63 != 0 {
+				high -= left
+			}
+		}
+		write(rd, high, 64)
+		return true, nil
+	}
 	if w&0x1f000000 == 0x1b000000 { // MADD / MSUB and MUL alias
 		accumulator := int((w >> 10) & 31)
 		left, right := readX(rn), readX(rm)
@@ -773,6 +875,10 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	}
 	if w&0xffffffe0 == 0xd53bd040 { // MRS TPIDR_EL0
 		c.X[rd] = c.TLS
+		return true, nil
+	}
+	if w&0xffffffe0 == 0xd53b00e0 { // MRS DCZID_EL0; report DC ZVA as prohibited
+		write(rd, 1<<4, 64)
 		return true, nil
 	}
 	if op == "NOP" {
@@ -921,6 +1027,24 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		for i := 0; i < elementBytes; i++ {
 			c.V[rd][i] = byte(best >> (8 * i))
 		}
+		return true, nil
+	}
+	if op == "ADD" && w&0xbf20fc00 == 0x0e208400 { // AdvSIMD integer add by lane.
+		elementBytes := 1 << ((w >> 22) & 3)
+		vectorBytes := 8
+		if w&(1<<30) != 0 {
+			vectorBytes = 16
+		}
+		mask := uint64(math.MaxUint64)
+		if elementBytes < 8 {
+			mask = (uint64(1) << (elementBytes * 8)) - 1
+		}
+		var out Vector
+		for offset := 0; offset < vectorBytes; offset += elementBytes {
+			value := vectorLane(c.V[rn], offset, elementBytes) + vectorLane(c.V[rm], offset, elementBytes)
+			writeVectorLane(&out, offset, elementBytes, value&mask)
+		}
+		c.V[rd] = out
 		return true, nil
 	}
 	if op == "SMAX" || op == "SMIN" || op == "UMAX" || op == "UMIN" { // AdvSIMD integer min/max by lane
@@ -1126,6 +1250,93 @@ func (c *CPU) pairOne(addr uint64, r, elem int, load, vector bool, write func(in
 	}
 	write(r, v, elem*8)
 	return nil
+}
+
+func (c *CPU) execExclusive(w uint32, readBase func(int) uint64, write func(int, uint64, int)) (bool, error) {
+	if w&0xfffff0ff == 0xd503305f { // CLREX with any valid immediate
+		c.exclusiveValid = false
+		return true, nil
+	}
+	masked := w & 0x3fe0fc00                              // omit size, status/source, base, and target registers
+	load := masked == 0x08407c00 || masked == 0x0840fc00  // LDXR/LDAXR, byte/half/word/dword
+	store := masked == 0x08007c00 || masked == 0x0800fc00 // STXR/STLXR, byte/half/word/dword
+	if !load && !store {
+		return false, nil
+	}
+	size := uint8(1 << ((w >> 30) & 3))
+	address := readBase(int((w >> 5) & 31))
+	if address%uint64(size) != 0 {
+		c.exclusiveValid = false
+		return true, fmt.Errorf("misaligned exclusive memory address %#x for %d-byte access", address, size)
+	}
+	if load {
+		c.exclusiveValid = false
+		value, err := c.Memory.ReadUint(address, int(size))
+		if err != nil {
+			return true, err
+		}
+		target := int(w & 31)
+		bits := 32
+		if size == 8 {
+			bits = 64
+		}
+		write(target, value, bits)
+		c.exclusiveAddr, c.exclusiveSize, c.exclusiveValid = address, size, true
+		return true, nil
+	}
+	statusRegister, sourceRegister := int((w>>16)&31), int(w&31)
+	if !c.exclusiveValid || c.exclusiveAddr != address || c.exclusiveSize != size {
+		write(statusRegister, 1, 32)
+		c.exclusiveValid = false
+		return true, nil
+	}
+	value := uint64(0)
+	if sourceRegister != 31 {
+		value = c.X[sourceRegister]
+	}
+	if err := c.Memory.WriteUint(address, int(size), value); err != nil {
+		c.exclusiveValid = false
+		return true, err
+	}
+	write(statusRegister, 0, 32)
+	c.exclusiveValid = false
+	return true, nil
+}
+
+func (c *CPU) execAcquireRelease(w uint32, readBase func(int) uint64, write func(int, uint64, int)) (bool, error) {
+	masked := w & 0x3ffffc00
+	load := masked == 0x08dffc00  // LDAR, byte/half/word/dword
+	store := masked == 0x089ffc00 // STLR, byte/half/word/dword
+	if !load && !store {
+		return false, nil
+	}
+	size := int(1 << ((w >> 30) & 3))
+	address := readBase(int((w >> 5) & 31))
+	if address%uint64(size) != 0 {
+		return true, fmt.Errorf("misaligned acquire/release memory address %#x for %d-byte access", address, size)
+	}
+	register := int(w & 31)
+	if load {
+		value, err := c.Memory.ReadUint(address, size)
+		if err != nil {
+			return true, err
+		}
+		bits := 32
+		if size == 8 {
+			bits = 64
+		}
+		write(register, value, bits)
+		return true, nil
+	}
+	value := uint64(0)
+	if register != 31 {
+		value = c.X[register]
+	}
+	if err := c.Memory.WriteUint(address, size, value); err != nil {
+		return true, err
+	}
+	c.exclusiveValid = false
+	return true, nil
 }
 
 func (c *CPU) execUnsignedMem(w uint32, readBase func(int) uint64, write func(int, uint64, int), writeSP func(int, uint64, int), writeV func(int, int, uint64)) error {
@@ -1486,6 +1697,57 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 		}
 		return true, fmt.Errorf("unsupported FMOV encoding")
 	}
+	umovEncoding := w & 0xffe0fc00
+	if (op == "MOV" || op == "UMOV") && (umovEncoding == 0x0e003c00 || umovEncoding == 0x4e003c00) { // UMOV aliases to MOV in some disassemblers.
+		imm5 := int((w >> 16) & 31)
+		if imm5 == 0 {
+			return true, fmt.Errorf("invalid UMOV element encoding")
+		}
+		elementBytes := 1 << bits.TrailingZeros(uint(imm5))
+		if elementBytes > 8 {
+			return true, fmt.Errorf("unsupported UMOV element width %d", elementBytes)
+		}
+		lane := imm5 >> (bits.TrailingZeros(uint(imm5)) + 1)
+		value := readVectorLane(c.V[rn], lane*elementBytes, elementBytes)
+		gprWidth := 32
+		if elementBytes == 8 {
+			gprWidth = 64
+		}
+		write(rd, value, gprWidth)
+		return true, nil
+	}
+	if op == "SHL" && w&0x1f800000 == 0x0f000000 { // AdvSIMD SHL by an immediate lane count.
+		immh := (w >> 19) & 15
+		if immh == 0 {
+			return true, fmt.Errorf("invalid AdvSIMD SHL immediate encoding")
+		}
+		elementShift := uint(bits.Len32(immh) - 1)
+		elementBits := uint(8) << elementShift
+		encodedShift := uint((immh << 3) | ((w >> 16) & 7))
+		if encodedShift < elementBits {
+			return true, fmt.Errorf("invalid AdvSIMD SHL shift %d for %d-bit lanes", encodedShift, elementBits)
+		}
+		shift := encodedShift - elementBits
+		if shift >= elementBits {
+			return true, fmt.Errorf("invalid AdvSIMD SHL shift %d for %d-bit lanes", shift, elementBits)
+		}
+		vectorBytes := 8
+		if w&(1<<30) != 0 {
+			vectorBytes = 16
+		}
+		elementBytes := int(elementBits / 8)
+		laneMask := uint64(math.MaxUint64)
+		if elementBits < 64 {
+			laneMask = (uint64(1) << elementBits) - 1
+		}
+		var out Vector
+		for offset := 0; offset < vectorBytes; offset += elementBytes {
+			value := readVectorLane(c.V[rn], offset, elementBytes)
+			writeVectorLane(&out, offset, elementBytes, (value<<shift)&laneMask)
+		}
+		c.V[rd] = out
+		return true, nil
+	}
 	if op == "MOV" && w&0x9fe0fc00 == 0x0e001c00 { // INS alias: MOV Vd.D[0/1], Xn
 		imm5 := int((w >> 16) & 31)
 		lane := -1
@@ -1498,6 +1760,34 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 			return true, fmt.Errorf("unsupported SIMD GPR-to-vector lane encoding %#x", w)
 		}
 		binary.LittleEndian.PutUint64(c.V[rd][lane*8:], readX(rn))
+		return true, nil
+	}
+	vectorLogicBase := uint32(0)
+	switch op {
+	case "AND":
+		vectorLogicBase = 0x0e201c00
+	case "ORR":
+		vectorLogicBase = 0x0ea01c00
+	case "EOR":
+		vectorLogicBase = 0x2e201c00
+	}
+	if vectorLogicBase != 0 && w&0xbfe0fc00 == vectorLogicBase { // AdvSIMD bitwise logic by byte.
+		vectorBytes := 8
+		if w&(1<<30) != 0 {
+			vectorBytes = 16
+		}
+		var out Vector
+		for i := 0; i < vectorBytes; i++ {
+			switch op {
+			case "AND":
+				out[i] = c.V[rn][i] & c.V[rm][i]
+			case "ORR":
+				out[i] = c.V[rn][i] | c.V[rm][i]
+			case "EOR":
+				out[i] = c.V[rn][i] ^ c.V[rm][i]
+			}
+		}
+		c.V[rd] = out
 		return true, nil
 	}
 	if op == "MOV" && w&0x9fa0fc00 == 0x0ea01c00 { // AdvSIMD ORR alias: MOV Vd.8B/16B, Vn.8B/16B

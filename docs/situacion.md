@@ -2589,3 +2589,24 @@ del SDK. Build WASM de producción 22.901.072 bytes, SHA-256
 Sigue siendo ejecución de funciones individuales: no se arranca el PIE Termux ni se resuelven aún
 `PT_INTERP`/todo el grafo `DT_NEEDED`, `libdl`, TLS, constructores y syscalls de procesos. Evidencia:
 [`docs/evidencia/201-termux-bionic-memory-functions-go.md`](evidencia/201-termux-bionic-memory-functions-go.md).
+
+
+## §601 — El linker Go inicia el PIE real `update-alternatives` de Termux
+
+Se amplía el runner de proceso para cargar el grafo dinámico de Termux, mapear la libc Android
+ARM64/API 26, aplicar imports versionados, preparar stack/auxv y un TLS mínimo de un solo hilo. El
+`bin/update-alternatives` real ejecuta `--help`: 39.628 instrucciones ARM64, salida de uso de 2.429
+bytes, `ExitCode=0` y stderr vacío. La ruta usa un proveedor Go para los cinco exports de `libdl.so`;
+si se invocan sus callbacks, fallan explícitamente. No se ejecutó `/system/bin/linker64`, constructores
+ni `--install`; `openat` consulta una namespace vacía y rechaza escrituras con `EROFS`.
+
+La prueba real obligó a implementar `UMULH`/`SMULH`, `SHL`/`ADD`/lógica SIMD, extracción `UMOV` y
+`RBIT` que usa Bionic, además de contabilidad de mapas activos tras `munmap`/`MAP_FIXED`. Suites
+`nativearm64` nativa y WASM/Node pasan con fixtures AndroidX, Termux, el PIE y libc reales. El WASM de
+producción mide 22.922.675 bytes, SHA-256
+`69ae204631a1e2c483eef075ff80b67bea578dc484e25ce56dae3e6dadf47e59`, gzip `-n -9` 5.590.097 bytes.
+La suite `nativearm64` pasa nativa y WASM/Node. `go test -C apkc ./... -count=1`, con temporales en
+`.cache`, deja el paquete `nativearm64` en verde; el paquete raíz tiene cuatro fallos de entorno:
+tres por ausencia de `android-stub-34-full.jar` y uno por VCS stamping en `TestElBinarioDexa`. Esa
+prueba focal pasa con `GOFLAGS=-buildvcs=false`. La evidencia reproducible y los límites están en
+[`docs/evidencia/202-termux-process-entry-go.md`](evidencia/202-termux-process-entry-go.md).

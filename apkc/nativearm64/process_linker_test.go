@@ -1,0 +1,371 @@
+package nativearm64
+
+import (
+	"debug/elf"
+	"encoding/binary"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestLinkRealTermuxPIEThroughBionicDependencyGraph(t *testing.T) {
+	termuxPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE")
+	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
+	if termuxPath == "" || libcPath == "" {
+		t.Skip("set APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE and APKC_ANDROID_BIONIC_LIBC_FIXTURE to link real Android ARM64 ELF files")
+	}
+	termux, err := os.ReadFile(termuxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libc, err := os.ReadFile(libcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requests []ProcessLibraryRequest
+	linked, err := LinkDynamicProcess(withoutELFSectionHeaders(termux),
+		[]string{"/data/data/com.termux/files/usr/bin/update-alternatives", "--help"},
+		[]string{"HOME=/data/data/com.termux/files/home"}, ProcessLinkOptions{
+			OpenLibrary: func(request ProcessLibraryRequest) ([]byte, error) {
+				requests = append(requests, request)
+				if request.Needed != "libc.so" {
+					return nil, fmt.Errorf("fixture has no guest library %s", request.Needed)
+				}
+				return libc, nil
+			},
+			Builtins: []ProcessBuiltinLibrary{testBionicLibdlProvider()},
+		})
+	if err != nil {
+		t.Fatalf("link real Termux PIE through Bionic dependency graph: %v", err)
+	}
+	if linked.Interpreter != "/system/bin/linker64" || linked.Info.Interpreter != linked.Interpreter ||
+		linked.Entry != linked.Main.Base+linked.Info.Entry || linked.StackPointer%16 != 0 {
+		t.Fatalf("linked process metadata: interpreter=%q entry=%#x main=%#x stack=%#x info=%+v",
+			linked.Interpreter, linked.Entry, linked.Main.Base, linked.StackPointer, linked.Info)
+	}
+	if len(requests) != 1 || requests[0].RequesterSONAME != "" || requests[0].Needed != "libc.so" ||
+		!equalStrings(requests[0].RunPath, []string{"/data/data/com.termux/files/usr/lib"}) {
+		t.Fatalf("guest library requests=%+v", requests)
+	}
+	if len(linked.Libraries) != 1 || linked.Libraries[0].SONAME != "libc.so" ||
+		len(linked.BuiltinLibraries) != 1 || linked.BuiltinLibraries[0].SONAME != "libdl.so" ||
+		len(linked.Imports) != 5 {
+		t.Fatalf("linked graph: ELF libraries=%v Go libraries=%v import handlers=%d",
+			imageSONames(linked.Libraries), builtinSONames(linked.BuiltinLibraries), len(linked.Imports))
+	}
+	if len(linked.Main.ImportRequirements) != 64 || linked.Main.Relocations.Relative != 20 ||
+		linked.Main.Relocations.GlobDat != 4 || linked.Main.Relocations.JumpSlot != 60 {
+		t.Fatalf("Termux image imports=%d relocations=%+v", len(linked.Main.ImportRequirements), linked.Main.Relocations)
+	}
+	if len(linked.Libraries[0].ImportRequirements) != 5 || len(linked.Imports) != 5 {
+		t.Fatalf("Bionic libc libdl imports=%d Go handlers=%d; want five exact Go providers",
+			len(linked.Libraries[0].ImportRequirements), len(linked.Imports))
+	}
+	goLibdl := builtinProviderImage(&linked.BuiltinLibraries[0])
+	for _, requirement := range linked.Libraries[0].ImportRequirements {
+		if requirement.Library != "libdl.so" {
+			t.Fatalf("Bionic libc import requests unexpected library: %+v", requirement)
+		}
+		definition, ok := ResolveDynamicImport(requirement, goLibdl)
+		if !ok || linked.Imports[definition.Address] == nil {
+			t.Fatalf("Go libdl provider does not implement exact import %+v: definition=%+v", requirement, definition)
+		}
+	}
+	for _, requirement := range linked.Main.ImportRequirements {
+		if requirement.Library != "libc.so" || requirement.Version != "LIBC" {
+			t.Fatalf("Termux import has unexpected provider/version: %+v", requirement)
+		}
+		if _, ok := ResolveDynamicImport(requirement, linked.Libraries[0]); !ok {
+			t.Fatalf("linked libc does not provide Termux import %+v", requirement)
+		}
+	}
+	if argc, err := linked.Memory.ReadUint(linked.StackPointer, 8); err != nil || argc != 2 {
+		t.Fatalf("initial process argc=%d, err=%v; want 2", argc, err)
+	}
+	argv0, err := linked.Memory.ReadUint(linked.StackPointer+8, 8)
+	if err != nil || readStackString(t, linked.Memory, argv0) != "/data/data/com.termux/files/usr/bin/update-alternatives" {
+		t.Fatalf("initial process argv[0]=%#x, err=%v", argv0, err)
+	}
+	var entryInstruction [4]byte
+	if err := linked.Memory.Read(linked.Entry, entryInstruction[:]); err != nil {
+		t.Fatalf("mapped main entry: %v", err)
+	}
+	t.Logf("linked real PT_INTERP PIE at %#x with %d libc imports, %d RELA relocations, libc.so and Go libdl.so; entry not executed",
+		linked.Entry, len(linked.Main.ImportRequirements), linked.Main.Relocations.Relative+linked.Main.Relocations.GlobDat+linked.Main.Relocations.JumpSlot)
+}
+
+func TestRunRealTermuxUpdateAlternativesHelp(t *testing.T) {
+	termuxPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE")
+	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
+	if termuxPath == "" || libcPath == "" {
+		t.Skip("set APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE and APKC_ANDROID_BIONIC_LIBC_FIXTURE to run the real Termux ARM64 process")
+	}
+	termux, err := os.ReadFile(termuxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libc, err := os.ReadFile(libcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked, err := LinkDynamicProcess(withoutELFSectionHeaders(termux),
+		[]string{"update-alternatives", "--help"}, nil, ProcessLinkOptions{
+			OpenLibrary: func(request ProcessLibraryRequest) ([]byte, error) {
+				if request.Needed != "libc.so" {
+					return nil, fmt.Errorf("fixture has no guest library %s", request.Needed)
+				}
+				return libc, nil
+			},
+			Builtins: []ProcessBuiltinLibrary{testBionicLibdlProvider()},
+		})
+	if err != nil {
+		t.Fatalf("link real Termux update-alternatives: %v", err)
+	}
+	if linked.TLS != processTLSBase || linked.Memory == nil {
+		t.Fatalf("linked process TLS=%#x memory=%p", linked.TLS, linked.Memory)
+	}
+	if thread, err := linked.Memory.ReadUint(linked.TLS+8, 8); err != nil || thread != processThreadBase {
+		t.Fatalf("Bionic TLS thread slot=%#x error=%v", thread, err)
+	}
+	result, err := RunLinkedProcess(linked)
+	if err != nil {
+		t.Fatalf("execute real Termux update-alternatives --help: %v", err)
+	}
+	output := string(result.Stdout)
+	if result.ExitCode != 0 || !strings.Contains(output, "Usage: update-alternatives") ||
+		!strings.Contains(output, "Options:") || len(result.Stderr) != 0 || result.Steps < 12_000 {
+		t.Fatalf("real Termux process result: exit=%d steps=%d stdout=%q stderr=%q",
+			result.ExitCode, result.Steps, output, string(result.Stderr))
+	}
+	t.Logf("executed real Termux update-alternatives --help: exit=%d, %d ARM64 instructions, %d bytes of usage output",
+		result.ExitCode, result.Steps, len(result.Stdout))
+}
+
+func TestLinkDynamicProcessRejectsUnavailableVersionedSymbol(t *testing.T) {
+	termuxPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE")
+	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
+	if termuxPath == "" || libcPath == "" {
+		t.Skip("set Termux PIE and Bionic libc fixtures to test versioned dependency diagnostics")
+	}
+	termux, err := os.ReadFile(termuxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libc, err := os.ReadFile(libcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libdl := testBionicLibdlProvider()
+	for version := range libdl.Exports {
+		if version.Name == "dlsym" {
+			delete(libdl.Exports, version)
+		}
+	}
+	_, err = LinkDynamicProcess(withoutELFSectionHeaders(termux), []string{"update-alternatives"}, nil, ProcessLinkOptions{
+		OpenLibrary: func(ProcessLibraryRequest) ([]byte, error) { return libc, nil },
+		Builtins:    []ProcessBuiltinLibrary{libdl},
+	})
+	if err == nil || !strings.Contains(err.Error(), `unresolved ELF import "dlsym" version "LIBC" from "libdl.so"`) {
+		t.Fatalf("missing versioned libdl symbol error=%v", err)
+	}
+}
+
+func TestLinkDynamicProcessReportsUnavailableDependencies(t *testing.T) {
+	data, err := os.ReadFile(os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE"))
+	if err != nil {
+		t.Skip("set APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE to test dynamic process dependency diagnostics")
+	}
+	_, err = LinkDynamicProcess(withoutELFSectionHeaders(data), []string{"update-alternatives"}, nil, ProcessLinkOptions{})
+	if err == nil || !strings.Contains(err.Error(), "needs libc.so, but no guest library opener is configured") {
+		t.Fatalf("missing libc error=%v", err)
+	}
+}
+
+func TestLinkDynamicProcessRejectsUnrelatedInterpreter(t *testing.T) {
+	data := minimalStaticPIEWithInterpreter()
+	path := []byte("/system/bin/evil\x00")
+	program := data[64+56 : 64+2*56]
+	copy(data[0x180:], path)
+	// Keep the interpreter segment bounded to the replacement path.
+	put64(program[32:], uint64(len(path)))
+	put64(program[40:], uint64(len(path)))
+	if _, err := LinkDynamicProcess(data, []string{"guest"}, nil, ProcessLinkOptions{}); err == nil ||
+		!strings.Contains(err.Error(), "unsupported process interpreter") {
+		t.Fatalf("unrelated PT_INTERP error=%v", err)
+	}
+}
+
+func TestRunDynamicallyLinkedPIEThroughGoImportHandler(t *testing.T) {
+	var calls int
+	const trampoline = uint64(0x30000000)
+	builtin := ProcessBuiltinLibrary{
+		SONAME: "libgo.so",
+		Exports: map[SymbolVersion]DynamicSymbol{
+			{Name: "guest_log"}: {Address: trampoline, Type: elf.STT_FUNC, Binding: elf.STB_GLOBAL, Visibility: elf.STV_DEFAULT},
+		},
+		Functions: map[uint64]ImportFunc{
+			trampoline: func(cpu *CPU) error {
+				if cpu.X[0] != 42 {
+					return fmt.Errorf("guest_log received %#x, want 42", cpu.X[0])
+				}
+				calls++
+				cpu.X[0] = 0
+				return nil
+			},
+		},
+	}
+	linked, err := LinkDynamicProcess(minimalDynamicPIEWithBuiltinImport(),
+		[]string{"/data/local/tmp/dynamic-probe"}, []string{"ANDROID_ROOT=/system"},
+		ProcessLinkOptions{Builtins: []ProcessBuiltinLibrary{builtin}})
+	if err != nil {
+		t.Fatalf("link synthetic dynamic PIE: %v", err)
+	}
+	result, err := RunLinkedProcess(linked)
+	if err != nil {
+		t.Fatalf("execute synthetic dynamic PIE: %v", err)
+	}
+	if calls != 1 || result.ExitCode != 0 || result.Steps != 7 || len(result.Stdout) != 0 || len(result.Stderr) != 0 {
+		t.Fatalf("dynamic PIE run: calls=%d result=%+v; want one import call, exit 0, seven guest steps", calls, result)
+	}
+	t.Logf("Go linked and executed a PT_INTERP PIE entry, dispatched one Go export, and exited in %d ARM64 instructions",
+		result.Steps)
+}
+
+func minimalDynamicPIEWithBuiltinImport() []byte {
+	const (
+		fileSize     = 0x400
+		programOff   = 64
+		programSize  = 56
+		dynamicOff   = 0x200
+		dynamicCount = 10
+		strtabOff    = 0x2c0
+		symtabOff    = 0x2e0
+		relaOff      = 0x340
+		interpOff    = 0x380
+		entry        = 0x100
+		gotSlot      = 0x1a0
+	)
+	data := make([]byte, fileSize)
+	copy(data, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1})
+	binary.LittleEndian.PutUint16(data[16:], uint16(elf.ET_DYN))
+	binary.LittleEndian.PutUint16(data[18:], uint16(elf.EM_AARCH64))
+	binary.LittleEndian.PutUint32(data[20:], 1)
+	binary.LittleEndian.PutUint64(data[24:], entry)
+	binary.LittleEndian.PutUint64(data[32:], programOff)
+	binary.LittleEndian.PutUint16(data[52:], 64)
+	binary.LittleEndian.PutUint16(data[54:], programSize)
+	binary.LittleEndian.PutUint16(data[56:], 3)
+	putProgram := func(index int, kind elf.ProgType, flags elf.ProgFlag, offset, address, size, align uint64) {
+		row := data[programOff+index*programSize : programOff+(index+1)*programSize]
+		binary.LittleEndian.PutUint32(row, uint32(kind))
+		binary.LittleEndian.PutUint32(row[4:], uint32(flags))
+		binary.LittleEndian.PutUint64(row[8:], offset)
+		binary.LittleEndian.PutUint64(row[16:], address)
+		binary.LittleEndian.PutUint64(row[24:], address)
+		binary.LittleEndian.PutUint64(row[32:], size)
+		binary.LittleEndian.PutUint64(row[40:], size)
+		binary.LittleEndian.PutUint64(row[48:], align)
+	}
+	putProgram(0, elf.PT_LOAD, elf.PF_R|elf.PF_W|elf.PF_X, 0, 0, fileSize, 0x1000)
+	putProgram(1, elf.PT_DYNAMIC, elf.PF_R|elf.PF_W, dynamicOff, dynamicOff, dynamicCount*16, 8)
+	interpreter := []byte("/system/bin/linker64\x00")
+	putProgram(2, elf.PT_INTERP, elf.PF_R, interpOff, interpOff, uint64(len(interpreter)), 1)
+	copy(data[interpOff:], interpreter)
+
+	strings := []byte("\x00libgo.so\x00guest_log\x00")
+	copy(data[strtabOff:], strings)
+	// SysV DT_HASH: one bucket and two symbols (the null symbol plus guest_log).
+	binary.LittleEndian.PutUint32(data[0x2a0:], 1)
+	binary.LittleEndian.PutUint32(data[0x2a4:], 2)
+	binary.LittleEndian.PutUint32(data[0x2a8:], 1)
+	// DT_SYMTAB entry 1 is a global function import named guest_log.
+	symbol := data[symtabOff+24 : symtabOff+48]
+	binary.LittleEndian.PutUint32(symbol, uint32(len("\x00libgo.so\x00")))
+	symbol[4] = 0x12 // STB_GLOBAL | STT_FUNC
+	// R_AARCH64_JUMP_SLOT writes the Go trampoline into the guest GOT slot.
+	binary.LittleEndian.PutUint64(data[relaOff:], gotSlot)
+	binary.LittleEndian.PutUint64(data[relaOff+8:], uint64(1)<<32|1026)
+
+	entries := [][2]uint64{
+		{uint64(elf.DT_HASH), 0x2a0},
+		{uint64(elf.DT_SYMTAB), symtabOff},
+		{uint64(elf.DT_SYMENT), 24},
+		{uint64(elf.DT_STRTAB), strtabOff},
+		{uint64(elf.DT_STRSZ), uint64(len(strings))},
+		{uint64(elf.DT_NEEDED), 1},
+		{uint64(elf.DT_JMPREL), relaOff},
+		{uint64(elf.DT_PLTRELSZ), 24},
+		{uint64(elf.DT_PLTREL), uint64(elf.DT_RELA)},
+		{uint64(elf.DT_NULL), 0},
+	}
+	for i, item := range entries {
+		binary.LittleEndian.PutUint64(data[dynamicOff+i*16:], item[0])
+		binary.LittleEndian.PutUint64(data[dynamicOff+i*16+8:], item[1])
+	}
+	words := []uint32{
+		0x58000510, // ldr x16, [literal GOT slot]
+		0xd2800540, // movz x0, #42
+		0xd63f0200, // blr x16
+		0xd2800000, // movz x0, #0
+		0xd2800ba8, // movz x8, #93 (exit)
+		0xd4000001, // svc #0
+	}
+	for i, word := range words {
+		binary.LittleEndian.PutUint32(data[entry+i*4:], word)
+	}
+	return data
+}
+
+func testBionicLibdlProvider() ProcessBuiltinLibrary {
+	type versionedName struct{ name, version string }
+	names := []versionedName{
+		{"dlerror", "LIBC"},
+		{"dlopen", "LIBC"},
+		{"dlsym", "LIBC"},
+		{"dlclose", "LIBC"},
+		{"android_get_application_target_sdk_version", "LIBC_PLATFORM"},
+	}
+	builtin := ProcessBuiltinLibrary{
+		SONAME: "libdl.so", Exports: make(map[SymbolVersion]DynamicSymbol, len(names)),
+		Functions: make(map[uint64]ImportFunc, len(names)),
+	}
+	for i, item := range names {
+		address := uint64(0x30000000 + i*16)
+		builtin.Exports[SymbolVersion{Name: item.name, Version: item.version}] = DynamicSymbol{
+			Address: address, Type: elf.STT_FUNC, Binding: elf.STB_GLOBAL, Visibility: elf.STV_DEFAULT,
+		}
+		name := item.name
+		builtin.Functions[address] = func(*CPU) error {
+			return fmt.Errorf("Go libdl.%s semantics are not implemented", name)
+		}
+	}
+	return builtin
+}
+
+func imageSONames(images []*Image) []string {
+	names := make([]string, len(images))
+	for i, image := range images {
+		names[i] = image.SONAME
+	}
+	return names
+}
+
+func builtinSONames(builtins []ProcessBuiltinLibrary) []string {
+	names := make([]string, len(builtins))
+	for i, builtin := range builtins {
+		names[i] = builtin.SONAME
+	}
+	return names
+}
+
+func put64(dst []byte, value uint64) {
+	dst[0] = byte(value)
+	dst[1] = byte(value >> 8)
+	dst[2] = byte(value >> 16)
+	dst[3] = byte(value >> 24)
+	dst[4] = byte(value >> 32)
+	dst[5] = byte(value >> 40)
+	dst[6] = byte(value >> 48)
+	dst[7] = byte(value >> 56)
+}
