@@ -2559,3 +2559,17 @@ WASM de producción 22.890.601 bytes, SHA-256
 El PIE `update-alternatives` sigue sin ejecutarse: esta prueba no incorpora libc/libdl al runner de
 proceso ni inicializa TLS, syscalls o constructores. Evidencia:
 [`docs/evidencia/199-termux-bionic-string-functions-go.md`](evidencia/199-termux-bionic-string-functions-go.md).
+
+## §599 — `update-alternatives` enlaza sus imports contra una libc Bionic real
+
+El mapper conserva `SONAME`, `DT_NEEDED` repetidos, `DT_RUNPATH` y `DT_RPATH` desde la tabla dinámica,
+incluso en ELF sin section headers. `ResolveDynamicImport` comprueba SONAME, nombre de versión,
+tipo y binding. La prueba mapea libc Android 26 real del SDK a `0x20000000`, con 1.313 exports
+versionados; después liga el PIE Termux `update-alternatives` real, sin secciones, a `0x50000000`.
+Sus 64 imports `LIBC` de `libc.so` coinciden con los exports reales y las 84 relocaciones se aplican
+(20 `RELATIVE`, 4 `GLOB_DAT`, 60 `JUMP_SLOT`). El binario tiene `DT_NEEDED=libc.so` y RUNPATH
+`/data/data/com.termux/files/usr/lib`. `nativearm64` nativo y WASM/Node pasan con las cuatro fixtures
+reales. WASM de producción 22.900.854 bytes, SHA-256
+`f4f8a4b6cdb36bee9d3a21561ab4aedbb5555e84534a8258dd27022f52d76620`, gzip `-n -9` 5.586.224 bytes.
+No se ejecuta el entry ni se carga `linker64` o `libdl` real; aún no hay proceso Termux. Evidencia:
+[`docs/evidencia/200-termux-bionic-export-linker-go.md`](evidencia/200-termux-bionic-export-linker-go.md).

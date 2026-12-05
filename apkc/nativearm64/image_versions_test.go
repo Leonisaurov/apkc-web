@@ -122,6 +122,9 @@ func TestLoadRealAndroidBionicLibcVersions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load Android ARM64 Bionic libc with explicit libdl guest addresses: %v", err)
 	}
+	if image.SONAME != "libc.so" || !equalStrings(image.Needed, []string{"libdl.so"}) {
+		t.Fatalf("Android Bionic libc metadata: SONAME=%q NEEDED=%v", image.SONAME, image.Needed)
+	}
 	if image.Relocations.Relative != 1313 || image.Relocations.GlobDat != 37 ||
 		image.Relocations.JumpSlot != 479 || image.Relocations.Abs64 != 19 ||
 		len(resolved) == 0 || len(image.DynamicSymbols) == 0 {
@@ -139,6 +142,20 @@ func TestLoadRealAndroidBionicLibcVersions(t *testing.T) {
 	}
 	if !foundStrlen {
 		t.Fatal("Bionic libc lost the default-version strlen@@LIBC export")
+	}
+	strlenRequirement := ImportRequirement{Name: "strlen", Version: "LIBC", Library: "libc.so", Type: elf.STT_FUNC}
+	strlenDefinition, ok := ResolveDynamicImport(strlenRequirement, image)
+	if !ok || strlenDefinition.Address != image.Base+0x1d9d0 {
+		t.Fatalf("resolve versioned Bionic strlen=%+v ok=%v", strlenDefinition, ok)
+	}
+	if _, ok := ResolveDynamicImport(ImportRequirement{Name: "strlen", Version: "LIBC", Library: "libm.so", Type: elf.STT_FUNC}, image); ok {
+		t.Fatal("Bionic provider accepted an import requesting libm.so")
+	}
+	if _, ok := ResolveDynamicImport(ImportRequirement{Name: "strlen", Version: "MISSING", Library: "libc.so", Type: elf.STT_FUNC}, image); ok {
+		t.Fatal("Bionic provider accepted an unavailable symbol version")
+	}
+	if _, ok := ResolveDynamicImport(ImportRequirement{Name: "strlen", Version: "LIBC", Library: "libc.so", Type: elf.STT_OBJECT}, image); ok {
+		t.Fatal("Bionic provider accepted an object import for a function symbol")
 	}
 	findDefaultVersionedFunction := func(name string) (DynamicSymbol, bool) {
 		for symbol, definition := range image.DynamicSymbols {
@@ -246,6 +263,28 @@ func TestLoadRealAndroidBionicLibcVersions(t *testing.T) {
 		}
 		t.Logf("Bionic strcpy copied %d bytes through guest memory", len(buffer))
 	})
+	if termuxPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE"); termuxPath != "" {
+		t.Run("relocate_real_termux_pie_against_bionic_exports", func(t *testing.T) {
+			data, err := os.ReadFile(termuxPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			linked, err := LoadAtVersioned(data, 0x50000000, func(requirement ImportRequirement) (uint64, bool) {
+				definition, ok := ResolveDynamicImport(requirement, image)
+				return definition.Address, ok
+			})
+			if err != nil {
+				t.Fatalf("relocate real update-alternatives against Android Bionic exports: %v", err)
+			}
+			if len(linked.ImportRequirements) != 64 || len(linked.Imports) != 64 ||
+				linked.Relocations.Relative != 20 || linked.Relocations.GlobDat != 4 || linked.Relocations.JumpSlot != 60 {
+				t.Fatalf("Termux linked against Bionic: relocations=%+v imports=%d requirements=%d",
+					linked.Relocations, len(linked.Imports), len(linked.ImportRequirements))
+			}
+			t.Logf("relocated all %d Termux imports against real libc.so exports at guest base %#x",
+				len(linked.ImportRequirements), image.Base)
+		})
+	}
 	t.Logf("loaded Android Bionic libc with %d versioned libdl imports, %d dynamic exports and relocations=%+v",
 		len(image.ImportRequirements), len(image.DynamicSymbols), image.Relocations)
 }

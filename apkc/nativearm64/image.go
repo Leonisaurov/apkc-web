@@ -75,6 +75,10 @@ type Image struct {
 	Symbols            map[string]uint64
 	ExportedSymbols    map[string]uint64
 	DynamicSymbols     map[SymbolVersion]DynamicSymbol
+	SONAME             string
+	Needed             []string
+	RunPath            []string
+	RPath              []string
 	Imports            []string
 	ImportRequirements []ImportRequirement
 	Relocations        Relocations
@@ -196,6 +200,9 @@ func LoadAtVersioned(data []byte, base uint64, resolve ResolveVersionedImport) (
 	} else if dynamicErr != nil {
 		return nil, dynamicErr
 	} else {
+		if err := readDynamicLibraryMetadata(img, f.Progs, dynamic); err != nil {
+			return nil, err
+		}
 		symbols, err = readDynamicSymbols(img, dynamic)
 		if errors.Is(err, errNoDynamicSymbolBound) && len(f.Sections) != 0 {
 			symbols, err = readSectionSymbols(f)

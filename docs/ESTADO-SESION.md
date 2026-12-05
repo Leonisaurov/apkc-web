@@ -7,7 +7,19 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-05
 
-### Entrega más reciente: §598 — El CPU Go ejecuta funciones de Bionic desde un `.so` real
+### Entrega más reciente: §599 — El PIE Termux se reubica contra exports Bionic reales
+
+`Image` ya conserva SONAME, cada `DT_NEEDED` y las rutas RPATH/RUNPATH desde `PT_DYNAMIC`. La prueba
+carga libc Android 26 real con 1.313 exports versionados y luego liga las 64 imports de
+`update-alternatives` real contra esos exports por `libc.so`, `LIBC` y tipo. Se aplican 20 `RELATIVE`,
+cuatro `GLOB_DAT` y 60 `JUMP_SLOT`; el RUNPATH real de Termux se preserva sin section headers.
+`nativearm64` pasa en nativo y WASM/Node con AndroidX, Termux, el PIE real y la libc del SDK. WASM de
+producción: 22.900.854 bytes, SHA-256
+`f4f8a4b6cdb36bee9d3a21561ab4aedbb5555e84534a8258dd27022f52d76620`, gzip `-n -9` 5.586.224 bytes.
+No se ejecuta el PIE: falta integrar el loader de proceso, `linker64`, `libdl` funcional, TLS y syscalls.
+Evidencia: [§599](evidencia/200-termux-bionic-export-linker-go.md).
+
+### Entrega anterior: §598 — El CPU Go ejecuta funciones de Bionic desde un `.so` real
 
 Se carga la `libc.so` ARM64/API 26 real del SDK (hash en §598), se aplican sus 1.848 relocaciones
 y se preservan 1.313 exports versionados. Los cinco imports `libdl.so` quedan en direcciones guest

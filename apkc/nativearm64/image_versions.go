@@ -20,6 +20,41 @@ type elfVersion struct {
 	flags uint16
 }
 
+// ResolveDynamicImport matches an import requirement against one already loaded ELF provider.
+// Version indices are local to each ELF and are not compared across objects; names, default/hidden
+// version state, symbol type, visibility and the provider SONAME determine the match.
+func ResolveDynamicImport(requirement ImportRequirement, provider *Image) (DynamicSymbol, bool) {
+	if provider == nil || requirement.Name == "" ||
+		(requirement.Library != "" && provider.SONAME != requirement.Library) {
+		return DynamicSymbol{}, false
+	}
+	var selected DynamicSymbol
+	found := false
+	for version, definition := range provider.DynamicSymbols {
+		if version.Name != requirement.Name {
+			continue
+		}
+		if requirement.Version != "" {
+			if version.Version != requirement.Version {
+				continue
+			}
+		} else if version.Version != "" && version.Hidden {
+			continue
+		}
+		if requirement.Type != elf.STT_NOTYPE && definition.Type != elf.STT_NOTYPE && requirement.Type != definition.Type {
+			continue
+		}
+		if definition.Binding != elf.STB_GLOBAL && definition.Binding != elf.STB_WEAK {
+			continue
+		}
+		if found && selected.Binding == elf.STB_GLOBAL {
+			continue
+		}
+		selected, found = definition, true
+	}
+	return selected, found
+}
+
 // readDynamicSymbolVersions joins DT_VERSYM entries to the provider/version records in
 // DT_VERNEED and DT_VERDEF. It reads PT_LOAD-backed virtual addresses so section headers are not
 // required, as is normal for Android runtime ELF files.

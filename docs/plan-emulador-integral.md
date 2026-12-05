@@ -160,6 +160,9 @@ ofrece Studio.
   §598 carga `libc.so` real Android 26 del SDK, aplica 1.848 relocaciones y ejecuta `strlen`,
   `strcmp` y `strcpy` en el CPU Go. Cinco imports de `libdl.so` usan direcciones inertes; no es el
   proceso linker, no llama syscalls y no ejecuta `update-alternatives`.
+  §599 resuelve las 64 imports del PIE `update-alternatives` real contra exports/versiones de esa
+  libc real; `SONAME`, `DT_NEEDED` y RUNPATH salen de `PT_DYNAMIC`. `libdl`, el entry y el proceso
+  completo siguen sin ejecutarse.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -545,11 +548,11 @@ comportamiento; fallos con stack y método de DEX identificables.
    `chmod` y `cd` solo cubren las operaciones probadas del perfil apt; no constituyen Bash completo.
    El FS invitado modela lecturas, metadatos, enlaces, glob y permisos acotados; no proporciona una
    raíz Android general.
-   Siguiente (§598): implementar el loader de proceso Go para `PT_INTERP`/`DT_NEEDED`, con búsqueda
-   por ruta/`SONAME`, binding de versiones y relocaciones entre imágenes. Conectar la libc cargada a
-   stubs Bionic Go semánticos (incluidos `dlopen`/`dlsym` y luego los imports de Termux); reportar el
-   símbolo exacto que falte. Añadir stack/auxv, inicialización/TLS/constructores y syscalls antes de
-   entrar al PIE. Después resolver procesos hijos (`fork`/`waitpid`/`execvp`) y reintentar el postinst.
+   Siguiente (§599): construir el loader de proceso Go para satisfacer `PT_INTERP=/system/bin/linker64`
+   con `DT_NEEDED`, rutas RPATH/RUNPATH, SONAME, versiones y mapa de símbolos ya probado. Añadir
+   funciones Go semánticas de `libdl.so`, luego el resto de imports Bionic; integrar stack/auxv,
+   inicialización/TLS/constructores y syscalls antes del entry. Después resolver procesos hijos
+   (`fork`/`waitpid`/`execvp`) y volver a ejecutar el postinst real.
    Conectar por separado la PTY de Termux a `Runtime.exec`/Studio con entrada, salida y estado.
    Después:
    señales, `termios`, `SIGWINCH`,

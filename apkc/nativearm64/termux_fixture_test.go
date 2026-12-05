@@ -607,12 +607,16 @@ func TestRealTermuxARM64JNILibraryLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	image, version, err := runtime.LoadLibrary("libtermux.so", data)
+	sectionless := withoutELFSectionHeaders(data)
+	image, version, err := runtime.LoadLibrary("libtermux.so", sectionless)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if version != 0 {
 		t.Fatalf("libtermux.so has no JNI_OnLoad and should report version zero, got %#x", version)
+	}
+	if image.SONAME != "libtermux.so" || !equalStrings(image.Needed, []string{"libc.so", "libm.so", "libstdc++.so", "libdl.so"}) {
+		t.Fatalf("sectionless Termux DSO metadata: SONAME=%q NEEDED=%v", image.SONAME, image.Needed)
 	}
 	if image.Relocations.Relative != 3 || image.Relocations.GlobDat != 1 || image.Relocations.JumpSlot != 32 {
 		t.Fatalf("unexpected Termux relocations: %+v", image.Relocations)

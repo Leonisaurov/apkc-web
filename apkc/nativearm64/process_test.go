@@ -180,6 +180,11 @@ func TestInspectRealTermuxUpdateAlternativesPIE(t *testing.T) {
 		t.Fatalf("real update-alternatives relocations=%+v imports=%d stubs=%d", image.Relocations,
 			len(image.Imports), len(stubAddresses))
 	}
+	if image.SONAME != "" || !equalStrings(image.Needed, []string{"libc.so"}) ||
+		!equalStrings(image.RunPath, []string{"/data/data/com.termux/files/usr/lib"}) {
+		t.Fatalf("sectionless update-alternatives library metadata: SONAME=%q NEEDED=%v RUNPATH=%v",
+			image.SONAME, image.Needed, image.RunPath)
+	}
 	t.Logf("loaded sectionless update-alternatives PIE at %#x with relocations=%+v and %d unique LIBC@libc.so imports bound to inert guest addresses; no instruction executed",
 		image.Base, image.Relocations, len(image.Imports))
 	if len(image.ImportRequirements) != 64 {
