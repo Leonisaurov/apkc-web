@@ -2521,3 +2521,12 @@ Termux, filesystem, Chromium ni ART. WASM 22.822.014 bytes, gzip `-n -9` 5.571.2
 `f7539333cbef7b473a7ca1f6043c7f8a8ffa55cd912785896d39f7adce26deb1`. Vista previa del APK real
 por navegador simulado v2, 13 nodos, `--sin-ejecutar`. Evidencia:
 [`docs/evidencia/196-elf-static-pie-process-go.md`](evidencia/196-elf-static-pie-process-go.md).
+
+## §596 — `LoadAt` aplica las relocaciones del PIE Termux real
+
+El test usa el ELF real de §594 y asigna sus imports a 64 direcciones guest inertes. `LoadAt` en
+`0x50000000` aplica 20 relocaciones `RELATIVE`, cuatro `GLOB_DAT` y 60 `JUMP_SLOT`; nativo y
+WASM/Node pasan con las DSO AndroidX y Termux reales. No se carga linker64, no hay funciones Bionic
+semánticas ni se ejecuta el entry del binario. Sigue el trabajo del linker invitado, binding de
+símbolos/versiones, syscalls `fork`/`waitpid`/`execvp` y conexión al proceso Termux real. Evidencia:
+[`docs/evidencia/197-termux-pie-real-relocations-go.md`](evidencia/197-termux-pie-real-relocations-go.md).

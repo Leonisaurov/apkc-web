@@ -155,6 +155,28 @@ func TestInspectRealTermuxUpdateAlternativesPIE(t *testing.T) {
 	if sectionless.Interpreter != info.Interpreter || len(sectionless.Needed) != 1 || sectionless.Needed[0] != "libc.so" {
 		t.Fatalf("sectionless PIE metadata lost PT_INTERP/DT_NEEDED: %+v", sectionless)
 	}
+	stubAddresses := make(map[string]uint64)
+	image, err := LoadAt(data, 0x50000000, func(name string) (uint64, bool) {
+		if name == "" {
+			return 0, false
+		}
+		if address, ok := stubAddresses[name]; ok {
+			return address, true
+		}
+		address := uint64(0x60000000 + len(stubAddresses)*16)
+		stubAddresses[name] = address
+		return address, true
+	})
+	if err != nil {
+		t.Fatalf("load the real Termux PIE with explicit Go Bionic addresses: %v", err)
+	}
+	if image.Relocations.Relative != 20 || image.Relocations.GlobDat != 4 || image.Relocations.JumpSlot != 60 ||
+		image.Relocations.Abs64 != 0 || len(image.Imports) != len(stubAddresses) {
+		t.Fatalf("real update-alternatives relocations=%+v imports=%d stubs=%d", image.Relocations,
+			len(image.Imports), len(stubAddresses))
+	}
+	t.Logf("loaded update-alternatives PIE at %#x with relocations=%+v and %d unique imports bound to inert guest addresses; no instruction executed",
+		image.Base, image.Relocations, len(image.Imports))
 }
 
 func readStackString(t *testing.T, memory *Memory, address uint64) string {

@@ -7,7 +7,16 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-05
 
-### Entrega más reciente: §595 — El runner Go inicia un PIE sintético y despacha write/exit
+### Entrega más reciente: §596 — El loader mapea el PIE real de Termux y aplica sus RELA
+
+La fixture `update-alternatives` pasa `InspectExecutable` y `LoadAt` con imports asignados a
+direcciones guest inertes: 20 `RELATIVE`, cuatro `GLOB_DAT` y 60 `JUMP_SLOT`, con 64 nombres
+únicos. La suite completa `nativearm64` pasa en Go nativo y WASM/Node con AndroidX, `libtermux.so`
+y el PIE real. Esto solo valida mapeo y relocaciones; no ejecuta instrucciones, no carga `linker64`
+ni ofrece funciones Bionic. El siguiente corte implementará el linker y resolverá los imports con
+semántica guest antes de ejecutar el entry. Evidencia: [§596](evidencia/197-termux-pie-real-relocations-go.md).
+
+### Entrega anterior: §595 — El runner Go inicia un PIE sintético y despacha write/exit
 
 `nativearm64` ya carga un PIE `ET_DYN` estático, forma una pila `argc/argv/envp/auxv` y ejecuta un
 fixture ARM64 de ocho instrucciones. El fixture escribe `guest\n` por `write` y termina con estado

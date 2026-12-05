@@ -151,6 +151,9 @@ ofrece Studio.
   §595 inicia una imagen PIE estática sintética en Go, arma `argc/argv/envp/auxv` y despacha
   `write`/`exit` en Go; el test pasa nativo y WASM/Node. El binario real que pide linker64 se
   rechaza expresamente y no se conecta a `Runtime.exec`.
+  §596 carga el PIE real de Termux con `LoadAt` a una base guest y aplica sus 84 entradas RELA
+  frente a 64 direcciones guest inertes. No ejecuta el entry, no interpreta symbol versions ni
+  carga linker64/libc con funciones reales.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -536,9 +539,10 @@ comportamiento; fallos con stack y método de DEX identificables.
    `chmod` y `cd` solo cubren las operaciones probadas del perfil apt; no constituyen Bash completo.
    El FS invitado modela lecturas, metadatos, enlaces, glob y permisos acotados; no proporciona una
    raíz Android general.
-   Siguiente (§595): implementar el linker de proceso Go que satisfaga el `PT_INTERP` del ELF real,
-   cargue el PIE y aplique RELA/GLOB_DAT/JUMP_SLOT contra imports Bionic explícitos; luego integrar
-   los syscalls y estado necesarios para `fork`/`waitpid`/`execvp` antes de reintentar el postinst.
+   Siguiente (§596): implementar el linker de proceso Go que satisfaga el `PT_INTERP` del ELF real,
+   resuelva versiones de símbolos y cargue/implemente imports Bionic con semántica guest; después
+   correr el entry PIE y modelar el filesystem/syscalls necesarios para `fork`/`waitpid`/`execvp` y
+   reintentar el postinst.
    Conectar por separado la PTY de Termux a `Runtime.exec`/Studio con entrada, salida y estado.
    Después:
    señales, `termios`, `SIGWINCH`,
