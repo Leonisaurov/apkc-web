@@ -177,10 +177,12 @@ ofrece Studio.
   `written.txt` y verifica bytes y modo. §604 ejecuta el `--install` real con libc Bionic, `getdents64`,
   `getrandom`, metadata, enlaces y renombrados; tras 142.910 instrucciones queda estado y log en la
   VFS de prueba y el proceso sale 0. §605 conecta ELF con el shell, `Runtime.exec` y
-  `ProcessBuilder.start`; desde el primer se completa el `--install` y el test verifica estado, log y
-  enlaces en `m.rom`. La prueba Java pasa Go nativo y WASM/Node, al igual que las suites completas
-  `nativearm64`. La fixture inyecta la Bionic real en la ruta de biblioteca invitada; no es una ROM
-  Termux completa ni una instalación APK.
+  `ProcessBuilder.start`. §606 conecta la PTY de `createSubprocess` DEX/JNI real de Termux con el
+  shell AST Go: el PIE `update-alternatives --help` escribe su salida en el maestro, `--install`
+  escribe estado/log/enlace en esa ROM y `exit 7` llega a `waitFor`. La libc Bionic API 26 sigue
+  inyectada como archivo guest; no se arranca `TermuxActivity`, no se ejecuta linker64 y la PTY mezcla
+  stdout antes que stderr al terminar cada ELF síncrono. La prueba no es una instalación APK
+  completa.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -568,11 +570,13 @@ comportamiento; fallos con stack y método de DEX identificables.
    raíz Android general.
    §601 enlaza el PIE real y ejecuta `update-alternatives --help`; §602 añade lectura y metadata de
    archivos a un PIE sintético con límites; §603 añade escritura; §604 completa el `--install` del
-   PIE real en una VFS mínima y verifica estado/log/enlaces. Siguiente: conectar `RunLinkedProcess`
-   con los procesos lanzados por Termux y sus streams PTY, usando una ROM privada temporal que
-   contenga el binario y sus rutas. Añadir `mmap` file-backed, `execve`/hijos y persistencia de cambios
-   solo cuando la ruta real los solicite. No presentar este fixture como instalación completa del
-   bootstrap.
+   PIE real en una VFS mínima; §605 conecta el runner con `Runtime.exec`; §606 ejecuta el mismo PIE
+   desde el PTY DEX/JNI real de Termux y conserva su estado en la ROM privada. Siguiente: definir un
+   perfil de sistema Android Go que provea Bionic invitada por API/ABI sin depender de archivos del
+   hospedador, y repetir este flujo sin inyectar `libc.so` al ROM de prueba. Después conducir esa
+   shell desde `TermuxActivity` y transportar stdin, salida intercalada y estado por la sesión PTY.
+   Implementar `execve`/hijos, `mmap` file-backed y persistencia según llamadas observadas. No
+   presentar este fixture como instalación completa del bootstrap.
    Completar después funciones Go de `libdl.so`, `DT_INIT`/`DT_INIT_ARRAY`, TLS/estado de hilo y el
    resto de syscalls Bionic. Luego resolver hijos (`fork`/`waitpid`/`execvp`) y conectar el runner a
    `Runtime.exec`/Studio con entrada, salida y estado por PTY.
@@ -627,18 +631,19 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-§604 cerró la ruta interna de `--install`: el PIE real Termux conserva sus seis argumentos, ejecuta
-142.910 instrucciones y muta una VFS de prueba con estado, log y dos enlaces. El adaptador Studio
-confina escritura/renombrado a la ROM privada, pero este caso no usa la ROM completa ni arranca desde
-`Runtime.exec`. El siguiente paso es conectar el runner ARM64 a los procesos de la shell Termux y
-transportar stdin/stdout/estado por la PTY de Studio. Primero probar el `update-alternatives` real
-desde una ROM temporal que lo incluya y observar la cadena de procesos. El ELF devuelve salida por
-streams virtuales de Java, pero aún no por PTY interactiva ni por el bootstrap real. Implementar
-entonces `execve`/hijos, mapeo file-backed y persistencia de la sesión según las llamadas observadas.
+§606 cerró el transporte de salida para el caso medido: la APK Termux crea `sh -l` por DEX/JNI; el
+shell resuelve y ejecuta el PIE `update-alternatives` real desde PATH; la PTY recibe `--help` y el
+mensaje de `--install`; la ROM conserva 94 bytes de estado, 290 bytes de log y el enlace `editor`; y
+`waitFor` devuelve 7 al salir. Go nativo y WASM/Node pasan el recorrido con fixtures reales. El test
+deja la libc Bionic API 26 en la ROM privada de prueba y llama `createSubprocess` desde el método DEX
+real, sin iniciar `TermuxActivity`. El siguiente corte es el perfil Android invitado: resolver Bionic
+por API/ABI como archivos del sistema Go/WASM, y repetir el PIE sin inyectar la libc en el ROM de la
+app. Luego conducir ese shell desde la Activity Termux y transportar stdin, salida intercalada y
+estado por la sesión PTY.
 
-Después completar `libdl` Go con semántica de handle/símbolo, ejecutar `DT_INIT`/`DT_INIT_ARRAY` en
-orden de dependencias y ampliar TLS/estado de hilo usando pruebas Bionic reales. §605 demuestra una
-operación real sobre una VFS de ROM y la ruta normal de Runtime, no la instalación de Termux, su
-bootstrap ni una terminal interactiva; el perfil debe aún suministrar la Bionic del sistema. F0/F4/F7 siguen abiertos; F-Droid, ApkShare,
+Después ampliar `libdl` Go con semántica de handles, ejecutar `DT_INIT`/`DT_INIT_ARRAY` en orden de
+dependencias y ampliar TLS/estado de hilo con casos Bionic. `execve`/hijos, `mmap` file-backed,
+señales y `termios` siguen pendientes. §606 no demuestra el bootstrap Termux completo, soporte
+arbitrario de ELFs, ART ni instalación Android. F0/F4/F7 siguen abiertos; F-Droid, ApkShare,
 el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y recorridos, sin
 transferir compatibilidad por nombre.

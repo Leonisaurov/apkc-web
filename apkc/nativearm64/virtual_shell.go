@@ -316,6 +316,9 @@ func esIntérpreteShell(name string) bool {
 }
 
 func (session *virtualShellSession) execute(script string) virtualShellResult {
+	if _, supportsExecutableMetadata := session.filesystem.(VirtualStatFileSystem); supportsExecutableMetadata {
+		return session.executeASTScript(script, "<pty>", session.name == "bash")
+	}
 	commands, err := splitVirtualShellCommands(script)
 	if err != nil {
 		session.lastStatus = 2

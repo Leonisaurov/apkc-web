@@ -7,25 +7,21 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-05
 
-### Entrega más reciente: §604 — Termux real instala una alternativa en la VFS guest
+### Entrega más reciente: §606 — Termux ejecuta un PIE real desde la PTY
 
-`update-alternatives --install` del PIE Termux 0.118.3 ahora termina con código 0 tras 142.910
-instrucciones ARM64, deja 94 bytes de estado y 290 bytes de log, y crea los dos enlaces simbólicos
-esperados. La prueba usa la libc Bionic ARM64/API 26 real y seis argumentos verificados en el stack.
-Se añadieron enumeración limitada de directorios, `getrandom`, unlink, symlink y rename a las
-syscalls de proceso, junto con las instrucciones SIMD y la resolución acotada de punteros del
-asignador Bionic. Las suites completas `nativearm64` pasan en Go nativo y WASM/Node; pasan también
-los focos de escritura y renombrado Studio. El WASM de producción mide 24.869.357 bytes, SHA-256
-`e17384a676155e86f4c9f8d5f5b1a029cf0d6e19c8e2ab36cd08fc0d246ec73a`; gzip `-n -9` mide 6.134.473
-bytes, SHA-256 `a3a75cfe5c4e34f002a3e2b0c0e963dd8678f111aec4b4150126d4dbf235e6fc`.
-La VFS parte de unos pocos directorios y `nano`, no de una APK Termux instalada. El proceso aún no
-sale de `Runtime.exec` ni entrega esta salida a una PTY; la ROM no se guarda aquí. Detalle y comando:
-[§604](evidencia/205-termux-process-install-go.md). Gitlink Studio
-`2c601b18c1fa1a20f3b3f836a9c4d4a040edca41`; submódulo `apkc-emulador`
-`c691588292b221f5c6af2801cf9dbd762c75e997`; implementación raíz
-`5c155bbbcba6f4cc3a381cb33802a551d6eb715c`; evidencia/docs
-`6e407653d95dfa76098340112bb803249c8c4d89`; pin de Studio en raíz
-`26ba28ab59a273bebfaf8c629de9d585c1a23bed`.
+El APK oficial Termux 0.118.3 crea el shell persistente por su método DEX/JNI ARM64 real. La PTY
+recibe `update-alternatives --help` y `--install` ejecutados por el PIE real; la misma ROM conserva
+94 bytes de estado, 290 de log y el enlace `editor`. El DEX/DSO real llama `waitFor` y recibe 7 tras
+`exit 7`. La libc Bionic ARM64/API 26 del SDK se inyecta en la VFS temporal de la prueba; no se inicia
+`TermuxActivity`. El proceso ELF es síncrono y la PTY no entrega stdin ni intercala stdout/stderr.
+
+Go nativo y Go/WASM/Node pasan el recorrido; las suites `nativearm64` completas pasan en ambos. La
+suite Go amplia pasa en 129,747 s con tres pruebas omitidas por falta de
+`android-stub-34-full.jar`. El build WASM de producción mide 22.837.814 bytes, SHA-256
+`2601cd4d9fee877faae4f1359ed0891204b7cdc37e232b7e1b6e6c9c91424571`; gzip `-n -9` mide 5.570.526
+bytes, SHA-256 `089c002819d470b6da114f4fb895516b9180eee8b813076909567521675247b5`. Detalle y comando:
+[§606](evidencia/207-termux-process-pty-elf-go.md). El siguiente paso es proveer Bionic mediante un
+perfil de sistema Android Go/WASM, sin introducir la libc por la ROM de prueba.
 
 ### Entrega anterior: §603 — Escritura del proceso ARM64 a la ROM invitada
 

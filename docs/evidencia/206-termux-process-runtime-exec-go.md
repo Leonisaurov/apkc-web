@@ -51,3 +51,8 @@ directorio de app en Android normal. El perfil aún debe proporcionar biblioteca
 virtuales de Java, pero no se conecta a la PTY interactiva de Studio. Tampoco se ejecuta el
 `linker64` real, la inicialización de DSO ni procesos hijos. El resultado prueba este camino
 concreto en Node/WASM; no prueba una instalación Termux completa, Chromium/ART, Godot ni juegos.
+
+**Actualización posterior (§606):** la prueba ahora ejecuta `update-alternatives --help` y
+`--install` desde el PTY creado por `createSubprocess` DEX/JNI real; la salida y el código de salida
+cruzan la PTY, y la ROM conserva estado, log y enlace. La libc sigue inyectada en la ROM privada de
+prueba. Detalle: [`207-termux-process-pty-elf-go.md`](207-termux-process-pty-elf-go.md).

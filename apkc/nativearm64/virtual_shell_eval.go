@@ -95,6 +95,8 @@ func (session *virtualShellSession) executeASTScript(script, filename string, ba
 		status, flow := evaluator.evalStmt(statement, &result)
 		result.exitCode = status
 		if flow == virtualShellExit {
+			session.exited = true
+			session.exitCode = status
 			break
 		}
 		if flow == virtualShellReturn {
@@ -481,8 +483,6 @@ func (evaluator *virtualShellEvaluator) evalCall(call *syntax.CallExpr, result *
 	result.traceIndex = -1
 	if name != "update-alternatives" && name != "mkdir" && name != "rm" && name != "cp" {
 		traceVirtualShellCommand(result, name, commandArguments)
-	} else if virtualShellCommandHasGoImplementation(name, evaluator.session.filesystem) {
-		traceVirtualShellCommand(result, name, commandArguments)
 	}
 	switch name {
 	case "local":
@@ -546,14 +546,30 @@ func (evaluator *virtualShellEvaluator) evalCall(call *syntax.CallExpr, result *
 	case "chmod":
 		return evaluator.evalChmod(commandArguments, result)
 	case "mkdir":
+		if status, flow, handled := evaluator.runGuestCommandIfPresent(name, commandArguments, result); handled {
+			return status, flow
+		}
+		traceVirtualShellCommand(result, name, commandArguments)
 		return evaluator.evalMkdir(commandArguments, result)
 	case "rm":
+		if status, flow, handled := evaluator.runGuestCommandIfPresent(name, commandArguments, result); handled {
+			return status, flow
+		}
+		traceVirtualShellCommand(result, name, commandArguments)
 		return evaluator.evalRemove(commandArguments, result)
 	case "cp":
+		if status, flow, handled := evaluator.runGuestCommandIfPresent(name, commandArguments, result); handled {
+			return status, flow
+		}
+		traceVirtualShellCommand(result, name, commandArguments)
 		return evaluator.evalCopy(commandArguments, result)
 	case "cat":
 		return evaluator.evalCat(commandArguments, result)
 	case "update-alternatives":
+		if status, flow, handled := evaluator.runGuestCommandIfPresent(name, commandArguments, result); handled {
+			return status, flow
+		}
+		traceVirtualShellCommand(result, name, commandArguments)
 		return evaluator.evalUpdateAlternatives(commandArguments, result)
 	case "cd":
 		return evaluator.evalCD(commandArguments, result)
@@ -570,6 +586,37 @@ func (evaluator *virtualShellEvaluator) evalCall(call *syntax.CallExpr, result *
 	default:
 		return evaluator.evalGuestShellScript(name, commandArguments, result)
 	}
+}
+
+// runGuestCommandIfPresent gives a linkable executable already installed in the guest PATH
+// precedence over a bounded Go applet. If the profile cannot link that applet's ELF, the modeled
+// Go command remains available for bootstrap; other external ELFs report their link failure.
+func (evaluator *virtualShellEvaluator) runGuestCommandIfPresent(name string, arguments []string,
+	result *virtualShellResult) (int, virtualShellFlow, bool) {
+	_, found, hasNonExecutable, err := evaluator.resolveVirtualShellPATH(name)
+	if err != nil {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte("apkc: "+err.Error()+"\n"))
+		return 124, virtualShellExit, true
+	}
+	if found {
+		stdoutLen, stderrLen, steps, missingLen :=
+			len(result.stdout), len(result.stderr), result.steps, len(result.missing)
+		status, flow := evaluator.evalGuestShellScript(name, arguments, result)
+		newErrors := string(result.stderr[stderrLen:])
+		if status == 126 && strings.Contains(newErrors, "guest ELF link failed:") {
+			result.stdout = result.stdout[:stdoutLen]
+			result.stderr = result.stderr[:stderrLen]
+			result.steps = steps
+			result.missing = result.missing[:missingLen]
+			return 0, virtualShellContinue, false
+		}
+		return status, flow, true
+	}
+	if hasNonExecutable {
+		result.stderr = appendBoundedShellOutput(result.stderr, []byte(name+": permission denied\n"))
+		return 126, virtualShellContinue, true
+	}
+	return 0, virtualShellContinue, false
 }
 
 func (evaluator *virtualShellEvaluator) evalShift(arguments []string, result *virtualShellResult) (int, virtualShellFlow) {
@@ -2135,25 +2182,6 @@ func traceVirtualShellCommand(result *virtualShellResult, name string, arguments
 	}
 	result.traceIndex = len(result.dispatched)
 	result.dispatched = append(result.dispatched, trace)
-}
-
-func virtualShellCommandHasGoImplementation(name string, filesystem VirtualFileSystem) bool {
-	switch name {
-	case "mkdir":
-		_, ok := filesystem.(VirtualMkdirFileSystem)
-		return ok
-	case "rm":
-		_, ok := filesystem.(VirtualRemoveFileSystem)
-		return ok
-	case "cp":
-		_, ok := filesystem.(VirtualCopyFileSystem)
-		return ok
-	case "update-alternatives":
-		_, ok := filesystem.(VirtualAlternativeFileSystem)
-		return ok
-	default:
-		return true
-	}
 }
 
 func appendVirtualShellTrace(result *virtualShellResult, trace []VirtualShellCommandTrace) {

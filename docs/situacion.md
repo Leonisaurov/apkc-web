@@ -2690,3 +2690,19 @@ fixture inyecta libc en una ROM temporal; el perfil Android todavía necesita un
 las bibliotecas Bionic del sistema. `libdl` enlaza imports, pero las llamadas que necesitan
 `dlopen`/`dlsym`, constructores y handles fallan explícitamente; tampoco hay linker64 ni procesos
 hijos. Evidencia: [§605](evidencia/206-termux-process-runtime-exec-go.md).
+
+## §606 — El PIE Termux real escribe por la PTY DEX/JNI
+
+La sesión `sh -l` creada por el DEX/DSO ARM64 real de Termux ahora conserva la VFS y el perfil ELF.
+Desde la PTY ejecuta el `update-alternatives` PIE: `--help` retorna por el maestro y `--install`
+escribe el estado de 94 bytes, el log de 290 bytes y el enlace `editor` en la misma ROM invitada. La
+orden final `exit 7` llega a `waitFor` por JNI. El recorrido focal pasa en Go nativo y WASM/Node; las
+pruebas completas `nativearm64` pasan en ambos. `apkc` completo pasa con tres pruebas omitidas porque
+no está `android-stub-34-full.jar`. El WASM de producción mide 22.837.814 bytes (gzip 5.570.526).
+
+El test usa una ROM privada mínima y coloca en ella la libc Bionic ARM64/API 26 de la SDK. No inicia
+`TermuxActivity`; el perfil Android todavía no suministra Bionic del sistema automáticamente. El ELF
+corre síncrono: la PTY no entrega stdin y concatena stdout antes que stderr cuando termina. Tampoco
+hay `execve`/hijos, `mmap` file-backed ni compatibilidad general de shell. Detalle y reproducción:
+[§606](evidencia/207-termux-process-pty-elf-go.md). Siguiente: un perfil Go/WASM de sistema Android
+que resuelva Bionic por API y ABI sin copiar bibliotecas desde el hospedador.
