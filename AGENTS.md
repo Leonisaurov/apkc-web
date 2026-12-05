@@ -656,6 +656,17 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `f2a9651b818e01d6787f1f68f91108e8240c6048`. Evidencia:
     `docs/evidencia/199-termux-bionic-string-functions-go.md`.
 
+    Actualización (§599, imports Termux enlazados a exports Bionic, fecha 2026-12-05): el loader
+    conserva SONAME/NEEDED/RUNPATH sin section headers y resuelve los 64 imports `LIBC` del PIE
+    real `update-alternatives` contra exports de la libc Android 26. Pasa `nativearm64` nativo y
+    WASM/Node con AndroidX y tres fixtures reales de Termux/SDK. WASM de producción 22.900.854
+    bytes, SHA-256 `f4f8a4b6cdb36bee9d3a21561ab4aedbb5555e84534a8258dd27022f52d76620`, gzip
+    `-n -9` 5.586.224 bytes. El entry del PIE aún no se ejecuta. Pin del emulador
+    `cd3fe173a2a258d8308f53ce3caefa6e9054816a`, gitlink de Studio
+    `6bbdce81e13ee49ee6c5908d8546914f211a83e1`, commit raíz de implementación
+    `b95784015e3053922fa19999e9f62c64b4bc729e`. Evidencia:
+    `docs/evidencia/200-termux-bionic-export-linker-go.md`.
+
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
     verificaciones, documentación y diagnóstico cuentan. No se dejan huecos por prudencia de
