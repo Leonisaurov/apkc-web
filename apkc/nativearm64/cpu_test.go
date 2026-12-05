@@ -32,6 +32,72 @@ func TestCPUExecutesGuestCodeAgainstBoundedMemory(t *testing.T) {
 	}
 }
 
+func TestAArch64ByteReverseOperations(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		word uint32
+		arg  uint64
+		want uint64
+	}{
+		{name: "rev_x", word: 0xdac00c00, arg: 0x0102030405060708, want: 0x0807060504030201},
+		{name: "rev32_x", word: 0xdac00800, arg: 0x0102030405060708, want: 0x0403020108070605},
+		{name: "rev_w", word: 0x5ac00800, arg: 0x0102030405060708, want: 0x0000000008070605},
+		{name: "rev16_x", word: 0xdac00400, arg: 0x0102030405060708, want: 0x0201040306050807},
+		{name: "rev16_w", word: 0x5ac00400, arg: 0x0102030405060708, want: 0x0000000006050807},
+		{name: "clz_x", word: 0xdac01000, arg: 0x0102030405060708, want: 7},
+		{name: "clz_x_zero", word: 0xdac01000, arg: 0, want: 64},
+		{name: "clz_w", word: 0x5ac01000, arg: 0x0102030405060708, want: 5},
+		{name: "clz_w_zero", word: 0x5ac01000, arg: 0, want: 32},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			memory := NewMemory()
+			code := make([]byte, 8)
+			binary.LittleEndian.PutUint32(code, test.word)      // data-processing one-source instruction on register 0.
+			binary.LittleEndian.PutUint32(code[4:], 0xd65f03c0) // ret
+			if err := memory.Map(0x1000, code); err != nil {
+				t.Fatal(err)
+			}
+			cpu := NewCPU(memory)
+			got, err := cpu.Call(0x1000, 0x2000, 0x4000, []uint64{test.arg}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Fatalf("byte reverse=%#016x, want %#016x", got, test.want)
+			}
+		})
+	}
+}
+
+func TestAArch64ANDSTestsOperandAndBICSInvertsSecondOperand(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		word uint32
+		want uint64
+	}{
+		{name: "ands", word: 0xea020020, want: 0b1010},
+		{name: "bics", word: 0xea220020, want: 0b0101},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			memory := NewMemory()
+			code := make([]byte, 8)
+			binary.LittleEndian.PutUint32(code, test.word)      // ANDS/BICS X0, X1, X2.
+			binary.LittleEndian.PutUint32(code[4:], 0xd65f03c0) // ret
+			if err := memory.Map(0x1000, code); err != nil {
+				t.Fatal(err)
+			}
+			cpu := NewCPU(memory)
+			got, err := cpu.Call(0x1000, 0x2000, 0x4000, []uint64{0, 0b1111, 0b1010}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Fatalf("logical result=%#x, want %#x", got, test.want)
+			}
+		})
+	}
+}
+
 func TestAArch64PCRelativeLiteralLoads(t *testing.T) {
 	for _, test := range []struct {
 		name string

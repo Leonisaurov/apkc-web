@@ -3,8 +3,11 @@ package nativearm64
 import (
 	"debug/elf"
 	"encoding/binary"
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/ajinasokan/apkc/internal/arm64asm"
 )
 
 func TestReadDynamicSymbolVersions(t *testing.T) {
@@ -92,4 +95,157 @@ func TestReadDynamicSymbolVersions(t *testing.T) {
 			t.Fatalf("missing provider version error=%v", err)
 		}
 	})
+}
+
+func TestLoadRealAndroidBionicLibcVersions(t *testing.T) {
+	path := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
+	if path == "" {
+		t.Skip("set APKC_ANDROID_BIONIC_LIBC_FIXTURE to an Android ARM64 libc.so from an SDK/system image")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved := make(map[ImportRequirement]uint64)
+	image, err := LoadAtVersioned(data, 0x20000000, func(requirement ImportRequirement) (uint64, bool) {
+		if requirement.Name == "" || requirement.Library != "libdl.so" || requirement.Version == "" ||
+			(requirement.Type != elf.STT_FUNC && requirement.Type != elf.STT_OBJECT) {
+			return 0, false
+		}
+		if address, ok := resolved[requirement]; ok {
+			return address, true
+		}
+		address := uint64(0x30000000 + len(resolved)*16)
+		resolved[requirement] = address
+		return address, true
+	})
+	if err != nil {
+		t.Fatalf("load Android ARM64 Bionic libc with explicit libdl guest addresses: %v", err)
+	}
+	if image.Relocations.Relative != 1313 || image.Relocations.GlobDat != 37 ||
+		image.Relocations.JumpSlot != 479 || image.Relocations.Abs64 != 19 ||
+		len(resolved) == 0 || len(image.DynamicSymbols) == 0 {
+		t.Fatalf("Android Bionic libc load: relocations=%+v imports=%d exports=%d",
+			image.Relocations, len(resolved), len(image.DynamicSymbols))
+	}
+	foundStrlen := false
+	for symbol, definition := range image.DynamicSymbols {
+		if symbol.Name == "strlen" && symbol.Version == "LIBC" && !symbol.Hidden {
+			if definition.Type != elf.STT_FUNC || definition.Address != image.Base+0x1d9d0 {
+				t.Fatalf("Bionic strlen definition=%+v, want FUNC at %#x", definition, image.Base+0x1d9d0)
+			}
+			foundStrlen = true
+		}
+	}
+	if !foundStrlen {
+		t.Fatal("Bionic libc lost the default-version strlen@@LIBC export")
+	}
+	findDefaultVersionedFunction := func(name string) (DynamicSymbol, bool) {
+		for symbol, definition := range image.DynamicSymbols {
+			if symbol.Name == name && symbol.Version == "LIBC" && !symbol.Hidden && definition.Type == elf.STT_FUNC {
+				return definition, true
+			}
+		}
+		return DynamicSymbol{}, false
+	}
+	strlen, ok := findDefaultVersionedFunction("strlen")
+	if !ok {
+		t.Fatal("Bionic default-version strlen function is missing")
+	}
+	const stackBase = uint64(0x70000000)
+	memory := NewMemory()
+	if err := memory.Map(image.Base+image.MinVAddr, image.Memory); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Map(stackBase, make([]byte, 4096)); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("execute_real_bionic_strlen", func(t *testing.T) {
+		const textAddress = stackBase + 0x100
+		if err := memory.Write(textAddress, []byte("bionic-go\x00")); err != nil {
+			t.Fatal(err)
+		}
+		cpu := NewCPU(memory)
+		got, err := cpu.Call(strlen.Address, stackBase+0xff0, stackBase+0xff0, []uint64{textAddress}, nil)
+		if err != nil {
+			t.Fatalf("execute Bionic strlen: %v", err)
+		}
+		if got != uint64(len("bionic-go")) {
+			t.Logf("Bionic strlen returned %#x after %d instructions; PC=%#x X0-X8=%#x/%#x/%#x/%#x/%#x/%#x/%#x/%#x/%#x",
+				got, cpu.Steps, cpu.PC, cpu.X[0], cpu.X[1], cpu.X[2], cpu.X[3], cpu.X[4], cpu.X[5], cpu.X[6], cpu.X[7], cpu.X[8])
+			trace := NewCPU(memory)
+			trace.PC, trace.SP, trace.X[0], trace.X[30] = strlen.Address, stackBase+0xff0, textAddress, stackBase+0xff0
+			for step := 0; step < 64 && trace.PC != stackBase+0xff0; step++ {
+				var instruction [4]byte
+				if err := memory.Read(trace.PC, instruction[:]); err != nil {
+					t.Logf("trace read: %v", err)
+					break
+				}
+				inst, err := arm64asm.Decode(instruction[:])
+				if err != nil {
+					t.Logf("trace decode at %#x: %v", trace.PC, err)
+					break
+				}
+				t.Logf("trace %02d %#x %-28s X0-X5=%#x/%#x/%#x/%#x/%#x/%#x", step, trace.PC,
+					arm64asm.GNUSyntax(inst), trace.X[0], trace.X[1], trace.X[2], trace.X[3], trace.X[4], trace.X[5])
+				if err := trace.step(); err != nil {
+					t.Logf("trace execution: %v", err)
+					break
+				}
+			}
+			t.Fatalf("Bionic strlen=%d, want %d", got, len("bionic-go"))
+		}
+		t.Logf("Bionic strlen returned %d after %d AArch64 instructions", got, cpu.Steps)
+	})
+	t.Run("execute_real_bionic_strcmp", func(t *testing.T) {
+		strcmp, ok := findDefaultVersionedFunction("strcmp")
+		if !ok {
+			t.Fatal("Bionic default-version strcmp function is missing")
+		}
+		left, right := stackBase+0x100, stackBase+0x200
+		if err := memory.Write(left, []byte("bionic-go\x00")); err != nil {
+			t.Fatal(err)
+		}
+		if err := memory.Write(right, []byte("bionic-go\x00")); err != nil {
+			t.Fatal(err)
+		}
+		cpu := NewCPU(memory)
+		got, err := cpu.Call(strcmp.Address, stackBase+0xff0, stackBase+0xff0, []uint64{left, right}, nil)
+		if err != nil || got != 0 {
+			t.Fatalf("Bionic strcmp(equal)=%d, err=%v; want zero", int64(got), err)
+		}
+		if err := memory.Write(right, []byte("bionic-h\x00")); err != nil {
+			t.Fatal(err)
+		}
+		got, err = cpu.Call(strcmp.Address, stackBase+0xff0, stackBase+0xff0, []uint64{left, right}, nil)
+		if err != nil || int64(got) >= 0 {
+			t.Fatalf("Bionic strcmp(\"bionic-go\", \"bionic-h\")=%d, err=%v; want negative", int64(got), err)
+		}
+		t.Logf("Bionic strcmp equal/different strings returned 0/%d", int64(got))
+	})
+	t.Run("execute_real_bionic_strcpy", func(t *testing.T) {
+		strcpy, ok := findDefaultVersionedFunction("strcpy")
+		if !ok {
+			t.Fatal("Bionic default-version strcpy function is missing")
+		}
+		source, destination := stackBase+0x100, stackBase+0x300
+		if err := memory.Write(source, []byte("bionic-go\x00")); err != nil {
+			t.Fatal(err)
+		}
+		cpu := NewCPU(memory)
+		got, err := cpu.Call(strcpy.Address, stackBase+0xff0, stackBase+0xff0, []uint64{destination, source}, nil)
+		if err != nil || got != destination {
+			t.Fatalf("Bionic strcpy return=%#x, err=%v; want destination %#x", got, err, destination)
+		}
+		buffer := make([]byte, len("bionic-go")+1)
+		if err := memory.Read(destination, buffer); err != nil {
+			t.Fatal(err)
+		}
+		if string(buffer) != "bionic-go\x00" {
+			t.Fatalf("Bionic strcpy output=%q, want NUL-terminated input", buffer)
+		}
+		t.Logf("Bionic strcpy copied %d bytes through guest memory", len(buffer))
+	})
+	t.Logf("loaded Android Bionic libc with %d versioned libdl imports, %d dynamic exports and relocations=%+v",
+		len(image.ImportRequirements), len(image.DynamicSymbols), image.Relocations)
 }

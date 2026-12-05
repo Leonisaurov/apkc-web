@@ -495,6 +495,33 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		return true, nil
 	}
 
+	// Data-processing one-source byte reversals used by Bionic string routines.
+	switch w & 0xfffffc00 {
+	case 0xdac00c00: // REV Xd, Xn: reverse all bytes in a 64-bit register.
+		write(rd, bits.ReverseBytes64(readX(rn)), 64)
+		return true, nil
+	case 0xdac00800: // REV32 Xd, Xn: reverse bytes independently in both 32-bit words.
+		value := readX(rn)
+		result := uint64(bits.ReverseBytes32(uint32(value>>32)))<<32 | uint64(bits.ReverseBytes32(uint32(value)))
+		write(rd, result, 64)
+		return true, nil
+	case 0x5ac00800: // REV Wd, Wn.
+		write(rd, uint64(bits.ReverseBytes32(uint32(readX(rn)))), 32)
+		return true, nil
+	case 0xdac00400: // REV16 Xd, Xn.
+		write(rd, reverseBytesInHalfwords(readX(rn), 64), 64)
+		return true, nil
+	case 0x5ac00400: // REV16 Wd, Wn.
+		write(rd, reverseBytesInHalfwords(readX(rn), 32), 32)
+		return true, nil
+	case 0xdac01000: // CLZ Xd, Xn.
+		write(rd, uint64(bits.LeadingZeros64(readX(rn))), 64)
+		return true, nil
+	case 0x5ac01000: // CLZ Wd, Wn.
+		write(rd, uint64(bits.LeadingZeros32(uint32(readX(rn)))), 32)
+		return true, nil
+	}
+
 	// Integer arithmetic, compares, logical operations and bitfield aliases.
 	if w&0x1f000000 == 0x11000000 { // ADD/SUB immediate
 		imm := uint64((w >> 10) & 0xfff)
@@ -697,7 +724,7 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		case 2:
 			result = a ^ b
 		case 3:
-			result = (^a) & b
+			result = a & b
 			c.setLogicalFlags(result, width)
 		}
 		write(rd, result, width)
@@ -1643,6 +1670,15 @@ func bitsLeadingZeros32(v uint32) int {
 		v <<= 1
 	}
 	return n
+}
+
+func reverseBytesInHalfwords(value uint64, width int) uint64 {
+	mask := uint64(0x00ff00ff00ff00ff)
+	if width == 32 {
+		value = uint64(uint32(value))
+		mask = 0x00ff00ff
+	}
+	return ((value & mask) << 8) | ((value >> 8) & mask)
 }
 
 func (c *CPU) setLogicalFlags(v uint64, width int) {

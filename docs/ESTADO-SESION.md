@@ -7,7 +7,20 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-05
 
-### Entrega más reciente: §597 — El loader exige versión y proveedor exactos para imports ELF
+### Entrega más reciente: §598 — El CPU Go ejecuta funciones de Bionic desde un `.so` real
+
+Se carga la `libc.so` ARM64/API 26 real del SDK (hash en §598), se aplican sus 1.848 relocaciones
+y se preservan 1.313 exports versionados. Los cinco imports `libdl.so` quedan en direcciones guest
+inertes. El CPU Go ejecuta `strlen("bionic-go")` → 9 en 20 instrucciones, `strcmp` (igualdad y
+orden) y `strcpy` (10 bytes). La traza de código real encontró y corrigió el cálculo de `BICS`, y
+añadió `REV`/`CLZ`. `nativearm64` pasa en nativo y WASM/Node con las cuatro fixtures reales. WASM de
+producción: 22.890.601 bytes, SHA-256
+`26193b4cdd793be201849fc5735426a82df192e92366665d68b233c51eea60b8`, gzip `-n -9` 5.583.344 bytes.
+No se ejecuta el proceso de Termux ni se inicializan TLS/syscalls/constructores; §598 demuestra estas
+tres rutinas autocontenidas. Siguiente: integrar el cargador de procesos y resolver los imports Bionic
+con funciones Go reales. Evidencia: [§598](evidencia/199-termux-bionic-string-functions-go.md).
+
+### Entrega anterior: §597 — El loader exige versión y proveedor exactos para imports ELF
 
 El parser lee `DT_VERSYM`, `DT_VERNEED` y `DT_VERDEF` desde `PT_LOAD` sin section headers.
 `LoadAtVersioned` recibe nombre, versión, proveedor, índice, flags, tipo, binding y visibilidad. El `update-alternatives` real

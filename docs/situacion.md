@@ -2544,3 +2544,18 @@ Build WASM: 22.887.017 bytes, SHA-256
 `057b1a1eb73214cc1aea6af3078f2678a428eacae753cc92f6587ecc058f9031`; gzip `-n -9` 5.579.797 bytes.
 El entry no se ejecuta y linker64/libc no se cargan; esto no completa el proceso Android. Evidencia:
 [`docs/evidencia/198-termux-symbol-version-go.md`](evidencia/198-termux-symbol-version-go.md).
+
+## §598 — El CPU Go ejecuta funciones de una libc Bionic real
+
+El test carga la `libc.so` AArch64/API 26 de RenderScript en Android SDK Build Tools 34, hash
+`dba9e91341c1ac3213f939e8ea796c2ef08e8ceb8c46a2c33919902b7bdf66f6`, y reubica 1.848 entradas:
+1.313 `RELATIVE`, 37 `GLOB_DAT`, 479 `JUMP_SLOT` y 19 `ABS64`. El archivo ofrece 1.313 símbolos
+externos versionados y cinco imports `libdl.so`, que reciben direcciones guest inertes. El CPU Go
+ejecuta código de `strlen` (9 y 20 instrucciones), `strcmp` (0 para igualdad y -16 para el caso
+distinto) y `strcpy` (10 bytes incluidos NUL). Se corrigió `BICS` y se añadieron `REV`/`CLZ`; las
+regresiones y el fixture Bionic pasan en suites nativa y Go/WASM/Node junto a AndroidX y Termux.
+WASM de producción 22.890.601 bytes, SHA-256
+`26193b4cdd793be201849fc5735426a82df192e92366665d68b233c51eea60b8`, gzip `-n -9` 5.583.344.
+El PIE `update-alternatives` sigue sin ejecutarse: esta prueba no incorpora libc/libdl al runner de
+proceso ni inicializa TLS, syscalls o constructores. Evidencia:
+[`docs/evidencia/199-termux-bionic-string-functions-go.md`](evidencia/199-termux-bionic-string-functions-go.md).

@@ -157,6 +157,9 @@ ofrece Studio.
   §597 lee `DT_VERSYM`/`DT_VERNEED`/`DT_VERDEF` sin section headers y valida los 64 imports del
   binario real como versión `LIBC` provista por `libc.so`; `Image.DynamicSymbols` preserva exports
   por versión, dirección, tipo, binding y visibilidad. No carga el proveedor ni ejecuta el ELF.
+  §598 carga `libc.so` real Android 26 del SDK, aplica 1.848 relocaciones y ejecuta `strlen`,
+  `strcmp` y `strcpy` en el CPU Go. Cinco imports de `libdl.so` usan direcciones inertes; no es el
+  proceso linker, no llama syscalls y no ejecuta `update-alternatives`.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -542,12 +545,11 @@ comportamiento; fallos con stack y método de DEX identificables.
    `chmod` y `cd` solo cubren las operaciones probadas del perfil apt; no constituyen Bash completo.
    El FS invitado modela lecturas, metadatos, enlaces, glob y permisos acotados; no proporciona una
    raíz Android general.
-   Siguiente (§597): implementar el linker de proceso Go que resuelva `PT_INTERP` y `DT_NEEDED` desde
-   la ROM, valide `SONAME` y versiones, mapee los proveedores y aplique relocaciones a símbolos
-   guest con funciones Bionic explícitas; si falta un proveedor, reportar nombre/versión exactos.
-   Luego implementar el arranque del linker, inicialización/TLS/constructores y la semántica Bionic
-   antes de ejecutar el entry; modelar después el filesystem/syscalls necesarios para
-   `fork`/`waitpid`/`execvp` y reintentar el postinst.
+   Siguiente (§598): implementar el loader de proceso Go para `PT_INTERP`/`DT_NEEDED`, con búsqueda
+   por ruta/`SONAME`, binding de versiones y relocaciones entre imágenes. Conectar la libc cargada a
+   stubs Bionic Go semánticos (incluidos `dlopen`/`dlsym` y luego los imports de Termux); reportar el
+   símbolo exacto que falte. Añadir stack/auxv, inicialización/TLS/constructores y syscalls antes de
+   entrar al PIE. Después resolver procesos hijos (`fork`/`waitpid`/`execvp`) y reintentar el postinst.
    Conectar por separado la PTY de Termux a `Runtime.exec`/Studio con entrada, salida y estado.
    Después:
    señales, `termios`, `SIGWINCH`,

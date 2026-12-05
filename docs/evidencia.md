@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§597` (567 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§598` (568 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -612,6 +612,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §595 | Runner Go/WASM ejecuta un PIE ARM64 sintético con pila `argv/envp/auxv` y syscalls `write`/`exit`; rechaza el linker64 real | [196-elf-static-pie-process-go.md](evidencia/196-elf-static-pie-process-go.md) |
 | §596 | `LoadAt` reubica el PIE real `update-alternatives` con 20 `RELATIVE`, 4 `GLOB_DAT` y 60 `JUMP_SLOT` contra direcciones guest inertes | [197-termux-pie-real-relocations-go.md](evidencia/197-termux-pie-real-relocations-go.md) |
 | §597 | El loader valida `DT_VERSYM`/`DT_VERNEED`/`DT_VERDEF` y conserva exports versionados; los 64 imports Termux requieren `LIBC` de `libc.so` | [198-termux-symbol-version-go.md](evidencia/198-termux-symbol-version-go.md) |
+| §598 | Se carga libc Bionic ARM64 real y el CPU Go ejecuta `strlen`, `strcmp` y `strcpy` en código del `.so` | [199-termux-bionic-string-functions-go.md](evidencia/199-termux-bionic-string-functions-go.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
