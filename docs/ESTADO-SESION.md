@@ -1283,3 +1283,18 @@ cd studio && node prueba.js
 git ls-tree HEAD studio apkc-emulador
 git -C studio rev-parse HEAD && git -C studio ls-tree HEAD apkc-emulador
 ```
+
+## 8. Actualización 2026-12-05: ELF por el proceso Java virtual
+
+El runner ARM64 Go ya entra por `Runtime.exec`, `ProcessBuilder.start` y comandos ELF invocados desde
+Bash. Con el PIE real `update-alternatives` y la Bionic ARM64/API 26 real del SDK en una ROM guest
+temporal, `--help` devuelve 2.429 bytes y `--install` termina en 142.910 instrucciones, código 0,
+escribiendo estado, log y dos enlaces en `m.rom`. Las suites completas `nativearm64` pasan nativa y
+WASM/Node; la prueba Studio del proceso Java también pasa nativa y WASM/Node. Evidencia y comandos:
+[`docs/evidencia/206-termux-process-runtime-exec-go.md`](evidencia/206-termux-process-runtime-exec-go.md).
+
+La prueba no instala Termux ni usa una fuente automática para Bionic del sistema; el test coloca la
+libc del SDK en la ROM temporal. `libdl` aún carece de handles, `dlopen`/`dlsym` y constructores, y
+el PIE no está conectado a la PTY interactiva. Los siguientes pasos son habilitar bibliotecas del
+perfil Android como guest files, cubrir llamadas libdl/constructores que observe un binario real y
+conectar los streams del runner con la PTY. §605 queda parcial, no declara Termux completo.

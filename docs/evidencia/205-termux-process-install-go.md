@@ -53,3 +53,8 @@ completo de la APK Termux, su servicio Android, una ROM persistida, una llamada 
 `/proc/sys/vm/overcommit_memory` y `/sys/devices/system/cpu/online` devuelven `ENOENT`; los demás
 `ENOENT` corresponden a comprobar si ya existían el estado y los enlaces antes de crearlos. Sigue
 pendiente conectar el runner ARM64 a la ruta normal de procesos y PTY de Studio.
+
+**Actualización posterior (§605):** el runner ya está conectado a `Runtime.exec`,
+`ProcessBuilder.start` y comandos ELF hallados por Bash. `Runtime.exec --install` escribe estado,
+log y enlaces en la ROM de prueba. Esa prueba aún no instala la APK Termux ni conecta el output del
+PIE con la PTY; sus límites vigentes están en [`206-termux-process-runtime-exec-go.md`](206-termux-process-runtime-exec-go.md).

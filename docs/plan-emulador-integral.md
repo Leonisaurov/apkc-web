@@ -176,9 +176,11 @@ ofrece Studio.
   `umask` y escrituras al ROM privado con checks de symlink y directorio; un PIE sintético crea
   `written.txt` y verifica bytes y modo. §604 ejecuta el `--install` real con libc Bionic, `getdents64`,
   `getrandom`, metadata, enlaces y renombrados; tras 142.910 instrucciones queda estado y log en la
-  VFS de prueba y el proceso sale 0. La suite pasa nativa y WASM/Node. Esta es una VFS pequeña
-  preparada por el test, no la ROM Termux completa; todavía no pasa por `Runtime.exec` ni guarda la
-  ROM en Studio.
+  VFS de prueba y el proceso sale 0. §605 conecta ELF con el shell, `Runtime.exec` y
+  `ProcessBuilder.start`; desde el primer se completa el `--install` y el test verifica estado, log y
+  enlaces en `m.rom`. La prueba Java pasa Go nativo y WASM/Node, al igual que las suites completas
+  `nativearm64`. La fixture inyecta la Bionic real en la ruta de biblioteca invitada; no es una ROM
+  Termux completa ni una instalación APK.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -630,12 +632,13 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 confina escritura/renombrado a la ROM privada, pero este caso no usa la ROM completa ni arranca desde
 `Runtime.exec`. El siguiente paso es conectar el runner ARM64 a los procesos de la shell Termux y
 transportar stdin/stdout/estado por la PTY de Studio. Primero probar el `update-alternatives` real
-desde una ROM temporal que lo incluya y observar la cadena de procesos; implementar entonces
-`execve`/hijos, mapeo file-backed y persistencia en la ROM según las llamadas observadas.
+desde una ROM temporal que lo incluya y observar la cadena de procesos. El ELF devuelve salida por
+streams virtuales de Java, pero aún no por PTY interactiva ni por el bootstrap real. Implementar
+entonces `execve`/hijos, mapeo file-backed y persistencia de la sesión según las llamadas observadas.
 
 Después completar `libdl` Go con semántica de handle/símbolo, ejecutar `DT_INIT`/`DT_INIT_ARRAY` en
-orden de dependencias y ampliar TLS/estado de hilo usando pruebas Bionic reales. §604 demuestra una
-operación real sobre una VFS mínima, no la instalación de Termux, su bootstrap ni una terminal
-interactiva. F0/F4/F7 siguen abiertos; F-Droid, ApkShare,
+orden de dependencias y ampliar TLS/estado de hilo usando pruebas Bionic reales. §605 demuestra una
+operación real sobre una VFS de ROM y la ruta normal de Runtime, no la instalación de Termux, su
+bootstrap ni una terminal interactiva; el perfil debe aún suministrar la Bionic del sistema. F0/F4/F7 siguen abiertos; F-Droid, ApkShare,
 el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y recorridos, sin
 transferir compatibilidad por nombre.

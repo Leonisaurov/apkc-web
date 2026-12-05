@@ -23,6 +23,7 @@ const (
 // corresponding file in the guest filesystem and returns its bytes.
 type ProcessLibraryRequest struct {
 	RequesterSONAME string
+	ExecutablePath  string
 	Needed          string
 	RunPath         []string
 	RPath           []string
@@ -48,6 +49,7 @@ type ProcessLinkOptions struct {
 	Builtins         []ProcessBuiltinLibrary
 	Filesystem       VirtualFileSystem
 	WorkingDirectory string
+	ExecutablePath   string
 }
 
 // LinkedProcess owns the main image, the recursively loaded ELF dependency graph, guest memory and
@@ -146,6 +148,7 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		}
 		request := ProcessLibraryRequest{
 			RequesterSONAME: requester.SONAME,
+			ExecutablePath:  options.ExecutablePath,
 			Needed:          needed,
 			RunPath:         append([]string(nil), requester.RunPath...),
 			RPath:           append([]string(nil), requester.RPath...),

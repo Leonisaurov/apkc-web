@@ -2670,3 +2670,23 @@ la VFS. La suite Go amplia terminó con tres fallos por falta de `android-stub-3
 registro está en `docs/evidencia/203-termux-process-vfs-go.md`. Todavía no hay escritura de archivos,
 `mmap` file-backed, `getdents64`, `libdl` completa, constructores, procesos hijos ni conexión del runner
 a `Runtime.exec`/PTY. `--install` no está probado.
+
+## §605 — El ELF Termux entra por `Runtime.exec` y conserva cambios en la ROM
+
+El dispatcher Go ejecuta ELFs ARM64 desde el shell y el puente de Studio; `Runtime.exec` y
+`ProcessBuilder.start` usan el mismo runner. La prueba Studio corre el PIE `update-alternatives`
+real y la `libc.so` Bionic ARM64/API 26 del SDK depositada en la ruta guest declarada por RUNPATH.
+`--help` devuelve la ayuda esperada; `ProcessBuilder.start` repite el recorrido; `Runtime.exec
+--install` ejecuta 142.910 instrucciones y deja el archivo de estado (94 bytes), el log (290 bytes)
+y dos symlinks en `m.rom`. La prueba de enlace por PATH desde Bash también pasa. Go nativo y
+WASM/Node ejecutan las suites `nativearm64`; la prueba Runtime Java pasa en ambos.
+
+El WASM de producción mide 22.832.813 bytes, SHA-256
+`72e5164b438b6fdb7ecf18babfdf7ce1b9bd08df36de05e9b243b1b1fa4410a5`; gzip `-n -9` mide 5.569.570
+bytes, SHA-256 `00a9d36129843b59129f384ef7135f25235306d956ac3e983a689585ca1f9be0`.
+
+Esto aún no instala el bootstrap Termux ni entrega la salida del ELF a la PTY interactiva. La
+fixture inyecta libc en una ROM temporal; el perfil Android todavía necesita una fuente guest para
+las bibliotecas Bionic del sistema. `libdl` enlaza imports, pero las llamadas que necesitan
+`dlopen`/`dlsym`, constructores y handles fallan explícitamente; tampoco hay linker64 ni procesos
+hijos. Evidencia: [§605](evidencia/206-termux-process-runtime-exec-go.md).

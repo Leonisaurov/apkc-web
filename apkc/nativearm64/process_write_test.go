@@ -48,7 +48,7 @@ func (files *testWritableProcessFiles) Stat(path string) (VirtualPathInfo, error
 	if mode == 0 {
 		mode = 0o644
 	}
-	return VirtualPathInfo{Size: uint64(len(contents)), Mode: 0x8000 | mode}, nil
+	return VirtualPathInfo{IsExecutable: mode&0o100 != 0, Size: uint64(len(contents)), Mode: 0x8000 | mode}, nil
 }
 
 func (files *testWritableProcessFiles) Lstat(path string) (VirtualPathInfo, error) {

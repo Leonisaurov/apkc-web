@@ -1,6 +1,7 @@
 package nativearm64
 
 import (
+	"bytes"
 	"debug/elf"
 	"encoding/binary"
 	"fmt"
@@ -142,6 +143,57 @@ func TestRunRealTermuxUpdateAlternativesHelp(t *testing.T) {
 		result.ExitCode, result.Steps, len(result.Stdout))
 }
 
+func TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker(t *testing.T) {
+	termuxPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE")
+	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
+	if termuxPath == "" || libcPath == "" {
+		t.Skip("set Termux ARM64 process and Bionic libc fixtures to run the shell-to-ELF integration")
+	}
+	termux, err := os.ReadFile(termuxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libc, err := os.ReadFile(libcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prefix = "/data/data/com.termux/files/usr"
+	const script = prefix + "/tmp/run-update-alternatives.sh"
+	const binary = prefix + "/bin/update-alternatives"
+	files := &testWritableProcessFiles{
+		files: map[string][]byte{
+			script: []byte("#!/system/bin/bash\nupdate-alternatives --help\n"),
+			binary: termux,
+		},
+		modes: map[string]uint32{binary: 0o755},
+		directories: map[string]bool{"/data": true, "/data/data": true, "/data/data/com.termux": true,
+			"/data/data/com.termux/files": true, prefix: true, prefix + "/bin": true, prefix + "/tmp": true},
+	}
+	request := VirtualSubprocessRequest{
+		Executable: "/system/bin/bash", Arguments: []string{"bash", script},
+		WorkingDirectory: prefix,
+		Environment:      []string{"HOME=" + prefix + "/home", "PREFIX=" + prefix, "PATH=" + prefix + "/bin"},
+		Filesystem:       files,
+		ProcessLinkOptions: &ProcessLinkOptions{
+			OpenLibrary: func(request ProcessLibraryRequest) ([]byte, error) {
+				if request.Needed != "libc.so" {
+					return nil, fmt.Errorf("fixture has no guest library %s", request.Needed)
+				}
+				return libc, nil
+			},
+			Builtins: []ProcessBuiltinLibrary{testBionicLibdlProvider()},
+		},
+	}
+	result := RunVirtualProcess(request)
+	if result.ExitCode != 0 || !strings.Contains(string(result.Stdout), "Usage: update-alternatives") ||
+		!strings.Contains(string(result.Stdout), "Options:") || len(result.Stderr) != 0 || result.Steps < 12_000 {
+		t.Fatalf("shell-to-ELF process result: exit=%d steps=%d stdout=%q stderr=%q",
+			result.ExitCode, result.Steps, string(result.Stdout), string(result.Stderr))
+	}
+	t.Logf("shell dispatched and executed real Termux ELF through guest linker: exit=%d, %d ARM64 instructions, %d output bytes",
+		result.ExitCode, result.Steps, len(result.Stdout))
+}
+
 func TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState(t *testing.T) {
 	termuxPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE")
 	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
@@ -278,6 +330,41 @@ func TestLinkDynamicProcessReportsUnavailableDependencies(t *testing.T) {
 	_, err = LinkDynamicProcess(withoutELFSectionHeaders(data), []string{"update-alternatives"}, nil, ProcessLinkOptions{})
 	if err == nil || !strings.Contains(err.Error(), "needs libc.so, but no guest library opener is configured") {
 		t.Fatalf("missing libc error=%v", err)
+	}
+}
+
+func TestNewGuestProcessLinkOptionsResolvesOnlyNamedGuestLibraries(t *testing.T) {
+	const prefix = "/data/data/com.example.app/files/usr"
+	guestLib := []byte("guest ELF bytes")
+	nearExecutableLib := []byte("main executable directory library")
+	files := &testWritableProcessFiles{files: map[string][]byte{
+		prefix + "/lib/libexample.so": guestLib,
+		prefix + "/bin/libnear.so":    nearExecutableLib,
+	}}
+	options := NewGuestProcessLinkOptions(files, prefix, prefix+"/bin/probe")
+	if options.Filesystem != files || options.WorkingDirectory != prefix || options.OpenLibrary == nil ||
+		len(options.Builtins) != 1 || options.Builtins[0].SONAME != "libdl.so" {
+		t.Fatalf("guest link options do not carry bounded filesystem and libdl profile: %+v", options)
+	}
+	contents, err := options.OpenLibrary(ProcessLibraryRequest{
+		Needed: "libexample.so", RunPath: []string{prefix + "/lib"},
+	})
+	if err != nil || !bytes.Equal(contents, guestLib) {
+		t.Fatalf("open guest RUNPATH library = %q, %v; want exact guest bytes", contents, err)
+	}
+	contents, err = options.OpenLibrary(ProcessLibraryRequest{
+		ExecutablePath: prefix + "/bin/probe", Needed: "libnear.so",
+	})
+	if err != nil || !bytes.Equal(contents, nearExecutableLib) {
+		t.Fatalf("open library next to the actual guest executable = %q, %v", contents, err)
+	}
+	if _, err := options.OpenLibrary(ProcessLibraryRequest{Needed: "../libc.so", RunPath: []string{prefix + "/lib"}}); err == nil ||
+		!strings.Contains(err.Error(), "invalid guest library name") {
+		t.Fatalf("traversing SONAME error = %v; want rejected guest library name", err)
+	}
+	if _, err := options.OpenLibrary(ProcessLibraryRequest{Needed: "libhost.so", RunPath: []string{"/system/lib64"}}); err == nil ||
+		!strings.Contains(err.Error(), "bounded guest library paths") {
+		t.Fatalf("unavailable system library error = %v; want bounded guest-path failure", err)
 	}
 }
 

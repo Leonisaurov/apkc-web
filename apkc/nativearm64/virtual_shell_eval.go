@@ -332,6 +332,7 @@ func (evaluator *virtualShellEvaluator) evalPipeline(node *syntax.BinaryCmd, res
 		status, flow := evaluator.evalStmt(stage, &stageResult)
 		result.stderr = appendBoundedShellOutput(result.stderr, stageResult.stderr)
 		appendVirtualShellTrace(result, stageResult.dispatched)
+		appendVirtualProcessMetadata(result, stageResult)
 		if flow != virtualShellContinue {
 			return status, flow
 		}
@@ -983,7 +984,7 @@ func (evaluator *virtualShellEvaluator) evalGuestShellScript(name string, argume
 		result.stderr = appendBoundedShellOutput(result.stderr, []byte(scriptPath+": permission denied\n"))
 		return 126, virtualShellContinue
 	}
-	source, err := evaluator.session.filesystem.ReadFile(scriptPath)
+	source, err := readVirtualExecutable(evaluator.session.filesystem, scriptPath)
 	if errors.Is(err, ErrVirtualShellSourceTooLarge) {
 		result.stderr = appendBoundedShellOutput(result.stderr,
 			[]byte(fmt.Sprintf("%s: script exceeds %d-byte limit\n", scriptPath, MaxVirtualShellSourceBytes)))
@@ -1001,6 +1002,32 @@ func (evaluator *virtualShellEvaluator) evalGuestShellScript(name string, argume
 		result.stderr = appendBoundedShellOutput(result.stderr, []byte(scriptPath+": "+message+"\n"))
 		return 126, virtualShellContinue
 	}
+	if isELF(source) {
+		if evaluator.session.processLink == nil {
+			result.stderr = appendBoundedShellOutput(result.stderr,
+				[]byte(scriptPath+": guest ELF execution is not implemented\n"))
+			return 126, virtualShellContinue
+		}
+		childRequest := VirtualSubprocessRequest{
+			Executable: scriptPath, WorkingDirectory: evaluator.session.workingDir,
+			Arguments:   append([]string{name}, arguments...),
+			Environment: environmentEntries(evaluator.session.environment),
+			GuestUID:    evaluator.session.guestUID, Filesystem: evaluator.session.filesystem,
+			ProcessLinkOptions: evaluator.session.processLink,
+		}
+		child := runLinkedVirtualExecutableBytes(childRequest, scriptPath, childRequest.Arguments, source)
+		result.stdout = appendBoundedShellOutput(result.stdout, child.stdout)
+		result.stderr = appendBoundedShellOutput(result.stderr, child.stderr)
+		result.steps += child.steps
+		if len(result.missing) < processMaxMissingPaths {
+			remaining := processMaxMissingPaths - len(result.missing)
+			if len(child.missing) > remaining {
+				child.missing = child.missing[:remaining]
+			}
+			result.missing = append(result.missing, child.missing...)
+		}
+		return child.exitCode, virtualShellContinue
+	}
 	if len(source) > MaxVirtualShellSourceBytes {
 		result.stderr = appendBoundedShellOutput(result.stderr,
 			[]byte(fmt.Sprintf("%s: script exceeds %d-byte limit\n", scriptPath, MaxVirtualShellSourceBytes)))
@@ -1012,11 +1039,6 @@ func (evaluator *virtualShellEvaluator) evalGuestShellScript(name string, argume
 	}
 	firstLine := strings.TrimSuffix(string(source[:lineEnd]), "\r")
 	if !strings.HasPrefix(firstLine, "#!") {
-		if bytes.HasPrefix(source, []byte{0x7f, 'E', 'L', 'F'}) {
-			result.stderr = appendBoundedShellOutput(result.stderr,
-				[]byte(scriptPath+": guest ELF execution is not implemented\n"))
-			return 126, virtualShellContinue
-		}
 		result.stderr = appendBoundedShellOutput(result.stderr, []byte(scriptPath+": cannot execute guest file\n"))
 		return 126, virtualShellContinue
 	}
@@ -1046,13 +1068,15 @@ func (evaluator *virtualShellEvaluator) evalGuestShellScript(name string, argume
 	childEnvironment["0"] = scriptPath
 	child := &virtualShellSession{
 		name: "sh", environment: childEnvironment, workingDir: evaluator.session.workingDir,
-		filesystem: evaluator.session.filesystem, guestUID: evaluator.session.guestUID,
+		filesystem: evaluator.session.filesystem, processLink: evaluator.session.processLink,
+		guestUID:   evaluator.session.guestUID,
 		positional: append([]string(nil), arguments...), scriptDepth: evaluator.scriptDepth + 1,
 	}
 	childResult := child.executeASTScript(string(source), scriptPath, false)
 	result.stdout = appendBoundedShellOutput(result.stdout, childResult.stdout)
 	result.stderr = appendBoundedShellOutput(result.stderr, childResult.stderr)
 	appendVirtualShellTrace(result, childResult.dispatched)
+	appendVirtualProcessMetadata(result, childResult)
 	return childResult.exitCode, virtualShellContinue
 }
 
@@ -1632,6 +1656,7 @@ func (evaluator *virtualShellEvaluator) evalWordPartContext(part syntax.WordPart
 		}
 		result.stderr = appendBoundedShellOutput(result.stderr, nested.stderr)
 		appendVirtualShellTrace(result, nested.dispatched)
+		appendVirtualProcessMetadata(result, nested)
 		return strings.TrimRight(string(nested.stdout), "\n"), status, true, nil
 	default:
 		return "", 2, false, fmt.Errorf("expansion %T not implemented", part)
@@ -2176,6 +2201,22 @@ func appendVirtualShellResult(destination *virtualShellResult, source virtualShe
 	destination.stdout = appendBoundedShellOutput(destination.stdout, source.stdout)
 	destination.stderr = appendBoundedShellOutput(destination.stderr, source.stderr)
 	appendVirtualShellTrace(destination, source.dispatched)
+	appendVirtualProcessMetadata(destination, source)
+}
+
+func appendVirtualProcessMetadata(destination *virtualShellResult, source virtualShellResult) {
+	if destination == nil {
+		return
+	}
+	destination.steps += source.steps
+	if len(destination.missing) >= processMaxMissingPaths {
+		return
+	}
+	remaining := processMaxMissingPaths - len(destination.missing)
+	if len(source.missing) > remaining {
+		source.missing = source.missing[:remaining]
+	}
+	destination.missing = append(destination.missing, source.missing...)
 }
 
 func (evaluator *virtualShellEvaluator) unsupported(result *virtualShellResult, operation string) (int, virtualShellFlow) {

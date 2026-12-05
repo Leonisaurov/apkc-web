@@ -245,6 +245,9 @@ type VirtualSubprocessRequest struct {
 	// metadata and must never be filled from the host process identity.
 	GuestUID   int32
 	Filesystem VirtualFileSystem
+	// ProcessLinkOptions opts this invocation into bounded dynamic ELF linking. The library
+	// opener must resolve guest libraries only; omitting it preserves the fail-closed default.
+	ProcessLinkOptions *ProcessLinkOptions
 }
 
 // ErrVirtualShellSourceTooLarge marks a script read from the guest filesystem that exceeds the
@@ -261,6 +264,7 @@ type VirtualSubprocessExecution struct {
 	Stdout           []byte
 	Stderr           []byte
 	ExitCode         int
+	Steps            uint64
 	// Dispatched records command names and option flags only. It omits operands
 	// and is hidden from JSON because process arguments may contain private data.
 	Dispatched []VirtualShellCommandTrace `json:"-"`

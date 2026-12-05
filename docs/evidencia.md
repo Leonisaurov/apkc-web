@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§604` (574 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§605` (575 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -619,6 +619,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §602 | El runner dinámico abre y lee archivos de la VFS guest, consulta `fstat`/`newfstatat` y conserva límites separados para shell y proceso | [203-termux-process-vfs-go.md](evidencia/203-termux-process-vfs-go.md) |
 | §603 | El runner dinámico crea y modifica archivos de la ROM invitada con capacidades de escritura opcionales | [204-termux-process-vfs-write-go.md](evidencia/204-termux-process-vfs-write-go.md) |
 | §604 | El PIE ARM64 real Termux completa `update-alternatives --install` y deja estado, log y enlaces en la VFS de prueba | [205-termux-process-install-go.md](evidencia/205-termux-process-install-go.md) |
+| §605 | `Runtime.exec`, `ProcessBuilder.start` y Bash despachan el PIE Termux real al enlazador ARM64; `--install` persiste en la ROM guest | [206-termux-process-runtime-exec-go.md](evidencia/206-termux-process-runtime-exec-go.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

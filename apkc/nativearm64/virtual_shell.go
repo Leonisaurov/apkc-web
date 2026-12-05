@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -13,6 +14,8 @@ type virtualShellResult struct {
 	stdout     []byte
 	stderr     []byte
 	exitCode   int
+	steps      uint64
+	missing    []string
 	running    bool
 	session    *virtualShellSession
 	dispatched []VirtualShellCommandTrace
@@ -22,10 +25,12 @@ type virtualShellResult struct {
 // VirtualProcessResult is the bounded output of a one-shot command run by the Go shell guest.
 // It contains no host process handle and does not expose host files or environment variables.
 type VirtualProcessResult struct {
-	Stdout     []byte
-	Stderr     []byte
-	ExitCode   int
-	Dispatched []VirtualShellCommandTrace `json:"-"`
+	Stdout       []byte
+	Stderr       []byte
+	ExitCode     int
+	Steps        uint64
+	MissingPaths []string
+	Dispatched   []VirtualShellCommandTrace `json:"-"`
 }
 
 // RunVirtualProcess evaluates the supported subset of a one-shot shell request entirely in Go.
@@ -36,7 +41,97 @@ func RunVirtualProcess(request VirtualSubprocessRequest) VirtualProcessResult {
 	}
 	result := runVirtualShell(request)
 	return VirtualProcessResult{Stdout: result.stdout, Stderr: result.stderr, ExitCode: result.exitCode,
+		Steps: result.steps, MissingPaths: append([]string(nil), result.missing...),
 		Dispatched: cloneVirtualShellTrace(result.dispatched)}
+}
+
+func isELF(contents []byte) bool {
+	return len(contents) >= 4 && bytes.Equal(contents[:4], []byte{0x7f, 'E', 'L', 'F'})
+}
+
+// readVirtualExecutable uses the larger native-process file budget only after the shell-sized
+// read reports a limit. Ordinary scripts continue to use the smaller parser budget.
+func readVirtualExecutable(filesystem VirtualFileSystem, executable string) ([]byte, error) {
+	contents, err := filesystem.ReadFile(executable)
+	if !errors.Is(err, ErrVirtualShellSourceTooLarge) {
+		return contents, err
+	}
+	processFiles, ok := filesystem.(VirtualProcessFileSystem)
+	if !ok {
+		return nil, err
+	}
+	contents, err = processFiles.ReadProcessFile(executable)
+	if err != nil {
+		return nil, err
+	}
+	// A filesystem may deliberately reject a large text/script read even when its process-file
+	// capability is present. The larger budget is only for identifying and loading ELF executables.
+	if !isELF(contents) {
+		return nil, ErrVirtualShellSourceTooLarge
+	}
+	if uint64(len(contents)) > MaxProcessFileBytes {
+		return nil, fmt.Errorf("guest process file exceeds %d bytes: %w", MaxProcessFileBytes,
+			ErrVirtualShellSourceTooLarge)
+	}
+	return contents, nil
+}
+
+func runLinkedVirtualExecutableBytes(request VirtualSubprocessRequest, executable string, arguments []string, contents []byte) virtualShellResult {
+	if request.ProcessLinkOptions == nil {
+		return virtualShellResult{stderr: []byte(executable + ": guest ELF execution is not implemented\n"), exitCode: 126}
+	}
+	if !isELF(contents) {
+		return virtualShellResult{stderr: []byte(executable + ": cannot execute guest file\n"), exitCode: 126}
+	}
+	argv := append([]string(nil), arguments...)
+	if len(argv) == 0 {
+		argv = []string{executable}
+	}
+	options := *request.ProcessLinkOptions
+	// Process syscalls must mutate the exact ROM from which the command was read.
+	options.Filesystem = request.Filesystem
+	options.ExecutablePath = cleanGuestExecutablePath(request.WorkingDirectory, executable)
+	if request.WorkingDirectory != "" {
+		options.WorkingDirectory = request.WorkingDirectory
+	}
+	linked, err := LinkDynamicProcess(contents, argv, request.Environment, options)
+	if err != nil {
+		return virtualShellResult{stderr: []byte(fmt.Sprintf("%s: guest ELF link failed: %v\n", executable, err)), exitCode: 126}
+	}
+	result, err := RunLinkedProcess(linked)
+	if err != nil {
+		return virtualShellResult{stderr: []byte(fmt.Sprintf("%s: guest ELF execution failed: %v\n", executable, err)), exitCode: 126}
+	}
+	return virtualShellResult{stdout: result.Stdout, stderr: result.Stderr, exitCode: int(result.ExitCode),
+		steps: result.Steps, missing: append([]string(nil), result.MissingPaths...)}
+}
+
+func environmentEntries(environment map[string]string) []string {
+	keys := make([]string, 0, len(environment))
+	for key := range environment {
+		if isVirtualShellPositional(key) {
+			continue
+		}
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	entries := make([]string, 0, len(keys))
+	for _, key := range keys {
+		entries = append(entries, key+"="+environment[key])
+	}
+	return entries
+}
+
+func isVirtualShellPositional(key string) bool {
+	if key == "" {
+		return false
+	}
+	for index := 0; index < len(key); index++ {
+		if key[index] < '0' || key[index] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 type virtualShellSession struct {
@@ -44,6 +139,7 @@ type virtualShellSession struct {
 	environment  map[string]string
 	workingDir   string
 	filesystem   VirtualFileSystem
+	processLink  *ProcessLinkOptions
 	guestUID     int32
 	scriptDepth  int
 	positional   []string
@@ -87,11 +183,17 @@ func runVirtualShell(request VirtualSubprocessRequest) virtualShellResult {
 		return runVirtualGetprop(arguments)
 	}
 	if !esIntérpreteShell(name) && request.Filesystem != nil {
-		contenido, err := request.Filesystem.ReadFile(request.Executable)
+		contenido, err := readVirtualExecutable(request.Filesystem, request.Executable)
 		if errors.Is(err, ErrVirtualShellSourceTooLarge) {
 			return virtualShellSourceLimitResult(name)
 		}
 		if err == nil {
+			if isELF(contenido) {
+				if request.ProcessLinkOptions != nil {
+					return runLinkedVirtualExecutableBytes(request, request.Executable, request.Arguments, contenido)
+				}
+				return virtualShellResult{stderr: []byte(request.Executable + ": guest ELF execution is not implemented\n"), exitCode: 126}
+			}
 			primeraLinea := contenido
 			if fin := bytes.IndexByte(primeraLinea, '\n'); fin >= 0 {
 				primeraLinea = primeraLinea[:fin]
@@ -167,7 +269,7 @@ func runVirtualShell(request VirtualSubprocessRequest) virtualShellResult {
 	}
 	workingDirectory = path.Clean(workingDirectory)
 	session := &virtualShellSession{name: name, environment: environment, workingDir: workingDirectory,
-		filesystem: request.Filesystem, guestUID: request.GuestUID}
+		filesystem: request.Filesystem, processLink: request.ProcessLinkOptions, guestUID: request.GuestUID}
 	if !hasCommand && scriptPath == "" {
 		return virtualShellResult{stdout: []byte("$ "), running: true, session: session}
 	}
