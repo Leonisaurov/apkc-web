@@ -32,7 +32,7 @@ type Relocations struct {
 	Abs64    uint32
 }
 
-// Image is a relocated ELF shared object in guest address space.
+// Image is a relocated ELF image in guest address space.
 type Image struct {
 	Base            uint64
 	MinVAddr        uint64
@@ -66,8 +66,8 @@ func Load(data []byte, resolve ResolveImport) (*Image, error) {
 	return LoadAt(data, imageBase, resolve)
 }
 
-// LoadAt loads a shared object at the requested guest base. Callers use distinct bases for each
-// loaded DSO; the default Load entry point remains convenient for a single image and fixtures.
+// LoadAt loads an ET_DYN image at the requested guest base. Callers use distinct bases for each
+// loaded DSO or process image; the default Load entry point remains convenient for one image.
 func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
 	if base == 0 {
 		return nil, fmt.Errorf("ELF guest base cannot be zero")
@@ -591,6 +591,24 @@ func (i *Image) readVirtual(vaddr, size uint64) ([]byte, error) {
 }
 
 func readSectionELFData(f *elf.File) ([]dynSymbol, []relaTable, error) {
+	hasDynSymbols, hasRelocations := false, false
+	for _, section := range f.Sections {
+		if section.Name == ".dynsym" {
+			hasDynSymbols = true
+		}
+		switch section.Type {
+		case elf.SHT_RELA, elf.SHT_REL, elf.SectionType(19): // SHT_RELR is not in every Go toolchain.
+			hasRelocations = true
+		}
+	}
+	if !hasDynSymbols {
+		if hasRelocations {
+			return nil, nil, fmt.Errorf("ELF has relocation sections but no .dynsym table")
+		}
+		// A static PIE may have no PT_DYNAMIC, .dynsym, or relocations. It can still be mapped
+		// and entered by the process runner without pretending to be a shared library.
+		return nil, nil, nil
+	}
 	symbols, dynsymIndex, err := readSectionSymbolsWithIndex(f)
 	if err != nil {
 		return nil, nil, err

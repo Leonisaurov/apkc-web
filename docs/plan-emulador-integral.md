@@ -148,6 +148,9 @@ ofrece Studio.
   `/system/bin/linker64`, necesita `libc.so` y tiene 84 relocaciones RELA, además de imports
   `fork`/`waitpid`/`execvp`. No se ejecutó; el test exporta la misma fixture por una variable de
   entorno para que `readelf` mida el binario extraído por JNI.
+  §595 inicia una imagen PIE estática sintética en Go, arma `argc/argv/envp/auxv` y despacha
+  `write`/`exit` en Go; el test pasa nativo y WASM/Node. El binario real que pide linker64 se
+  rechaza expresamente y no se conecta a `Runtime.exec`.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -533,11 +536,11 @@ comportamiento; fallos con stack y método de DEX identificables.
    `chmod` y `cd` solo cubren las operaciones probadas del perfil apt; no constituyen Bash completo.
    El FS invitado modela lecturas, metadatos, enlaces, glob y permisos acotados; no proporciona una
    raíz Android general.
-   Siguiente (§594): lanzar un PIE sintético Go autocontenido sin imports ni `PT_INTERP`, construir
-   `argv/envp/auxv` y verificar `write`/`exit` con syscalls Go; comprobar que el ELF real que pide
-   `/system/bin/linker64` falla de forma explícita hasta integrar el linker invitado. Después abordar
-   las relocaciones/imports Bionic reales, `fork`/`waitpid`/`execvp`, el resto de errores bootstrap y
-   la integración de la PTY Termux con entrada/salida/estado en Studio. Después:
+   Siguiente (§595): implementar el linker de proceso Go que satisfaga el `PT_INTERP` del ELF real,
+   cargue el PIE y aplique RELA/GLOB_DAT/JUMP_SLOT contra imports Bionic explícitos; luego integrar
+   los syscalls y estado necesarios para `fork`/`waitpid`/`execvp` antes de reintentar el postinst.
+   Conectar por separado la PTY de Termux a `Runtime.exec`/Studio con entrada, salida y estado.
+   Después:
    señales, `termios`, `SIGWINCH`,
    concurrencia y x86_64; Godot y un juego son pruebas de estrés. El host de este entorno no tiene
    ART, adb, emulator ni KVM.

@@ -7,7 +7,23 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-05
 
-### Entrega más reciente: §594 — El ELF Termux real necesita linker64
+### Entrega más reciente: §595 — El runner Go inicia un PIE sintético y despacha write/exit
+
+`nativearm64` ya carga un PIE `ET_DYN` estático, forma una pila `argc/argv/envp/auxv` y ejecuta un
+fixture ARM64 de ocho instrucciones. El fixture escribe `guest\n` por `write` y termina con estado
+7 por `exit`; los syscalls están despachados en Go, con stdout/stderr limitados y fallo cerrado
+para otras llamadas. Pasan las suites `nativearm64` nativa y WASM/Node con las DSO AndroidX,
+Termux y el `update-alternatives` real como fixture de metadatos. El runner rechaza expresamente
+`PT_INTERP=/system/bin/linker64`; no está conectado a la shell ni a `Runtime.exec`.
+
+El WASM de producción mide 22.822.014 bytes, gzip `-n -9` 5.571.290, SHA-256
+`f7539333cbef7b473a7ca1f6043c7f8a8ffa55cd912785896d39f7adce26deb1`. En `navegador-sim.js` el
+WASM devolvió el contrato v2 de Termux, 13 nodos y los metadatos de ambas `.so`, siempre
+`--sin-ejecutar`. No se ejecutaron Chromium ni ART. Siguiente: resolver el PIE dinámico real,
+primero el linker invitado y relocaciones/imports `libc.so`; luego procesos hijos para
+`fork`/`waitpid`/`execvp`. Evidencia: [§595](evidencia/196-elf-static-pie-process-go.md).
+
+### Entrega anterior: §594 — El ELF Termux real necesita linker64
 
 La APK oficial devuelve `bin/update-alternatives` desde el ZIP de `getZip` JNI. Su ELF ARM64 tiene
 42.480 bytes, SHA-256 `48f05e7daa2a947e063bdc6d478eede77619ac7d5aa2114c5bc92cf9c04d43ce`, es PIE
@@ -16,10 +32,8 @@ relocaciones `.rela.dyn` (20 `RELATIVE`, cuatro `GLOB_DAT`) y 60 `JUMP_SLOT`; ad
 `fork`/`waitpid`/`execvp`. La prueba JNI exporta la fixture mediante
 `APKC_TERMUX_UPDATE_ALTERNATIVES_OUT`; `readelf -h -l -d -r` valida el inventario. No se ejecutó.
 
-Próximo corte: lanzar primero un PIE sintético Go autocontenido sin imports ni `PT_INTERP`, armar
-`argv/envp/auxv` y probar syscalls Go `write`/`exit`; rechazar por ahora el linker64 solicitado por
-el ejecutable real. Luego implementar el linker Android y Bionic suficiente para sus relocaciones e
-imports y modelar `fork`/`waitpid`/`execvp`. Evidencia: [§594](evidencia/195-termux-update-alternatives-elf.md).
+§594 conserva los detalles del binario real y el siguiente corte que se definió entonces. §595 ya
+ejecuta el primer proceso sintético dentro de Go; el PIE real continúa bloqueado por linker64.
 
 ### Entrega anterior: §593 — Termux completa la segunda etapa con applets Go acotados
 

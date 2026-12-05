@@ -163,6 +163,10 @@ type Vector [16]byte
 // The callback may update general-purpose and vector registers and guest memory.
 type ImportFunc func(*CPU) error
 
+// SyscallHandler handles an SVC instruction in a guest process. It may set x0 to the result and
+// return stop=true to end the process. The interpreter never performs host syscalls itself.
+type SyscallHandler func(*CPU, uint16) (stop bool, err error)
+
 type decodedInstruction struct {
 	word uint32
 	op   string
@@ -185,6 +189,8 @@ type CPU struct {
 	Steps          uint64
 	MaxSteps       uint64
 	decoded        map[uint64]decodedInstruction
+	syscallHandler SyscallHandler
+	halted         bool
 }
 
 // ScalarFloatArgument is one AAPCS64 scalar argument in the SIMD/FP register bank.
@@ -206,6 +212,39 @@ func Float64Argument(value float64) ScalarFloatArgument {
 func NewCPU(memory *Memory) *CPU {
 	return &CPU{Memory: memory, Imports: make(map[uint64]ImportFunc), MaxSteps: 2_000_000,
 		decoded: make(map[uint64]decodedInstruction)}
+}
+
+// Run starts guest code at an ELF process entry with the Linux initial stack pointer. SVC
+// instructions are dispatched to the caller's explicit Go handler; all other supervisor
+// operations remain unsupported.
+func (c *CPU) Run(entry, stackPointer uint64, syscalls SyscallHandler) error {
+	if c.Memory == nil {
+		return fmt.Errorf("AArch64 CPU has no guest memory")
+	}
+	if syscalls == nil {
+		return fmt.Errorf("AArch64 process requires an explicit syscall handler")
+	}
+	for i := range c.X {
+		c.X[i] = 0
+	}
+	for i := range c.V {
+		c.V[i] = Vector{}
+	}
+	c.N, c.Z, c.C, c.VFlag = false, false, false, false
+	c.SP, c.PC, c.Steps = stackPointer, entry, 0
+	c.syscallHandler = syscalls
+	c.halted = false
+	defer func() { c.syscallHandler = nil }()
+	for c.Steps < c.MaxSteps {
+		if c.halted {
+			return nil
+		}
+		if err := c.step(); err != nil {
+			return err
+		}
+		c.Steps++
+	}
+	return fmt.Errorf("AArch64 instruction limit %d reached at PC=%#x", c.MaxSteps, c.PC)
 }
 
 // Call invokes guest code using the AAPCS64 integer argument registers and a caller-owned stack.
@@ -375,6 +414,14 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		case 8:
 			binary.LittleEndian.PutUint64(c.V[r][:8], v)
 		}
+	}
+	if op == "SVC" {
+		if c.syscallHandler == nil {
+			return false, fmt.Errorf("SVC without an active guest process")
+		}
+		stop, err := c.syscallHandler(c, uint16((w>>5)&0xffff))
+		c.halted = stop
+		return true, err
 	}
 
 	// PC-relative control flow and address formation.

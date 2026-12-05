@@ -2504,6 +2504,20 @@ El test JNI exporta `bin/update-alternatives` desde el ZIP ARM64 real a una fixt
 `RELATIVE`, cuatro `GLOB_DAT` y 60 `JUMP_SLOT`. El archivo mide 42.480 bytes, SHA-256
 `48f05e7daa2a947e063bdc6d478eede77619ac7d5aa2114c5bc92cf9c04d43ce`. Sus imports incluyen
 `fork`, `waitpid` y `execvp`, así que el runner inicial `write`/`exit` no completará por sí mismo
-este postinst. No se intentó ejecutar el binario. La siguiente prueba será un PIE sintético sin
-imports ni `PT_INTERP`, con pila inicial y syscalls Go; luego se abordará el linker solicitado por
-el ELF real. Evidencia y comando de extracción: [`docs/evidencia/195-termux-update-alternatives-elf.md`](evidencia/195-termux-update-alternatives-elf.md).
+este postinst. No se intentó ejecutar el binario. §595 cubre el PIE sintético sin imports ni
+`PT_INTERP`; falta integrar el linker que solicita el ELF real. Evidencia y comando de extracción:
+[`docs/evidencia/195-termux-update-alternatives-elf.md`](evidencia/195-termux-update-alternatives-elf.md).
+
+## §595 — Primer runner PIE de proceso ARM64 en Go
+
+El guest carga un PIE sintético estático sin `PT_INTERP`, construye la pila Linux inicial con
+`argc/argv/envp/auxv` y atiende `SVC #0` mediante un dispatcher Go. El fixture ARM64 de ocho
+instrucciones escribe `guest\n` y sale con código 7; la salida está limitada a 1 MiB y cada
+`write` a 64 KiB. `nativearm64` pasa en Go nativo y WASM/Node con las DSO AndroidX y Termux reales y
+el `update-alternatives` real como fixture de metadatos. La prueba del binario oficial confirma
+entry `0x5b50`, `PT_INTERP=/system/bin/linker64`, `libc.so` y tabla dinámica; el runner lo rechaza
+antes de ejecución; conserva el `DT_NEEDED` al quitar section headers. No se conectó a `Runtime.exec`,
+Termux, filesystem, Chromium ni ART. WASM 22.822.014 bytes, gzip `-n -9` 5.571.290, SHA-256
+`f7539333cbef7b473a7ca1f6043c7f8a8ffa55cd912785896d39f7adce26deb1`. Vista previa del APK real
+por navegador simulado v2, 13 nodos, `--sin-ejecutar`. Evidencia:
+[`docs/evidencia/196-elf-static-pie-process-go.md`](evidencia/196-elf-static-pie-process-go.md).

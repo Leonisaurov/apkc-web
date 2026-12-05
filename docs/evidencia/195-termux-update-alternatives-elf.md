@@ -27,8 +27,8 @@ readelf -h -l -d -r /workspace/.cache/apkc-web/fixtures/termux-0.118.3-arm64/upd
 La extracción por DEX → JNI → ARM64 → Go devuelve el ZIP original de 29.388.903 bytes con 3.490
 entradas. El test focal pasó y `readelf` informó las propiedades anteriores. Esta medición cambia
 el siguiente objetivo: el ejecutable real es un PIE `ET_DYN` que requiere el linker64 invitado;
-probar un `ET_EXEC` estático no ejercitaría la ruta que bloquea Termux. Aún no se ejecuta
-`update-alternatives`: hacen falta la entrada de proceso (`argv`, `envp`, `auxv`), el despacho de
-`PT_INTERP`, un ciclo de syscalls Go y después suficiente linker/Bionic. Las funciones `fork`,
-`waitpid` y `execvp` muestran además que ejecutar este binario completo dependerá de procesos hijos,
-fuera del primer fixture `write`/`exit`.
+probar un `ET_EXEC` estático no ejercitaría la ruta que bloquea Termux. En §595 se añadió el primer
+runner para un PIE estático autocontenido, con `argv/envp/auxv` y syscalls Go `write`/`exit`; este
+ELF real sigue rechazado por su `PT_INTERP`. Ejecutarlo aún requiere el linker invitado y suficiente
+Bionic. Las funciones `fork`, `waitpid` y `execvp` muestran además que el postinst completo dependerá
+de procesos hijos, fuera de ese fixture acotado.
