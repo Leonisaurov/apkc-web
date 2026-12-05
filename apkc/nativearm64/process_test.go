@@ -148,7 +148,8 @@ func TestInspectRealTermuxUpdateAlternativesPIE(t *testing.T) {
 		!info.HasDynamicTable || info.ProgramHeaderVA != 0x40 || info.ProgramHeaders != 11 || info.ProgramHeaderSz != 56 {
 		t.Fatalf("real update-alternatives metadata=%+v", info)
 	}
-	sectionless, err := InspectExecutable(withoutELFSectionHeaders(data))
+	sectionlessData := withoutELFSectionHeaders(data)
+	sectionless, err := InspectExecutable(sectionlessData)
 	if err != nil {
 		t.Fatalf("inspect the real PIE without section headers: %v", err)
 	}
@@ -156,27 +157,43 @@ func TestInspectRealTermuxUpdateAlternativesPIE(t *testing.T) {
 		t.Fatalf("sectionless PIE metadata lost PT_INTERP/DT_NEEDED: %+v", sectionless)
 	}
 	stubAddresses := make(map[string]uint64)
-	image, err := LoadAt(data, 0x50000000, func(name string) (uint64, bool) {
-		if name == "" {
+	importTypes := make(map[string]elf.SymType)
+	image, err := LoadAtVersioned(sectionlessData, 0x50000000, func(requirement ImportRequirement) (uint64, bool) {
+		if requirement.Name == "" || requirement.Version != "LIBC" || requirement.Library != "libc.so" ||
+			requirement.VersionIndex != 2 || requirement.Hidden ||
+			(requirement.Type != elf.STT_FUNC && requirement.Type != elf.STT_OBJECT) {
 			return 0, false
 		}
-		if address, ok := stubAddresses[name]; ok {
+		importTypes[requirement.Name] = requirement.Type
+		if address, ok := stubAddresses[requirement.Name]; ok {
 			return address, true
 		}
 		address := uint64(0x60000000 + len(stubAddresses)*16)
-		stubAddresses[name] = address
+		stubAddresses[requirement.Name] = address
 		return address, true
 	})
 	if err != nil {
-		t.Fatalf("load the real Termux PIE with explicit Go Bionic addresses: %v", err)
+		t.Fatalf("load the real Termux PIE with exact Go Bionic version requirements: %v", err)
 	}
 	if image.Relocations.Relative != 20 || image.Relocations.GlobDat != 4 || image.Relocations.JumpSlot != 60 ||
 		image.Relocations.Abs64 != 0 || len(image.Imports) != len(stubAddresses) {
 		t.Fatalf("real update-alternatives relocations=%+v imports=%d stubs=%d", image.Relocations,
 			len(image.Imports), len(stubAddresses))
 	}
-	t.Logf("loaded update-alternatives PIE at %#x with relocations=%+v and %d unique imports bound to inert guest addresses; no instruction executed",
+	t.Logf("loaded sectionless update-alternatives PIE at %#x with relocations=%+v and %d unique LIBC@libc.so imports bound to inert guest addresses; no instruction executed",
 		image.Base, image.Relocations, len(image.Imports))
+	if len(image.ImportRequirements) != 64 {
+		t.Fatalf("real update-alternatives import requirements=%d, want 64", len(image.ImportRequirements))
+	}
+	if importTypes["fork"] != elf.STT_FUNC || importTypes["stdout"] != elf.STT_OBJECT {
+		t.Fatalf("real update-alternatives import types: fork=%v stdout=%v", importTypes["fork"], importTypes["stdout"])
+	}
+	_, err = LoadAtVersioned(sectionlessData, 0x51000000, func(requirement ImportRequirement) (uint64, bool) {
+		return 0x60000000, requirement.Library == "wrong-provider.so"
+	})
+	if err == nil || !strings.Contains(err.Error(), `version "LIBC" from "libc.so"`) {
+		t.Fatalf("versioned loader mismatch diagnostic=%v, want LIBC/libc.so requirement", err)
+	}
 }
 
 func readStackString(t *testing.T, memory *Memory, address uint64) string {

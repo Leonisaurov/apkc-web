@@ -23,6 +23,40 @@ const (
 // addresses of Go-implemented Bionic/JNI stubs. An import without an explicit mapping is rejected.
 type ResolveImport func(name string) (uint64, bool)
 
+// ImportRequirement describes the ELF symbol and provider required by one relocation. Version
+// metadata is empty for unversioned symbols. VersionIndex is the ELF index after masking the
+// versym hidden bit; Hidden retains that bit for exact version matching.
+type ImportRequirement struct {
+	Name         string
+	Version      string
+	Library      string
+	VersionIndex uint16
+	Hidden       bool
+	Flags        uint16
+	Type         elf.SymType
+	Binding      elf.SymBind
+	Visibility   elf.SymVis
+}
+
+// ResolveVersionedImport binds one dynamic import using its ELF symbol version and provider.
+type ResolveVersionedImport func(ImportRequirement) (uint64, bool)
+
+// SymbolVersion identifies one externally visible dynamic symbol definition in an ELF image.
+type SymbolVersion struct {
+	Name    string
+	Version string
+	Index   uint16
+	Hidden  bool
+}
+
+// DynamicSymbol describes an externally visible ELF definition available to a process linker.
+type DynamicSymbol struct {
+	Address    uint64
+	Type       elf.SymType
+	Binding    elf.SymBind
+	Visibility elf.SymVis
+}
+
 // Relocations is a count of relocation kinds applied while loading an image.
 type Relocations struct {
 	Relative uint32
@@ -34,22 +68,29 @@ type Relocations struct {
 
 // Image is a relocated ELF image in guest address space.
 type Image struct {
-	Base            uint64
-	MinVAddr        uint64
-	MaxVAddr        uint64
-	Memory          []byte
-	Symbols         map[string]uint64
-	ExportedSymbols map[string]uint64
-	Imports         []string
-	Relocations     Relocations
+	Base               uint64
+	MinVAddr           uint64
+	MaxVAddr           uint64
+	Memory             []byte
+	Symbols            map[string]uint64
+	ExportedSymbols    map[string]uint64
+	DynamicSymbols     map[SymbolVersion]DynamicSymbol
+	Imports            []string
+	ImportRequirements []ImportRequirement
+	Relocations        Relocations
 }
 
 type dynSymbol struct {
-	name       string
-	value      uint64
-	shndx      uint16
-	info       byte
-	visibility elf.SymVis
+	name          string
+	value         uint64
+	shndx         uint16
+	info          byte
+	visibility    elf.SymVis
+	version       string
+	versionLib    string
+	versionIdx    uint16
+	versionHidden bool
+	versionFlags  uint16
 }
 
 const shnAbs = 0xfff1
@@ -69,6 +110,18 @@ func Load(data []byte, resolve ResolveImport) (*Image, error) {
 // LoadAt loads an ET_DYN image at the requested guest base. Callers use distinct bases for each
 // loaded DSO or process image; the default Load entry point remains convenient for one image.
 func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
+	if resolve == nil {
+		return LoadAtVersioned(data, base, nil)
+	}
+	return LoadAtVersioned(data, base, func(requirement ImportRequirement) (uint64, bool) {
+		return resolve(requirement.Name)
+	})
+}
+
+// LoadAtVersioned loads an ET_DYN image and gives the import resolver exact DT_VERNEED metadata.
+// Process loaders should use this entry point so a same-named symbol from the wrong version or
+// shared library cannot be bound accidentally. LoadAt remains the name-only compatibility API.
+func LoadAtVersioned(data []byte, base uint64, resolve ResolveVersionedImport) (*Image, error) {
 	if base == 0 {
 		return nil, fmt.Errorf("ELF guest base cannot be zero")
 	}
@@ -113,6 +166,7 @@ func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
 	img := &Image{
 		Base: base, MinVAddr: low, MaxVAddr: high,
 		Memory: make([]byte, high-low), Symbols: map[string]uint64{}, ExportedSymbols: map[string]uint64{},
+		DynamicSymbols: map[SymbolVersion]DynamicSymbol{},
 	}
 	for _, p := range f.Progs {
 		if p.Type != elf.PT_LOAD {
@@ -149,28 +203,17 @@ func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := readDynamicSymbolVersions(img, dynamic, symbols); err != nil {
+			return nil, err
+		}
 		relaTables, relrData, err = dynamicRelocationTables(img, dynamic)
 		if err != nil {
 			return nil, err
 		}
 	}
 	imports := map[string]bool{}
-	for _, sym := range symbols {
-		if sym.name == "" || sym.shndx == 0 {
-			continue
-		}
-		address := symbolAddress(img.Base, sym)
-		img.Symbols[sym.name] = address
-		if !sym.isExportedFunction() {
-			continue
-		}
-		// A strong definition wins over a weak alias if a DSO carries both in .dynsym.
-		if previous, exists := img.ExportedSymbols[sym.name]; !exists || sym.binding() == elf.STB_GLOBAL {
-			img.ExportedSymbols[sym.name] = address
-		} else if previous == 0 {
-			img.ExportedSymbols[sym.name] = address
-		}
-	}
+	importRequirements := map[ImportRequirement]bool{}
+	recordDynamicSymbols(img, symbols)
 
 	for _, table := range relaTables {
 		for off := 0; off < len(table.data); off += 24 {
@@ -196,14 +239,28 @@ func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
 				address := uint64(0)
 				if sym.shndx == 0 {
 					if resolve == nil {
+						if sym.version != "" {
+							return nil, fmt.Errorf("unresolved ELF import %q version %q from %q", sym.name,
+								sym.version, sym.versionLib)
+						}
 						return nil, fmt.Errorf("unresolved ELF import %q", sym.name)
 					}
 					var ok bool
-					address, ok = resolve(sym.name)
+					requirement := ImportRequirement{
+						Name: sym.name, Version: sym.version, Library: sym.versionLib,
+						VersionIndex: sym.versionIdx, Hidden: sym.versionHidden, Flags: sym.versionFlags,
+						Type: elf.SymType(sym.info & 0x0f), Binding: sym.binding(), Visibility: sym.visibility,
+					}
+					address, ok = resolve(requirement)
 					if !ok {
+						if requirement.Version != "" {
+							return nil, fmt.Errorf("unresolved ELF import %q version %q from %q", sym.name,
+								requirement.Version, requirement.Library)
+						}
 						return nil, fmt.Errorf("unresolved ELF import %q", sym.name)
 					}
 					imports[sym.name] = true
+					importRequirements[requirement] = true
 				} else {
 					address = symbolAddress(img.Base, sym)
 				}
@@ -238,6 +295,19 @@ func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
 		img.Imports = append(img.Imports, name)
 	}
 	sort.Strings(img.Imports)
+	for requirement := range importRequirements {
+		img.ImportRequirements = append(img.ImportRequirements, requirement)
+	}
+	sort.Slice(img.ImportRequirements, func(a, b int) bool {
+		left, right := img.ImportRequirements[a], img.ImportRequirements[b]
+		if left.Library != right.Library {
+			return left.Library < right.Library
+		}
+		if left.Version != right.Version {
+			return left.Version < right.Version
+		}
+		return left.Name < right.Name
+	})
 	return img, nil
 }
 
@@ -689,13 +759,48 @@ func symbolAddress(base uint64, sym dynSymbol) uint64 {
 	return base + sym.value
 }
 
+func recordDynamicSymbols(img *Image, symbols []dynSymbol) {
+	for _, sym := range symbols {
+		if sym.name == "" || sym.shndx == 0 {
+			continue
+		}
+		address := symbolAddress(img.Base, sym)
+		img.Symbols[sym.name] = address
+		if !sym.isExternallyVisible() {
+			continue
+		}
+		key := SymbolVersion{Name: sym.name, Version: sym.version, Index: sym.versionIdx, Hidden: sym.versionHidden}
+		definition := DynamicSymbol{
+			Address: address, Type: elf.SymType(sym.info & 0x0f), Binding: sym.binding(), Visibility: sym.visibility,
+		}
+		if previous, exists := img.DynamicSymbols[key]; !exists || definition.Binding == elf.STB_GLOBAL && previous.Binding != elf.STB_GLOBAL {
+			img.DynamicSymbols[key] = definition
+		}
+		if !sym.isExportedFunction() {
+			continue
+		}
+		// A strong definition wins over a weak alias if a DSO carries both in .dynsym.
+		if previous, exists := img.ExportedSymbols[sym.name]; !exists || sym.binding() == elf.STB_GLOBAL || previous == 0 {
+			img.ExportedSymbols[sym.name] = address
+		}
+	}
+}
+
 func (s dynSymbol) binding() elf.SymBind { return elf.SymBind(s.info >> 4) }
 
-func (s dynSymbol) isExportedFunction() bool {
+func (s dynSymbol) isExternallyVisible() bool {
 	if s.binding() != elf.STB_GLOBAL && s.binding() != elf.STB_WEAK {
 		return false
 	}
 	if s.visibility != elf.STV_DEFAULT && s.visibility != elf.STV_PROTECTED {
+		return false
+	}
+	typ := elf.SymType(s.info & 0x0f)
+	return typ != elf.STT_FILE && typ != elf.STT_SECTION
+}
+
+func (s dynSymbol) isExportedFunction() bool {
+	if !s.isExternallyVisible() {
 		return false
 	}
 	typ := elf.SymType(s.info & 0x0f)

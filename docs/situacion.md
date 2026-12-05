@@ -2530,3 +2530,17 @@ WASM/Node pasan con las DSO AndroidX y Termux reales. No se carga linker64, no h
 semánticas ni se ejecuta el entry del binario. Sigue el trabajo del linker invitado, binding de
 símbolos/versiones, syscalls `fork`/`waitpid`/`execvp` y conexión al proceso Termux real. Evidencia:
 [`docs/evidencia/197-termux-pie-real-relocations-go.md`](evidencia/197-termux-pie-real-relocations-go.md).
+
+## §597 — El loader exige versión y proveedor para imports ELF
+
+`LoadAtVersioned` lee `DT_VERSYM`, `DT_VERNEED` y `DT_VERDEF` desde segmentos `PT_LOAD`, sin section
+headers; `Image.DynamicSymbols` conserva exports externos por nombre, versión, índice, bit `hidden`,
+tipo, binding y visibilidad.
+El PIE Termux oficial declara 64 imports con versión `LIBC` del proveedor `libc.so`. La
+prueba mapea el ELF sin secciones, liga solo esos requisitos a direcciones guest inertes y rechaza
+un proveedor incorrecto; el fixture sintético cubre las tablas de imports/exports e índices ausentes.
+Las suites `nativearm64` nativa y Go/WASM/Node pasan con las DSO AndroidX/Termux y el ejecutable real.
+Build WASM: 22.887.017 bytes, SHA-256
+`057b1a1eb73214cc1aea6af3078f2678a428eacae753cc92f6587ecc058f9031`; gzip `-n -9` 5.579.797 bytes.
+El entry no se ejecuta y linker64/libc no se cargan; esto no completa el proceso Android. Evidencia:
+[`docs/evidencia/198-termux-symbol-version-go.md`](evidencia/198-termux-symbol-version-go.md).

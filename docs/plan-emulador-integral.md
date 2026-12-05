@@ -154,6 +154,9 @@ ofrece Studio.
   §596 carga el PIE real de Termux con `LoadAt` a una base guest y aplica sus 84 entradas RELA
   frente a 64 direcciones guest inertes. No ejecuta el entry, no interpreta symbol versions ni
   carga linker64/libc con funciones reales.
+  §597 lee `DT_VERSYM`/`DT_VERNEED`/`DT_VERDEF` sin section headers y valida los 64 imports del
+  binario real como versión `LIBC` provista por `libc.so`; `Image.DynamicSymbols` preserva exports
+  por versión, dirección, tipo, binding y visibilidad. No carga el proveedor ni ejecuta el ELF.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -539,10 +542,12 @@ comportamiento; fallos con stack y método de DEX identificables.
    `chmod` y `cd` solo cubren las operaciones probadas del perfil apt; no constituyen Bash completo.
    El FS invitado modela lecturas, metadatos, enlaces, glob y permisos acotados; no proporciona una
    raíz Android general.
-   Siguiente (§596): implementar el linker de proceso Go que satisfaga el `PT_INTERP` del ELF real,
-   resuelva versiones de símbolos y cargue/implemente imports Bionic con semántica guest; después
-   correr el entry PIE y modelar el filesystem/syscalls necesarios para `fork`/`waitpid`/`execvp` y
-   reintentar el postinst.
+   Siguiente (§597): implementar el linker de proceso Go que resuelva `PT_INTERP` y `DT_NEEDED` desde
+   la ROM, valide `SONAME` y versiones, mapee los proveedores y aplique relocaciones a símbolos
+   guest con funciones Bionic explícitas; si falta un proveedor, reportar nombre/versión exactos.
+   Luego implementar el arranque del linker, inicialización/TLS/constructores y la semántica Bionic
+   antes de ejecutar el entry; modelar después el filesystem/syscalls necesarios para
+   `fork`/`waitpid`/`execvp` y reintentar el postinst.
    Conectar por separado la PTY de Termux a `Runtime.exec`/Studio con entrada, salida y estado.
    Después:
    señales, `termios`, `SIGWINCH`,

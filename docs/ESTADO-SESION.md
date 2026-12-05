@@ -7,9 +7,22 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-05
 
-### Entrega más reciente: §596 — El loader mapea el PIE real de Termux y aplica sus RELA
+### Entrega más reciente: §597 — El loader exige versión y proveedor exactos para imports ELF
 
-La fixture `update-alternatives` pasa `InspectExecutable` y `LoadAt` con imports asignados a
+El parser lee `DT_VERSYM`, `DT_VERNEED` y `DT_VERDEF` desde `PT_LOAD` sin section headers.
+`LoadAtVersioned` recibe nombre, versión, proveedor, índice, flags, tipo, binding y visibilidad. El `update-alternatives` real
+de Termux declara 64 imports `LIBC` desde `libc.so`; el loader acepta solo requisitos exactos,
+reporta un proveedor incorrecto y `Image.DynamicSymbols` conserva exports versionados con tipo,
+binding y visibilidad para el próximo linker. Pasan `nativearm64` nativo y WASM/Node, y se construye
+el WASM de producción: 22.887.017 bytes, SHA-256
+`057b1a1eb73214cc1aea6af3078f2678a428eacae753cc92f6587ecc058f9031`, gzip `-n -9` 5.579.797 bytes.
+El binario sigue sin ejecutarse: no se carga linker64/libc y las direcciones guest son inertes.
+Próximo corte: cargar `PT_INTERP`/`DT_NEEDED` con proveedores explícitos en Go, reportar cada
+dependencia que falte y modelar Bionic para la entrada real. Evidencia: [§597](evidencia/198-termux-symbol-version-go.md).
+
+### Entrega anterior: §596 — El loader mapea el PIE real de Termux y aplica sus RELA
+
+La fixture `update-alternatives` pasa `InspectExecutable` y `LoadAtVersioned` con imports asignados a
 direcciones guest inertes: 20 `RELATIVE`, cuatro `GLOB_DAT` y 60 `JUMP_SLOT`, con 64 nombres
 únicos. La suite completa `nativearm64` pasa en Go nativo y WASM/Node con AndroidX, `libtermux.so`
 y el PIE real. Esto solo valida mapeo y relocaciones; no ejecuta instrucciones, no carga `linker64`
