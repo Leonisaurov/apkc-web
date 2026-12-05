@@ -573,10 +573,10 @@ comportamiento; fallos con stack y método de DEX identificables.
    archivos a un PIE sintético con límites; §603 añade escritura; §604 completa el `--install` del
    PIE real en una VFS mínima; §605 conecta el runner con `Runtime.exec`; §606 ejecuta el mismo PIE
    desde el PTY DEX/JNI real de Termux y conserva su estado en la ROM privada; §607 define y conecta
-   un perfil Go de sistema API/ABI, con libc Bionic en memoria y fuera de esa ROM. Siguiente: cargar
-   un perfil del mismo API/ABI que anuncia el runtime WASM desde un artefacto de origen confiable y
-   reproducible, sin depender de rutas del hospedador. Después conducir esa shell desde
-   `TermuxActivity` y transportar stdin, salida intercalada y estado por la sesión PTY.
+   un perfil Go de sistema API/ABI, con libc Bionic en memoria y fuera de esa ROM. §608 importa un
+   ZIP de perfil desde Studio/OPFS y propaga su API al preview Go/WASM. Siguiente: obtener un perfil
+   completo desde una fuente confiable y reproducible, y ejecutar el PIE Termux desde la sesión
+   visible del navegador con stdin, salida intercalada y estado por PTY.
    Implementar `execve`/hijos, `mmap` file-backed y persistencia según llamadas observadas. No
    presentar este fixture como instalación completa del bootstrap.
    Completar después funciones Go de `libdl.so`, `DT_INIT`/`DT_INIT_ARRAY`, TLS/estado de hilo y el
@@ -598,9 +598,11 @@ completas y su salida visual lo demuestran. Un inventario de `.so` no cuenta com
 
 **Estado: en curso.** El contrato de preview v2 publica configuración explícita del perfil visual
 fijo (360×640 dp, 160 dpi, locale y runtime del modelo) y `nivelApi: null`. Studio mantiene v0/v1,
-valida los campos obligatorios de v2 y rechaza versiones futuras (§489). No configura ni ejecuta una
-API Android real. El contrato de resultado de build, selección de perfiles reales, paquete público y
-retirada gradual del materializador siguen pendientes.
+valida los campos obligatorios de v2 y rechaza versiones futuras (§489). §608 añade un ZIP opcional
+de sistema cuyo API se refleja en la configuración del preview y en `Build.VERSION`; el fixture
+solo aporta `libc.so` API 26, así que no representa un sistema Android completo. El contrato de
+resultado de build, perfiles completos y reproducibles, paquete público y retirada gradual del
+materializador siguen pendientes.
 
 1. Extender el contrato versionado a resultados de build y hacer seleccionable el perfil del preview:
    API objetivo, densidad, pantalla, locale, árbol, eventos, diagnósticos y causa de corte. Studio no
@@ -633,18 +635,17 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-§607 amplió §606: el linker resuelve `libc.so` por `AndroidGuestSystemProfile` fuera de la VFS privada;
-el mismo APK/DEX/DSO y PIE ejecutan por la PTY real y `waitFor` devuelve 7. El objeto comprueba ABI,
-API declarada, ELF, SONAME, tamaño y propiedad de bytes. El test carga el perfil desde la fixture
-SDK del hospedador al iniciar el proceso Go y no introduce la libc a la ROM. Todavía no hay un
-artefacto de perfil entregado al navegador; la libc medida es API 26 y el preview anuncia API 35.
-Siguiente: proporcionar un perfil compatible con el nivel API/ABI del runtime al Go/WASM desde un
-artefacto reproducible; después conducir el shell desde `TermuxActivity` y transportar stdin, salida
-intercalada y estado por la sesión PTY.
+§608 amplía §607 con un selector Studio para un ZIP versionado de bibliotecas Android. El perfil se
+valida en Go, persiste en OPFS y llega tanto al preview clásico como a `preview --sesion`; la API
+seleccionada se refleja en la configuración y en `Build.VERSION`. Chromium confirma la importación
+del ZIP API 26 y la configuración del worker Go/WASM. El artefacto de prueba contiene solo `libc.so`,
+no se distribuye desde el sitio y no demuestra TermuxActivity desde la interfaz. Siguiente: obtener
+un perfil completo desde una fuente reproducible y medir tamaño/carga; después conducir el PIE
+Termux desde Chromium con stdin y salida intercalada por la sesión PTY.
 
 Después ampliar `libdl` Go con semántica de handles, ejecutar `DT_INIT`/`DT_INIT_ARRAY` en orden de
 dependencias y ampliar TLS/estado de hilo con casos Bionic. `execve`/hijos, `mmap` file-backed,
-señales y `termios` siguen pendientes. §606-§607 no demuestran el bootstrap Termux completo, soporte
+señales y `termios` siguen pendientes. §606-§608 no demuestran el bootstrap Termux completo, soporte
 arbitrario de ELFs, ART ni instalación Android. F0/F4/F7 siguen abiertos; F-Droid, ApkShare,
 el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y recorridos, sin
 transferir compatibilidad por nombre.

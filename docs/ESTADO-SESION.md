@@ -7,7 +7,7 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-05
 
-### Entrega más reciente: §607 — Bionic resuelta desde el perfil de sistema Go
+### Entrega más reciente: §608 — Perfil Android ZIP disponible para preview Go/WASM
 
 El linker dinámico recibe `AndroidGuestSystemProfile` por API/ABI y carga sus bibliotecas desde
 memoria separada de la ROM de la app. La prueba real de Termux deja una libc falsa en el RUNPATH de
@@ -16,14 +16,18 @@ la app y confirma que el perfil API 26 la ignora. El mismo perfil viaja por el m
 privada, y `waitFor` recibe 7. Se confirma que `<usr>/lib/libc.so` no está en esa ROM. Go nativo y
 WASM/Node pasan; el bootstrap sin perfil conserva su fallback Go.
 
-El perfil actual se crea con bytes de la fixture SDK del hospedador al iniciar el test; aún no se
-empaqueta ni se entrega automáticamente al WASM del navegador. La libc es API 26 y el preview anuncia
-API 35; faltan los demás DSO del sistema y las funciones reales de `libdl`. El PIE termina en 39.634
-instrucciones y 2.429 bytes de ayuda. El build WASM mide 22.848.100 bytes, SHA-256
-`3dd781ed6e12d488b6198555b13cf8af58894bbbc1df7f20fe34a4316e089613`; gzip mide 5.574.193 bytes,
-SHA-256 `1f79194a6a8b6b58b84ff8ccff68a2ab12102318f1b662145abcff3d13143277`. Detalle:
-[§607](evidencia/208-android-system-profile-go.md). Siguiente: proveer al cliente WASM un perfil
-verificado que coincida con el API/ABI anunciado, sin leer el filesystem del hospedador.
+Studio importa un ZIP seleccionado por el usuario a OPFS y lo entrega al preview tanto al iniciarlo
+como en una sesión viva. La API del perfil se refleja en la configuración, `Build.VERSION` y
+`ro.build.version.sdk`. Go nativo y WASM/Node pasan la carga y el PIE Termux; Chromium pasa 95
+comprobaciones y observa API 26 tras importar el ZIP. El WASM reconstruido mide 22.900.292 bytes
+(gzip 5.585.225). Evidencia: [§608](evidencia/209-android-system-profile-preview-go-wasm.md).
+
+El paquete de prueba no se versiona: contiene solo `libc.so` API 26, no un perfil Android completo.
+La ruta del navegador ya no depende del SDK local, pero el usuario debe aportar el ZIP; no hay
+perfil distribuido ni TermuxActivity probado desde Chromium. Faltan los demás DSO Bionic,
+`dlopen`/`dlsym` reales, stdin y salida intercalada por PTY. Siguiente: obtener un perfil completo de
+fuente reproducible y medir su empaquetado; después conducir Termux desde la sesión visible del
+navegador. Límites y comandos: [§608](evidencia/209-android-system-profile-preview-go-wasm.md).
 
 ### Entrega anterior: §603 — Escritura del proceso ARM64 a la ROM invitada
 

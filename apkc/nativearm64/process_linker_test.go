@@ -157,7 +157,8 @@ func TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	profile, err := NewAndroidGuestSystemProfile(26, AndroidABIArm64V8A, map[string][]byte{"libc.so": libc})
+	profile, err := NewAndroidGuestSystemProfileFromArchive(androidGuestSystemProfileArchiveForTest(t,
+		26, AndroidABIArm64V8A, map[string][]byte{"libc.so": libc}))
 	if err != nil {
 		t.Fatalf("create Android Bionic system profile: %v", err)
 	}

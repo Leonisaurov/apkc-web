@@ -2717,9 +2717,24 @@ PIE real de Termux ejecuta `--help` y `--install` desde la PTY DEX/JNI; quedan s
 enlace en la ROM, y la ROM no contiene `libc.so`. Go nativo y WASM/Node pasan; el WASM de producción
 mide 22.848.100 bytes (gzip 5.574.193). El bootstrap sin perfil conserva su fallback Go.
 
-La prueba aún carga los bytes desde una fixture del SDK al iniciar el test; no hay paquete de
-sistema ni provisión automática para el navegador. Es una libc API 26 dentro de un preview que
-anuncia API 35, con una sola biblioteca incluida en el perfil y `libdl` Go parcial. No prueba el
-linker Android real ni compatibilidad general. La siguiente entrega debe proporcionar un perfil de
-API/ABI compatible al runtime WASM sin depender de rutas del hospedador, y después usarlo al
-conducir `TermuxActivity`. Detalle: [§607](evidencia/208-android-system-profile-go.md).
+La prueba de §607 cargaba los bytes desde una fixture del SDK al iniciar; §608 añade el selector de
+perfil ZIP de usuario, su persistencia en OPFS y el paso del archivo al preview Go/WASM. El nivel API
+modelado ahora sigue el perfil seleccionado. El sitio no incluye ni descarga un perfil. El fixture
+API 26 sigue teniendo una sola biblioteca (`libc.so`) y `libdl` Go parcial. No prueba el linker
+Android real ni compatibilidad general. Detalle: [§607](evidencia/208-android-system-profile-go.md).
+
+## §608 — Perfil Android ZIP en el preview Go/WASM
+
+Studio acepta un ZIP con `profile.json` versionado y bibliotecas ELF ARM64 declaradas, lo guarda en
+OPFS y lo pasa a `apkc preview` clásico o `preview --sesion`. El loader aplica límites de tamaño,
+rechaza rutas/entradas duplicadas o no declaradas y valida API, ABI, ELF y SONAME. API 26 llega a
+`configuracion.nivelApi`, `Build.VERSION.SDK_INT`, `Build.VERSION.RELEASE` y
+`ro.build.version.sdk`; la máquina conserva el perfil al recrearse.
+
+Go nativo y WASM/Node pasan la carga y la prueba del PIE real de Termux: salida 0, 39.634
+instrucciones, 2.429 bytes; la libc Bionic del perfil se prefiere a la libc señuelo de la ROM. En
+Chromium, Studio importa el ZIP de 421.602 bytes y el worker informa API 26. `prueba-pestana.js`
+terminó con 95 comprobaciones y cero fallos; en la misma corrida la fixture AndroidX JNI devolvió
+`2` y `1.6`. Esto comprueba transporte y configuración del preview, no arranque de Termux desde la
+UI. El perfil solo contiene `libc.so` API 26 y no forma parte del sitio. Faltan perfiles completos,
+TermuxActivity, ART y el resto de Bionic. Evidencia y reproducción: [§608](evidencia/209-android-system-profile-preview-go-wasm.md).
