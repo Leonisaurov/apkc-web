@@ -7,7 +7,7 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-05
 
-### Entrega más reciente: §608 — Perfil Android ZIP disponible para preview Go/WASM
+### Entrega más reciente: §609 — Termux real carga su DSO en Chromium Go/WASM
 
 El linker dinámico recibe `AndroidGuestSystemProfile` por API/ABI y carga sus bibliotecas desde
 memoria separada de la ROM de la app. La prueba real de Termux deja una libc falsa en el RUNPATH de
@@ -16,18 +16,20 @@ la app y confirma que el perfil API 26 la ignora. El mismo perfil viaja por el m
 privada, y `waitFor` recibe 7. Se confirma que `<usr>/lib/libc.so` no está en esa ROM. Go nativo y
 WASM/Node pasan; el bootstrap sin perfil conserva su fallback Go.
 
-Studio importa un ZIP seleccionado por el usuario a OPFS y lo entrega al preview tanto al iniciarlo
-como en una sesión viva. La API del perfil se refleja en la configuración, `Build.VERSION` y
-`ro.build.version.sdk`. Go nativo y WASM/Node pasan la carga y el PIE Termux; Chromium pasa 95
-comprobaciones y observa API 26 tras importar el ZIP. El WASM reconstruido mide 22.900.292 bytes
-(gzip 5.585.225). Evidencia: [§608](evidencia/209-android-system-profile-preview-go-wasm.md).
+Studio importa un ZIP seleccionado por el usuario a OPFS y lo entrega al preview clásico y a la
+sesión Go/WASM. En Chromium, la APK Termux 0.118.3 ARM64 abre
+`com.termux.app.TermuxActivity` con API 26 y carga `libtermux-bootstrap.so` (29.392.992 bytes) por
+`System.loadLibrary`. La corrida completa de `prueba-pestana.js` terminó **97/0**, con 390
+solicitudes locales y cero WebSockets. El WASM reconstruido mide 22.900.292 bytes (gzip 5.585.225).
+Evidencia: [§608](evidencia/209-android-system-profile-preview-go-wasm.md) y
+[§609](evidencia/210-termux-apk-bionic-dso-chromium.md).
 
-El paquete de prueba no se versiona: contiene solo `libc.so` API 26, no un perfil Android completo.
-La ruta del navegador ya no depende del SDK local, pero el usuario debe aportar el ZIP; no hay
-perfil distribuido ni TermuxActivity probado desde Chromium. Faltan los demás DSO Bionic,
-`dlopen`/`dlsym` reales, stdin y salida intercalada por PTY. Siguiente: obtener un perfil completo de
-fuente reproducible y medir su empaquetado; después conducir Termux desde la sesión visible del
-navegador. Límites y comandos: [§608](evidencia/209-android-system-profile-preview-go-wasm.md).
+El ZIP no se versiona ni se distribuye y contiene solo `libc.so` API 26. Chromium aún no muestra una
+PTY para Termux; el proceso real `createSubprocess`/`waitFor` solo está probado en Go y Go/WASM bajo
+Node. Faltan los demás DSO Bionic, `dlopen`/`dlsym` reales, stdin y salida intercalada por PTY.
+Siguiente: hacer que el servicio de la Activity cree el shell y conecte su PTY al panel del navegador;
+después obtener y medir un perfil completo desde una fuente reproducible. Límites:
+[§609](evidencia/210-termux-apk-bionic-dso-chromium.md).
 
 ### Entrega anterior: §603 — Escritura del proceso ARM64 a la ROM invitada
 

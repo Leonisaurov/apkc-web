@@ -574,9 +574,11 @@ comportamiento; fallos con stack y método de DEX identificables.
    PIE real en una VFS mínima; §605 conecta el runner con `Runtime.exec`; §606 ejecuta el mismo PIE
    desde el PTY DEX/JNI real de Termux y conserva su estado en la ROM privada; §607 define y conecta
    un perfil Go de sistema API/ABI, con libc Bionic en memoria y fuera de esa ROM. §608 importa un
-   ZIP de perfil desde Studio/OPFS y propaga su API al preview Go/WASM. Siguiente: obtener un perfil
-   completo desde una fuente confiable y reproducible, y ejecutar el PIE Termux desde la sesión
-   visible del navegador con stdin, salida intercalada y estado por PTY.
+   ZIP de perfil desde Studio/OPFS y propaga su API al preview Go/WASM. §609 abre la APK real Termux
+   en Chromium y carga `libtermux-bootstrap.so` con Go/WASM, aunque aún no aparece una PTY. Siguiente:
+   hacer que el servicio de la Activity cree `createSubprocess` en el worker del navegador y conduzca
+   el shell por el panel PTY. Después completar el perfil desde una fuente confiable y reproducible,
+   con stdin y salida intercalada del ELF.
    Implementar `execve`/hijos, `mmap` file-backed y persistencia según llamadas observadas. No
    presentar este fixture como instalación completa del bootstrap.
    Completar después funciones Go de `libdl.so`, `DT_INIT`/`DT_INIT_ARRAY`, TLS/estado de hilo y el
@@ -635,17 +637,16 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-§608 amplía §607 con un selector Studio para un ZIP versionado de bibliotecas Android. El perfil se
-valida en Go, persiste en OPFS y llega tanto al preview clásico como a `preview --sesion`; la API
-seleccionada se refleja en la configuración y en `Build.VERSION`. Chromium confirma la importación
-del ZIP API 26 y la configuración del worker Go/WASM. El artefacto de prueba contiene solo `libc.so`,
-no se distribuye desde el sitio y no demuestra TermuxActivity desde la interfaz. Siguiente: obtener
-un perfil completo desde una fuente reproducible y medir tamaño/carga; después conducir el PIE
-Termux desde Chromium con stdin y salida intercalada por la sesión PTY.
+§609 amplía §608 con una comprobación de la APK real Termux 0.118.3 ARM64 en Chromium. El worker Go/WASM
+abre `TermuxActivity` con API 26 y carga su DSO `libtermux-bootstrap.so` de 29.392.992 bytes. La
+prueba no encuentra PTY, así que no acredita el shell ni el PIE por la UI; la PTY y el PIE siguen
+comprobados solo en Go/WASM bajo Node. El perfil sigue siendo una fixture de una sola libc y el sitio
+no lo distribuye. Siguiente: ejecutar el servicio Termux hasta `createSubprocess` desde la sesión del
+navegador; después completar el perfil de fuente reproducible y transportar stdin/salida del ELF.
 
 Después ampliar `libdl` Go con semántica de handles, ejecutar `DT_INIT`/`DT_INIT_ARRAY` en orden de
 dependencias y ampliar TLS/estado de hilo con casos Bionic. `execve`/hijos, `mmap` file-backed,
-señales y `termios` siguen pendientes. §606-§608 no demuestran el bootstrap Termux completo, soporte
+señales y `termios` siguen pendientes. §606-§609 no demuestran el bootstrap Termux completo, soporte
 arbitrario de ELFs, ART ni instalación Android. F0/F4/F7 siguen abiertos; F-Droid, ApkShare,
 el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y recorridos, sin
 transferir compatibilidad por nombre.

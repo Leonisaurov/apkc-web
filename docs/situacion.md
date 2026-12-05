@@ -2738,3 +2738,18 @@ terminó con 95 comprobaciones y cero fallos; en la misma corrida la fixture And
 `2` y `1.6`. Esto comprueba transporte y configuración del preview, no arranque de Termux desde la
 UI. El perfil solo contiene `libc.so` API 26 y no forma parte del sitio. Faltan perfiles completos,
 TermuxActivity, ART y el resto de Bionic. Evidencia y reproducción: [§608](evidencia/209-android-system-profile-preview-go-wasm.md).
+
+## §609 — La APK real de Termux carga su DSO en Chromium
+
+La prueba de pestaña importa el ZIP Android API 26 a OPFS y abre la APK oficial Termux 0.118.3
+ARM64 desde «Abrir APK/AAB». El preview del worker Go/WASM informa `com.termux.app.TermuxActivity`,
+`nivelApi=26` y ningún error. La llamada `System.loadLibrary("termux-bootstrap")` de
+`TermuxInstaller.loadZipBytes()[B` carga la DSO real `libtermux-bootstrap.so` (29.392.992 bytes).
+`prueba-pestana.js` terminó con 97 comprobaciones bien y cero fallos; la corrida vio 390 solicitudes
+del mismo origen y cero WebSockets. No se configuró `ANDROID_JAR`, así que no se probó el build
+completo dentro de la pestaña.
+
+El modelo no publica terminales: la carga de la Activity y de su DSO no prueba que el servicio cree
+`createSubprocess` en Chromium ni ejecuta el PIE Termux desde la terminal UI. La fixture API 26
+contiene solo `libc.so`, no es un sistema completo y no se distribuye con Studio. Evidencia:
+[§609](evidencia/210-termux-apk-bionic-dso-chromium.md).
