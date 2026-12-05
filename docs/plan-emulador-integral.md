@@ -163,6 +163,9 @@ ofrece Studio.
   §599 resuelve las 64 imports del PIE `update-alternatives` real contra exports/versiones de esa
   libc real; `SONAME`, `DT_NEEDED` y RUNPATH salen de `PT_DYNAMIC`. `libdl`, el entry y el proceso
   completo siguen sin ejecutarse.
+  §600 ejecuta además `memcpy`, `memmove`, `memset` y `memcmp` de esa libc en buffers guest; al
+  recorrer el código real se corrigió `PRFM` para que no lea memoria. Esto no amplía el arranque del
+  PIE ni la cobertura a otras versiones Bionic.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -548,7 +551,7 @@ comportamiento; fallos con stack y método de DEX identificables.
    `chmod` y `cd` solo cubren las operaciones probadas del perfil apt; no constituyen Bash completo.
    El FS invitado modela lecturas, metadatos, enlaces, glob y permisos acotados; no proporciona una
    raíz Android general.
-   Siguiente (§599): construir el loader de proceso Go para satisfacer `PT_INTERP=/system/bin/linker64`
+   Siguiente (§601): construir el loader de proceso Go para satisfacer `PT_INTERP=/system/bin/linker64`
    con `DT_NEEDED`, rutas RPATH/RUNPATH, SONAME, versiones y mapa de símbolos ya probado. Añadir
    funciones Go semánticas de `libdl.so`, luego el resto de imports Bionic; integrar stack/auxv,
    inicialización/TLS/constructores y syscalls antes del entry. Después resolver procesos hijos

@@ -7,7 +7,18 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-05
 
-### Entrega más reciente: §599 — El PIE Termux se reubica contra exports Bionic reales
+### Entrega más reciente: §600 — La CPU Go ejecuta memoria Bionic real
+
+Además de `strlen`, `strcmp` y `strcpy` (§598), ahora se ejecutan los bytes reales ARM64 de `memcpy`,
+`memmove`, `memset` y `memcmp` desde la libc SDK API 26. Se comprueban 34 bytes copiados, el caso
+solapado, el patrón `0xa5` y comparaciones iguales/distintas sobre memoria guest. Esto corrigió el
+trato de `PRFM` como hint. Las suites `nativearm64` completas pasan nativas y WASM/Node con AndroidX,
+Termux, el PIE real y libc Bionic. WASM de producción: 22.901.072 bytes, SHA-256
+`c78ac081423bae11393936d20e70acfa58d34c93d82c9cb237d0d0ccc6f84d25`, gzip `-n -9` 5.586.611 bytes.
+El proceso Termux sigue sin ejecutarse; falta el linker del grafo dinámico, `libdl`, TLS, constructores
+y syscalls. Evidencia: [§600](evidencia/201-termux-bionic-memory-functions-go.md).
+
+### Entrega anterior: §599 — El PIE Termux se reubica contra exports Bionic reales
 
 `Image` ya conserva SONAME, cada `DT_NEEDED` y las rutas RPATH/RUNPATH desde `PT_DYNAMIC`. La prueba
 carga libc Android 26 real con 1.313 exports versionados y luego liga las 64 imports de

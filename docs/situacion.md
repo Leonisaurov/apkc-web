@@ -2573,3 +2573,19 @@ reales. WASM de producción 22.900.854 bytes, SHA-256
 `f4f8a4b6cdb36bee9d3a21561ab4aedbb5555e84534a8258dd27022f52d76620`, gzip `-n -9` 5.586.224 bytes.
 No se ejecuta el entry ni se carga `linker64` o `libdl` real; aún no hay proceso Termux. Evidencia:
 [`docs/evidencia/200-termux-bionic-export-linker-go.md`](evidencia/200-termux-bionic-export-linker-go.md).
+
+## §600 — La CPU Go ejecuta primitivas de memoria Bionic ARM64 reales
+
+Con la misma `libc.so` API 26 del SDK se ejecutan, en vez de sustituirse por funciones Go, las rutinas
+ARM64 `memcpy`, `memmove`, `memset` y `memcmp`, además de `strlen`/`strcmp`/`strcpy` de §598. Las
+pruebas verifican 34 bytes copiados, un solapamiento de `memmove`, 16 bytes llenados con `0xa5` y
+comparaciones iguales/distintas desde memoria guest. `memcmp` devuelve `-64` para el caso desigual y
+se comprueba el signo ABI. El código real de `memcpy` encontró que `PRFM` con base e inmediato se
+estaba decodificando como carga; la CPU ahora lo ignora como hint en todos sus addressing modes.
+
+Pasan `nativearm64` nativo y WASM/Node con AndroidX, `libtermux.so`, `update-alternatives` y la libc
+del SDK. Build WASM de producción 22.901.072 bytes, SHA-256
+`c78ac081423bae11393936d20e70acfa58d34c93d82c9cb237d0d0ccc6f84d25`, gzip `-n -9` 5.586.611.
+Sigue siendo ejecución de funciones individuales: no se arranca el PIE Termux ni se resuelven aún
+`PT_INTERP`/todo el grafo `DT_NEEDED`, `libdl`, TLS, constructores y syscalls de procesos. Evidencia:
+[`docs/evidencia/201-termux-bionic-memory-functions-go.md`](evidencia/201-termux-bionic-memory-functions-go.md).

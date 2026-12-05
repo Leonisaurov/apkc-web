@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§599` (569 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§600` (570 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -614,6 +614,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §597 | El loader valida `DT_VERSYM`/`DT_VERNEED`/`DT_VERDEF` y conserva exports versionados; los 64 imports Termux requieren `LIBC` de `libc.so` | [198-termux-symbol-version-go.md](evidencia/198-termux-symbol-version-go.md) |
 | §598 | Se carga libc Bionic ARM64 real y el CPU Go ejecuta `strlen`, `strcmp` y `strcpy` en código del `.so` | [199-termux-bionic-string-functions-go.md](evidencia/199-termux-bionic-string-functions-go.md) |
 | §599 | Las 64 imports del PIE `update-alternatives` se ligan por versión contra exports de `libc.so` Bionic real | [200-termux-bionic-export-linker-go.md](evidencia/200-termux-bionic-export-linker-go.md) |
+| §600 | La CPU Go ejecuta `memcpy`, `memmove`, `memset` y `memcmp` del `.so` Bionic real sobre memoria guest | [201-termux-bionic-memory-functions-go.md](evidencia/201-termux-bionic-memory-functions-go.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

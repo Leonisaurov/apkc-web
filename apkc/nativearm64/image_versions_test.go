@@ -263,6 +263,89 @@ func TestLoadRealAndroidBionicLibcVersions(t *testing.T) {
 		}
 		t.Logf("Bionic strcpy copied %d bytes through guest memory", len(buffer))
 	})
+	t.Run("execute_real_bionic_memory_primitives", func(t *testing.T) {
+		const sourceText = "guest-memory-primitives-0123456789"
+		source, destination := stackBase+0x400, stackBase+0x500
+		if err := memory.Write(source, []byte(sourceText)); err != nil {
+			t.Fatal(err)
+		}
+		memcpy, ok := findDefaultVersionedFunction("memcpy")
+		if !ok {
+			t.Fatal("Bionic default-version memcpy function is missing")
+		}
+		cpu := NewCPU(memory)
+		got, err := cpu.Call(memcpy.Address, stackBase+0xff0, stackBase+0xff0,
+			[]uint64{destination, source, uint64(len(sourceText))}, nil)
+		if err != nil || got != destination {
+			t.Fatalf("Bionic memcpy return=%#x, err=%v; want destination %#x", got, err, destination)
+		}
+		buffer := make([]byte, len(sourceText))
+		if err := memory.Read(destination, buffer); err != nil || string(buffer) != sourceText {
+			t.Fatalf("Bionic memcpy output=%q, err=%v; want %q", buffer, err, sourceText)
+		}
+
+		memmove, ok := findDefaultVersionedFunction("memmove")
+		if !ok {
+			t.Fatal("Bionic default-version memmove function is missing")
+		}
+		if err := memory.Write(destination, []byte(sourceText)); err != nil {
+			t.Fatal(err)
+		}
+		got, err = NewCPU(memory).Call(memmove.Address, stackBase+0xff0, stackBase+0xff0,
+			[]uint64{destination + 3, destination, uint64(len(sourceText) - 3)}, nil)
+		if err != nil || got != destination+3 {
+			t.Fatalf("Bionic overlapping memmove return=%#x, err=%v", got, err)
+		}
+		buffer = make([]byte, len(sourceText))
+		if err := memory.Read(destination, buffer); err != nil || string(buffer) != sourceText[:3]+sourceText[:len(sourceText)-3] {
+			t.Fatalf("Bionic overlapping memmove output=%q, err=%v", buffer, err)
+		}
+
+		memset, ok := findDefaultVersionedFunction("memset")
+		if !ok {
+			t.Fatal("Bionic default-version memset function is missing")
+		}
+		got, err = NewCPU(memory).Call(memset.Address, stackBase+0xff0, stackBase+0xff0,
+			[]uint64{destination, 0xa5, 16}, nil)
+		if err != nil || got != destination {
+			t.Fatalf("Bionic memset return=%#x, err=%v; want destination %#x", got, err, destination)
+		}
+		buffer = make([]byte, 16)
+		if err := memory.Read(destination, buffer); err != nil {
+			t.Fatal(err)
+		}
+		for i, value := range buffer {
+			if value != 0xa5 {
+				t.Fatalf("Bionic memset byte %d=%#x, want 0xa5", i, value)
+			}
+		}
+
+		memcmp, ok := findDefaultVersionedFunction("memcmp")
+		if !ok {
+			t.Fatal("Bionic default-version memcmp function is missing")
+		}
+		left, right := stackBase+0x700, stackBase+0x800
+		if err := memory.Write(left, []byte("guest-buffer\x00")); err != nil {
+			t.Fatal(err)
+		}
+		if err := memory.Write(right, []byte("guest-buffer\x00")); err != nil {
+			t.Fatal(err)
+		}
+		got, err = NewCPU(memory).Call(memcmp.Address, stackBase+0xff0, stackBase+0xff0,
+			[]uint64{left, right, uint64(len("guest-buffer"))}, nil)
+		if err != nil || got != 0 {
+			t.Fatalf("Bionic memcmp(equal)=%d, err=%v; want zero", int64(got), err)
+		}
+		if err := memory.Write(right, []byte("guest-buffet\x00")); err != nil {
+			t.Fatal(err)
+		}
+		got, err = NewCPU(memory).Call(memcmp.Address, stackBase+0xff0, stackBase+0xff0,
+			[]uint64{left, right, uint64(len("guest-buffer"))}, nil)
+		if err != nil || int64(got) >= 0 {
+			t.Fatalf("Bionic memcmp(different)=%d, err=%v; want negative", int64(got), err)
+		}
+		t.Logf("executed real Bionic memcpy, overlapping memmove, memset and memcmp against guest memory; memcmp returned %d", int64(got))
+	})
 	if termuxPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE"); termuxPath != "" {
 		t.Run("relocate_real_termux_pie_against_bionic_exports", func(t *testing.T) {
 			data, err := os.ReadFile(termuxPath)

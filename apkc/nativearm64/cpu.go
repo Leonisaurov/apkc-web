@@ -863,6 +863,9 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		}
 		return true, nil
 	}
+	if op == "PRFM" { // prefetch remains a hint for every addressing mode
+		return true, nil
+	}
 	if w&0x3a000000 == 0x28000000 {
 		if err := c.execPair(w, readBase, write); err != nil {
 			return true, err
