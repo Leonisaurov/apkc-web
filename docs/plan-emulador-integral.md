@@ -172,7 +172,12 @@ ofrece Studio.
   `libdl` real; la ayuda no prueba acceso a archivos ni `--install`. §602 conecta la VFS privada al
   runner y verifica con un PIE ARM64 sintético `openat`/`read`/`lseek`/`close` y metadata de archivo
   (`fstat`/`newfstatat`); los datos conservan límites de ruta, 128 MiB por archivo y 128 MiB de
-  caché abierto. La VFS real del ROM aún no se ejercita desde el PIE Termux.
+  caché abierto. §603 añade `O_CREAT`/`O_TRUNC`/`O_APPEND`, `O_WRONLY`/`O_RDWR`, `write`, modos con
+  `umask` y escrituras al ROM privado con checks de symlink y directorio; un PIE sintético crea
+  `written.txt` y verifica bytes y modo. El PIE Termux real aún no usa esta VFS y `--install` no está
+  completado: el test pasa seis argumentos correctos al ELF real, pero el resultado es `Usage` con
+  salida 0 y sin mutaciones de la VFS de prueba. Primero hay que diagnosticar esa ruta antes de
+  añadir operaciones de archivos para la instalación.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -559,10 +564,11 @@ comportamiento; fallos con stack y método de DEX identificables.
    El FS invitado modela lecturas, metadatos, enlaces, glob y permisos acotados; no proporciona una
    raíz Android general.
    §601 enlaza el PIE real y ejecuta `update-alternatives --help`; §602 añade lectura y metadata de
-   archivos a un PIE sintético con límites. Siguiente (§603): conducir el ejecutable Termux real con
-   el VFS del bootstrap; primero medir lecturas de configuración y resolver el código de retorno de
-   rutas ausentes. Después añadir apertura/escritura transaccional, `write` de archivo y
-   `mmap` file-backed; cubrir directorios y probar `--install` solo dentro de una ROM temporal.
+   archivos a un PIE sintético con límites; §603 añade escritura y la confirma desde otro PIE
+   dinámico sintético. Siguiente (§604): conducir el ejecutable Termux real con su VFS ROM y cubrir
+   las operaciones que pida para `--install` (metadata, enlaces, renombrado y directorios) antes de
+   afirmar una instalación. Después añadir `mmap` file-backed y lectura de directorios con límites;
+   probar `--install` solo dentro de una ROM temporal.
    Completar después funciones Go de `libdl.so`, `DT_INIT`/`DT_INIT_ARRAY`, TLS/estado de hilo y el
    resto de syscalls Bionic. Luego resolver hijos (`fork`/`waitpid`/`execvp`) y conectar el runner a
    `Runtime.exec`/Studio con entrada, salida y estado por PTY.
@@ -617,18 +623,21 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-El siguiente bloqueo es ejercitar la VFS del bootstrap con un ejecutable Termux real. §602 ya conecta
-el dispatcher con `VirtualFileSystem`/`VirtualProcessFileSystem` y cubre `openat`, `read`, `lseek`,
-`close`, `fstat` y `newfstatat` sobre una prueba PIE sintética; las mutaciones siguen cerradas. Primero
-conducir el binario real con la ROM privada y observar qué rutas pide. Después implementar escritura
-transaccional, `mmap` file-backed y lectura de directorios con límites de ruta y bytes, medir
-`--version`/lecturas y probar `--install` solo en una ROM invitada temporal.
+El siguiente bloqueo es alcanzar la rama de instalación del ELF real. §602 conecta el dispatcher con
+lectura y metadata; §603 añade escritura y confirma los bytes/modo desde un PIE sintético. El test con
+`update-alternatives` real conserva en `argv` los seis argumentos de `--install`, pero termina en
+`Usage` con salida 0 y sin mutar la VFS de prueba. Primero localizar la divergencia de despacho
+(entrada, argumentos, Bionic o control de flujo) y fijarla con el fixture; después conducir el binario
+con la ROM privada temporal, observar qué operaciones solicita e implementar las necesarias
+(enlaces, renombrado y metadata) con límites de ruta/bytes. Ejecutar la instalación solo en esa ROM.
+Después añadir `mmap` file-backed y lectura de directorios acotada.
 
 Después completar `libdl` Go con semántica de handle/símbolo, ejecutar `DT_INIT`/`DT_INIT_ARRAY` en
 orden de dependencias y ampliar TLS/estado de hilo usando pruebas Bionic reales. Luego implementar
 procesos hijos (`fork`/`waitpid`/`execve`/`execvp`) y conectar el runner con `Runtime.exec` y la PTY
-publicada en Studio. §601 solo ejecuta `update-alternatives --help`; §602 prueba lectura de archivos
-en un PIE sintético y todavía no ejecuta la VFS desde Termux real. Ninguno demuestra la instalación
-del bootstrap ni una terminal interactiva del proceso ELF. F0/F4/F7 siguen abiertos; F-Droid, ApkShare,
+publicada en Studio. §601 ejecuta `update-alternatives --help`; §603 mide que `--install` todavía cae
+a `Usage` sin mutar su VFS de prueba. §§602-603 ejercitan lecturas y escritura con PIEs sintéticos,
+no una instalación Termux. Ninguno demuestra la instalación del bootstrap ni una terminal interactiva
+del proceso ELF. F0/F4/F7 siguen abiertos; F-Droid, ApkShare,
 el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y recorridos, sin
 transferir compatibilidad por nombre.

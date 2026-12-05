@@ -7,7 +7,27 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-05
 
-### Entrega más reciente: §602 — VFS de lectura para procesos ARM64
+### Entrega más reciente: §603 — Escritura del proceso ARM64 a la ROM invitada
+
+El runner tiene una capability opcional de escritura: conserva `EROFS` con filesystems de solo
+lectura, y admite `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`, `O_WRONLY`/`O_RDWR`, `umask` y `write`
+con límites por llamada, archivo, caché y cantidad de descriptores. El adaptador escribe solo en la
+ROM privada del paquete; resuelve symlinks dentro del paquete y no crea padres. Un PIE sintético
+crea `written.txt`, guarda `hello write` y sale 0; las pruebas verifican bytes/modo y los casos de
+truncado, append, exclusividad, acceso y rutas rechazadas. `nativearm64` pasa en Go nativo y
+WASM/Node; los focos Studio pasan. Build WASM: 24.859.320 bytes, SHA-256
+`bfeadc5f32e1e23b8870887c53f8a887116fd523201d932b60b084b49bcd7f44`, gzip `-n -9` 6.132.942 bytes.
+La suite amplia termina en 118.674 s con tres pruebas por el JAR Android stub ausente; detalles:
+[§603](evidencia/204-termux-process-vfs-write-go.md). `update-alternatives --install` sigue pendiente:
+el test de frontera ejecuta el ELF real con `--install`, confirma los seis argumentos en el stack y
+conecta una VFS de prueba; el binario retorna `Usage` 0 tras 39.615 instrucciones sin mutar `nano`,
+tanto nativo como WASM/Node. La instalación no se alcanza. Siguiente: diagnosticar por qué el ELF no
+despacha `--install`; después conducirlo contra ROM temporal y completar las operaciones que
+solicite. Pin del emulador `7e71aa5578d355de17d171c346e5194f02f8efe9`; gitlink de Studio
+`e1a4e774f10749bf05aa46399424ccbd87d702cd`; commit raíz de implementación
+`60b7ee4b53e500e42fc04bea480d8ac1fb3ebbe7`.
+
+### Entrega anterior: §602 — VFS de lectura para procesos ARM64
 
 El runner conserva `Filesystem` y `WorkingDirectory` hasta el despacho de syscalls. `openat`, `read`,
 `lseek`, `close`, `fstat` y `newfstatat` ya leen desde el ROM guest, con hasta 128 MiB por archivo y

@@ -8,7 +8,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
 
 | Ruta | Qué es | Cómo se comprueba |
 | --- | --- | --- |
-| `docs/evidencia.md` | índice de los 572 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
+| `docs/evidencia.md` | índice de los 573 registros numerados; el texto íntegro está en `docs/evidencia/` | entrar por el índice al `§` |
 | `docs/situacion.md` | el recap de lo medido, bullet por bullet (movido desde este fichero el 2026-11-03); el original es el `§` que cada bullet cita | leerlo y comprobar que su `§` existe |
 | `docs/bloqueos.md` | qué existe y qué costaría sustituir `aapt2`, `javac`, `d8` | leerlo |
 | `docs/plan.md` | el plan detallado, con fases y criterios de abandono | leerlo |
@@ -699,6 +699,17 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `7fc62b419a5df941c22d9387be568cf24a28e010`, commit raíz de implementación
     `760cce664f1bed9530314f1be0a50e7e46d74ca7`. Evidencia:
     `docs/evidencia/203-termux-process-vfs-go.md`.
+
+    Actualización (§603, escritura de archivos desde PIE guest, fecha 2026-12-05): `openat` y
+    `write` admiten mutaciones acotadas con capability opcional; la ROM privada conserva los bytes,
+    permisos y límites. PIE sintético de escritura, `nativearm64` nativa y WASM/Node pasan; el intento
+    con ELF Termux real recibe los seis argumentos de `--install`, pero retorna `Usage` sin mutar la
+    VFS de prueba. Build WASM 24.859.320 bytes, SHA-256
+    `bfeadc5f32e1e23b8870887c53f8a887116fd523201d932b60b084b49bcd7f44`, gzip 6.132.942 bytes.
+    Pin vigente del emulador `7e71aa5578d355de17d171c346e5194f02f8efe9`, gitlink de Studio
+    `e1a4e774f10749bf05aa46399424ccbd87d702cd`, commit raíz de implementación
+    `60b7ee4b53e500e42fc04bea480d8ac1fb3ebbe7`. Evidencia:
+    `docs/evidencia/204-termux-process-vfs-write-go.md`.
 
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,

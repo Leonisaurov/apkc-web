@@ -2611,6 +2611,29 @@ tres por ausencia de `android-stub-34-full.jar` y uno por VCS stamping en `TestE
 prueba focal pasa con `GOFLAGS=-buildvcs=false`. La evidencia reproducible y los límites están en
 [`docs/evidencia/202-termux-process-entry-go.md`](evidencia/202-termux-process-entry-go.md).
 
+## §603 — El runner ARM64 modifica archivos de la ROM invitada
+
+El contrato del runner incorpora una capability opcional de escritura: los filesystems de solo
+lectura conservan `EROFS`. `openat` acepta `O_WRONLY`/`O_RDWR`, creación exclusiva, truncado y append;
+aplica `umask`, conserva modos existentes, y `write` actualiza el offset solo después de confirmar
+los bytes en la VFS. Cada llamada acepta hasta 64 KiB; cada archivo y la caché de descriptores tienen
+límites de 128 MiB, con hasta 256 archivos abiertos. El adaptador de Studio restringe cambios a la
+ROM privada activa, permite symlinks internos, rechaza escapes y no crea directorios padres.
+
+Un PIE dinámico sintético enlazado por Go crea `written.txt`, escribe `hello write` y sale 0; el test
+verifica once bytes y modo `0600`. Se cubren también truncado, append, `O_RDWR`, `O_EXCL`, `umask`,
+`EBADF`, `EISDIR`, `EROFS` y el límite de rutas privadas. Las suites `nativearm64` pasan en Go nativo y
+WASM/Node; los focos del adaptador pasan. El WASM de producción mide 24.859.320 bytes, SHA-256
+`bfeadc5f32e1e23b8870887c53f8a887116fd523201d932b60b084b49bcd7f44`; gzip `-n -9` mide 6.132.942
+bytes, SHA-256 `31a4142e7abc78368438b79522d93863079b0090ab1180efa45a80d6be115231`.
+
+La suite amplia termina en 118.674 s con tres pruebas del paquete raíz bloqueadas por la ausencia de
+`android-stub-34-full.jar`; `nativearm64` pasa. El intento `--install` con argumentos intactos retorna
+`Usage` tras 39.615 instrucciones sin tocar la VFS de prueba. Falta alcanzar esa ruta del binario antes
+de probar la ROM privada real. Tampoco hay `mmap` file-backed, lectura de directorios, conexión a
+`Runtime.exec`/PTY ni persistencia de la ROM en el editor. Evidencia:
+[`docs/evidencia/204-termux-process-vfs-write-go.md`](evidencia/204-termux-process-vfs-write-go.md).
+
 ## §602 — El runner ARM64 lee y consulta archivos de la ROM invitada
 
 `ProcessLinkOptions` acepta la VFS privada y el directorio de trabajo; el `LinkedProcess` los conserva
