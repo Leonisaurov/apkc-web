@@ -620,6 +620,16 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `6bbdce81e13ee49ee6c5908d8546914f211a83e1`, commit raíz `cfccd55c6d0ff894b7301a960989cf0d6f69ee86`.
     Evidencia: `docs/evidencia/196-elf-static-pie-process-go.md`.
 
+    Actualización (§596, relocaciones del PIE Termux real, fecha 2026-12-05):
+    `LoadAt` mapea el `update-alternatives` ARM64 oficial y resuelve sus 84 RELA con 64 imports
+    ligados a direcciones guest inertes: 20 `RELATIVE`, cuatro `GLOB_DAT` y 60 `JUMP_SLOT`.
+    Pasan la suite `nativearm64` nativa y WASM/Node usando AndroidX, `libtermux.so` y el ELF real.
+    No se ejecuta el entry ni se cargan linker64/libc con semántica Bionic. El pin del emulador es
+    `cd3fe173a2a258d8308f53ce3caefa6e9054816a`, gitlink de Studio
+    `6bbdce81e13ee49ee6c5908d8546914f211a83e1`, commit raíz de evidencia
+    `d61af7c7fa8d298836d6890a4376162d68bb7eb7`. Evidencia:
+    `docs/evidencia/197-termux-pie-real-relocations-go.md`.
+
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
     verificaciones, documentación y diagnóstico cuentan. No se dejan huecos por prudencia de
