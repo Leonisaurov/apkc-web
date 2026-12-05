@@ -667,6 +667,16 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `b95784015e3053922fa19999e9f62c64b4bc729e`. Evidencia:
     `docs/evidencia/200-termux-bionic-export-linker-go.md`.
 
+    Actualización (§600, primitivas de memoria Bionic en CPU Go, fecha 2026-12-05): el CPU ejecuta
+    `memcpy`, `memmove`, `memset` y `memcmp` de la libc ARM64/API 26 real sobre buffers guest; se
+    corrige el tratamiento de `PRFM` como hint sin efecto. Suites `nativearm64` nativa y WASM/Node
+    pasan con las cuatro fixtures reales. WASM de producción 22.901.072 bytes, SHA-256
+    `c78ac081423bae11393936d20e70acfa58d34c93d82c9cb237d0d0ccc6f84d25`, gzip `-n -9` 5.586.611.
+    Sigue sin ejecutar el PIE Termux. Pin del emulador `cd3fe173a2a258d8308f53ce3caefa6e9054816a`,
+    gitlink de Studio `6bbdce81e13ee49ee6c5908d8546914f211a83e1`, commit raíz de implementación
+    `1c7945979e4413c6feb015f3657e8d7f5c10d9d6`. Evidencia:
+    `docs/evidencia/201-termux-bionic-memory-functions-go.md`.
+
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
     verificaciones, documentación y diagnóstico cuentan. No se dejan huecos por prudencia de
