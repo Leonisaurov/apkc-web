@@ -598,6 +598,16 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     5.570.856 bytes. Evidencia: `docs/evidencia/193-elf-relr-go.md` y
     `docs/evidencia/194-termux-second-stage-go-applets.md`.
 
+    Actualización (§594, inspección del ELF Termux real, fecha 2026-12-05): el test DEX/JNI/ARM64
+    exporta bajo demanda `bin/update-alternatives` del ZIP oficial para `readelf`. El PIE AArch64
+    `ET_DYN` (42.480 bytes, `48f05e7d…04d43ce`) entra en `0x5b50`, requiere
+    `/system/bin/linker64` y `libc.so`, lleva 84 relocaciones RELA y usa `fork`/`waitpid`/`execvp`;
+    no se intentó ejecutarlo. El test focal pasa y la ruta quedó anotada como siguiente frontera.
+    Pin vigente del emulador `cd3fe173a2a258d8308f53ce3caefa6e9054816a`, gitlink vigente de Studio
+    `6bbdce81e13ee49ee6c5908d8546914f211a83e1`, commit raíz de evidencia
+    `34e866a1e18742383c9b30fb93fddaedacb799b6`. Evidencia:
+    `docs/evidencia/195-termux-update-alternatives-elf.md`.
+
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
     verificaciones, documentación y diagnóstico cuentan. No se dejan huecos por prudencia de
