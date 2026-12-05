@@ -143,6 +143,12 @@ type VirtualProcessFileSystem interface {
 	ReadProcessFile(path string) ([]byte, error)
 }
 
+// VirtualProcessWriteFileSystem optionally commits one whole guest process file after a write
+// syscall. Implementations must persist or copy data before returning and must never use host paths.
+type VirtualProcessWriteFileSystem interface {
+	WriteProcessFile(path string, data []byte, mode uint32) error
+}
+
 // VirtualSymlinkFileSystem is an optional guest-filesystem capability for creating symbolic
 // links. Read-only filesystems can keep implementing VirtualFileSystem without mutation methods.
 type VirtualSymlinkFileSystem interface {

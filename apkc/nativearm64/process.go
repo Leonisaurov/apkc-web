@@ -30,6 +30,17 @@ const (
 	MaxProcessFileBytes      = 128 << 20
 	linuxATFDCWD             = ^uint64(99)
 	linuxATEmptyPath         = uint64(0x1000)
+	linuxOAccess             = uint64(3)
+	linuxOWriteOnly          = uint64(1)
+	linuxOReadWrite          = uint64(2)
+	linuxOCreate             = uint64(0x40)
+	linuxOExcl               = uint64(0x80)
+	linuxOTrunc              = uint64(0x200)
+	linuxOAppend             = uint64(0x400)
+	linuxONoCtty             = uint64(0x100)
+	linuxONonblock           = uint64(0x800)
+	linuxOLargeFile          = uint64(0x8000)
+	linuxOCloexec            = uint64(0x80000)
 	processMmapBase          = uint64(0x72000000)
 	processMaxMmapBytes      = uint64(256 << 20)
 	processGuestAddressLimit = uint64(1 << 32)
@@ -255,11 +266,14 @@ type ProcessResult struct {
 }
 
 type processGuestFile struct {
-	path   string
-	data   []byte
-	offset int64
-	inode  uint64
-	mode   uint32
+	path     string
+	data     []byte
+	offset   int64
+	inode    uint64
+	mode     uint32
+	readable bool
+	writable bool
+	append   bool
 }
 
 type processGuestMapping struct {
@@ -587,7 +601,7 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 			cpu.X[0] = ^uint64(13) // -EFAULT
 			return false, nil
 		}
-		cpu.X[0] = processOpenAt(cpu, result, filesystem, workingDirectory, path, cpu.X[0], cpu.X[2])
+		cpu.X[0] = processOpenAt(cpu, result, filesystem, workingDirectory, path, cpu.X[0], cpu.X[2], cpu.X[3])
 		return false, nil
 	case linuxSysRead:
 		cpu.X[0] = processRead(cpu, result, cpu.X[0], cpu.X[1], cpu.X[2])
@@ -651,39 +665,7 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 		cpu.X[0] = uint64(file.offset)
 		return false, nil
 	case linuxSysWrite:
-		fd, address, count := cpu.X[0], cpu.X[1], cpu.X[2]
-		if fd != 1 && fd != 2 || result.closedFDs[fd] {
-			cpu.X[0] = ^uint64(8) // -EBADF
-			return false, nil
-		}
-		if count == 0 {
-			cpu.X[0] = 0
-			return false, nil
-		}
-		if count > processMaxWriteBytes {
-			cpu.X[0] = ^uint64(21) // -EINVAL
-			return false, nil
-		}
-		output := &result.Stdout
-		if fd == 2 {
-			output = &result.Stderr
-		}
-		remaining := processMaxOutputBytes - len(*output)
-		if remaining <= 0 {
-			cpu.X[0] = ^uint64(27) // -ENOSPC
-			return false, nil
-		}
-		accepted := int(count)
-		if accepted > remaining {
-			accepted = remaining
-		}
-		data := make([]byte, accepted)
-		if err := cpu.Memory.Read(address, data); err != nil {
-			cpu.X[0] = ^uint64(13) // -EFAULT
-			return false, nil
-		}
-		*output = append(*output, data...)
-		cpu.X[0] = uint64(accepted)
+		cpu.X[0] = processWrite(cpu, result, filesystem, cpu.X[0], cpu.X[1], cpu.X[2])
 		return false, nil
 	case linuxSysExit, linuxSysExitGroup:
 		result.ExitCode = int32(uint8(cpu.X[0]))
@@ -693,47 +675,109 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 	}
 }
 
-func processOpenAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSystem, workingDirectory, guestPath string, dirfd, flags uint64) uint64 {
-	const (
-		linuxOAccess    = uint64(3)
-		linuxOCreate    = uint64(0x40)
-		linuxOExcl      = uint64(0x80)
-		linuxOTrunc     = uint64(0x200)
-		linuxOAppend    = uint64(0x400)
-		linuxOCloexec   = uint64(0x80000)
-		linuxOLargefile = uint64(0x8000)
-		linuxONoctty    = uint64(0x100)
-		linuxONonblock  = uint64(0x800)
-	)
-	if flags&(linuxOAccess|linuxOCreate|linuxOExcl|linuxOTrunc|linuxOAppend) != 0 {
-		return ^uint64(29) // -EROFS: guest writes are not implemented by this process runner
-	}
-	if flags & ^(linuxOCloexec|linuxOLargefile|linuxONoctty|linuxONonblock) != 0 {
+func processOpenAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSystem, workingDirectory, guestPath string, dirfd, flags, modeArg uint64) uint64 {
+	access := flags & linuxOAccess
+	if access == 3 {
 		return ^uint64(21) // -EINVAL
 	}
+	allowedFlags := linuxOAccess | linuxOCreate | linuxOExcl | linuxOTrunc | linuxOAppend |
+		linuxOCloexec | linuxOLargeFile | linuxONoCtty | linuxONonblock
+	if flags & ^allowedFlags != 0 {
+		return ^uint64(21) // -EINVAL
+	}
+	writeFilesystem, canWrite := filesystem.(VirtualProcessWriteFileSystem)
+	writeRequested := access != 0 || flags&(linuxOCreate|linuxOTrunc) != 0
 	resolvedPath, errno := processResolveAtPath(guestPath, workingDirectory, dirfd)
 	if errno != 0 {
 		return errno
 	}
 	if filesystem == nil {
-		if len(result.MissingPaths) < processMaxMissingPaths {
-			result.MissingPaths = append(result.MissingPaths, resolvedPath)
+		appendMissingProcessPath(result, resolvedPath)
+		if writeRequested {
+			return ^uint64(29) // -EROFS: no guest writer is attached
 		}
 		return ^uint64(1) // -ENOENT: the process has no attached guest filesystem
 	}
+	if len(result.openFiles) >= processMaxOpenFiles {
+		return ^uint64(23) // -ENFILE
+	}
+	var statInfo VirtualPathInfo
+	statKnown := false
+	if statFilesystem, ok := filesystem.(VirtualStatFileSystem); ok {
+		info, statErr := statFilesystem.Stat(resolvedPath)
+		if statErr == nil {
+			if info.IsDir {
+				return ^uint64(20) // -EISDIR
+			}
+			statInfo, statKnown = info, true
+		} else if !errors.Is(statErr, fs.ErrNotExist) {
+			return processFilesystemError(statErr)
+		}
+	}
 	contents, err := processReadGuestFile(filesystem, resolvedPath)
-	if err != nil {
+	exists := err == nil
+	if err != nil && !(flags&linuxOCreate != 0 && errors.Is(err, fs.ErrNotExist)) {
 		appendMissingProcessPath(result, resolvedPath)
 		return processFilesystemError(err)
+	}
+	if err != nil && statKnown {
+		return processFilesystemError(err)
+	}
+	if exists {
+		if flags&linuxOCreate != 0 && flags&linuxOExcl != 0 {
+			return ^uint64(16) // -EEXIST
+		}
+	} else {
+		contents = nil
+	}
+	mutatesExisting := exists && (access == linuxOWriteOnly || access == linuxOReadWrite || flags&linuxOTrunc != 0)
+	createsFile := !exists && flags&linuxOCreate != 0
+	if (mutatesExisting || createsFile) && !canWrite {
+		return ^uint64(29) // -EROFS: the attached guest filesystem is read-only
 	}
 	if len(contents) > MaxProcessFileBytes {
 		return ^uint64(26) // -EFBIG
 	}
-	if result.openFileBytes > processMaxOpenFileBytes || uint64(len(contents)) > processMaxOpenFileBytes-result.openFileBytes {
+	mode := uint32(0x8000 | 0o444) // regular file, read-only fallback metadata
+	if exists {
+		if statKnown {
+			mode = processStatMode(statInfo)
+		} else if canWrite {
+			mode = 0x8000 | 0o666 // writable filesystems without stat metadata use a permissive fallback
+		}
+	} else {
+		umask := result.umask
+		if !result.umaskSet {
+			umask = 0o22
+		}
+		mode = 0x8000 | uint32(modeArg)&0o7777&^umask
+	}
+	if mutatesExisting && mode&0o200 == 0 {
+		return ^uint64(13) // -EACCES: the guest process cannot write this file
+	}
+	if flags&linuxOTrunc != 0 {
+		contents = nil
+	}
+	projectedOpenBytes := result.openFileBytes
+	if flags&linuxOTrunc != 0 && exists {
+		var withinLimit bool
+		projectedOpenBytes, withinLimit = processOpenFileBytesAfterReplacement(result, resolvedPath, 0)
+		if !withinLimit {
+			return ^uint64(11) // -ENOMEM: process-owned file cache budget exhausted
+		}
+	}
+	if projectedOpenBytes > processMaxOpenFileBytes || uint64(len(contents)) > processMaxOpenFileBytes-projectedOpenBytes {
 		return ^uint64(11) // -ENOMEM: process-owned file cache budget exhausted
 	}
-	if len(result.openFiles) >= processMaxOpenFiles {
-		return ^uint64(23) // -ENFILE
+	if !exists || flags&linuxOTrunc != 0 {
+		if err := writeFilesystem.WriteProcessFile(resolvedPath, nil, mode&0o7777); err != nil {
+			return processFilesystemError(err)
+		}
+	}
+	if flags&linuxOTrunc != 0 && exists {
+		processReplaceOpenFileContents(result, resolvedPath, nil, mode, projectedOpenBytes)
+	} else {
+		result.openFileBytes = projectedOpenBytes
 	}
 	if result.openFiles == nil {
 		result.openFiles = make(map[uint64]*processGuestFile)
@@ -742,16 +786,13 @@ func processOpenAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSystem
 	for result.openFiles[fd] != nil {
 		fd++
 	}
-	mode := uint32(0x8000 | 0o444) // regular file, read-only fallback metadata
-	if statFilesystem, ok := filesystem.(VirtualStatFileSystem); ok {
-		if info, statErr := statFilesystem.Stat(resolvedPath); statErr == nil {
-			mode = processStatMode(info)
-		}
+	file := &processGuestFile{
+		path: resolvedPath, data: cloneProcessFileBytes(contents), inode: processGuestInode(resolvedPath), mode: mode,
+		readable: access != linuxOWriteOnly, writable: access == linuxOWriteOnly || access == linuxOReadWrite,
+		append: flags&linuxOAppend != 0,
 	}
-	result.openFiles[fd] = &processGuestFile{
-		path: resolvedPath, data: append([]byte(nil), contents...), inode: processGuestInode(resolvedPath), mode: mode,
-	}
-	result.openFileBytes += uint64(len(contents))
+	result.openFiles[fd] = file
+	result.openFileBytes += uint64(len(file.data))
 	return fd
 }
 
@@ -831,10 +872,13 @@ func processRead(cpu *CPU, result *ProcessResult, fd, address, count uint64) uin
 	if fd < 3 || result.openFiles == nil || result.openFiles[fd] == nil {
 		return ^uint64(8) // -EBADF
 	}
+	file := result.openFiles[fd]
+	if !file.readable {
+		return ^uint64(8) // -EBADF
+	}
 	if count == 0 {
 		return 0
 	}
-	file := result.openFiles[fd]
 	if file.offset >= int64(len(file.data)) {
 		return 0
 	}
@@ -847,6 +891,134 @@ func processRead(cpu *CPU, result *ProcessResult, fd, address, count uint64) uin
 	}
 	file.offset += int64(readCount)
 	return readCount
+}
+
+func processWrite(cpu *CPU, result *ProcessResult, filesystem VirtualFileSystem, fd, address, count uint64) uint64 {
+	if result.closedFDs[fd] {
+		return ^uint64(8) // -EBADF
+	}
+	if fd == 1 || fd == 2 {
+		if count == 0 {
+			return 0
+		}
+		if count > processMaxWriteBytes {
+			return ^uint64(21) // -EINVAL
+		}
+		output := &result.Stdout
+		if fd == 2 {
+			output = &result.Stderr
+		}
+		remaining := processMaxOutputBytes - len(*output)
+		if remaining <= 0 {
+			return ^uint64(27) // -ENOSPC
+		}
+		accepted := int(count)
+		if accepted > remaining {
+			accepted = remaining
+		}
+		data := make([]byte, accepted)
+		if err := cpu.Memory.Read(address, data); err != nil {
+			return ^uint64(13) // -EFAULT
+		}
+		*output = append(*output, data...)
+		return uint64(accepted)
+	}
+	if fd < 3 || result.openFiles == nil || result.openFiles[fd] == nil {
+		return ^uint64(8) // -EBADF
+	}
+	file := result.openFiles[fd]
+	if !file.writable {
+		return ^uint64(8) // -EBADF
+	}
+	if count == 0 {
+		return 0
+	}
+	if count > processMaxWriteBytes {
+		return ^uint64(21) // -EINVAL
+	}
+	data := make([]byte, int(count))
+	if err := cpu.Memory.Read(address, data); err != nil {
+		return ^uint64(13) // -EFAULT
+	}
+	start := file.offset
+	if file.append {
+		start = int64(len(file.data))
+	}
+	if start < 0 || start > int64(MaxProcessFileBytes)-int64(len(data)) {
+		return ^uint64(26) // -EFBIG
+	}
+	end := start + int64(len(data))
+	newSize := int64(len(file.data))
+	if end > newSize {
+		newSize = end
+	}
+	if uint64(newSize) > processMaxOpenFileBytes {
+		return ^uint64(11) // -ENOMEM: process-owned file cache budget exhausted
+	}
+	projectedOpenBytes, withinLimit := processOpenFileBytesAfterReplacement(result, file.path, uint64(newSize))
+	if !withinLimit {
+		return ^uint64(11) // -ENOMEM: process-owned file cache budget exhausted
+	}
+	writeFilesystem, ok := filesystem.(VirtualProcessWriteFileSystem)
+	if !ok {
+		return ^uint64(29) // -EROFS: the file has no guest writer
+	}
+	contents := make([]byte, int(newSize))
+	copy(contents, file.data)
+	copy(contents[start:end], data)
+	if err := writeFilesystem.WriteProcessFile(file.path, contents, file.mode&0o7777); err != nil {
+		return processFilesystemError(err)
+	}
+	processReplaceOpenFileContents(result, file.path, contents, file.mode, projectedOpenBytes)
+	file.offset = end
+	return uint64(len(data))
+}
+
+func processOpenFileBytesAfterReplacement(result *ProcessResult, guestPath string, replacementSize uint64) (uint64, bool) {
+	if result.openFileBytes > processMaxOpenFileBytes {
+		return 0, false
+	}
+	projected := result.openFileBytes
+	if result.openFiles == nil {
+		return projected, true
+	}
+	for _, file := range result.openFiles {
+		if file == nil || file.path != guestPath {
+			continue
+		}
+		oldSize := uint64(len(file.data))
+		if oldSize > projected {
+			return 0, false
+		}
+		projected -= oldSize
+		if replacementSize > processMaxOpenFileBytes-projected {
+			return 0, false
+		}
+		projected += replacementSize
+	}
+	return projected, true
+}
+
+func processReplaceOpenFileContents(result *ProcessResult, guestPath string, contents []byte, mode uint32, projectedBytes uint64) {
+	if result.openFiles != nil {
+		for _, file := range result.openFiles {
+			if file == nil || file.path != guestPath {
+				continue
+			}
+			file.data = cloneProcessFileBytes(contents)
+			file.mode = mode
+		}
+	}
+	result.openFileBytes = projectedBytes
+}
+
+func cloneProcessFileBytes(contents []byte) []byte {
+	if len(contents) == 0 {
+		return nil
+	}
+	clone := make([]byte, len(contents))
+	copy(clone, contents)
+	return clone
 }
 
 func processFstat(cpu *CPU, result *ProcessResult, fd, address uint64) uint64 {
@@ -945,6 +1117,8 @@ func processFilesystemError(err error) uint64 {
 		return ^uint64(1) // -ENOENT
 	case errors.Is(err, fs.ErrPermission):
 		return ^uint64(12) // -EACCES
+	case errors.Is(err, fs.ErrExist):
+		return ^uint64(16) // -EEXIST
 	case errors.Is(err, fs.ErrInvalid):
 		return ^uint64(21) // -EINVAL
 	case errors.Is(err, syscall.ENOTDIR):

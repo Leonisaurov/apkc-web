@@ -142,6 +142,80 @@ func TestRunRealTermuxUpdateAlternativesHelp(t *testing.T) {
 		result.ExitCode, result.Steps, len(result.Stdout))
 }
 
+func TestRunRealTermuxUpdateAlternativesInstallFrontier(t *testing.T) {
+	termuxPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE")
+	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
+	if termuxPath == "" || libcPath == "" {
+		t.Skip("set APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE and APKC_ANDROID_BIONIC_LIBC_FIXTURE to run the real Termux ARM64 process")
+	}
+	termux, err := os.ReadFile(termuxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libc, err := os.ReadFile(libcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prefix = "/data/data/com.termux/files/usr"
+	nano := prefix + "/bin/nano"
+	files := &testWritableProcessFiles{
+		files: map[string][]byte{nano: []byte("#!/system/bin/sh\n")},
+		modes: map[string]uint32{nano: 0o755},
+		directories: map[string]bool{
+			"/data": true, "/data/data": true, "/data/data/com.termux": true,
+			"/data/data/com.termux/files": true, prefix: true, prefix + "/bin": true,
+			prefix + "/etc": true, prefix + "/etc/alternatives": true,
+			prefix + "/var": true, prefix + "/var/lib": true, prefix + "/var/lib/dpkg": true,
+			prefix + "/var/lib/dpkg/alternatives": true,
+		},
+	}
+	argv := []string{"update-alternatives", "--install", prefix + "/bin/editor", "editor", nano, "20"}
+	linked, err := LinkDynamicProcess(withoutELFSectionHeaders(termux), argv,
+		[]string{"HOME=/data/data/com.termux/files/home", "PREFIX=" + prefix, "PATH=" + prefix + "/bin"}, ProcessLinkOptions{
+			OpenLibrary: func(request ProcessLibraryRequest) ([]byte, error) {
+				if request.Needed != "libc.so" {
+					return nil, fmt.Errorf("fixture has no guest library %s", request.Needed)
+				}
+				return libc, nil
+			},
+			Builtins:         []ProcessBuiltinLibrary{testBionicLibdlProvider()},
+			Filesystem:       files,
+			WorkingDirectory: prefix,
+		})
+	if err != nil {
+		t.Fatalf("link real Termux update-alternatives --install: %v", err)
+	}
+	argc, err := linked.Memory.ReadUint(linked.StackPointer, 8)
+	if err != nil || argc != uint64(len(argv)) {
+		t.Fatalf("guest argc=%d, err=%v; want %d", argc, err, len(argv))
+	}
+	for index, want := range argv {
+		address, err := linked.Memory.ReadUint(linked.StackPointer+8+uint64(index)*8, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readStackString(t, linked.Memory, address); got != want {
+			t.Fatalf("guest argv[%d]=%q; want %q", index, got, want)
+		}
+	}
+	result, err := RunLinkedProcess(linked)
+	if err != nil {
+		t.Fatalf("execute real Termux update-alternatives --install: %v", err)
+	}
+	if result.ExitCode != 0 || !strings.HasPrefix(string(result.Stdout), "Usage: update-alternatives") || len(result.Stderr) != 0 {
+		t.Fatalf("unexpected --install frontier: exit=%d steps=%d stdout=%q stderr=%q",
+			result.ExitCode, result.Steps, string(result.Stdout), string(result.Stderr))
+	}
+	if len(files.files) != 1 || string(files.files[nano]) != "#!/system/bin/sh\n" {
+		t.Fatalf("--install changed the guest filesystem before reaching its command: %v", files.files)
+	}
+	if !equalStrings(result.MissingPaths, []string{"/proc/sys/vm/overcommit_memory", "/sys/devices/system/cpu/online"}) {
+		t.Fatalf("--install queried unexpected missing guest paths: %v", result.MissingPaths)
+	}
+	t.Logf("real --install argv is intact, but current ELF execution returns usage after %d instructions without mutating the VFS",
+		result.Steps)
+}
+
 func TestLinkDynamicProcessRejectsUnavailableVersionedSymbol(t *testing.T) {
 	termuxPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE")
 	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
@@ -298,6 +372,82 @@ func TestRunDynamicallyLinkedPIEReadsAttachedGuestFilesystem(t *testing.T) {
 		t.Fatalf("dynamic PIE guest file result: exit=%d stdout=%q stderr=%q missing=%q",
 			result.ExitCode, result.Stdout, result.Stderr, result.MissingPaths)
 	}
+}
+
+func TestRunDynamicallyLinkedPIEWritesAttachedGuestFilesystem(t *testing.T) {
+	data := minimalDynamicPIEWithBuiltinImport()
+	const (
+		entry      = 0x100
+		pathOffset = 0x180
+		buffer     = 0x1c0
+	)
+	program := []uint32{
+		0x58000510, // ldr x16, [literal GOT slot]
+		0xd2800540, // movz x0, #42
+		0xd63f0200, // blr x16
+		0x92800c60, // movn x0, #99 (AT_FDCWD)
+		0xd2803001, // movz x1, #pathOffset
+		0xf2a80001, // movk x1, #0x4000, lsl #16
+		0xd2804822, // movz x2, #0x241 (O_WRONLY|O_CREAT|O_TRUNC)
+		0xd2803003, // movz x3, #0600
+		0xd2800708, // movz x8, #56 (openat)
+		0xd4000001, // svc #0
+		0xaa0003f3, // mov x19, x0 (save fd)
+		0xd2803801, // movz x1, #buffer
+		0xf2a80001, // movk x1, #0x4000, lsl #16
+		0xd2800162, // movz x2, #11
+		0xd2800808, // movz x8, #64 (write)
+		0xd4000001, // svc #0
+		0xaa1303e0, // mov x0, x19
+		0xd2800728, // movz x8, #57 (close)
+		0xd4000001, // svc #0
+		0xd2800000, // movz x0, #0
+		0xd2800ba8, // movz x8, #93 (exit)
+		0xd4000001, // svc #0
+	}
+	for i, word := range program {
+		binary.LittleEndian.PutUint32(data[entry+i*4:], word)
+	}
+	copy(data[pathOffset:], "/data/app/files/written.txt\x00")
+	copy(data[buffer:], "hello write")
+	filesystem := &testWritableProcessFiles{
+		files: make(map[string][]byte), modes: make(map[string]uint32),
+	}
+	linked, err := LinkDynamicProcess(data, []string{"/data/app/bin/probe"}, nil, ProcessLinkOptions{
+		Filesystem: filesystem, WorkingDirectory: "/data/app/files",
+		Builtins: []ProcessBuiltinLibrary{{
+			SONAME: "libgo.so",
+			Exports: map[SymbolVersion]DynamicSymbol{
+				{Name: "guest_log"}: {Address: 0x30000000, Type: elf.STT_FUNC, Binding: elf.STB_GLOBAL, Visibility: elf.STV_DEFAULT},
+			},
+			Functions: map[uint64]ImportFunc{0x30000000: func(cpu *CPU) error {
+				if cpu.X[0] != 42 {
+					return fmt.Errorf("guest_log received %#x, want 42", cpu.X[0])
+				}
+				cpu.X[0] = 0
+				return nil
+			}},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("link dynamic PIE with writable guest filesystem: %v", err)
+	}
+	result, err := RunLinkedProcess(linked)
+	if err != nil {
+		t.Fatalf("run dynamic PIE with writable guest filesystem: %v", err)
+	}
+	if result.ExitCode != 0 || len(result.Stderr) != 0 || len(result.MissingPaths) != 0 {
+		t.Fatalf("dynamic PIE guest write result: exit=%d stderr=%q missing=%q",
+			result.ExitCode, result.Stderr, result.MissingPaths)
+	}
+	if got := string(filesystem.files["/data/app/files/written.txt"]); got != "hello write" {
+		t.Fatalf("dynamic PIE wrote %q, want hello write", got)
+	}
+	if got := filesystem.modes["/data/app/files/written.txt"]; got != 0o600 {
+		t.Fatalf("dynamic PIE file mode=%#o, want 0600", got)
+	}
+	t.Logf("Go linked and executed a PT_INTERP PIE that created, wrote, and closed a private guest file in %d ARM64 instructions",
+		result.Steps)
 }
 
 func minimalDynamicPIEWithBuiltinImport() []byte {
