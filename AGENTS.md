@@ -608,6 +608,18 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `34e866a1e18742383c9b30fb93fddaedacb799b6`. Evidencia:
     `docs/evidencia/195-termux-update-alternatives-elf.md`.
 
+
+    Actualización (§595, primer proceso PIE AArch64 en Go, fecha 2026-12-05): `RunStaticPIE` carga
+    un `ET_DYN` autocontenido, arma `argv/envp/auxv` y ejecuta `write`/`exit` por un dispatcher Go
+    acotado. El fixture de ocho instrucciones devuelve `guest\n` y código 7; las suites
+    `nativearm64` nativa y WASM/Node pasan con las DSO AndroidX/Termux y el `update-alternatives`
+    real como metadata ELF. El PIE real que pide `/system/bin/linker64` se rechaza y no se ejecuta.
+    WASM: 22.822.014 bytes, SHA-256
+    `f7539333cbef7b473a7ca1f6043c7f8a8ffa55cd912785896d39f7adce26deb1`, gzip `-n -9` 5.571.290.
+    Pin vigente del emulador `cd3fe173a2a258d8308f53ce3caefa6e9054816a`, gitlink vigente de Studio
+    `6bbdce81e13ee49ee6c5908d8546914f211a83e1`, commit raíz `cfccd55c6d0ff894b7301a960989cf0d6f69ee86`.
+    Evidencia: `docs/evidencia/196-elf-static-pie-process-go.md`.
+
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
     verificaciones, documentación y diagnóstico cuentan. No se dejan huecos por prudencia de
