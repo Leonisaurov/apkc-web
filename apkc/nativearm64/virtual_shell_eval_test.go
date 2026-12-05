@@ -3,6 +3,7 @@ package nativearm64
 import (
 	"bytes"
 	"io/fs"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -26,6 +27,33 @@ type testVirtualGlobFiles struct {
 type testVirtualOwnerExecuteFiles struct {
 	testVirtualFiles
 	chmodmed []string
+}
+
+type testVirtualAlternativeFiles struct {
+	testVirtualFiles
+	installs []virtualAlternativeInstall
+	err      error
+}
+
+type testVirtualSystemPropertyFiles struct {
+	testVirtualFiles
+	properties map[string]string
+}
+
+type testVirtualGuestMutationFiles struct {
+	testVirtualFiles
+	directories []string
+	removed     []string
+	copied      [][2]string
+	pseudoPath  string
+	pseudoData  []byte
+}
+
+type virtualAlternativeInstall struct {
+	name     string
+	link     string
+	target   string
+	priority int32
 }
 
 type testVirtualWorkingDirFiles struct {
@@ -60,6 +88,40 @@ func (files *testVirtualOwnerExecuteFiles) ChmodOwnerExecute(path string) error 
 	}
 	files.chmodmed = append(files.chmodmed, path)
 	return nil
+}
+
+func (files *testVirtualAlternativeFiles) InstallAlternative(name, link, target string, priority int32) error {
+	files.installs = append(files.installs, virtualAlternativeInstall{
+		name: name, link: link, target: target, priority: priority,
+	})
+	return files.err
+}
+
+func (files testVirtualSystemPropertyFiles) GetSystemProperty(name string) (string, bool) {
+	value, ok := files.properties[name]
+	return value, ok
+}
+
+func (files *testVirtualGuestMutationFiles) MkdirAll(path string) error {
+	files.directories = append(files.directories, path)
+	return nil
+}
+
+func (files *testVirtualGuestMutationFiles) RemoveFile(path string) error {
+	files.removed = append(files.removed, path)
+	return nil
+}
+
+func (files *testVirtualGuestMutationFiles) CopyFile(source, destination string) error {
+	files.copied = append(files.copied, [2]string{source, destination})
+	return nil
+}
+
+func (files *testVirtualGuestMutationFiles) ReadPseudoFile(path string) ([]byte, bool, error) {
+	if path != files.pseudoPath {
+		return nil, false, nil
+	}
+	return append([]byte(nil), files.pseudoData...), true, nil
 }
 
 func (files *testVirtualWorkingDirFiles) Stat(path string) (VirtualPathInfo, error) {
@@ -309,6 +371,222 @@ func TestVirtualBashChmodOwnerExecuteRecordsOnlySuccessfulGuestPath(t *testing.T
 	}
 }
 
+func TestVirtualBashUpdateAlternativesDispatchesOnlyBoundedInstall(t *testing.T) {
+	const scriptPath = "/data/data/com.termux/files/usr/var/lib/dpkg/info/nano.postinst"
+	const link = "/data/data/com.termux/files/usr/bin/editor"
+	const target = "/data/data/com.termux/files/usr/bin/nano"
+	script := []byte("#!/system/bin/bash\nupdate-alternatives --install " + link + " editor " + target + " 20\n")
+	files := &testVirtualAlternativeFiles{testVirtualFiles: testVirtualFiles{scriptPath: script}}
+	result := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: scriptPath, Arguments: []string{scriptPath},
+		WorkingDirectory: "/data/data/com.termux/files/usr/var/lib/dpkg/info", Filesystem: files,
+	})
+	if result.ExitCode != 0 || len(result.Stdout) != 0 || len(result.Stderr) != 0 {
+		t.Fatalf("update-alternatives --install = stdout %q stderr %q exit %d", result.Stdout, result.Stderr, result.ExitCode)
+	}
+	if len(files.installs) != 1 || files.installs[0] != (virtualAlternativeInstall{
+		name: "editor", link: link, target: target, priority: 20,
+	}) {
+		t.Fatalf("Go alternative calls = %+v", files.installs)
+	}
+	if len(result.Dispatched) != 1 || result.Dispatched[0].Name != "update-alternatives" ||
+		len(result.Dispatched[0].Options) != 1 || result.Dispatched[0].Options[0] != "--install" ||
+		result.Dispatched[0].Path != link || strings.Join(result.Dispatched[0].Arguments, "\n") !=
+		strings.Join([]string{"--install", link, "editor", target, "20"}, "\n") {
+		t.Fatalf("alternative command trace = %+v", result.Dispatched)
+	}
+}
+
+func TestVirtualBashIfWithoutMatchingBranchReturnsZero(t *testing.T) {
+	const scriptPath = "/data/data/com.termux/files/usr/bin/if-status.sh"
+	script := []byte("#!/system/bin/bash\nif [ \"left\" = \"right\" ]; then echo wrong; fi\nprintf '%s\\n' \"$?\"\n")
+	result := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: scriptPath, Arguments: []string{scriptPath}, Filesystem: testVirtualFiles{scriptPath: script},
+	})
+	if result.ExitCode != 0 || string(result.Stdout) != "0\n" || len(result.Stderr) != 0 {
+		t.Fatalf("Bash false-if status = stdout %q stderr %q exit %d, want 0", result.Stdout, result.Stderr, result.ExitCode)
+	}
+}
+
+func TestVirtualBashColonAndShiftOperateOnlyOnGuestPositionals(t *testing.T) {
+	const scriptPath = "/data/data/com.termux/files/usr/bin/shift.sh"
+	script := []byte("#!/system/bin/bash\n" +
+		"inspect() { local first=\"$1\"; :; shift; printf '%s:%s\\n' \"$first\" \"$1\"; }\n" +
+		"inspect before after\n")
+	result := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: scriptPath, Arguments: []string{scriptPath}, Filesystem: testVirtualFiles{scriptPath: script},
+	})
+	if result.ExitCode != 0 || string(result.Stdout) != "before:after\n" || len(result.Stderr) != 0 {
+		t.Fatalf("guest colon/shift = stdout %q stderr %q exit %d", result.Stdout, result.Stderr, result.ExitCode)
+	}
+}
+
+func TestVirtualBashTestSupportsBoundedIntegerComparisons(t *testing.T) {
+	const scriptPath = "/data/data/com.termux/files/usr/bin/numeric-test.sh"
+	script := []byte("#!/system/bin/bash\n" +
+		"[ 3 -gt 2 ] && [ 3 -ge 3 ] && [ 3 -eq 3 ] && [ 2 -lt 3 ] && [ 2 -le 2 ] && [ 3 -ne 2 ]\n")
+	result := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: scriptPath, Arguments: []string{scriptPath}, Filesystem: testVirtualFiles{scriptPath: script},
+	})
+	if result.ExitCode != 0 || len(result.Stderr) != 0 {
+		t.Fatalf("integer comparisons = stderr %q exit %d", result.Stderr, result.ExitCode)
+	}
+}
+
+func TestVirtualBashCaseMatchesTermuxNumericPropertyPatterns(t *testing.T) {
+	const scriptPath = "/data/data/com.termux/files/usr/var/lib/dpkg/info/termux-exec.postinst"
+	script := []byte("#!/system/bin/bash\n" +
+		"value=\"$ANDROID__BUILD_VERSION_SDK\"\n" +
+		"case \"$value\" in\n" +
+		"''|*[!0-9]*) echo invalid ;;\n" +
+		"*) echo digits ;;\n" +
+		"esac\n")
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  string
+	}{
+		{name: "empty", value: "", want: "invalid\n"},
+		{name: "decimal", value: "35", want: "digits\n"},
+		{name: "non_decimal", value: "35x", want: "invalid\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := RunVirtualProcess(VirtualSubprocessRequest{
+				Executable: scriptPath, Arguments: []string{scriptPath},
+				Environment: []string{"ANDROID__BUILD_VERSION_SDK=" + tc.value},
+				Filesystem:  testVirtualFiles{scriptPath: script},
+			})
+			if result.ExitCode != 0 || string(result.Stdout) != tc.want || len(result.Stderr) != 0 {
+				t.Fatalf("case for %q = stdout %q stderr %q exit %d, want %q", tc.value, result.Stdout, result.Stderr, result.ExitCode, tc.want)
+			}
+		})
+	}
+}
+
+func TestVirtualBashGetpropReadsOnlyExplicitGuestProperty(t *testing.T) {
+	const scriptPath = "/data/data/com.termux/files/usr/bin/sdk.sh"
+	script := []byte("#!/system/bin/bash\nsdk=\"$(getprop ro.build.version.sdk)\"\nprintf '%s\\n' \"$sdk\"\n")
+	files := testVirtualSystemPropertyFiles{
+		testVirtualFiles: testVirtualFiles{scriptPath: script},
+		properties:       map[string]string{"ro.build.version.sdk": "35"},
+	}
+	result := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: scriptPath, Arguments: []string{scriptPath}, Filesystem: files,
+	})
+	if result.ExitCode != 0 || string(result.Stdout) != "35\n" || len(result.Stderr) != 0 {
+		t.Fatalf("guest getprop result = stdout %q stderr %q exit %d", result.Stdout, result.Stderr, result.ExitCode)
+	}
+	unsupported := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: scriptPath, Arguments: []string{scriptPath},
+		Filesystem: testVirtualSystemPropertyFiles{
+			testVirtualFiles: testVirtualFiles{scriptPath: []byte("#!/system/bin/bash\ngetprop ro.hardware\n")},
+			properties:       map[string]string{},
+		},
+	})
+	if unsupported.ExitCode != 2 || !strings.Contains(string(unsupported.Stderr), "property is unsupported") {
+		t.Fatalf("unsupported guest getprop = stderr %q exit %d", unsupported.Stderr, unsupported.ExitCode)
+	}
+}
+
+func TestVirtualBashGuestMutationAppletsStayOnROMCapabilities(t *testing.T) {
+	const scriptPath = "/data/data/com.termux/files/usr/bin/guest-mutations.sh"
+	const libraryDirectory = "/data/data/com.termux/files/usr/lib"
+	const source = libraryDirectory + "/source.so"
+	const destination = libraryDirectory + "/active.so"
+	script := []byte("#!/system/bin/bash\n" +
+		"unset LD_PRELOAD\n" +
+		"mkdir -p " + libraryDirectory + "\n" +
+		"cat /proc/self/attr/current\n" +
+		"cp -a " + source + " " + destination + "\n" +
+		"rm -f " + destination + "\n")
+	files := &testVirtualGuestMutationFiles{
+		testVirtualFiles: testVirtualFiles{scriptPath: script},
+		pseudoPath:       "/proc/self/attr/current",
+		pseudoData:       []byte("guest-context\n"),
+	}
+	result := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: scriptPath, Arguments: []string{scriptPath}, Filesystem: files,
+		Environment: []string{"LD_PRELOAD=host-must-not-appear"},
+	})
+	if result.ExitCode != 0 || string(result.Stdout) != "guest-context\n" || len(result.Stderr) != 0 {
+		t.Fatalf("Go guest mutation applets = stdout %q stderr %q exit %d", result.Stdout, result.Stderr, result.ExitCode)
+	}
+	if !equalStrings(files.directories, []string{libraryDirectory}) || !equalStrings(files.removed, []string{destination}) ||
+		len(files.copied) != 1 || files.copied[0] != [2]string{source, destination} {
+		t.Fatalf("guest ROM requests: mkdir=%q copy=%q remove=%q", files.directories, files.copied, files.removed)
+	}
+	if len(result.Dispatched) != 3 || result.Dispatched[0].Name != "mkdir" || result.Dispatched[0].Path != libraryDirectory ||
+		result.Dispatched[1].Name != "cp" || result.Dispatched[1].Path != destination ||
+		result.Dispatched[2].Name != "rm" || result.Dispatched[2].Path != destination {
+		t.Fatalf("guest mutation trace = %+v", result.Dispatched)
+	}
+}
+
+func TestVirtualBashParameterRemovalHandlesShortestPrefixAndSuffix(t *testing.T) {
+	const scriptPath = "/data/data/com.termux/files/usr/bin/trim.sh"
+	script := []byte("#!/system/bin/bash\n" +
+		"value=TERMUX_EXEC__LD_PRELOAD_LIB__LOG_LEVEL\n" +
+		"rest=\"${value#?}\"\n" +
+		"first=\"${value%\"$rest\"}\"\n" +
+		"filename=/data/data/com.termux/files/usr/var/lib/dpkg/info/nano.postinst\n" +
+		"basename=\"${filename##*/}\"\n" +
+		"printf '%s|%s|%s\\n' \"$first\" \"$rest\" \"$basename\"\n")
+	result := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: scriptPath, Arguments: []string{scriptPath}, Filesystem: testVirtualFiles{scriptPath: script},
+	})
+	if result.ExitCode != 0 || string(result.Stdout) != "T|ERMUX_EXEC__LD_PRELOAD_LIB__LOG_LEVEL|nano.postinst\n" || len(result.Stderr) != 0 {
+		t.Fatalf("bounded parameter removal = stdout %q stderr %q exit %d", result.Stdout, result.Stderr, result.ExitCode)
+	}
+}
+
+func TestVirtualBashEvalAcceptsOnlyBoundedVariableCopies(t *testing.T) {
+	const scriptPath = "/data/data/com.termux/files/usr/bin/eval-copy.sh"
+	script := []byte(`#!/system/bin/bash
+SOURCE=35
+output_name=TARGET
+input_name=SOURCE
+eval "$output_name"=\"\$\{"$input_name":-\}\"
+printf '%s\n' "$TARGET"
+`)
+	result := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: scriptPath, Arguments: []string{scriptPath}, Filesystem: testVirtualFiles{scriptPath: script},
+	})
+	if result.ExitCode != 0 || string(result.Stdout) != "35\n" || len(result.Stderr) != 0 {
+		t.Fatalf("bounded eval assignment = stdout %q stderr %q exit %d", result.Stdout, result.Stderr, result.ExitCode)
+	}
+	for _, command := range []string{"eval echo unsafe", "eval 'TARGET=35; echo unsafe'"} {
+		unsafe := RunVirtualProcess(VirtualSubprocessRequest{
+			Executable: scriptPath, Arguments: []string{scriptPath},
+			Filesystem: testVirtualFiles{scriptPath: []byte("#!/system/bin/bash\n" + command + "\n")},
+		})
+		if unsafe.ExitCode != 2 || !strings.Contains(string(unsafe.Stderr), "eval:") {
+			t.Errorf("unsafe eval %q = stderr %q exit %d", command, unsafe.Stderr, unsafe.ExitCode)
+		}
+	}
+}
+
+func TestVirtualBashUpdateAlternativesRejectsOtherModesAndUntrustedPaths(t *testing.T) {
+	const scriptPath = "/data/data/com.termux/files/usr/var/lib/dpkg/info/nano.postinst"
+	for _, command := range []string{
+		"update-alternatives --remove editor /data/data/com.termux/files/usr/bin/nano",
+		"update-alternatives --install /data/data/com.termux/files/usr/bin/editor ../editor /data/data/com.termux/files/usr/bin/nano 20",
+		"update-alternatives --install relative/editor editor /data/data/com.termux/files/usr/bin/nano 20",
+		"update-alternatives --install /data/data/com.termux/files/usr/bin/editor editor /data/data/com.termux/files/usr/bin/nano 999999999999",
+	} {
+		t.Run(command, func(t *testing.T) {
+			files := &testVirtualAlternativeFiles{testVirtualFiles: testVirtualFiles{
+				scriptPath: []byte("#!/system/bin/bash\n" + command + "\n"),
+			}}
+			result := RunVirtualProcess(VirtualSubprocessRequest{
+				Executable: scriptPath, Arguments: []string{scriptPath}, Filesystem: files,
+			})
+			if result.ExitCode != 2 || len(files.installs) != 0 || !strings.Contains(string(result.Stderr), "update-alternatives:") {
+				t.Fatalf("invalid alternative command = exit %d stderr %q installs %+v", result.ExitCode, result.Stderr, files.installs)
+			}
+		})
+	}
+}
+
 func TestVirtualBashCDValidatesGuestDirectoriesAndRestoresSubshellCWD(t *testing.T) {
 	const scriptPath = "/data/data/com.termux/files/usr/bin/cd.sh"
 	const workDir = "/data/data/com.termux/files/usr"
@@ -477,6 +755,66 @@ func TestVirtualBashPATHFindsROMELFAndStopsWithoutNativeOrHostDispatch(t *testin
 	})
 	if bounded.ExitCode != 124 || len(bounded.Stdout) != 0 || !strings.Contains(string(bounded.Stderr), "PATH exceeds") {
 		t.Fatalf("oversized PATH = stdout %q stderr %q exit %d", bounded.Stdout, bounded.Stderr, bounded.ExitCode)
+	}
+}
+
+func TestVirtualBashFilesystemAppletsFallBackToGuestELFsWithoutGoCapabilities(t *testing.T) {
+	const scriptPath = "/data/data/com.termux/files/usr/bin/parent.sh"
+	for _, tc := range []struct {
+		name       string
+		command    string
+		binaryPath string
+		searchPath string
+	}{
+		{name: "mkdir", command: "mkdir -p /data/data/com.termux/files/usr/lib", binaryPath: "/data/data/com.termux/files/usr/bin/mkdir", searchPath: "/data/data/com.termux/files/usr/bin"},
+		{name: "rm", command: "rm -f /data/data/com.termux/files/usr/lib/preload.so", binaryPath: "/data/data/com.termux/files/usr/bin/rm", searchPath: "/data/data/com.termux/files/usr/bin"},
+		{name: "cp", command: "cp -a /data/data/com.termux/files/usr/lib/a /data/data/com.termux/files/usr/lib/b", binaryPath: "/data/data/com.termux/files/usr/bin/cp", searchPath: "/data/data/com.termux/files/usr/bin"},
+		{name: "getprop", command: "getprop ro.build.version.sdk", binaryPath: "/data/data/com.termux/files/usr/bin/getprop", searchPath: "/data/data/com.termux/files/usr/bin"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := []byte("#!/system/bin/bash\n" + tc.command + " || exit $?\necho false-success\n")
+			files := &testVirtualWorkingDirFiles{
+				testVirtualOwnerExecuteFiles: testVirtualOwnerExecuteFiles{testVirtualFiles: testVirtualFiles{
+					scriptPath: parent, tc.binaryPath: {0x7f, 'E', 'L', 'F', 2, 1, 1},
+				}},
+				executable: map[string]bool{tc.binaryPath: true},
+			}
+			result := RunVirtualProcess(VirtualSubprocessRequest{
+				Executable: scriptPath, Arguments: []string{scriptPath},
+				Environment: []string{"PATH=" + tc.searchPath}, Filesystem: files,
+			})
+			if result.ExitCode != 126 || len(result.Stdout) != 0 || len(result.Dispatched) != 0 ||
+				!strings.Contains(string(result.Stderr), tc.binaryPath+": guest ELF execution is not implemented") {
+				t.Fatalf("guest ELF fallback = stdout %q stderr %q exit %d trace %+v",
+					result.Stdout, result.Stderr, result.ExitCode, result.Dispatched)
+			}
+		})
+	}
+}
+
+func TestVirtualBashTracePathStopsChangingAfterTraceLimit(t *testing.T) {
+	const scriptPath = "/data/data/com.termux/files/usr/bin/mkdir-many.sh"
+	const directory = "/data/data/com.termux/files/usr/lib"
+	var script strings.Builder
+	script.WriteString("#!/system/bin/bash\n")
+	for index := 0; index < maxVirtualShellTraceEntries+2; index++ {
+		script.WriteString("mkdir -p ")
+		script.WriteString(directory)
+		script.WriteString("/d")
+		script.WriteString(strconv.Itoa(index))
+		script.WriteByte('\n')
+	}
+	files := &testVirtualGuestMutationFiles{testVirtualFiles: testVirtualFiles{scriptPath: []byte(script.String())}}
+	result := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: scriptPath, Arguments: []string{scriptPath}, Filesystem: files,
+	})
+	if result.ExitCode != 0 || len(result.Dispatched) != maxVirtualShellTraceEntries {
+		t.Fatalf("bounded dispatch trace has %d entries at exit %d, want %d", len(result.Dispatched),
+			result.ExitCode, maxVirtualShellTraceEntries)
+	}
+	want := directory + "/d" + strconv.Itoa(maxVirtualShellTraceEntries-1)
+	if got := result.Dispatched[len(result.Dispatched)-1].Path; got != want {
+		t.Fatalf("last path at trace limit = %q, want %q", got, want)
 	}
 }
 

@@ -16,6 +16,7 @@ type virtualShellResult struct {
 	running    bool
 	session    *virtualShellSession
 	dispatched []VirtualShellCommandTrace
+	traceIndex int
 }
 
 // VirtualProcessResult is the bounded output of a one-shot command run by the Go shell guest.

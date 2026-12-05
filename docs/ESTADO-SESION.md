@@ -1,32 +1,42 @@
-# ESTADO-SESION — traspaso para una sesión limpia (2026-12-04)
+# ESTADO-SESION — traspaso para una sesión limpia (2026-12-05)
 
 Este fichero no es una medición nueva: es el índice operativo de lo que ya está en disco y de lo que
  quedaba en marcha al cortar la sesión. Las cifras y los comandos de cada línea están en el `§` que se
  cita, en `docs/evidencia.md` y en `docs/evidencia/NN-*.md`; la tabla de fases vigente es `docs/plan.md`
  y el recap histórico, `docs/situacion.md`. Nada de aquí se da por verde por analogía (regla 11).
 
-## Actualización al 2026-12-04
+## Actualización al 2026-12-05
 
-### Entrega más reciente: §591 — Termux llega al primer ELF del PATH ROM
+### Entrega más reciente: §593 — Termux completa la segunda etapa con applets Go acotados
 
-El guest ejecuta el AST del script real y `nano.postinst` como hijo Go; `PATH` busca solo en la ROM,
-con topes de 4.096 bytes y 32 directorios. La DSO `getZip` real produce 29.388.903 bytes/3.490
-entradas; el script tiene 17.225 bytes, 230 sentencias y 1.540 nodos. La ruta llega a
-`/data/data/com.termux/files/usr/bin/update-alternatives`, ELF ARM64 de 42.480 bytes, hash
-`48f05e7d…c04d43ce`, pero el runner devuelve 126 porque no ejecuta ELF de proceso. Termux limpia
-`usr`/`usr-staging`; no se afirma que esté instalado.
+La APK ARM64 oficial Termux 0.118.3 pasa el script de segunda etapa real con el AST Go y las
+operaciones ROM acotadas `update-alternatives --install`, `mkdir -p`, `rm -f` y `cp -a`. El estado
+es 0, la salida contiene `The termux bootstrap second stage completed successfully`, `usr` persiste
+y `usr-staging` no. Se crean los enlaces/estado de `editor` y se copia byte a byte el preload DSO
+de 53.432 bytes (`d5b6b3c4…9a717353`). El contexto `/proc/self/attr/current` está modelado como
+vacío, así que Termux deja `system_linker_exec_enabled=false`; ni el ELF `update-alternatives` ni el
+preload se ejecutan.
 
-Los tests de la APK Termux real pasan en Go nativo (4.189 s) y WASM/Node (14.159 s); los focales
-shell pasan en 0.072 s. El build producción WASM mide 22.336.117 bytes (gzip `-9`: 5.462.742).
-Studio integrado pasa `node prueba.js`, `node prueba-fs-fragmento.js` y Chromium con **95/95**,
-incluyendo importación Watch AAB a OPFS/launcher y la DSO AndroidX JNI; Chromium no corre el
-bootstrap Termux. El flujo de terminal Termux aún no está conectado a la PTY del navegador.
+La suite `nativearm64` pasa en Go nativo y WASM/Node con las DSO reales AndroidX y Termux inyectadas;
+los tests focales del paquete `apkc` verifican el APK completo en Go nativo. El build de producción
+Go/WASM mide 22.820.052 bytes, gzip `-n -9` 5.570.856, SHA-256
+`5db7db1f39fc2f16102692d3bc28885702d6a7eaa9038a8ed57c2948b4fbe236`; se usó `-buildvcs=false`
+porque el sello VCS de este entorno ejecuta Git desde `/workspace`, fuera del checkout. No se
+ejecutaron Chromium ni ART; la terminal de la APK no está conectada al DOM. El mismo WASM produjo
+en `navegador-sim.js` el contrato v2 de la APK Termux real: layout, 13 nodos y metadatos de ambas
+.so, con `--sin-ejecutar`; no interpretó DEX ni ejecutó código nativo.
 
-Siguiente corte: revisar la invocación real de `update-alternatives` y avanzar el ejecutable ELF
-AArch64 con `PT_INTERP`, argv/envp y syscalls/Bionic o modelar explícitamente en Go la semántica
-acotada que requiera el postinst. Luego continuar por los postinst reales, conservando cleanup;
-conectar después una PTY Termux real con entrada/salida/estado en Studio. Evidencia:
-[§591](evidencia/192-termux-rom-path-elf-frontier.md).
+§592 añade RELR dinámico a `PT_DYNAMIC`, demostrado con un `ET_DYN` sintético sin section headers;
+las bibliotecas AndroidX y Termux reales continúan pasando por RELA. APS2 sigue pendiente y aún no
+hay una fixture de tercero con RELR.
+
+Siguiente corte: fijar `e_type`, entrada, `PT_INTERP`, `DT_NEEDED` y relocaciones del ELF real de
+`update-alternatives`; luego cargar un `ET_EXEC` ARM64 mínimo, construir `argv/envp/auxv` y probar
+`write`/`exit` con syscalls Go antes de abordar el linker Android y Bionic. Después seguir con los
+postinsts pendientes e integrar la PTY de Termux con entrada/salida/estado en Studio. Evidencia:
+[§592](evidencia/193-elf-relr-go.md) y [§593](evidencia/194-termux-second-stage-go-applets.md).
+
+### Entrega anterior: §591 — Termux llega al primer ELF del PATH ROM
 
 ### Entrega anterior: §590 — Studio presenta sesiones PTY
 
@@ -157,9 +167,9 @@ en WASM/Node, no en Chromium ni en la ruta normal de la APK. §581 ejecuta
 `JNI_OnLoad` de AndroidX (`0x10006`) y devuelve `2` y `[2, 3, 1.6, 2.4, 0.8, 1.2]`; §580 registra
 15 elementos XML y 32 callbacks SAX DEX del Watch, sin pixels ni intentos JNI en el servicio.
 
-Siguiente corte: abrir la ruta de PTY con recursos virtuales Go sin crear procesos del host y
-continuar la ejecución real de Termux tras cada API. APS2/RELR sigue pendiente:
-el barrido encontró RELA en las 50 bibliotecas APK/AAB montadas y ninguna tabla comprimida. También
+En ese corte APS2/RELR seguía pendiente; §592 añade RELR dinámico con cobertura sintética, mientras
+APS2 continúa pendiente. El barrido anterior encontró RELA en las 50 bibliotecas APK/AAB montadas y
+ninguna tabla comprimida. También
 siguen abiertos Bionic general, TLS, versiones de símbolos, concurrencia, otras ABI, F-Droid,
 ApkShare, explorador, Godot y los bordes de entrega/asset packs AAB. No se afirma compatibilidad
 universal ni equivalencia con ART.

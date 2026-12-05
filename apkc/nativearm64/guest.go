@@ -143,6 +143,12 @@ type VirtualSymlinkFileSystem interface {
 	Symlink(target, linkpath string) error
 }
 
+// VirtualAlternativeFileSystem implements the bounded Go-backed `update-alternatives --install`
+// action without executing a guest ELF or consulting the host filesystem.
+type VirtualAlternativeFileSystem interface {
+	InstallAlternative(name, link, target string, priority int32) error
+}
+
 // VirtualPathInfo is the guest-only metadata needed by shell file tests such as `-d`/`-x` and
 // direct script execute checks.
 type VirtualPathInfo struct {
@@ -160,6 +166,32 @@ type VirtualStatFileSystem interface {
 // must enumerate virtual guest directories and must never delegate patterns to the host filesystem.
 type VirtualGlobFileSystem interface {
 	Glob(pattern string) ([]string, error)
+}
+
+// VirtualSystemPropertyFileSystem exposes a small, explicit set of Android guest properties to
+// Go-backed system applets such as getprop. Implementations must never read host properties.
+type VirtualSystemPropertyFileSystem interface {
+	GetSystemProperty(name string) (string, bool)
+}
+
+// VirtualMkdirFileSystem creates bounded directories inside the owning guest package only.
+type VirtualMkdirFileSystem interface {
+	MkdirAll(path string) error
+}
+
+// VirtualRemoveFileSystem removes one non-directory guest file without following its final link.
+type VirtualRemoveFileSystem interface {
+	RemoveFile(path string) error
+}
+
+// VirtualCopyFileSystem copies a bounded regular guest file within the same package ROM.
+type VirtualCopyFileSystem interface {
+	CopyFile(source, destination string) error
+}
+
+// VirtualPseudoFileSystem exposes explicit guest pseudo-files without reading host /proc paths.
+type VirtualPseudoFileSystem interface {
+	ReadPseudoFile(path string) ([]byte, bool, error)
 }
 
 // VirtualOwnerExecuteFileSystem is an optional ROM mutation used by Termux's bootstrap to make a
@@ -201,9 +233,10 @@ type VirtualSubprocessExecution struct {
 // VirtualShellCommandTrace is a bounded record of selected Go-backed command dispatches. Path is
 // populated only for a successful, package-confined ROM chmod operation.
 type VirtualShellCommandTrace struct {
-	Name    string
-	Options []string
-	Path    string
+	Name      string
+	Options   []string
+	Arguments []string `json:"-"`
+	Path      string
 }
 
 const (

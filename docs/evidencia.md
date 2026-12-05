@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** Los encabezados van del `§1` al `§591` (561 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** Los encabezados van del `§1` al `§593` (563 registros numerados), con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -606,6 +606,8 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §589 | La APK Termux real supera HiddenApiBypass, llega al script bootstrap por shebang y queda detenida en una redirección Bash no implementada; el proceso Go usa solo la ROM invitada | [190-termux-bootstrap-shell-runtime.md](evidencia/190-termux-bootstrap-shell-runtime.md) |
 | §590 | Studio muestra sesiones PTY y permite enviar texto identificado por FD/PID en sus dos superficies; las pruebas no conectan una PTY Termux real al navegador | [191-studio-terminal-pty.md](evidencia/191-studio-terminal-pty.md) |
 | §591 | Termux ejecuta `nano.postinst` bajo Go, busca `update-alternatives` solo en la ROM y se detiene con 126 ante el ELF ARM64 sin backend | [192-termux-rom-path-elf-frontier.md](evidencia/192-termux-rom-path-elf-frontier.md) |
+| §592 | El loader Go aplica entradas RELR dinámicas directas y bitmap en un ELF ET_DYN sintético acotado; RELA AndroidX/Termux sigue pasando en Go/WASM | [193-elf-relr-go.md](evidencia/193-elf-relr-go.md) |
+| §593 | La APK Termux real completa su segunda etapa con `update-alternatives`, `mkdir`, `rm` y `cp` Go acotados; conserva `usr` y copia el DSO preload, sin ejecutar ELF | [194-termux-second-stage-go-applets.md](evidencia/194-termux-second-stage-go-applets.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

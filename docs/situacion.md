@@ -2333,8 +2333,9 @@ ventanas o superficies. Evidencia: [`docs/evidencia/181-watchface-xml-sax-parser
 El loader ARM64 ahora obtiene símbolos/relocaciones de `PT_DYNAMIC`, con límites por `DT_HASH` o
 `DT_GNU_HASH`, y aplica `DT_RELA`/`DT_JMPREL`. Una copia de la DSO AndroidX real pierde solo los
 campos de la tabla de secciones; Go ejecuta su `JNI_OnLoad` y el conic callback devuelve `2` y
-`[2, 3, 1.6, 2.4, 0.8, 1.2]` en Go nativo y WASM/Node. APS2/RELR, TLS general, versiones de símbolos,
-Bionic general y otras ABI siguen pendientes. Evidencia:
+`[2, 3, 1.6, 2.4, 0.8, 1.2]` en Go nativo y WASM/Node. En esta medición APS2 y RELR seguían
+pendientes; §592 añade RELR dinámico acotado con un ELF sintético. APS2, TLS general, versiones de
+símbolos, Bionic general y otras ABI siguen pendientes. Evidencia:
 [`docs/evidencia/182-elf-sectionless-androidx.md`](evidencia/182-elf-sectionless-androidx.md).
 La misma fixture corre en Chromium desde el worker Go/WASM y devuelve `2` y `1.6`; el gate completo
 terminó 270/0, con 602 solicitudes locales, cero WebSockets, OPFS y `crossOriginIsolated`.
@@ -2466,3 +2467,31 @@ ausente y tres aserciones opcionales por APK/JSON no disponibles. Chromium termi
 peticiones locales y cero WebSockets; su caso JNI AndroidX devuelve `2` y `1.6`. WASM mide
 21.222.294 bytes, SHA-256 `532a47f4446dcc4b1735c34be6c3c46f480633c97c9e041773ce2b5b3fcd7926`.
 Comandos, hashes de fixtures y límites: [`docs/evidencia/184-termux-virtual-pty-streams.md`](evidencia/184-termux-virtual-pty-streams.md).
+
+## §592 — RELR dinámico acotado en el loader ELF Go
+
+El guest lee `DT_RELR`/`DT_RELRSZ`/`DT_RELRENT` desde `PT_DYNAMIC`, valida las etiquetas y aplica
+entradas directas y bitmaps de 64 bits con límites, alineación y overflow comprobados. Una fixture
+`ET_DYN` sintética sin section headers verifica carga completa y suma de la base invitada; los
+errores de metadata, tabla y destino también pasan. Las suites `nativearm64` nativas y Go/WASM/Node
+pasaron con las DSO reales AndroidX y Termux inyectadas. Esas dos usan RELA, así que RELR todavía
+no tiene una fixture de tercero; APS2, `SHT_RELR` sin `PT_DYNAMIC`, TLS general, ejecutables con
+`PT_INTERP`, Bionic general y otros ABI siguen abiertos. Evidencia:
+[`docs/evidencia/193-elf-relr-go.md`](evidencia/193-elf-relr-go.md).
+
+## §593 — Termux completa la segunda etapa con applets Go acotados
+
+La APK oficial ARM64 Termux 0.118.3 alcanza el bootstrap real y procesa `nano.postinst` y
+`termux-exec.postinst` bajo el AST Go. `update-alternatives --install` crea los dos enlaces `editor`
+y su ficha; `mkdir -p`, `rm -f` y `cp -a` operan solo sobre la ROM invitada. El test real termina
+con estado 0 y `The termux bootstrap second stage completed successfully`; `usr` persiste,
+`usr-staging` desaparece y el DSO `libtermux-exec-ld-preload.so` queda copiado byte a byte
+(53.432 bytes, SHA-256 `d5b6b3c481f3a818487ed18d6ae2defaade2b1164b699f023a0a54eb9a717353`).
+No se ejecuta el ELF de `update-alternatives` ni el preload. El pseudoarchivo SELinux explícito está
+vacío, y Termux registra `system_linker_exec_enabled=false`; el segundo stage no prueba una
+instalación completa o una terminal conectada a la UI. Evidencia:
+[`docs/evidencia/194-termux-second-stage-go-applets.md`](evidencia/194-termux-second-stage-go-applets.md).
+
+El WASM de producción también se ejecutó contra esa APK montada en `shim/navegador-sim.js` y
+devolvió el contrato de vista previa v2, 13 nodos y metadatos de ambas `.so`. Fue `--sin-ejecutar`:
+no ejecuta el DEX ni código nativo y no sustituye las pruebas Go nativas del bootstrap.

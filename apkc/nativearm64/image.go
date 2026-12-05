@@ -26,6 +26,7 @@ type ResolveImport func(name string) (uint64, bool)
 // Relocations is a count of relocation kinds applied while loading an image.
 type Relocations struct {
 	Relative uint32
+	RELR     uint32
 	GlobDat  uint32
 	JumpSlot uint32
 	Abs64    uint32
@@ -58,8 +59,9 @@ var (
 	errNoDynamicSymbolBound = errors.New("ELF has no DT_HASH or DT_GNU_HASH symbol bound")
 )
 
-// Load maps PT_LOAD segments and applies the AArch64 relocations currently needed by the real
-// AndroidX fixture. It intentionally rejects unknown machines, imports, or relocation kinds.
+// Load maps PT_LOAD segments and applies the bounded AArch64 RELA and RELR relocations currently
+// covered by real AndroidX and Termux fixtures. It intentionally rejects unknown machines,
+// imports, or relocation kinds.
 func Load(data []byte, resolve ResolveImport) (*Image, error) {
 	return LoadAt(data, imageBase, resolve)
 }
@@ -131,6 +133,7 @@ func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
 	dynamic, dynamicErr := readDynamicInfo(f.Progs)
 	var symbols []dynSymbol
 	var relaTables []relaTable
+	var relrData []byte
 	if errors.Is(dynamicErr, errNoPTDynamic) {
 		symbols, relaTables, err = readSectionELFData(f)
 		if err != nil {
@@ -146,7 +149,7 @@ func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
 		if err != nil {
 			return nil, err
 		}
-		relaTables, err = dynamicRelocationTables(img, dynamic)
+		relaTables, relrData, err = dynamicRelocationTables(img, dynamic)
 		if err != nil {
 			return nil, err
 		}
@@ -222,6 +225,14 @@ func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
 				return nil, err
 			}
 		}
+	}
+	if len(relrData) != 0 {
+		count, err := applyRELR(img, relrData)
+		if err != nil {
+			return nil, err
+		}
+		img.Relocations.RELR = count
+		img.Relocations.Relative += count
 	}
 	for name := range imports {
 		img.Imports = append(img.Imports, name)
@@ -391,18 +402,40 @@ func dynamicSymbolCount(img *Image, dynamic dynamicInfo) (uint64, error) {
 	return count, nil
 }
 
-func dynamicRelocationTables(img *Image, dynamic dynamicInfo) ([]relaTable, error) {
+func dynamicRelocationTables(img *Image, dynamic dynamicInfo) ([]relaTable, []byte, error) {
 	if dynamic[elf.DT_REL] != 0 || dynamic[elf.DT_RELSZ] != 0 {
-		return nil, fmt.Errorf("unsupported ELF REL relocation table")
+		return nil, nil, fmt.Errorf("unsupported ELF REL relocation table")
 	}
-	for _, tag := range []elf.DynTag{35, 36, 37} { // DT_RELRSZ, DT_RELR, DT_RELRENT
-		if value, ok := dynamic[tag]; ok && value != 0 {
-			return nil, fmt.Errorf("unsupported ELF RELR relocations (dynamic tag %#x)", uint64(tag))
+	const (
+		dtRelrSz  elf.DynTag = 35
+		dtRelr    elf.DynTag = 36
+		dtRelrEnt elf.DynTag = 37
+	)
+	relrAddress, hasRELR := dynamic[dtRelr]
+	relrSize, hasRELRSize := dynamic[dtRelrSz]
+	relrEntrySize, hasRELREntrySize := dynamic[dtRelrEnt]
+	var relrData []byte
+	if hasRELR || hasRELRSize || hasRELREntrySize {
+		if !hasRELR || !hasRELRSize || !hasRELREntrySize {
+			return nil, nil, fmt.Errorf("incomplete ELF RELR dynamic table")
+		}
+		if relrEntrySize != 8 {
+			return nil, nil, fmt.Errorf("unsupported RELR entry size %d", relrEntrySize)
+		}
+		if relrSize > maxImageSpan || relrSize%8 != 0 {
+			return nil, nil, fmt.Errorf("invalid RELR table size %d", relrSize)
+		}
+		if relrSize != 0 {
+			data, err := img.readVirtual(relrAddress, relrSize)
+			if err != nil {
+				return nil, nil, fmt.Errorf("read DT_RELR: %w", err)
+			}
+			relrData = append([]byte(nil), data...)
 		}
 	}
 	for _, tag := range []elf.DynTag{0x6000000f, 0x60000010, 0x60000011, 0x60000012} {
 		if value, ok := dynamic[tag]; ok && value != 0 {
-			return nil, fmt.Errorf("unsupported Android APS2 packed relocations (dynamic tag %#x)", uint64(tag))
+			return nil, nil, fmt.Errorf("unsupported Android APS2 packed relocations (dynamic tag %#x)", uint64(tag))
 		}
 	}
 	type tableSpec struct {
@@ -418,7 +451,7 @@ func dynamicRelocationTables(img *Image, dynamic dynamicInfo) ([]relaTable, erro
 	}
 	if pltRel, ok := dynamic[elf.DT_PLTREL]; ok && pltRel != uint64(elf.DT_RELA) {
 		if size := dynamic[elf.DT_PLTRELSZ]; size != 0 {
-			return nil, fmt.Errorf("unsupported DT_PLTREL format %d", pltRel)
+			return nil, nil, fmt.Errorf("unsupported DT_PLTREL format %d", pltRel)
 		}
 	}
 	tables := make([]relaTable, 0, len(specs))
@@ -429,32 +462,107 @@ func dynamicRelocationTables(img *Image, dynamic dynamicInfo) ([]relaTable, erro
 			continue
 		}
 		if !hasAddress || !hasSize {
-			return nil, fmt.Errorf("incomplete %s dynamic relocation table", spec.name)
+			return nil, nil, fmt.Errorf("incomplete %s dynamic relocation table", spec.name)
 		}
 		entrySize := spec.entrySizeFixed
 		if spec.entrySizeTag != 0 {
 			var ok bool
 			entrySize, ok = dynamic[spec.entrySizeTag]
 			if !ok {
-				return nil, fmt.Errorf("%s has no entry size", spec.name)
+				return nil, nil, fmt.Errorf("%s has no entry size", spec.name)
 			}
 		}
 		if entrySize != 24 {
-			return nil, fmt.Errorf("unsupported RELA entry size %d in %s", entrySize, spec.name)
+			return nil, nil, fmt.Errorf("unsupported RELA entry size %d in %s", entrySize, spec.name)
 		}
 		if size > maxImageSpan || size%24 != 0 {
-			return nil, fmt.Errorf("invalid RELA table size %d in %s", size, spec.name)
+			return nil, nil, fmt.Errorf("invalid RELA table size %d in %s", size, spec.name)
 		}
 		if size == 0 {
 			continue
 		}
 		data, err := img.readVirtual(address, size)
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", spec.name, err)
+			return nil, nil, fmt.Errorf("read %s: %w", spec.name, err)
 		}
 		tables = append(tables, relaTable{name: spec.name, data: append([]byte(nil), data...)})
 	}
-	return tables, nil
+	return tables, relrData, nil
+}
+
+// applyRELR applies the ELF RELR compact relative relocation stream. Direct entries name one
+// relocation address; bitmap entries name up to 63 subsequent 64-bit words. Every target is
+// checked against the mapped guest image before it is read or written.
+func applyRELR(img *Image, data []byte) (uint32, error) {
+	if uint64(len(data)) > maxImageSpan || len(data)%8 != 0 {
+		return 0, fmt.Errorf("invalid RELR table length %d", len(data))
+	}
+	var cursor uint64
+	haveCursor := false
+	var count uint32
+	for off := 0; off < len(data); off += 8 {
+		entry := binary.LittleEndian.Uint64(data[off : off+8])
+		if entry&1 == 0 {
+			if entry%8 != 0 {
+				return 0, fmt.Errorf("unaligned RELR relocation address %#x", entry)
+			}
+			if err := applyOneRELR(img, entry); err != nil {
+				return 0, err
+			}
+			if entry > math.MaxUint64-8 {
+				return 0, fmt.Errorf("RELR relocation cursor overflows after %#x", entry)
+			}
+			cursor = entry + 8
+			haveCursor = true
+			count++
+			continue
+		}
+		if !haveCursor {
+			return 0, fmt.Errorf("RELR bitmap appears before a direct relocation address")
+		}
+		for bit := uint64(1); bit < 64; bit++ {
+			if entry&(uint64(1)<<bit) == 0 {
+				continue
+			}
+			delta := (bit - 1) * 8
+			if cursor > math.MaxUint64-delta {
+				return 0, fmt.Errorf("RELR bitmap target overflows guest address")
+			}
+			if err := applyOneRELR(img, cursor+delta); err != nil {
+				return 0, err
+			}
+			count++
+		}
+		if cursor > math.MaxUint64-63*8 {
+			return 0, fmt.Errorf("RELR relocation cursor overflows after bitmap")
+		}
+		cursor += 63 * 8
+	}
+	return count, nil
+}
+
+func applyOneRELR(img *Image, vaddr uint64) error {
+	if vaddr%8 != 0 {
+		return fmt.Errorf("unaligned RELR relocation target %#x", vaddr)
+	}
+	data, err := img.readVirtual(vaddr, 8)
+	if err != nil {
+		return fmt.Errorf("read RELR target %#x: %w", vaddr, err)
+	}
+	if vaddr > math.MaxUint64-img.Base {
+		return fmt.Errorf("RELR target %#x overflows guest address", vaddr)
+	}
+	value := binary.LittleEndian.Uint64(data)
+	if value > math.MaxUint64-img.Base {
+		return fmt.Errorf("RELR relocated value overflows guest address: %#x", value)
+	}
+	value += img.Base
+	var word [8]byte
+	binary.LittleEndian.PutUint64(word[:], value)
+	if err := img.write(img.Base+vaddr, word[:]); err != nil {
+		return fmt.Errorf("write RELR target %#x: %w", vaddr, err)
+	}
+	return nil
 }
 
 func (i *Image) virtualView(vaddr uint64) ([]byte, error) {

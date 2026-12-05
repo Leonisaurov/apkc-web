@@ -114,7 +114,9 @@ ofrece Studio.
   verifican que DEX reciba `37` por `CallIntMethod` y `CallIntMethodV`.
   La ruta de callbacks a APIs Java externas aún cubre un subconjunto de `String` (§555-§567), no
   la resolución general del framework. Matrices aparte de `float[]`, dependencias de sistema no
-  modeladas, APS2/RELR, TLS, imports ajenos a la lista Go y otros ABI también siguen pendientes.
+  modeladas, APS2, TLS, imports ajenos a la lista Go y otros ABI también siguen pendientes. §592
+  añade lectura y aplicación acotadas de RELR por `PT_DYNAMIC`; su cobertura usa un ELF sintético,
+  no una biblioteca Android de terceros con RELR.
   §581 carga la DSO ARM64 AndroidX sin section headers cuando `PT_DYNAMIC` ofrece `DT_HASH` o
   `DT_GNU_HASH` y tablas RELA; ELF sin límites dinámicos de símbolos, otras relocaciones y variantes
   de empaquetado todavía requieren soporte. §582 carga la DSO JNI ARM64 real `libtermux.so`, resuelve
@@ -132,16 +134,16 @@ ofrece Studio.
   §589 perfila Android 15/API 35 arm64, supera el `<clinit>` de HiddenApiBypass con metadatos Go,
   completa `startService`/`bindService` y entrega el binder a `TermuxActivity.onServiceConnected`.
   `TermuxInstaller` alcanza el script bootstrap real por shebang desde la ROM privada; la DSO ARM64
-  real devuelve el ZIP de 29.388.903 bytes/3.490 entradas. El parser se detiene en `2>&1` con salida
-  2 y Termux limpia `usr`/`usr-staging`, así que no se instala el prefijo. El filesystem de proceso
-  lee nodos de la ROM sin abrir rutas del host, y las pruebas focales pasan en Go nativo y
-  WASM/Node. El siguiente trabajo es un parser AST Go y tuberías virtuales Go, redirecciones,
-  sustituciones, expansión, control de flujo y comandos invitados; luego FS de escritura y ejecución
-  de ELF ARM64 para `dpkg` y herramientas del bootstrap. La librería `mvdan.cc/sh/v3/interp` se
-  descartó: su ejecución de tuberías usa `os.Pipe`, que no está implementado por el runtime WASM
-  aquí. §590 conecta las dos superficies de Studio con PTY ya publicadas y pasa pruebas del modelo y navegador, pero no conduce la APK Termux real desde el DOM. Faltan señales, `SIGWINCH`, `termios` completo
-  y procesos arbitrarios. APS2/RELR siguen pendientes: no apareció una tabla comprimida en las 50
-  bibliotecas APK/AAB montadas.
+  real devuelve el ZIP de 29.388.903 bytes/3.490 entradas. §593 procesa la segunda etapa hasta su
+  mensaje de éxito con el AST Go y operaciones ROM acotadas para `update-alternatives`, `mkdir`,
+  `rm` y `cp`; conserva `usr`, instala los enlaces de `editor` y copia el DSO preload. No ejecuta
+  ese DSO ni los binarios ELF `update-alternatives`/`getprop`; el registro de `system_linker_exec`
+  sigue en `false` por el contexto SELinux vacío modelado en `/proc/self/attr/current`. El parser
+  Go cubre solo las construcciones y comandos medidos, no Bash completo. §590 conecta las dos
+  superficies de Studio con PTY publicadas, pero no conduce la APK Termux real desde el DOM. Faltan
+  señales, `SIGWINCH`, `termios` completo, scheduler y procesos arbitrarios. §592 implementa RELR
+  dinámico con carga ET_DYN sintética sin section headers; el barrido de 50 bibliotecas reales no
+  encontró RELR ni APS2. APS2 continúa pendiente.
 - **AAB:** se puede construir, firmar y verificar. `aab-apk --sdk` convierte módulos feature
   seleccionados en una APK sin firma por Go/WASM (§572); el CLI puede abrirla en preview. Studio
   ofrece selector SDK/features y preview para AAB base y multi-módulo (§574). La salida importada
@@ -508,10 +510,11 @@ comportamiento; fallos con stack y método de DEX identificables.
    DSO real. §§516-517 decodifican por Glide un WebP lossless RGBA_8888 y conectan su Bitmap a un
    `ImageView`; el JSON muestrea como máximo 4096 píxeles. Siguen pendientes el linker Android
    general, la mayoría de APIs Bionic, concurrencia, otros formatos y rutas de bitmap, símbolos
-   versionados, APS2/RELR, TLS general y selección de ABI. §581 obtiene `.dynsym` y relocaciones de
+   versionados, APS2, TLS general y selección de ABI. §581 obtiene `.dynsym` y relocaciones de
    `PT_DYNAMIC`, usa `DT_HASH` o `DT_GNU_HASH` y carga la DSO AndroidX real aun sin section headers;
-   sigue siendo un corte AArch64 y RELA, no cubre formatos de relocación compactados. La ruta sigue
-   siendo un subconjunto ARM64 con límites explícitos.
+   §592 suma RELR. El formato RELR se validó con fixture sintética, mientras que la AndroidX real
+   sigue usando RELA; APS2 y formatos no cubiertos siguen pendientes. La ruta sigue siendo un
+   subconjunto ARM64 con límites explícitos.
 9. Resolver shell, filesystem, señales, syscalls, memoria y concurrencia por hitos explícitos. §586
    mantiene una sesión Go y mueve entrada/salida por PTY; §587 conecta el transporte al protocolo
    persistente WASM con FD/PID y transcripción limitada; §589 llega desde la APK real a
@@ -519,15 +522,18 @@ comportamiento; fallos con stack y método de DEX identificables.
    §590 presenta PTY en Studio. §591 interpreta el AST real, ejecuta `nano.postinst` como hijo Go y
    busca `update-alternatives` solo en PATH de la ROM. La ruta llega a su ELF AArch64 real y se
    detiene con 126 porque aún no existe ejecución de ELF ejecutable; Termux limpia el prefijo.
-   Chromium verifica AAB/OPFS y JNI AndroidX, pero no conduce una PTY Termux real desde el DOM.
+   §593 completa el segundo stage de la APK Termux en Go con applets ROM acotados; no usa el runner
+   ELF ni el DSO preload. Chromium verifica AAB/OPFS y JNI AndroidX, pero no conduce una PTY Termux
+   real desde el DOM.
    El parser/evaluador AST, command substitution y los comandos Go `id`, `ln`, `dpkg`, `head`, `sed`,
    `chmod` y `cd` solo cubren las operaciones probadas del perfil apt; no constituyen Bash completo.
    El FS invitado modela lecturas, metadatos, enlaces, glob y permisos acotados; no proporciona una
    raíz Android general.
-   Siguiente: medir el ELF `update-alternatives` y decidir entre un runner de ejecutables AArch64 con
-   `PT_INTERP`, argv/envp, linker Android y syscalls/Bionic, o una semántica Go acotada comprobada con
-   el postinst real. Luego avanzar por cada error de bootstrap, conservar cleanup en fallos e integrar
-   la PTY real con entrada/salida/estado en Studio. Después: señales, `termios`, `SIGWINCH`,
+   Siguiente: fijar la inspección del ELF `update-alternatives` real (`e_type`, entrada, `PT_INTERP`,
+   `DT_NEEDED` y relocaciones); después cargar un `ET_EXEC` mínimo, formar `argv/envp/auxv` y probar un
+   ciclo AArch64 con `write`/`exit` Go antes del linker Android y las syscalls/Bionic. Luego avanzar
+   por cada error de bootstrap e integrar la PTY real con entrada/salida/estado en Studio. Después:
+   señales, `termios`, `SIGWINCH`,
    concurrencia y x86_64; Godot y un juego son pruebas de estrés. El host de este entorno no tiene
    ART, adb, emulator ni KVM.
 
