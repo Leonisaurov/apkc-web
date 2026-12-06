@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** La tabla contiene 597 entradas indexadas, de `§1` a `§626`, con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** La tabla contiene 598 entradas indexadas, de `§1` a `§627`, con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -641,6 +641,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §624 | El linker Go carga `LD_PRELOAD` desde el filesystem invitado, aplica interposición de símbolos y constructores; el DSO real de Termux se enlaza en nativo y WASM, aunque `=oreutils` aún termina 127 | [225-termux-ld-preload-go-wasm.md](evidencia/225-termux-ld-preload-go-wasm.md) |
 | §625 | `ASR` de 64 bits truncaba los bits altos al calcular `envp`; Bionic daba a Bash `argv` como entorno y Bash mutaba `coreutils` a `=oreutils`; corregido y probado con la APK real en nativo y WASM/Node | [226-termux-bionic-asr64-envp.md](evidencia/226-termux-bionic-asr64-envp.md) |
 | §626 | Studio inicia la instancia persistente Go/WASM desde Terminal, Termux crea una PTY real en Chromium y el formulario DOM ejecuta un comando en Bash | [227-termux-studio-pty-chromium.md](evidencia/227-termux-studio-pty-chromium.md) |
+| §627 | Chromium hace clic y teclea en la terminal flotante; Termux recibe texto UTF-8 y Enter por CDP/PTY, sin helper READ falso por archivos privados | [228-termux-studio-pty-keyboard.md](evidencia/228-termux-studio-pty-keyboard.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

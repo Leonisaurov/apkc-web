@@ -7,24 +7,25 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-06
 
-### Avance actual: §626 — PTY de Termux conectada al panel Studio en Chromium
+### Avance actual: §627 — teclado y foco del inspector PTY con Termux en Chromium
 
-§626 añade **Iniciar sesión interactiva** a ambas superficies Terminal. El botón crea la instancia
-persistente Go/WASM desde el último preview; la APK Termux oficial crea su PTY fd 64/pid 1000 y el
-formulario DOM ejecuta `printf 'APKC_TERMUX_BROWSER_PTY_OK\\n'` en Bash, que permanece activo. La
-salida con controles C1 se muestra decodificada como UTF-8 con reemplazo.
+§627 hace que el campo Terminal traduzca texto UTF-8 y teclas comunes a bytes/secuencias POSIX,
+agrupa las escrituras por 20 ms, limita la cola pendiente a 64 KiB y conserva el foco tras la
+respuesta Go/WASM. El inspector flotante deja hacer clic en la pestaña y el campo de Terminal. La
+APK real de Termux ya no activa un helper READ falso: el paquete de manifiesto se fija antes de
+`onCreate`, cuando sus actividades auxiliares consultan archivos del sandbox privado.
 
-Pasan `node prueba.js`, `node prueba-navegador.js` y la prueba completa de pestaña con Termux real:
-276 comprobaciones, cero fallos. La regresión Bionic §625 pasa también nativa y WASM/Node; ese build
-Go/WASM mide 23.858.420 bytes y su SHA-256 es
-`1c299446ddd03099cece53608a7023fab0f0d24ef9294cb5ce9344bb9310fa1b`. Siguiente: un terminal VT/ANSI
-con entrada por tecla, resize y señales. El linker Android y el resto de Bionic siguen parciales.
-Evidencia: [§626](evidencia/227-termux-studio-pty-chromium.md), [§625](evidencia/226-termux-bionic-asr64-envp.md),
-con [§624](evidencia/225-termux-ld-preload-go-wasm.md) y [§623](evidencia/224-termux-bionic-mneg-run-pointer.md).
+Pasaron `node prueba.js`, `TestTermuxPrivateFilesDoNotRaiseStorageHelper` con la APK oficial, el
+build de producción Go/WASM (24.216.513 bytes, SHA-256
+`ca8bbf4abe3baba37ca1d20b7e805a408c7a77bece5687b810b2ef4c885e774d`) y la prueba Chromium completa:
+**278 comprobaciones, cero fallos**. CDP hizo clic en la entrada visible, insertó una orden y pulsó
+Enter; Bash devolvió el marcador, fd 64/pid 1000 siguió conectado y el foco sobrevivió al repintado.
+La salida reportó `solicitudesPermisos=[]` y cargó `libtermux-bootstrap.so` (29.392.992 bytes).
 
-La prueba §625 de APK/Activity/PTY en Go usó `apkc/previewvisual_test.go`, excluido por `.gitignore`;
-la regresión CPU de ASR sí está versionada en `apkc/nativearm64/cpu_test.go`. §626 añade prueba
-versionada de la interfaz Chromium y Termux real en `studio/prueba-pestana.js`.
+Siguiente: parser VT/ANSI, edición de línea completa, resize, señales/`SIGWINCH` y `termios`; linker
+Bionic, ART, otras ABI, juegos Godot y `.so` arbitrarias siguen parciales. La evidencia y los
+comandos están en [§627](evidencia/228-termux-studio-pty-keyboard.md); la sesión persistente de
+§626 queda documentada en [§626](evidencia/227-termux-studio-pty-chromium.md).
 
 ### Contexto previo: §609 — Termux real carga su DSO en Chromium Go/WASM
 

@@ -3028,3 +3028,25 @@ marcador de salida con Bash todavía activo. `node prueba.js` y `node prueba-nav
 La consola es aún una salida de texto acotada: no interpreta VT/ANSI, no acepta entrada por tecla,
 no redimensiona la PTY ni entrega señales/`SIGWINCH`; `termios` completo y las demás limitaciones de
 Bionic/linker continúan. Evidencia: [§626](evidencia/227-termux-studio-pty-chromium.md).
+
+## §627 — Termux recibe teclado desde la terminal flotante de Studio
+
+Se corrige la inicialización de `apkPackage`: las consultas `java.io.File` durante `onCreate`
+ocurrían antes del callback que prepara el layout, y `baseDatosPrivados()` caía al primer paquete
+DEX. Termux consulta archivos bajo `/data/data/com.termux`; el emulador los confundía con
+almacenamiento externo y mostraba una petición helper READ que Android no hace. El paquete del
+manifiesto ahora está fijado antes de `onCreate` y se conserva al navegar y recrear actividades.
+La APK real deja `solicitudesPermisos=[]`.
+
+Studio envía el texto UTF-8, composición IME, pegado y teclas comunes al PTY; agrupa bytes por 20 ms,
+serializa escrituras Go/WASM, limita la cola a 64 KiB y restaura el foco tras repintar. El inspector
+flotante deja que Terminal reciba clics sin bloquear los clics al canvas en el resto del panel.
+Chromium con Termux 0.118.3 ARM64 y perfil API 26 pasó **278 comprobaciones, cero fallos**. CDP
+hizo clic en el campo, insertó `echo APKC_TERMUX_BROWSER_PTY_OK` y pulsó Enter; Bash devolvió el
+marcador y siguió activo en fd 64/pid 1000. El foco se conservó después de la respuesta.
+
+La prueba Go `TestTermuxPrivateFilesDoNotRaiseStorageHelper`, `node prueba.js` y el build de
+producción Go/WASM pasan. El wasm mide 24.216.513 bytes, SHA-256
+`ca8bbf4abe3baba37ca1d20b7e805a408c7a77bece5687b810b2ef4c885e774d`. Esto no añade parser
+VT/ANSI, edición completa, resize, señales/`SIGWINCH` ni `termios`; el linker Bionic general,
+otras ABI, ART y Godot continúan pendientes. Evidencia: [§627](evidencia/228-termux-studio-pty-keyboard.md).
