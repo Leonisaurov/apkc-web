@@ -38,6 +38,17 @@ esta ejecución, el origen sea el fallback `arena_bin_malloc_hard`. El defecto s
 la selección/estado del run y la ejecución ARM64 que procesa su bitmap; tampoco explica todavía por
 qué `free()` consulta cero en mapbits.
 
+Una traza temporal sincronizada con los stores mostró la discrepancia en el chunk `0x72c00000`. En
+una operación previa, `arena_bin_malloc_hard+0x700` (PC `0x5009a2c8`) escribe mapbits en
+`0x72c00078`, `0x72c00080` y `0x72c00088`, pero no en `0x72c00148`. Con `map_bias=13`, esas tres
+primeras entradas corresponden a páginas 13–15; el refill posterior calcula la dirección
+`0x72c27870` con
+índice de página `0x27` (página 39): la instrucción `0x50099a04` calcula ese índice y
+`0x50099a08` lo desplaza 12 bits para formar el puntero. La captura completa está en
+`/workspace/.cache/apkc-env/tmp/termux-mapbits-insn-20261206.log`. El siguiente paso es rastrear
+de dónde obtiene ese camino el índice/página 39 y enlazarlo con el mapa del chunk, para averiguar
+por qué se usa sin esa entrada.
+
 La integración se repitió con la APK real. `TestTermuxAPKIniciaYEnlazaSuServicio` continúa fallando:
 `login` termina con 134 en `free(0x72c27870)` antes de recibir input PTY y el Bash secundario termina
 127 al buscar `=oreutils`. La ejecución sigue sin ser interactiva.
@@ -60,8 +71,5 @@ export APKC_ANDROID_SYSTEM_PROFILE_FIXTURE=/workspace/.cache/apkc-web/artifacts/
 GOFLAGS=-buildvcs=false go test -count=1 -run '^TestTermuxAPKIniciaYEnlazaSuServicio$' -v .
 ```
 
-La siguiente medición debe seguir el run activo que recorre el bitmap en `je_arena_tcache_fill_small`,
-localizar cuándo se crea/actualiza ese run y comprobar por qué no se escribe `0x72c00148` antes del
-refill. Véanse
-[§620](221-termux-bionic-jemalloc-mapbits.md) para el mapbit y [§621](222-termux-bionic-tls-slot-offset.md)
-para la corrección TLS independiente.
+Contexto: [§620](221-termux-bionic-jemalloc-mapbits.md) para el mapbit y
+[§621](222-termux-bionic-tls-slot-offset.md) para la corrección TLS independiente.

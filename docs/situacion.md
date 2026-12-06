@@ -2952,8 +2952,10 @@ La clave pthread 1 de Bash apunta al wrapper TSD `0x7320d000`; su campo `tcache`
 la consulta del mapbit `0x72c00148` sigue leyendo cero. El `STR` que inserta el puntero está en
 `je_arena_tcache_fill_small+0x104` de `libc.so`. Aunque el fallback de `0x8193c` llama a
 `arena_bin_malloc_hard`, la traza dinámica lo omite y muestra la búsqueda `RBIT`/`CLZ` en el bitmap
-del run antes de insertar el objeto. La captura de escrituras no encontró un store a
-`0x72c00148`. Sigue sin probarse por qué el run ofrece ese objeto mientras `free()` lee el mapbit
-en cero. La reproducción vuelve a fallar en el mismo `free`
+del run antes de insertar el objeto. En el mismo chunk, los stores de mapbits registrados escriben
+las páginas 13–15 (`0x72c00078..0x72c00088`), pero no la entrada de página 39 `0x72c00148`; el run
+seleccionado calcula el índice de página `0x27` al formar el puntero. Sigue sin probarse por qué el
+camino del run conduce a esa página sin mapbit asignado. La reproducción vuelve a fallar en el mismo
+`free`
 134 antes del input PTY; Bash secundario sigue buscando `=oreutils` y termina 127. Evidencia:
 [§622](evidencia/223-termux-bionic-tcache-origin.md).

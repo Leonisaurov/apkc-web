@@ -603,8 +603,10 @@ entrega de señales no existe. La APK
    sigue roja, así que no se atribuye a ese cambio el mapbit cero. §622 demuestra que `malloc(6)` toma
    `0x72c27870` del bin tcache de 8 bytes tras un refill; el `STR` se ubica en
    `je_arena_tcache_fill_small+0x104`. La traza dinámica sigue la búsqueda `RBIT`/`CLZ` de la bitmap
-   del run y omite el fallback `arena_bin_malloc_hard`, así que el origen inmediato se acota al run
-   activo. Sigue sin explicar por qué la consulta de mapbits lee cero. También busca `=oreutils` y
+   del run y omite el fallback `arena_bin_malloc_hard`. El cálculo del puntero selecciona la página
+   `0x27`, pero los stores de mapbits observados llegan a las páginas 13–15; la entrada
+   `0x72c00148` queda
+   sin escribir. Sigue sin explicar por qué la consulta de mapbits lee cero. También busca `=oreutils` y
    una ejecución secundaria termina 127. No llamar ejecución interactiva al eco de input. Próximo:
    seguir el estado/creación del run y comparar sus bitmap, mapbits y escrituras antes del refill;
    después corregir la búsqueda de comando y hacer que `printf` se ejecute
@@ -682,9 +684,11 @@ SHA-256 `ed321facf8e1b56edb3fa28713938c71a198a9f3842d33cecf026e88c483faa6`, gzip
 con una llamada relativa que no encuentra. §622 confirma que `malloc(6)` obtiene el puntero del
 tcache de 8 bytes y que el refill lo escribió en su slot; el PC sitúa el `STR` en
 `je_arena_tcache_fill_small+0x104`. La traza omite el fallback `arena_bin_malloc_hard` y recorre la
-bitmap del run; el mapbit que `free` consulta sigue en cero. La causa de ese estado inconsistente
-permanece abierta. El siguiente paso es trazar la selección/creación del run activo, sus bitmap y
-las escrituras de mapbits antes del refill; no contar el bootstrap ni la
+bitmap del run; el cálculo selecciona la página `0x27`, que no tiene store observado en la entrada
+de mapbits `0x72c00148`, aunque el mismo chunk sí recibe escrituras para las páginas 13–15. La causa
+de esa asociación inconsistente
+permanece abierta. El siguiente paso es seguir la inicialización y el enlace del `arena_run_t` con
+su `arena_chunk_map_t`; no contar el bootstrap ni la
 sesión como ejecución interactiva. También faltan
 `__libc_init_main_thread`, TLS Bionic completo, `DT_FINI`, `dlopen` de objetos nuevos, `linker64`,
 `mmap` file-backed, señales, `termios`, sockets y la ruta UI de Chromium. F0/F4/F7 siguen abiertos;
