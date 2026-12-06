@@ -383,6 +383,9 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 	if err != nil {
 		return nil, err
 	}
+	if err := initializeProcessThreadStackGuard(memory, processTLSBase, stackPointer); err != nil {
+		return nil, fmt.Errorf("initialize Bionic main-thread stack guard: %w", err)
+	}
 	if err := initializeProcessEnvironment(memory, libraries, stackPointer, len(argv)); err != nil {
 		return nil, fmt.Errorf("initialize Bionic environment pointer: %w", err)
 	}
@@ -452,19 +455,34 @@ func initializeProcessThreadTLS(memory *Memory) error {
 	if err := memory.Map(processBionicTLSBase, make([]byte, processBionicTLSSize)); err != nil {
 		return fmt.Errorf("map single-thread Bionic TLS state: %w", err)
 	}
-	// Bionic's AArch64 fast paths read the pthread state from TLS slot 1 and its
-	// thread-specific-data pointer from slot 5. The minimal process runner has a
-	// single guest thread, so both slots point at its zeroed pthread storage.
+	// Bionic's AArch64 fast paths read the pthread state from TLS_SLOT_THREAD_ID.
+	// The linker initializes TLS_SLOT_STACK_GUARD from AT_RANDOM once it has built
+	// the initial process stack.
 	if err := memory.WriteUint(processTLSBase+8, 8, processThreadBase); err != nil {
 		return fmt.Errorf("initialize Bionic TLS thread slot: %w", err)
-	}
-	if err := memory.WriteUint(processTLSBase+40, 8, processThreadBase); err != nil {
-		return fmt.Errorf("initialize Bionic TLS-specific-data slot: %w", err)
 	}
 	// Bionic's pthread_internal_t points at its per-thread libc state. API 26 libc
 	// stores passwd/group lookup buffers in this block, among other thread-local data.
 	if err := memory.WriteUint(processThreadBase+0xb00, 8, processBionicTLSBase); err != nil {
 		return fmt.Errorf("initialize Bionic libc thread state: %w", err)
+	}
+	return nil
+}
+
+func initializeProcessThreadStackGuard(memory *Memory, tlsBase, stackPointer uint64) error {
+	randomAddress, err := readInitialProcessAuxvValue(memory, stackPointer, linuxATRandom)
+	if err != nil {
+		return err
+	}
+	guard, err := memory.ReadUint(randomAddress, 8)
+	if err != nil {
+		return fmt.Errorf("read AT_RANDOM stack guard bytes: %w", err)
+	}
+	if tlsBase > math.MaxUint64-40 {
+		return fmt.Errorf("Bionic TLS stack guard pointer overflow")
+	}
+	if err := memory.WriteUint(tlsBase+40, 8, guard); err != nil {
+		return fmt.Errorf("write TLS_SLOT_STACK_GUARD: %w", err)
 	}
 	return nil
 }

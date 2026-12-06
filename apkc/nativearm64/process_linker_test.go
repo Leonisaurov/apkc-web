@@ -30,7 +30,6 @@ func TestInitializeProcessThreadTLSConnectsBionicPerThreadState(t *testing.T) {
 		want    uint64
 	}{
 		{address: processTLSBase + 8, want: processThreadBase},
-		{address: processTLSBase + 40, want: processThreadBase},
 		{address: processThreadBase + 0xb00, want: processBionicTLSBase},
 	} {
 		got, err := memory.ReadUint(test.address, 8)
@@ -40,6 +39,39 @@ func TestInitializeProcessThreadTLSConnectsBionicPerThreadState(t *testing.T) {
 	}
 	if err := memory.WriteUint(processBionicTLSBase+0x2718, 1, 0x5a); err != nil {
 		t.Fatalf("Bionic per-thread libc state does not cover passwd lookup slot: %v", err)
+	}
+	if got, err := memory.ReadUint(processTLSBase+40, 8); err != nil || got != 0 {
+		t.Fatalf("TLS_SLOT_STACK_GUARD=%#x err=%v before AT_RANDOM setup; want it left unset", got, err)
+	}
+}
+
+func TestInitializeProcessThreadStackGuardCopiesATRandomIntoTLS(t *testing.T) {
+	memory := NewMemory()
+	if err := initializeProcessThreadTLS(memory); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Map(processStackBase, make([]byte, processStackSize)); err != nil {
+		t.Fatal(err)
+	}
+	stackPointer, err := buildInitialProcessStack(memory, processStackBase, processStackSize,
+		[]string{"guest"}, nil, initialProcessAuxv(&ExecutableInfo{}, processImageBase, 10000, 10000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	randomAddress, err := readInitialProcessAuxvValue(memory, stackPointer, linuxATRandom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := memory.ReadUint(randomAddress, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := initializeProcessThreadStackGuard(memory, processTLSBase, stackPointer); err != nil {
+		t.Fatal(err)
+	}
+	got, err := memory.ReadUint(processTLSBase+40, 8)
+	if err != nil || got != want {
+		t.Fatalf("TLS_SLOT_STACK_GUARD=%#x err=%v; want AT_RANDOM word %#x", got, err, want)
 	}
 }
 
@@ -313,6 +345,14 @@ func TestBionicMallocFreeAfterLibcInitArrayOnLinkedProcessMemory(t *testing.T) {
 	}
 	if randomAddress == 0 || !linked.Memory.Covers(randomAddress, 16) {
 		t.Fatalf("Bionic startup AT_RANDOM pointer=%#x is not a mapped 16-byte block", randomAddress)
+	}
+	stackGuard, err := linked.Memory.ReadUint(linked.TLS+40, 8)
+	if err != nil {
+		t.Fatalf("read Bionic TLS stack guard: %v", err)
+	}
+	stackGuardRandom, err := linked.Memory.ReadUint(randomAddress, 8)
+	if err != nil || stackGuard != stackGuardRandom {
+		t.Fatalf("Bionic TLS stack guard=%#x err=%v; want AT_RANDOM word %#x", stackGuard, err, stackGuardRandom)
 	}
 	if err := linked.Memory.WriteUint(linked.TLS+24, 8, kernelArguments); err != nil {
 		t.Fatalf("store Bionic preinit argument pointer: %v", err)

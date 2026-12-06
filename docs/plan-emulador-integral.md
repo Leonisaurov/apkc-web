@@ -583,9 +583,11 @@ comportamiento; fallos con stack y método de DEX identificables.
    134). §613 pone `AT_RANDOM` en la pila inicial, modela `FUTEX_WAKE_PRIVATE` sin waiters y ejecuta
    las tres entradas `DT_INIT_ARRAY` de libc en una prueba aislada con KAB y SP Linux. `dlopen` de
    `libnetd_client.so` ausente se hace retornar `NULL` solo en esa prueba. Después, `malloc/free` de
-   hasta 65.536 bytes pasa; `free` de 1 MiB cae en `arena_run_heap_remove` con `x10=0`. El runner de
+   hasta 65.536 bytes pasa; `free` de 1 MiB cae en `arena_run_heap_remove` con `x10=0`. §614 corrige
+   TLS slot 5: Bionic API 26 reserva `TLS+40` para stack guard y `TLS+8` para el hilo; el canario
+   ahora procede de `AT_RANDOM`. El `free` de Bash continúa fallando en la APK real. El runner de
    producción aún salta el inicio Bionic del hilo, las dependencias y sus constructores; hacen falta
-   `dlopen` real acotado, orden ELF y TLS completos. `gettid`, `tgkill` y creación AF_UNIX tienen
+   `dlopen` real acotado, orden ELF y TLS completo. `gettid`, `tgkill` y creación AF_UNIX tienen
    stubs guest acotados; no existe servicio de sockets
    ni networking host. Una prueba de alineación mmap no eliminó el fallo y se retiró. Próximo:
    llevar el KAB, SP Linux, TLS, `dlopen` y la inicialización ELF medidos a `RunLinkedProcess` sin
@@ -653,14 +655,16 @@ termina con 134. §613 añade `AT_RANDOM`, un `FUTEX_WAKE_PRIVATE` de un hilo y 
 constructores de la libc en una prueba aislada con KAB y SP Linux; el `dlopen` de la DSO opcional
 ausente solo se sustituye en ese test. `malloc/free` pasa hasta 64 KiB, pero 1 MiB cae en
 `arena_run_heap_remove`; el runtime de producción todavía no hace arranque Bionic ni llama los
-constructores. Los focos pasan en Go nativo y WASM/Node. La prueba
+constructores. §614 corrige `TLS_SLOT_STACK_GUARD` desde el primer `uint64` de `AT_RANDOM`; aun así,
+la prueba de Activity conserva el mismo abort de Bash. Los focos pasan en Go nativo y WASM/Node. La prueba
 de APK exige el resultado medido y visible; no afirma que se haya ejecutado la orden. El WASM de
-producción §613 mide 24.080.228 bytes, SHA-256
-`8bc53e8e241d9c13160946f83a291661ab078cefbbee54b13945777169a746cf`, gzip `-9 -n` 5.860.747.
+producción §614 mide 24.088.946 bytes, SHA-256
+`20b1476bc53a0b79a6e904f0e8913345dbf5d85e7fea919067f0c623c6cc1004`, gzip `-9 -n` 5.862.866.
 
-Siguiente: llevar KAB, SP Linux, TLS e init arrays en orden a `RunLinkedProcess`; implementar
-`dlopen` guest para DSOs presentes y ausentes y conservar el retorno `NULL` de la API. Después aislar
-el allocator con la libc inicializada y trazas guest; corregir solo una diferencia medida. El
+Siguiente: portar el `__libc_init_main_thread` de Bionic al estado Go: crear `pthread_internal_t`,
+configurar los slots TLS y enlazar el retorno de señales/tid con syscalls guest. Después llevar KAB,
+SP Linux, `dlopen` e init arrays en orden a `RunLinkedProcess`; aislar el allocator con trazas guest
+y corregir una diferencia medida. El
 criterio de salida es que `printf APKC_PTY_RESUMED` produzca su salida y Bash continúe
 vivo en Go nativo y WASM/Node. Después conectar el terminal de Studio/Chromium al PTY real y cubrir
 salida, redimensionado y señales de terminal.

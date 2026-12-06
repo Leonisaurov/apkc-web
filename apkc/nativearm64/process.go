@@ -23,6 +23,7 @@ const (
 	processStackSize              = 1 << 20
 	processMaxArgs                = 256
 	processMaxEnv                 = 256
+	processMaxAuxv                = 64
 	processMaxStringBytes         = 64 << 10
 	processMaxWriteBytes          = 64 << 10
 	processMaxOutputBytes         = 1 << 20
@@ -620,6 +621,66 @@ func buildInitialProcessStack(memory *Memory, base uint64, size int, argv, envp 
 		return 0, fmt.Errorf("write initial process vectors: %w", err)
 	}
 	return stackPointer, nil
+}
+
+func readInitialProcessAuxvValue(memory *Memory, stackPointer, wantedTag uint64) (uint64, error) {
+	if memory == nil || stackPointer == 0 || stackPointer > math.MaxUint64-8 {
+		return 0, fmt.Errorf("invalid initial process stack pointer")
+	}
+	argc, err := memory.ReadUint(stackPointer, 8)
+	if err != nil {
+		return 0, fmt.Errorf("read initial process argc %d: %w", argc, err)
+	}
+	if argc > processMaxArgs || argc > math.MaxUint64/8-2 {
+		return 0, fmt.Errorf("invalid initial process argc %d", argc)
+	}
+	vectorBytes := (argc + 2) * 8
+	if vectorBytes > math.MaxUint64-stackPointer {
+		return 0, fmt.Errorf("initial process envp pointer overflow")
+	}
+	envp := stackPointer + vectorBytes
+	foundEnd := false
+	for index := uint64(0); index <= processMaxEnv; index++ {
+		if envp > math.MaxUint64-index*8 {
+			return 0, fmt.Errorf("initial process envp pointer overflow")
+		}
+		entry, err := memory.ReadUint(envp+index*8, 8)
+		if err != nil {
+			return 0, fmt.Errorf("read initial process envp[%d]: %w", index, err)
+		}
+		if entry == 0 {
+			if envp+index*8 > math.MaxUint64-8 {
+				return 0, fmt.Errorf("initial process auxv pointer overflow")
+			}
+			envp += (index + 1) * 8
+			foundEnd = true
+			break
+		}
+	}
+	if !foundEnd {
+		return 0, fmt.Errorf("initial process envp has no terminator")
+	}
+	for index := uint64(0); index < processMaxAuxv; index++ {
+		if envp > math.MaxUint64-index*16-8 {
+			return 0, fmt.Errorf("initial process auxv pointer overflow")
+		}
+		address := envp + index*16
+		tag, err := memory.ReadUint(address, 8)
+		if err != nil {
+			return 0, fmt.Errorf("read initial process auxv tag %d: %w", index, err)
+		}
+		if tag == linuxATNull {
+			break
+		}
+		if tag == wantedTag {
+			value, err := memory.ReadUint(address+8, 8)
+			if err != nil {
+				return 0, fmt.Errorf("read initial process auxv value for tag %d: %w", tag, err)
+			}
+			return value, nil
+		}
+	}
+	return 0, fmt.Errorf("initial process auxv has no tag %d", wantedTag)
 }
 
 func handleProcessSyscall(cpu *CPU, result *ProcessResult) (bool, error) {

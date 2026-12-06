@@ -2821,3 +2821,11 @@ valor distinto da `EAGAIN` y una espera real aún devuelve `ENOSYS`. Tras esos i
 bloques hasta 65.536 bytes; `free` de 1 MiB sigue fallando en `arena_run_heap_remove`
 (`libc.so+0x88654`, `x10=0`). `RunLinkedProcess` aún entra al ELF sin arranque de hilo Bionic ni
 constructores de dependencias. Evidencia: [§613](evidencia/214-termux-bionic-allocator-startup.md).
+
+## §614 — TLS stack guard Bionic
+
+`TLS+40` era el puntero del hilo, pero en Bionic AArch64 API 26 es `TLS_SLOT_STACK_GUARD`; el hilo
+está en `TLS+8`. El linker Go ahora copia a TLS el primer `uint64` de `AT_RANDOM` después de formar
+la pila Linux. La prueba de la APK Termux volvió a pasar Activity/bootstrap en Go y WASM/Node, y
+confirmó el mismo abort Bash 134 en `free`. Es una corrección ABI necesaria, no el arreglo del heap.
+Evidencia: [§614](evidencia/215-bionic-tls-stack-guard.md).
