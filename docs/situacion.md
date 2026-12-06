@@ -3050,3 +3050,23 @@ producción Go/WASM pasan. El wasm mide 24.216.513 bytes, SHA-256
 `ca8bbf4abe3baba37ca1d20b7e805a408c7a77bece5687b810b2ef4c885e774d`. Esto no añade parser
 VT/ANSI, edición completa, resize, señales/`SIGWINCH` ni `termios`; el linker Bionic general,
 otras ABI, ART y Godot continúan pendientes. Evidencia: [§627](evidencia/228-termux-studio-pty-keyboard.md).
+
+## §628 — Studio redimensiona la PTY de Termux desde el panel visible
+
+`ResizeObserver` mide el área del terminal y calcula filas, columnas y píxeles con las métricas de
+la fuente. La interfaz manda `preview --sesion --pty-redimensionar FD:PID:filas:columnas:píxelesX:píxelesY`;
+Go comprueba que el descriptor siga asociado al mismo proceso y actualiza la PTY virtual. El guest
+lee los valores nuevos con `ioctl(TIOCGWINSZ)`. Escrituras de teclado y resize pasan por la misma cola
+serial para preservar el orden; cambios contiguos se agrupan 100 ms y dimensiones repetidas no
+generan otra orden.
+
+La prueba nativa confirma que el setter de frontend y `TIOCGWINSZ` comparten el mismo estado. La
+prueba integrada usa la APK real Termux para cambiar la PTY desde `37×113` a `31×97`, y publica el
+resultado de vuelta en la sesión. Chromium fuerza el panel a otra medida y verifica **59 columnas ×
+11 filas (`432×202 px`)** en el modelo Go/WASM; luego escribe una orden y Bash mantiene la sesión
+activa. La suite completa pasó **279 comprobaciones, cero fallos**. El build WASM mide 24.223.100
+bytes; SHA-256 `64a461a46887d5e4193c2f123e92c850f9742c5964a8b01f5bf04f669f310785`.
+
+El cambio todavía no envía `SIGWINCH`, así que un programa que espera esa señal no se repinta aún.
+Faltan parser VT/ANSI, cursor/selección, señales generales y `termios` completo. Evidencia:
+[`docs/evidencia/229-termux-pty-resize-chromium.md`](evidencia/229-termux-pty-resize-chromium.md).

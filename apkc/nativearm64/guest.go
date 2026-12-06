@@ -5121,6 +5121,24 @@ func (r *Guest) VirtualPTYWindowSize(fd int) (rows, columns, xPixels, yPixels ui
 	return file.pty.rows, file.pty.columns, file.pty.xPixels, file.pty.yPixels, true
 }
 
+// SetVirtualPTYWindowSize updates the guest winsize from a host-side terminal frontend. It shares
+// the same state as ioctl(TIOCSWINSZ), so subsequent guest ioctl(TIOCGWINSZ) calls observe it.
+// This only updates the virtual kernel's dimensions; delivery of SIGWINCH is a separate feature.
+func (r *Guest) SetVirtualPTYWindowSize(fd int, rows, columns, xPixels, yPixels uint16) error {
+	file, open := r.fileDescriptors[fd]
+	if !open {
+		return fmt.Errorf("PTY resize on closed guest fd %d", fd)
+	}
+	if file.pty == nil {
+		return fmt.Errorf("PTY resize requires a guest PTY, fd %d is %s", fd, file.kind)
+	}
+	file.pty.rows = rows
+	file.pty.columns = columns
+	file.pty.xPixels = xPixels
+	file.pty.yPixels = yPixels
+	return nil
+}
+
 // ReadVirtualPTYOutput drains up to maxBytes of terminal output from a guest PTY master. Browser
 // frontends use it to render guest bytes without exposing host descriptors or the PTY queue.
 func (r *Guest) ReadVirtualPTYOutput(fd, maxBytes int) ([]byte, error) {

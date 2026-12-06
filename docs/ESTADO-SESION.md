@@ -7,25 +7,25 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-06
 
-### Avance actual: §627 — teclado y foco del inspector PTY con Termux en Chromium
+### Avance actual: §628 — resize de PTY Termux Go desde Chromium
 
-§627 hace que el campo Terminal traduzca texto UTF-8 y teclas comunes a bytes/secuencias POSIX,
-agrupa las escrituras por 20 ms, limita la cola pendiente a 64 KiB y conserva el foco tras la
-respuesta Go/WASM. El inspector flotante deja hacer clic en la pestaña y el campo de Terminal. La
-APK real de Termux ya no activa un helper READ falso: el paquete de manifiesto se fija antes de
-`onCreate`, cuando sus actividades auxiliares consultan archivos del sandbox privado.
+§628 conecta el tamaño del campo Terminal con el `winsize` de la PTY invitada. `ResizeObserver`
+calcula filas/columnas con las métricas tipográficas visibles; `preview --sesion --pty-redimensionar`
+valida FD/PID y cambia el estado que `ioctl(TIOCGWINSZ)` devuelve. Studio agrupa cambios 100 ms y
+los serializa con el teclado. Chromium verificó **59 columnas × 11 filas (432×202 px)** en la APK
+real de Termux y cerró el gate con **279 comprobaciones, cero fallos**.
 
-Pasaron `node prueba.js`, `TestTermuxPrivateFilesDoNotRaiseStorageHelper` con la APK oficial, el
-build de producción Go/WASM (24.216.513 bytes, SHA-256
-`ca8bbf4abe3baba37ca1d20b7e805a408c7a77bece5687b810b2ef4c885e774d`) y la prueba Chromium completa:
-**278 comprobaciones, cero fallos**. CDP hizo clic en la entrada visible, insertó una orden y pulsó
-Enter; Bash devolvió el marcador, fd 64/pid 1000 siguió conectado y el foco sobrevivió al repintado.
-La salida reportó `solicitudesPermisos=[]` y cargó `libtermux-bootstrap.so` (29.392.992 bytes).
+Pasaron `TestBionicPTYWindowSizeIoctlsUseGuestMemory`, `TestExtraeOrdenesPTYParsesResizeAndRejectsInvalidDimensions`,
+`TestTermuxRealAPKLoadsItsNativeLibraryThroughDex`, `node prueba.js` y el build Go/WASM (**24.223.100
+bytes**, SHA-256 `64a461a46887d5e4193c2f123e92c850f9742c5964a8b01f5bf04f669f310785`). Bash siguió activo
+en fd 64/pid 1000, recibió entrada después del resize y devolvió el marcador. La corrección de §627
+mantiene `solicitudesPermisos=[]` para los archivos privados de Termux.
 
-Siguiente: parser VT/ANSI, edición de línea completa, resize, señales/`SIGWINCH` y `termios`; linker
-Bionic, ART, otras ABI, juegos Godot y `.so` arbitrarias siguen parciales. La evidencia y los
-comandos están en [§627](evidencia/228-termux-studio-pty-keyboard.md); la sesión persistente de
-§626 queda documentada en [§626](evidencia/227-termux-studio-pty-chromium.md).
+Siguiente: propagar `SIGWINCH`, parser VT/ANSI, edición/cursor y señales; el `winsize` ya cambia,
+pero eso no despierta todavía al proceso. `termios`, linker Bionic general, ART, otras ABI, juegos
+Godot y `.so` arbitrarias siguen parciales. Evidencia: [§628](evidencia/229-termux-pty-resize-chromium.md),
+con el corte de teclado en [§627](evidencia/228-termux-studio-pty-keyboard.md) y la sesión inicial en
+[§626](evidencia/227-termux-studio-pty-chromium.md).
 
 ### Contexto previo: §609 — Termux real carga su DSO en Chromium Go/WASM
 

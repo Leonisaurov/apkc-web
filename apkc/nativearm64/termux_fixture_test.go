@@ -101,6 +101,24 @@ func TestBionicPTYWindowSizeIoctlsUseGuestMemory(t *testing.T) {
 		binary.LittleEndian.Uint16(got[4:6]) != 452 || binary.LittleEndian.Uint16(got[6:8]) != 296 {
 		t.Fatalf("readback PTY winsize=%v, err=%v", got, err)
 	}
+	if err := runtime.SetVirtualPTYWindowSize(fd, 31, 97, 776, 496); err != nil {
+		t.Fatalf("host-side PTY resize: %v", err)
+	}
+	if err := runtime.memory.Write(address, make([]byte, 8)); err != nil {
+		t.Fatal(err)
+	}
+	result, err = runtime.Call(runtime.stub("ioctl"), []uint64{uint64(fd), guestTIOCGWINSZ, address}, nil)
+	if err != nil || result != 0 {
+		t.Fatalf("ioctl(TIOCGWINSZ) after host-side resize=%#x, err=%v", result, err)
+	}
+	if err := runtime.memory.Read(address, got); err != nil || binary.LittleEndian.Uint16(got[0:2]) != 31 ||
+		binary.LittleEndian.Uint16(got[2:4]) != 97 || binary.LittleEndian.Uint16(got[4:6]) != 776 ||
+		binary.LittleEndian.Uint16(got[6:8]) != 496 {
+		t.Fatalf("ioctl(TIOCGWINSZ) did not observe frontend resize: %v, err=%v", got, err)
+	}
+	if err := runtime.SetVirtualPTYWindowSize(0xffffffff, 1, 1, 0, 0); err == nil {
+		t.Fatal("host-side PTY resize accepted a closed guest fd")
+	}
 	result, err = runtime.Call(runtime.stub("ioctl"), []uint64{uint64(fd), 0x1234, address}, nil)
 	if err != nil || result != 0xffffffff {
 		t.Fatalf("unsupported PTY ioctl=%#x, want -1; err=%v", result, err)
