@@ -59,4 +59,6 @@ gzip -9 -n -c /workspace/.cache/apkc-env/tmp/apkc-process-startup-619.wasm | wc 
 Los dos comandos de `TestTermuxAPKIniciaYEnlazaSuServicio` terminan con fallo esperado por la
 aserción de `login` vivo y reportan el mismo `free` inválido. El siguiente paso es corregir y probar
 el allocator Bionic y la búsqueda secundaria de `=oreutils`; esta pila alternativa es solo una pieza
-del estado del hilo principal.
+del estado del hilo principal. La traza de jemalloc de §620 comprobó que `malloc(6)` devuelve el
+puntero cuya entrada de página sigue en cero al entrar en `free`; todavía falta hallar por qué el
+allocator no marca esa página.

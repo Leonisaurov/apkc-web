@@ -597,8 +597,11 @@ comportamiento; fallos con stack y método de DEX identificables.
 entrega de señales no existe. La APK
    real ahora completa bootstrap y crea `TerminalSession` FD 64/PID 1000 en nativo y WASM/Node; Bash
    termina durante el arranque con 134 al liberar `0x72c27870`, y el test falla antes de inyectar
-   input. También busca `=oreutils` y una ejecución secundaria termina 127. No llamar ejecución
-   interactiva al eco de input. Próximo: trazar heap y ruta de comando, hacer que `printf` se ejecute
+   input. §620 identifica que la entrada jemalloc de esa página vale cero desde el retorno de
+   `malloc(6)` hasta `free`, pero aún no explica por qué no se escribió. También busca `=oreutils` y
+   una ejecución secundaria termina 127. No llamar ejecución interactiva al eco de input. Próximo:
+   completar el estado inicial Bionic del hilo y trazar el camino que reserva la página; después
+   corregir la búsqueda de comando y hacer que `printf` se ejecute
    por PTY y Bash siga viva; después conectar PTY/resize/señales a Studio/Chromium. Mantener hijos y filesystem
    dentro de límites medidos. Señales, `termios`, concurrencia y x86_64 siguen parciales; Godot y un
    juego son pruebas de estrés, no supuestos de compatibilidad. Este host no tiene ART, adb,
