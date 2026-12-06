@@ -24,6 +24,27 @@ El test sigue rojo con `Invalid address 0x72c27870 passed to free: value not all
 secundario también busca `=oreutils` y termina con 127. Crear `TerminalSession` no equivale a tener
 una shell interactiva; no se ejecutó una orden por PTY.
 
+## Contraste con la fuente de jemalloc
+
+Como contraste de código fuente para la rama AOSP API 26, se leyó
+`platform/external/jemalloc`, tag `android-8.0.0_r1` (no se comprobó que el `libc.so` del fixture
+sea byte por byte un build de ese tag):
+`arena_bitselm_get_mutable` indexa `map_bits[pageind-map_bias]`; `arena_run_split_small` recorre
+cada página del run y `arena_mapbits_small_set` escribe `CHUNK_MAP_ALLOCATED`. Por tanto, para una
+asignación pequeña situada en la página `0x27`, que jemalloc vea cero en la entrada consultada no es
+el estado esperado de un run asignado. La revisión confirma la interpretación del mapbit, pero no
+explica por qué falta la escritura; no justifica aún un cambio de TLS ni de la CPU.
+
+La fuente fijada se puede consultar en:
+
+- `https://android.googlesource.com/platform/external/jemalloc/+/refs/tags/android-8.0.0_r1/include/jemalloc/internal/arena.h`
+- `https://android.googlesource.com/platform/external/jemalloc/+/refs/tags/android-8.0.0_r1/src/arena.c`
+
+La repetición limpia de la prueba de integración en este checkout vuelve a dar 134 en el mismo
+`free`; `go test ./nativearm64` pasa. El siguiente diagnóstico debe registrar la dirección y el PC
+de las escrituras invitadas a la tabla del chunk durante `je_malloc` y compararlas con el bucle de
+`arena_run_split_small`.
+
 ## Reproducción
 
 Desde `/workspace/.cache/apkc-web/worktrees/termux-final`:
@@ -35,6 +56,7 @@ export APKC_TERMUX_APK_FIXTURE=/workspace/.cache/apkc-web/fixtures/termux-0.118.
 export APKC_ANDROID_BIONIC_LIBC_FIXTURE=/workspace/.cache/apkc-env/android-sdk/build-tools/34.0.0/renderscript/lib/intermediates/arm64-v8a/libc.so
 export APKC_ANDROID_SYSTEM_PROFILE_FIXTURE=/workspace/.cache/apkc-web/artifacts/android-api26-arm64-v8a.zip
 GOFLAGS=-buildvcs=false go test -count=1 -run '^TestTermuxAPKIniciaYEnlazaSuServicio$' -v .
+GOFLAGS=-buildvcs=false go test -count=1 ./nativearm64
 ```
 
 La lectura directa del mapa se obtuvo con instrumentación temporal de `Memory.Write`/`WriteUint` y

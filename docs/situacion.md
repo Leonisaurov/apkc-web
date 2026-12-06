@@ -2920,3 +2920,13 @@ Las suites completas de `nativearm64` pasan en Go nativo y WASM/Node. La APK rea
 afirma que el allocator esté corregido. El WASM de producción mide 24.190.993 bytes, SHA-256
 `ed321facf8e1b56edb3fa28713938c71a198a9f3842d33cecf026e88c483faa6`, gzip `-9 -n` 5.884.426
 bytes. Evidencia y comandos: [§619](evidencia/220-bionic-sigaltstack-main-thread.md).
+
+## §620 — El mapa de jemalloc no marca el bloque de Termux
+
+La traza del Bash de Termux 0.118.3 muestra `malloc(6)` → `0x72c27870` y después `free` del mismo
+puntero en el mismo proceso; la entrada de mapa de la página `0x27` permanece en cero y no se vio
+escritura invitada a esa entrada. El test se repitió en el árbol limpio: sigue abortando con 134
+antes de la entrada PTY; el paquete `nativearm64` pasa. La referencia de jemalloc AOSP
+`android-8.0.0_r1` recorre cada página del run y fija `CHUNK_MAP_ALLOCATED`, pero no se probó que
+la libc fixture sea idéntica a ese build. La causa sigue abierta; no se atribuye a TLS ni a una
+instrucción sin una traza de escrituras con PC. Evidencia y comandos: [§620](evidencia/221-termux-bionic-jemalloc-mapbits.md).

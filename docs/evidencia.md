@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** La tabla contiene 590 entradas indexadas, de `§1` a `§619`, con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** La tabla contiene 591 entradas indexadas, de `§1` a `§620`, con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -634,6 +634,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §617 | El runner deja el `DT_INIT_ARRAY` principal al CRT `__libc_init` de Bionic; el PIE Termux y las suites nativa/WASM siguen pasando | [218-bionic-main-init-array-handoff.md](evidencia/218-bionic-main-init-array-handoff.md) |
 | §618 | `statfs`/`fstatfs` y nombres de sockets Unix permiten que Termux alcance `TerminalSession`; Bash sigue abortando en `free` en nativo y WASM | [219-termux-statfs-sockname.md](evidencia/219-termux-statfs-sockname.md) |
 | §619 | Bionic API 26 recibe la pila alternativa, `sigaltstack` y limpieza inicial del TID; Termux continúa abortando en el allocator | [220-bionic-sigaltstack-main-thread.md](evidencia/220-bionic-sigaltstack-main-thread.md) |
+| §620 | Termux Bash recibe `malloc(6)` en `0x72c27870`, pero la entrada jemalloc de su página sigue en cero al entrar en `free`; AOSP confirma el bit de asignación esperado, sin causa probada | [221-termux-bionic-jemalloc-mapbits.md](evidencia/221-termux-bionic-jemalloc-mapbits.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
