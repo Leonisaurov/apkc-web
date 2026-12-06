@@ -25,12 +25,18 @@ PC mutable al escribir. El orden de carga sitúa `libc.so` en `0x50018000` (desp
 `libandroid-support.so` en `0x50000000`), así que el PC `0x50099958` corresponde al offset ELF
 `0x81958`, no `0x99958`. `readelf -sW` lo identifica como `je_arena_tcache_fill_small+0x104`; la
 instrucción `STR X23, [X8, X26, LSL #3]` almacena `X23=0x72c27870` en el slot `0x7260d5e8`. El
-`BL` inmediatamente anterior llama a `arena_bin_malloc_hard`, que entrega el objeto al refill.
+`BL` de fallback en `0x8193c` apunta a `arena_bin_malloc_hard`, pero esa llamada no aparece en la
+traza dinámica: el refill salta esa ruta, ejecuta la búsqueda `RBIT`/`CLZ` sobre el bitmap del run
+y llega al `STR` desde ese ciclo. Por tanto, no hay evidencia de que `arena_bin_malloc_hard` haya
+entregado este objeto. La captura ampliada es
+`/workspace/.cache/apkc-env/tmp/termux-arena-hard-window-fixed-20261206.log`; contiene el PC del
+fallback dentro de su ventana y no registra `0x5009993c` ni `0x50099940`.
 
 La captura abarcó las escrituras invitadas a la entrada de mapbits `0x72c00148` durante esa vida de
-Bash y no encontró ninguna. Esto confirma dónde se añade el puntero al tcache, pero **aún no explica
-por qué `arena_bin_malloc_hard` lo entrega con el mapbit consultado en cero** ni prueba si el defecto
-está en el allocator o en la ejecución ARM64 previa.
+Bash y no encontró ninguna. Esto confirma dónde se añade el puntero al tcache y descarta que, en
+esta ejecución, el origen sea el fallback `arena_bin_malloc_hard`. El defecto sigue abierto entre
+la selección/estado del run y la ejecución ARM64 que procesa su bitmap; tampoco explica todavía por
+qué `free()` consulta cero en mapbits.
 
 La integración se repitió con la APK real. `TestTermuxAPKIniciaYEnlazaSuServicio` continúa fallando:
 `login` termina con 134 en `free(0x72c27870)` antes de recibir input PTY y el Bash secundario termina
@@ -54,7 +60,8 @@ export APKC_ANDROID_SYSTEM_PROFILE_FIXTURE=/workspace/.cache/apkc-web/artifacts/
 GOFLAGS=-buildvcs=false go test -count=1 -run '^TestTermuxAPKIniciaYEnlazaSuServicio$' -v .
 ```
 
-La siguiente medición debe seguir dentro de `arena_bin_malloc_hard` la selección y creación del run,
-y comprobar por qué no se escribe `0x72c00148` antes del refill. Véanse
+La siguiente medición debe seguir el run activo que recorre el bitmap en `je_arena_tcache_fill_small`,
+localizar cuándo se crea/actualiza ese run y comprobar por qué no se escribe `0x72c00148` antes del
+refill. Véanse
 [§620](221-termux-bionic-jemalloc-mapbits.md) para el mapbit y [§621](222-termux-bionic-tls-slot-offset.md)
 para la corrección TLS independiente.

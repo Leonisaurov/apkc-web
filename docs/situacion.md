@@ -2949,11 +2949,11 @@ tcache de 8 bytes y el run del que entrega el puntero. Evidencia: [§621](eviden
 La clave pthread 1 de Bash apunta al wrapper TSD `0x7320d000`; su campo `tcache` contiene
 `0x7260d000`. En el bin de 8 bytes, `avail=0x7260d608` y `ncached=4`. Jemalloc escribe el puntero
 `0x72c27870` en `0x7260d5e8`, lo devuelve desde ese slot y baja el contador a 3. En el mismo proceso,
-la consulta del mapbit `0x72c00148` sigue leyendo cero. La hipótesis de que la llamada de `malloc(6)`
-retorne directamente desde un run queda descartada: el refill del tcache metió el objeto al bin. La
-captura con PC por instrucción sitúa el `STR` que inserta el puntero en
-`je_arena_tcache_fill_small+0x104` de `libc.so`; el `BL` anterior llama a `arena_bin_malloc_hard`.
-La captura de escrituras no encontró un store a `0x72c00148`. Sigue sin probarse por qué el asignador
-devuelve ese objeto con el mapbit leído en cero. La reproducción vuelve a fallar en el mismo `free`
+la consulta del mapbit `0x72c00148` sigue leyendo cero. El `STR` que inserta el puntero está en
+`je_arena_tcache_fill_small+0x104` de `libc.so`. Aunque el fallback de `0x8193c` llama a
+`arena_bin_malloc_hard`, la traza dinámica lo omite y muestra la búsqueda `RBIT`/`CLZ` en el bitmap
+del run antes de insertar el objeto. La captura de escrituras no encontró un store a
+`0x72c00148`. Sigue sin probarse por qué el run ofrece ese objeto mientras `free()` lee el mapbit
+en cero. La reproducción vuelve a fallar en el mismo `free`
 134 antes del input PTY; Bash secundario sigue buscando `=oreutils` y termina 127. Evidencia:
 [§622](evidencia/223-termux-bionic-tcache-origin.md).
