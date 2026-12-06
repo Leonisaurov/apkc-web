@@ -601,10 +601,12 @@ entrega de señales no existe. La APK
    `malloc(6)` hasta `free`, pero aún no explica por qué no se escribió. §621 demuestra otro defecto:
    TPIDR_EL0 estaba desplazado 16 bytes respecto al ABI API 26 y ya se corrigió; la prueba Termux
    sigue roja, así que no se atribuye a ese cambio el mapbit cero. §622 demuestra que `malloc(6)` toma
-   `0x72c27870` del bin tcache de 8 bytes tras un refill; no explica por qué el refill lo aceptó con
-   el mapbit libre. También busca `=oreutils` y una ejecución secundaria termina 127. No llamar
-   ejecución interactiva al eco de input. Próximo: trazar la creación del run y comparar las
-   escrituras de `arena_run_split_small` antes de que sus objetos entren al bin;
+   `0x72c27870` del bin tcache de 8 bytes tras un refill; el `STR` se ubica en
+   `je_arena_tcache_fill_small+0x104` y su llamada previa entra en `arena_bin_malloc_hard`, pero no
+   explica por qué la consulta de mapbits sigue en cero. También busca `=oreutils` y una ejecución
+   secundaria termina 127. No llamar ejecución interactiva al eco de input. Próximo: trazar la
+   selección/creación del run en `arena_bin_malloc_hard` y comparar las escrituras de mapbits antes
+   de que sus objetos entren al bin;
    después corregir la búsqueda de comando y hacer que `printf` se ejecute
    por PTY y Bash siga viva; después conectar PTY/resize/señales a Studio/Chromium. Mantener hijos y filesystem
    dentro de límites medidos. Señales, `termios`, concurrencia y x86_64 siguen parciales; Godot y un
@@ -678,9 +680,11 @@ SHA-256 `ed321facf8e1b56edb3fa28713938c71a198a9f3842d33cecf026e88c483faa6`, gzip
 `TestTermuxAPKIniciaYEnlazaSuServicio` falla en ambos targets después de crear `TerminalSession`:
 `login` acaba con 134 en el allocator Bionic antes del input PTY, y Bash intenta resolver `=oreutils`
 con una llamada relativa que no encuentra. §622 confirma que `malloc(6)` entrega el puntero desde el
-tcache de 8 bytes y que el refill lo escribió en su slot, mientras el mapbit que `free` consulta sigue
-en cero. La causa de ese estado inconsistente permanece abierta. El siguiente paso es trazar la
-creación del run y comparar las escrituras de `arena_run_split_small`; no contar el bootstrap ni la
+tcache de 8 bytes y que el refill lo escribió en su slot; el PC sitúa el `STR` en
+`je_arena_tcache_fill_small+0x104`, con llamada previa a `arena_bin_malloc_hard`, mientras el mapbit
+que `free` consulta sigue en cero. La causa de ese estado inconsistente permanece abierta. El
+siguiente paso es trazar la selección/creación del run y las escrituras de mapbits dentro de
+`arena_bin_malloc_hard`; no contar el bootstrap ni la
 sesión como ejecución interactiva. También faltan
 `__libc_init_main_thread`, TLS Bionic completo, `DT_FINI`, `dlopen` de objetos nuevos, `linker64`,
 `mmap` file-backed, señales, `termios`, sockets y la ruta UI de Chromium. F0/F4/F7 siguen abiertos;

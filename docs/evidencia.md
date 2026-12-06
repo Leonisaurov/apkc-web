@@ -636,7 +636,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §619 | Bionic API 26 recibe la pila alternativa, `sigaltstack` y limpieza inicial del TID; Termux continúa abortando en el allocator | [220-bionic-sigaltstack-main-thread.md](evidencia/220-bionic-sigaltstack-main-thread.md) |
 | §620 | Termux Bash recibe `malloc(6)` en `0x72c27870`, pero la entrada jemalloc de su página sigue en cero al entrar en `free`; AOSP confirma el bit de asignación esperado, sin causa probada | [221-termux-bionic-jemalloc-mapbits.md](evidencia/221-termux-bionic-jemalloc-mapbits.md) |
 | §621 | Se corrige el TPIDR_EL0 de Bionic API 26 de `pthread_internal_t+0xa8` a `+0x98`; la prueba de Termux sigue abortando en `free`, sin relación causal probada con el mapbit | [222-termux-bionic-tls-slot-offset.md](evidencia/222-termux-bionic-tls-slot-offset.md) |
-| §622 | `malloc(6)` obtiene `0x72c27870` del tcache de 8 bytes; jemalloc consulta después un mapbit cero, pero aún no se conoce por qué el refill aceptó esa página | [223-termux-bionic-tcache-origin.md](evidencia/223-termux-bionic-tcache-origin.md) |
+| §622 | `malloc(6)` obtiene `0x72c27870` del tcache; el PC fiable lo ubica en `je_arena_tcache_fill_small`, pero el mapbit sigue sin escritura observada | [223-termux-bionic-tcache-origin.md](evidencia/223-termux-bionic-tcache-origin.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

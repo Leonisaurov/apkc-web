@@ -19,18 +19,27 @@ lista acababa de rellenar jemalloc.
 En ese mismo `Memory` de Bash, la consulta de `free()` a la entrada de mapbits `0x72c00148` lee cero,
 igual que en §620. La traza del encabezado de chunk no observó una escritura a esa entrada. Por tanto,
 el hallazgo acota la investigación: el puntero no se originó en una lectura accidental de la pila ni
-en un retorno directo del run durante esa llamada; llegó por el tcache después de un refill. **Aún no
-se conoce por qué el refill produjo un puntero cuyo mapbit está libre.** La traza no registra el PC
-de forma fiable porque varios contextos CPU comparten `Memory`; no se atribuye el defecto a una
-instrucción concreta.
+en un retorno directo del run durante esa llamada; llegó por el tcache después de un refill. Una
+segunda traza guardó el PC, opcode y palabra de la instrucción local de `CPU.step`, en vez de leer el
+PC mutable al escribir. El orden de carga sitúa `libc.so` en `0x50018000` (después de
+`libandroid-support.so` en `0x50000000`), así que el PC `0x50099958` corresponde al offset ELF
+`0x81958`, no `0x99958`. `readelf -sW` lo identifica como `je_arena_tcache_fill_small+0x104`; la
+instrucción `STR X23, [X8, X26, LSL #3]` almacena `X23=0x72c27870` en el slot `0x7260d5e8`. El
+`BL` inmediatamente anterior llama a `arena_bin_malloc_hard`, que entrega el objeto al refill.
+
+La captura abarcó las escrituras invitadas a la entrada de mapbits `0x72c00148` durante esa vida de
+Bash y no encontró ninguna. Esto confirma dónde se añade el puntero al tcache, pero **aún no explica
+por qué `arena_bin_malloc_hard` lo entrega con el mapbit consultado en cero** ni prueba si el defecto
+está en el allocator o en la ejecución ARM64 previa.
 
 La integración se repitió con la APK real. `TestTermuxAPKIniciaYEnlazaSuServicio` continúa fallando:
 `login` termina con 134 en `free(0x72c27870)` antes de recibir input PTY y el Bash secundario termina
 127 al buscar `=oreutils`. La ejecución sigue sin ser interactiva.
 
-La instrumentación de `Memory.Read`/`Memory.Write` fue temporal y se retiró; no forma parte de Go ni
-añade coste al runtime. El registro local que contiene los accesos fue
-`termux-tcache-root-20261206.log`, junto con la captura amplia del encabezado del chunk.
+La instrumentación de `Memory.Read`/`Memory.Write` y el PC por instrucción fueron temporales y se
+retiraron; no forman parte del runtime ni añaden coste. La captura con PC/opcode fue
+`/workspace/.cache/apkc-env/tmp/termux-cpu-store-libs-20261206.log`; la captura anterior del tcache
+está en `termux-tcache-root-20261206.log`.
 
 ## Reproducción de la integración
 
@@ -45,7 +54,7 @@ export APKC_ANDROID_SYSTEM_PROFILE_FIXTURE=/workspace/.cache/apkc-web/artifacts/
 GOFLAGS=-buildvcs=false go test -count=1 -run '^TestTermuxAPKIniciaYEnlazaSuServicio$' -v .
 ```
 
-La siguiente medición debe seguir la creación del run dentro de `arena_tcache_fill_small` y comprobar
-qué direcciones modifica `arena_run_split_small` antes de que la asignación entre al bin. Véanse
+La siguiente medición debe seguir dentro de `arena_bin_malloc_hard` la selección y creación del run,
+y comprobar por qué no se escribe `0x72c00148` antes del refill. Véanse
 [§620](221-termux-bionic-jemalloc-mapbits.md) para el mapbit y [§621](222-termux-bionic-tls-slot-offset.md)
 para la corrección TLS independiente.
