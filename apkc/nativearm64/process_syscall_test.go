@@ -1162,13 +1162,50 @@ func TestProcessSyscallGettidUsesSingleGuestThreadID(t *testing.T) {
 	}
 }
 
-func TestProcessSyscallTgkillTerminatesGuestOnDefaultAbort(t *testing.T) {
-	cpu := NewCPU(NewMemory())
-	cpu.X[8], cpu.X[0], cpu.X[1], cpu.X[2] = linuxSysTgkill, 4321, 4321, 6
+func TestProcessSyscallSetTidAddressClearsGuestTIDOnExit(t *testing.T) {
+	memory := NewMemory()
+	if err := memory.Map(0x1000, make([]byte, 4)); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.WriteUint(0x1000, 4, 4321); err != nil {
+		t.Fatal(err)
+	}
 	result := &ProcessResult{GuestPID: 4321}
+	cpu := NewCPU(memory)
+	cpu.X[8], cpu.X[0] = linuxSysSetTidAddress, 0x1000
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, nil, "/"); stop || err != nil ||
+		cpu.X[0] != 4321 || result.clearTIDAddress != 0x1000 {
+		t.Fatalf("set_tid_address returned %#x stop=%v target=%#x err=%v",
+			cpu.X[0], stop, result.clearTIDAddress, err)
+	}
+	if got, err := memory.ReadUint(0x1000, 4); err != nil || got != 4321 {
+		t.Fatalf("set_tid_address changed the word before exit: value=%d err=%v", got, err)
+	}
+	cpu.X[8], cpu.X[0] = linuxSysExit, 0
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, nil, "/"); !stop || err != nil ||
+		result.ExitCode != 0 || result.clearTIDAddress != 0 {
+		t.Fatalf("exit after set_tid_address stop=%v code=%d target=%#x err=%v",
+			stop, result.ExitCode, result.clearTIDAddress, err)
+	}
+	if got, err := memory.ReadUint(0x1000, 4); err != nil || got != 0 {
+		t.Fatalf("exit did not clear guest TID: value=%d err=%v", got, err)
+	}
+}
+
+func TestProcessSyscallTgkillTerminatesGuestOnDefaultAbort(t *testing.T) {
+	memory := NewMemory()
+	if err := memory.Map(0x1000, make([]byte, 4)); err != nil {
+		t.Fatal(err)
+	}
+	cpu := NewCPU(memory)
+	cpu.X[8], cpu.X[0], cpu.X[1], cpu.X[2] = linuxSysTgkill, 4321, 4321, 6
+	result := &ProcessResult{GuestPID: 4321, clearTIDAddress: 0x1000}
 	stop, err := handleProcessSyscallWithFilesystem(cpu, result, nil, "/")
 	if err != nil || !stop || cpu.X[0] != 0 || result.ExitCode != 134 {
 		t.Fatalf("tgkill(SIGABRT) returned %#x stop=%v exit=%d err=%v; want process exit 134",
 			cpu.X[0], stop, result.ExitCode, err)
+	}
+	if got, readErr := memory.ReadUint(0x1000, 4); readErr != nil || got != 0 {
+		t.Fatalf("tgkill(SIGABRT) did not clear set_tid_address: value=%d err=%v", got, readErr)
 	}
 }

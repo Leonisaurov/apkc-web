@@ -656,15 +656,20 @@ constructores de la libc en una prueba aislada con KAB y SP Linux; el `dlopen` d
 ausente solo se sustituye en ese test. `malloc/free` pasa hasta 64 KiB, pero 1 MiB cae en
 `arena_run_heap_remove`; el runtime de producción todavía no hace arranque Bionic ni llama los
 constructores. §614 corrige `TLS_SLOT_STACK_GUARD` desde el primer `uint64` de `AT_RANDOM`; aun así,
-la prueba de Activity conserva el mismo abort de Bash. Los focos pasan en Go nativo y WASM/Node. La prueba
-de APK exige el resultado medido y visible; no afirma que se haya ejecutado la orden. El WASM de
-producción §614 mide 24.088.946 bytes, SHA-256
-`20b1476bc53a0b79a6e904f0e8913345dbf5d85e7fea919067f0c623c6cc1004`, gzip `-9 -n` 5.862.866.
+la prueba de Activity conserva el mismo abort de Bash. §615 ubica la tabla TLS en `pthread_internal_t`,
+fija `tid`/`cached_pid`, actualiza la identidad del hijo en `clone(SIGCHLD)` y ejecuta el
+`pthread_self()` real de Bionic, que devuelve la dirección del hilo. El syscall `set_tid_address` ya registra el puntero de borrado y lo limpia al salir por `exit` o
+señal. La suite `nativearm64`, el inicializador real de libc y la prueba de APK pasan en Go nativo
+y WASM/Node; la sesión interactiva
+mantiene el mismo abort 134 y no ejecuta el comando. El WASM de producción §615 mide 24.099.429
+bytes, SHA-256 `488f6f2a2d02398c6ef870b7673a5092d39acbcbb8eb09d13750b56b7203aae7`, gzip `-9 -n`
+5.864.487.
 
-Siguiente: portar el `__libc_init_main_thread` de Bionic al estado Go: crear `pthread_internal_t`,
-configurar los slots TLS y enlazar el retorno de señales/tid con syscalls guest. Después llevar KAB,
-SP Linux, `dlopen` e init arrays en orden a `RunLinkedProcess`; aislar el allocator con trazas guest
-y corregir una diferencia medida. El
+Siguiente: ejecutar en producción el arranque completo del hilo Bionic: llamar el modelo Go de
+`__libc_init_main_thread`, invocar el syscall `set_tid_address`, registrar el hilo y preparar la
+pila de señales alternativa. Después transferir KAB, SP Linux, `dlopen` acotado y `DT_INIT`/`DT_INIT_ARRAY`
+en orden a `RunLinkedProcess`. Aislar entonces el allocator con trazas guest y corregir la diferencia
+que invalida el búfer de Bash. El
 criterio de salida es que `printf APKC_PTY_RESUMED` produzca su salida y Bash continúe
 vivo en Go nativo y WASM/Node. Después conectar el terminal de Studio/Chromium al PTY real y cubrir
 salida, redimensionado y señales de terminal.

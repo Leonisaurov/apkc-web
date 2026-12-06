@@ -18,9 +18,15 @@ const (
 	processMaxLibraries       = 128
 	processMaxMappedBytes     = 256 << 20
 	processMaxLibraryEnd      = processStackBase - processStackSize
-	processTLSBase            = uint64(0x71000000)
 	processThreadBase         = uint64(0x71100000)
+	processThreadTLSOffset    = uint64(0xa8)
+	processThreadTIDOffset    = uint64(0x10)
+	processThreadCachedPID    = uint64(0x14)
+	processThreadBionicTLS    = uint64(0xb00)
+	processTLSBase            = processThreadBase + processThreadTLSOffset
 	processBionicTLSBase      = uint64(0x71200000)
+	processKernelArgsBase     = uint64(0x71300000)
+	processKernelArgsSize     = uint64(40)
 	processTLSSize            = 4096
 	processBionicTLSSize      = 16 << 10
 	processImportOverrideBase = uint64(0x30010000)
@@ -350,18 +356,6 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		}
 		libraries = append(libraries, image)
 	}
-	if err := initializeProcessThreadTLS(memory); err != nil {
-		return nil, fmt.Errorf("initialize guest thread TLS: %w", err)
-	}
-	if _, needsZoneStorage := overrideAddresses[processImportOverrideLookupKey("libc.so", "localtime_r", "LIBC")]; needsZoneStorage {
-		if err := memory.Map(processOverrideDataBase, make([]byte, pageSize)); err != nil {
-			return nil, fmt.Errorf("map Go libc override data: %w", err)
-		}
-	}
-	if err := memory.Map(processStackBase, make([]byte, processStackSize)); err != nil {
-		return nil, fmt.Errorf("map process stack: %w", err)
-	}
-	entry := mainImage.Base + info.Entry
 	guestUID := options.GuestUID
 	if guestUID <= 0 {
 		guestUID = 10000
@@ -378,10 +372,25 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 	if guestPPID <= 0 {
 		guestPPID = 1
 	}
+	if err := initializeProcessThreadTLS(memory, guestPID); err != nil {
+		return nil, fmt.Errorf("initialize guest thread TLS: %w", err)
+	}
+	if _, needsZoneStorage := overrideAddresses[processImportOverrideLookupKey("libc.so", "localtime_r", "LIBC")]; needsZoneStorage {
+		if err := memory.Map(processOverrideDataBase, make([]byte, pageSize)); err != nil {
+			return nil, fmt.Errorf("map Go libc override data: %w", err)
+		}
+	}
+	if err := memory.Map(processStackBase, make([]byte, processStackSize)); err != nil {
+		return nil, fmt.Errorf("map process stack: %w", err)
+	}
+	entry := mainImage.Base + info.Entry
 	stackPointer, err := buildInitialProcessStack(memory, processStackBase, processStackSize,
 		argv, envp, initialProcessAuxv(info, entry, uint64(uint32(guestUID)), uint64(uint32(guestGID))))
 	if err != nil {
 		return nil, err
+	}
+	if err := initializeProcessKernelArgumentBlock(memory, processTLSBase, stackPointer); err != nil {
+		return nil, fmt.Errorf("initialize Bionic kernel arguments: %w", err)
 	}
 	if err := initializeProcessThreadStackGuard(memory, processTLSBase, stackPointer); err != nil {
 		return nil, fmt.Errorf("initialize Bionic main-thread stack guard: %w", err)
@@ -442,12 +451,9 @@ func initializeProcessEnvironment(memory *Memory, libraries []*Image, stackPoint
 	return nil
 }
 
-func initializeProcessThreadTLS(memory *Memory) error {
-	if memory == nil {
-		return fmt.Errorf("guest memory is nil")
-	}
-	if err := memory.Map(processTLSBase, make([]byte, processTLSSize)); err != nil {
-		return fmt.Errorf("map TLS control block: %w", err)
+func initializeProcessThreadTLS(memory *Memory, guestTID int32) error {
+	if memory == nil || guestTID <= 0 {
+		return fmt.Errorf("guest memory and positive initial thread ID are required")
 	}
 	if err := memory.Map(processThreadBase, make([]byte, processTLSSize)); err != nil {
 		return fmt.Errorf("map single-thread Bionic state: %w", err)
@@ -455,16 +461,35 @@ func initializeProcessThreadTLS(memory *Memory) error {
 	if err := memory.Map(processBionicTLSBase, make([]byte, processBionicTLSSize)); err != nil {
 		return fmt.Errorf("map single-thread Bionic TLS state: %w", err)
 	}
-	// Bionic's AArch64 fast paths read the pthread state from TLS_SLOT_THREAD_ID.
-	// The linker initializes TLS_SLOT_STACK_GUARD from AT_RANDOM once it has built
-	// the initial process stack.
+	// Bionic API 26 stores its TLS slots inside pthread_internal_t. Slot zero is
+	// the address of that array, slot one points back to pthread_internal_t and
+	// slot five receives the stack guard after the initial Linux stack is built.
+	if err := memory.WriteUint(processTLSBase, 8, processTLSBase); err != nil {
+		return fmt.Errorf("initialize Bionic TLS self slot: %w", err)
+	}
 	if err := memory.WriteUint(processTLSBase+8, 8, processThreadBase); err != nil {
 		return fmt.Errorf("initialize Bionic TLS thread slot: %w", err)
 	}
+	if err := updateProcessThreadIdentity(memory, processThreadBase, guestTID); err != nil {
+		return err
+	}
 	// Bionic's pthread_internal_t points at its per-thread libc state. API 26 libc
 	// stores passwd/group lookup buffers in this block, among other thread-local data.
-	if err := memory.WriteUint(processThreadBase+0xb00, 8, processBionicTLSBase); err != nil {
+	if err := memory.WriteUint(processThreadBase+processThreadBionicTLS, 8, processBionicTLSBase); err != nil {
 		return fmt.Errorf("initialize Bionic libc thread state: %w", err)
+	}
+	return nil
+}
+
+func updateProcessThreadIdentity(memory *Memory, threadBase uint64, guestTID int32) error {
+	if memory == nil || threadBase == 0 || guestTID <= 0 {
+		return fmt.Errorf("guest memory, thread address and positive thread ID are required")
+	}
+	if err := memory.WriteUint(threadBase+processThreadTIDOffset, 4, uint64(uint32(guestTID))); err != nil {
+		return fmt.Errorf("initialize Bionic main-thread TID: %w", err)
+	}
+	if err := memory.WriteUint(threadBase+processThreadCachedPID, 4, uint64(uint32(guestTID))); err != nil {
+		return fmt.Errorf("initialize Bionic main-thread cached PID: %w", err)
 	}
 	return nil
 }
@@ -483,6 +508,61 @@ func initializeProcessThreadStackGuard(memory *Memory, tlsBase, stackPointer uin
 	}
 	if err := memory.WriteUint(tlsBase+40, 8, guard); err != nil {
 		return fmt.Errorf("write TLS_SLOT_STACK_GUARD: %w", err)
+	}
+	return nil
+}
+
+func initializeProcessKernelArgumentBlock(memory *Memory, tlsBase, stackPointer uint64) error {
+	if memory == nil || tlsBase == 0 || tlsBase > math.MaxUint64-24 ||
+		stackPointer == 0 || stackPointer > math.MaxUint64-8 {
+		return fmt.Errorf("invalid Bionic kernel argument block inputs")
+	}
+	argc, err := memory.ReadUint(stackPointer, 8)
+	if err != nil {
+		return fmt.Errorf("read initial argc: %w", err)
+	}
+	if argc > processMaxArgs {
+		return fmt.Errorf("initial argc %d exceeds limit %d", argc, processMaxArgs)
+	}
+	argv := stackPointer + 8
+	if argc+1 > math.MaxUint64/8 || argv > math.MaxUint64-(argc+1)*8 {
+		return fmt.Errorf("initial argv vector overflows address space")
+	}
+	envp := argv + (argc+1)*8
+	var auxv uint64
+	for index := uint64(0); index <= processMaxEnv; index++ {
+		if index > math.MaxUint64/8 || envp > math.MaxUint64-index*8 {
+			return fmt.Errorf("initial environment vector overflows address space")
+		}
+		entry, readErr := memory.ReadUint(envp+index*8, 8)
+		if readErr != nil {
+			return fmt.Errorf("read initial envp[%d]: %w", index, readErr)
+		}
+		if entry == 0 {
+			if envp+index*8 > math.MaxUint64-8 {
+				return fmt.Errorf("initial auxiliary vector overflows address space")
+			}
+			auxv = envp + (index+1)*8
+			break
+		}
+	}
+	if auxv == 0 {
+		return fmt.Errorf("initial environment vector has no terminator")
+	}
+	if err := memory.Map(processKernelArgsBase, make([]byte, processKernelArgsSize)); err != nil {
+		return fmt.Errorf("map Bionic kernel argument block: %w", err)
+	}
+	for _, field := range []struct {
+		offset uint64
+		width  int
+		value  uint64
+	}{{0, 4, argc}, {8, 8, argv}, {16, 8, envp}, {24, 8, auxv}, {32, 8, 0}} {
+		if err := memory.WriteUint(processKernelArgsBase+field.offset, field.width, field.value); err != nil {
+			return fmt.Errorf("write Bionic kernel argument field at +%#x: %w", field.offset, err)
+		}
+	}
+	if err := memory.WriteUint(tlsBase+24, 8, processKernelArgsBase); err != nil {
+		return fmt.Errorf("set TLS_SLOT_BIONIC_PREINIT: %w", err)
 	}
 	return nil
 }

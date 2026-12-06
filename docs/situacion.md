@@ -2829,3 +2829,26 @@ está en `TLS+8`. El linker Go ahora copia a TLS el primer `uint64` de `AT_RANDO
 la pila Linux. La prueba de la APK Termux volvió a pasar Activity/bootstrap en Go y WASM/Node, y
 confirmó el mismo abort Bash 134 en `free`. Es una corrección ABI necesaria, no el arreglo del heap.
 Evidencia: [§614](evidencia/215-bionic-tls-stack-guard.md).
+
+## §615 — Estructura TLS del hilo principal Bionic
+
+En Bionic API 26, la tabla `tls[]` está dentro de `pthread_internal_t` en `+0xa8`. El runner
+apuntaba el TLS a una región aparte y dejaba vacíos `tid` y `cached_pid`. Ahora TLS apunta dentro
+del hilo, el slot 0 es autorreferente, el slot 1 apunta a `pthread_internal_t`, ambos PID se
+inicializan con el PID invitado y el puntero `bionic_tls` está en `+0xb00`. Una llamada a
+`pthread_self()` del `libc.so` real devuelve `0x71100000`. La suite `nativearm64` pasa en Go nativo
+y WASM/Node; las tres entradas `DT_INIT_ARRAY` de libc siguen pasando. Al clonar procesos, el TID
+y PID cacheado se actualizan en la copia del hijo y el padre conserva los suyos.
+
+`LinkDynamicProcess` ahora construye el `KernelArgumentBlock` de 40 bytes a partir de la pila
+Linux y deja su puntero en `TLS_SLOT_BIONIC_PREINIT`; la prueba de `DT_INIT_ARRAY` consume ese
+bloque generado y comprueba sus cinco campos sin escribirlos manualmente. El syscall `set_tid_address` devuelve el TID invitado y borra la palabra registrada al salir
+por `exit` o señal; el arranque Bionic todavía no lo invoca automáticamente.
+
+La APK Termux se repitió en ambos entornos: Activity, bootstrap y prompt pasan, pero Bash vuelve a
+hacer eco de `printf APKC_PTY_RESUMED` y aborta con estado 134 al liberar `0x72c27800`. No se
+ejecutó la orden. Se modeló el bloque ABI inicial; aún no se ejecutan `__libc_init_main_thread`,
+`__set_tid_address`, el registro del hilo, la pila alternativa de señales ni TLS dinámico general.
+El WASM de producción mide 24.099.429 bytes, SHA-256
+`488f6f2a2d02398c6ef870b7673a5092d39acbcbb8eb09d13750b56b7203aae7`, gzip de 5.864.487 bytes.
+Evidencia: [§615](evidencia/216-bionic-pthread-internal-main-thread.md).

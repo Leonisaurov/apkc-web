@@ -7,16 +7,16 @@ import (
 )
 
 const (
-	linuxCloneChildClearTID = uint64(0x00200000)
-	linuxCloneChildSetTID   = uint64(0x01000000)
-	linuxCloneSIGCHLD       = uint64(17)
-	linuxWaitNoHang         = uint64(1)
-	linuxWaitUntraced       = uint64(2)
-	linuxWaitContinued      = uint64(8)
-	linuxWaitNoWait         = uint64(0x01000000)
-	maxGuestProcessForks    = 64
-	maxGuestForkDepth       = 8
-	maxProcessInstructionLimit = 20_000_000
+	linuxCloneChildClearTID         = uint64(0x00200000)
+	linuxCloneChildSetTID           = uint64(0x01000000)
+	linuxCloneSIGCHLD               = uint64(17)
+	linuxWaitNoHang                 = uint64(1)
+	linuxWaitUntraced               = uint64(2)
+	linuxWaitContinued              = uint64(8)
+	linuxWaitNoWait                 = uint64(0x01000000)
+	maxGuestProcessForks            = 64
+	maxGuestForkDepth               = 8
+	maxProcessInstructionLimit      = 20_000_000
 	terminalProcessInstructionLimit = 8_000_000
 )
 
@@ -83,6 +83,19 @@ func runLinkedProcessFork(process *LinkedProcess, parentCPU *CPU, parentResult *
 	childProcess.GuestPPID = parentResult.GuestPID
 	childProcess.linkOptions.GuestPID = childPID
 	childProcess.linkOptions.GuestPPID = parentResult.GuestPID
+	if childProcess.TLS != 0 {
+		threadBase, err := childMemory.ReadUint(childProcess.TLS+8, 8)
+		if err != nil || threadBase == 0 {
+			ids.count--
+			ids.next--
+			return ^uint64(14), nil // -EFAULT
+		}
+		if err := updateProcessThreadIdentity(childMemory, threadBase, childPID); err != nil {
+			ids.count--
+			ids.next--
+			return ^uint64(14), nil // -EFAULT
+		}
+	}
 	childResult := cloneProcessResultForFork(parentResult, childPID, parentResult.GuestPID)
 	childTID := parentCPU.X[4]
 	if flags&linuxCloneChildSetTID != 0 && childTID != 0 {
@@ -101,6 +114,7 @@ func runLinkedProcessFork(process *LinkedProcess, parentCPU *CPU, parentResult *
 		appendBoundedProcessOutput(&childResult.Stderr,
 			[]byte(fmt.Sprintf("guest child %d execution failed: %v\n", childPID, err)))
 	}
+	clearProcessTID(&childCPU, childResult)
 	if flags&linuxCloneChildClearTID != 0 && childTID != 0 {
 		_ = childMemory.WriteUint(childTID, 4, 0)
 	}

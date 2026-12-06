@@ -136,6 +136,7 @@ const (
 	linuxSysClockGetTime  = 113
 	linuxSysSocket        = 198
 	linuxSysConnect       = 203
+	linuxSysSetTidAddress = 96
 	linuxSysWrite         = 64
 	linuxSysWritev        = 66
 	linuxSysExit          = 93
@@ -343,6 +344,7 @@ type ProcessResult struct {
 	FailedSyscall       ProcessSyscallFailure `json:"-"`
 	signalMask          uint64
 	children            map[int32]*guestChildProcess
+	clearTIDAddress     uint64
 	terminal            bool
 	terminalRows        uint16
 	terminalColumns     uint16
@@ -692,9 +694,24 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 		workingDirectory = result.WorkingDirectory
 	}
 	switch cpu.X[8] {
+	case linuxSysSetTidAddress:
+		if result != nil {
+			result.clearTIDAddress = cpu.X[0]
+			if result.GuestPID > 0 {
+				cpu.X[0] = uint64(result.GuestPID)
+			} else {
+				cpu.X[0] = 1000
+			}
+		} else {
+			cpu.X[0] = 1000
+		}
+		return false, nil
 	case linuxSysTgkill:
 		stop, syscallResult := processTgkill(result, cpu.X[0], cpu.X[1], cpu.X[2])
 		cpu.X[0] = syscallResult
+		if stop {
+			clearProcessTID(cpu, result)
+		}
 		return stop, nil
 	case linuxSysSocket:
 		cpu.X[0] = processSocket(result, cpu.X[0], cpu.X[1], cpu.X[2])
@@ -1118,11 +1135,20 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 		return false, nil
 	case linuxSysExit, linuxSysExitGroup:
 		result.ExitCode = int32(uint8(cpu.X[0]))
+		clearProcessTID(cpu, result)
 		return true, nil
 	default:
 		return false, fmt.Errorf("unsupported AArch64 guest syscall %d (args %#x, %#x, %#x, %#x)",
 			cpu.X[8], cpu.X[0], cpu.X[1], cpu.X[2], cpu.X[3])
 	}
+}
+
+func clearProcessTID(cpu *CPU, result *ProcessResult) {
+	if cpu == nil || cpu.Memory == nil || result == nil || result.clearTIDAddress == 0 {
+		return
+	}
+	_ = cpu.Memory.WriteUint(result.clearTIDAddress, 4, 0)
+	result.clearTIDAddress = 0
 }
 
 func processGetcwd(cpu *CPU, workingDirectory string) uint64 {

@@ -22,17 +22,25 @@ func TestProcessLinkerAcceptsFilenameOnlyGuestLibrarySONAME(t *testing.T) {
 
 func TestInitializeProcessThreadTLSConnectsBionicPerThreadState(t *testing.T) {
 	memory := NewMemory()
-	if err := initializeProcessThreadTLS(memory); err != nil {
+	if err := initializeProcessThreadTLS(memory, 4321); err != nil {
 		t.Fatal(err)
 	}
 	for _, test := range []struct {
 		address uint64
 		want    uint64
 	}{
+		{address: processTLSBase, want: processTLSBase},
 		{address: processTLSBase + 8, want: processThreadBase},
-		{address: processThreadBase + 0xb00, want: processBionicTLSBase},
+		{address: processThreadBase + processThreadTIDOffset, want: 4321},
+		{address: processThreadBase + processThreadCachedPID, want: 4321},
+		{address: processThreadBase + processThreadBionicTLS, want: processBionicTLSBase},
 	} {
-		got, err := memory.ReadUint(test.address, 8)
+		width := 8
+		if test.address == processThreadBase+processThreadTIDOffset ||
+			test.address == processThreadBase+processThreadCachedPID {
+			width = 4
+		}
+		got, err := memory.ReadUint(test.address, width)
 		if err != nil || got != test.want {
 			t.Fatalf("TLS pointer at %#x=%#x error=%v; want %#x", test.address, got, err, test.want)
 		}
@@ -45,9 +53,40 @@ func TestInitializeProcessThreadTLSConnectsBionicPerThreadState(t *testing.T) {
 	}
 }
 
+func TestForkedProcessThreadIdentityDoesNotMutateParent(t *testing.T) {
+	parentMemory := NewMemory()
+	if err := initializeProcessThreadTLS(parentMemory, 1000); err != nil {
+		t.Fatal(err)
+	}
+	childMemory, err := parentMemory.Clone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	threadBase, err := childMemory.ReadUint(processTLSBase+8, 8)
+	if err != nil || threadBase != processThreadBase {
+		t.Fatalf("cloned TLS thread pointer=%#x err=%v; want %#x", threadBase, err, processThreadBase)
+	}
+	if err := updateProcessThreadIdentity(childMemory, threadBase, 1001); err != nil {
+		t.Fatalf("update child thread identity: %v", err)
+	}
+	for _, check := range []struct {
+		memory *Memory
+		want   uint64
+		name   string
+	}{{parentMemory, 1000, "parent"}, {childMemory, 1001, "child"}} {
+		for _, offset := range []uint64{processThreadTIDOffset, processThreadCachedPID} {
+			got, readErr := check.memory.ReadUint(processThreadBase+offset, 4)
+			if readErr != nil || got != check.want {
+				t.Fatalf("%s thread identity at +%#x=%d err=%v; want %d",
+					check.name, offset, got, readErr, check.want)
+			}
+		}
+	}
+}
+
 func TestInitializeProcessThreadStackGuardCopiesATRandomIntoTLS(t *testing.T) {
 	memory := NewMemory()
-	if err := initializeProcessThreadTLS(memory); err != nil {
+	if err := initializeProcessThreadTLS(memory, 1000); err != nil {
 		t.Fatal(err)
 	}
 	if err := memory.Map(processStackBase, make([]byte, processStackSize)); err != nil {
@@ -267,6 +306,8 @@ func TestBionicMallocFreeAfterLibcInitArrayOnLinkedProcessMemory(t *testing.T) {
 	}
 	cpu := NewCPU(linked.Memory)
 	cpu.Imports, cpu.TLS = linked.Imports, linked.TLS
+	const returnAddress = uint64(0xdeadbeef)
+	stackTop := linked.StackPointer
 	for _, builtin := range linked.BuiltinLibraries {
 		if builtin.SONAME != "libdl.so" {
 			continue
@@ -301,6 +342,7 @@ func TestBionicMallocFreeAfterLibcInitArrayOnLinkedProcessMemory(t *testing.T) {
 	}
 	argv := linked.StackPointer + 8
 	envp := argv + (argc+1)*8
+	envpStart := envp
 	foundEnvEnd := false
 	for index := 0; index < processMaxEnv; index++ {
 		entry, readErr := linked.Memory.ReadUint(envp+uint64(index)*8, 8)
@@ -316,14 +358,20 @@ func TestBionicMallocFreeAfterLibcInitArrayOnLinkedProcessMemory(t *testing.T) {
 	if !foundEnvEnd {
 		t.Fatal("Bionic startup envp has no terminator")
 	}
-	kernelArguments := processStackBase + 0x100
-	for index, value := range []uint64{argc, argv, argv + (argc+1)*8, envp} {
-		if err := linked.Memory.WriteUint(kernelArguments+uint64(index)*8, 8, value); err != nil {
-			t.Fatalf("write Bionic KernelArgumentBlock field %d: %v", index, err)
-		}
+	kernelArguments, err := linked.Memory.ReadUint(linked.TLS+24, 8)
+	if err != nil || kernelArguments != processKernelArgsBase {
+		t.Fatalf("TLS_SLOT_BIONIC_PREINIT=%#x err=%v; want KAB at %#x", kernelArguments, err, processKernelArgsBase)
 	}
-	if got, readErr := linked.Memory.ReadUint(kernelArguments+24, 8); readErr != nil || got != envp {
-		t.Fatalf("Bionic KAB auxv=%#x err=%v; want %#x", got, readErr, envp)
+	for _, field := range []struct {
+		offset uint64
+		width  int
+		want   uint64
+	}{{0, 4, argc}, {8, 8, argv}, {16, 8, envpStart}, {24, 8, envp}, {32, 8, 0}} {
+		got, readErr := linked.Memory.ReadUint(kernelArguments+field.offset, field.width)
+		if readErr != nil || got != field.want {
+			t.Fatalf("Bionic KAB +%#x=%#x err=%v; want %#x",
+				field.offset, got, readErr, field.want)
+		}
 	}
 	var randomAddress uint64
 	for offset := uint64(0); offset < 64*16; offset += 16 {
@@ -354,11 +402,16 @@ func TestBionicMallocFreeAfterLibcInitArrayOnLinkedProcessMemory(t *testing.T) {
 	if err != nil || stackGuard != stackGuardRandom {
 		t.Fatalf("Bionic TLS stack guard=%#x err=%v; want AT_RANDOM word %#x", stackGuard, err, stackGuardRandom)
 	}
-	if err := linked.Memory.WriteUint(linked.TLS+24, 8, kernelArguments); err != nil {
-		t.Fatalf("store Bionic preinit argument pointer: %v", err)
+	pthreadSelf := bionic.ExportedSymbols["pthread_self"]
+	if pthreadSelf == 0 {
+		t.Fatal("Bionic pthread_self export is missing")
 	}
-	const returnAddress = uint64(0xdeadbeef)
-	stackTop := linked.StackPointer
+	thread, err := cpu.Call(pthreadSelf, returnAddress, stackTop, nil, nil)
+	if err != nil || thread != processThreadBase {
+		t.Fatalf("real Bionic pthread_self()=%#x err=%v; want pthread_internal_t %#x",
+			thread, err, processThreadBase)
+	}
+	t.Logf("real Bionic pthread_self resolves TLS to pthread_internal_t %#x", thread)
 	libcELF, err := elf.NewFile(bytes.NewReader(libc))
 	if err != nil {
 		t.Fatal(err)
