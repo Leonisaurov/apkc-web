@@ -1119,3 +1119,23 @@ func TestProcessSyscallFchmodPersistsGuestFileMode(t *testing.T) {
 		t.Fatalf("fchmod O_PATH descriptor returned %#x stop=%v err=%v", cpu.X[0], stop, err)
 	}
 }
+
+func TestProcessSyscallGettidUsesSingleGuestThreadID(t *testing.T) {
+	cpu := NewCPU(NewMemory())
+	cpu.X[8] = linuxSysGettid
+	result := &ProcessResult{GuestPID: 4321}
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, nil, "/"); stop || err != nil || cpu.X[0] != 4321 {
+		t.Fatalf("gettid returned %#x stop=%v err=%v; want guest TID 4321", cpu.X[0], stop, err)
+	}
+}
+
+func TestProcessSyscallTgkillTerminatesGuestOnDefaultAbort(t *testing.T) {
+	cpu := NewCPU(NewMemory())
+	cpu.X[8], cpu.X[0], cpu.X[1], cpu.X[2] = linuxSysTgkill, 4321, 4321, 6
+	result := &ProcessResult{GuestPID: 4321}
+	stop, err := handleProcessSyscallWithFilesystem(cpu, result, nil, "/")
+	if err != nil || !stop || cpu.X[0] != 0 || result.ExitCode != 134 {
+		t.Fatalf("tgkill(SIGABRT) returned %#x stop=%v exit=%d err=%v; want process exit 134",
+			cpu.X[0], stop, result.ExitCode, err)
+	}
+}

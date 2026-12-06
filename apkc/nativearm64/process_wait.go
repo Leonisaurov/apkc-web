@@ -45,17 +45,26 @@ func processPselect6(cpu *CPU, result *ProcessResult, nfds, readfds, writefds, e
 	}
 	readReady, writeReady := processReadySets(result, nfds, readSet, writeSet)
 	readyCount := processCountReadyFDs(readReady, writeReady)
-	if readyCount == 0 && result.terminal && timeout == 0 {
-		result.blocked = true
-		return 0, wait, true
-	}
 	if readyCount == 0 && timeout != 0 {
 		var timespec [16]byte
 		if err := cpu.Memory.Read(timeout, timespec[:]); err != nil {
 			return ^uint64(14), nil, false
 		}
-		// The guest has no wall clock. A finite timeout is treated as elapsed when the
-		// requested descriptors are not ready; this keeps polling loops deterministic.
+		seconds := int64(binary.LittleEndian.Uint64(timespec[:8]))
+		nanoseconds := int64(binary.LittleEndian.Uint64(timespec[8:]))
+		if seconds < 0 || nanoseconds < 0 || nanoseconds >= 1_000_000_000 {
+			return ^uint64(22), nil, false // -EINVAL
+		}
+		if result.terminal && processFDSetContains(readSet, 0) && (seconds != 0 || nanoseconds != 0) {
+			// Keep interactive processes alive when they wait for terminal input with a finite
+			// pselect timeout. The browser/session owner resumes this wait when input arrives;
+			// timer expiration is a separate event and is not synthesized here.
+			result.blocked = true
+			return 0, wait, true
+		}
+	} else if readyCount == 0 && result.terminal && processFDSetContains(readSet, 0) {
+		result.blocked = true
+		return 0, wait, true
 	}
 	if err := writeProcessFDSet(cpu.Memory, readfds, readSet, readReady, setBytes); err != nil {
 		return ^uint64(14), nil, false
@@ -69,6 +78,10 @@ func processPselect6(cpu *CPU, result *ProcessResult, nfds, readfds, writefds, e
 		}
 	}
 	return uint64(readyCount), nil, false
+}
+
+func processFDSetContains(set []uint64, fd uint64) bool {
+	return int(fd/64) < len(set) && set[fd/64]&(uint64(1)<<(fd%64)) != 0
 }
 
 func readProcessFDSet(memory *Memory, address uint64, byteCount int) ([]uint64, error) {
@@ -122,6 +135,9 @@ func processFDReadable(result *ProcessResult, fd uint64) bool {
 			return !result.terminal || result.stdinEOF || len(result.stdinData) != 0 &&
 				(!result.terminalCanonical || bytes.ContainsAny(result.stdinData, "\r\n"))
 		}
+		return false
+	}
+	if file.socket {
 		return false
 	}
 	return !file.pathOnly && (file.directory || file.offset >= int64(len(file.data)) || file.readable)
@@ -203,7 +219,10 @@ func (execution *LinkedProcessExecution) Resume(input []byte) (*ProcessResult, [
 	})
 	execution.result.Steps += execution.cpu.Steps
 	if err != nil {
-		return execution.result, nil, nil, err
+		pc := execution.cpu.PC - 4
+		return execution.result, nil, nil, fmt.Errorf("guest resume fault at %s (LR %s, callers %s): %w",
+			linkedProcessAddress(execution.process, pc), linkedProcessAddress(execution.process, execution.cpu.X[30]),
+			linkedProcessBacktrace(execution.process, execution.cpu), err)
 	}
 	stdout, stderr := execution.outputSinceResume()
 	if execution.result.blocked {

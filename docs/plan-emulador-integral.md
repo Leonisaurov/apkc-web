@@ -577,19 +577,20 @@ comportamiento; fallos con stack y método de DEX identificables.
    ZIP de perfil desde Studio/OPFS y propaga su API al preview Go/WASM. §609 abre la APK real Termux
    en Chromium y carga `libtermux-bootstrap.so` con Go/WASM. §610 ejecuta en Go/WASM/Node los ELFs
    reales `update-alternatives`, `mkdir`, `rm` y `cp` desde la APK con libc Bionic API 26; el segundo
-   stage termina, conserva el DSO preload y la Activity crea `TerminalSession` FD 64. El proceso
-   `login` sale 127 por redirecciones y builtins `test`, `break`, `command` y `exec` ausentes.
-   Siguiente: completar esas operaciones del shell y conducir la PTY real de la Activity desde el
-   panel del navegador, empezando por stdin y salida intercalada del ELF.
-   Implementar `execve`/hijos, `mmap` file-backed y persistencia según llamadas observadas. No
-   presentar este fixture como instalación completa del bootstrap.
-   Completar después funciones Go de `libdl.so`, `DT_INIT`/`DT_INIT_ARRAY`, TLS/estado de hilo y el
-   resto de syscalls Bionic. Luego resolver hijos (`fork`/`waitpid`/`execvp`) y conectar el runner a
-   `Runtime.exec`/Studio con entrada, salida y estado por PTY.
-   Después:
-   señales, `termios`, `SIGWINCH`,
-   concurrencia y x86_64; Godot y un juego son pruebas de estrés. El host de este entorno no tiene
-   ART, adb, emulator ni KVM.
+   stage termina, conserva el DSO preload y la Activity crea `TerminalSession` FD 64. §611 mantiene
+   Bash en el prompt; §612 reanuda esa PTY con input real en Go nativo y WASM/Node, pero Bionic
+   aborta al liberar el búfer de línea (`ifree`/`je_free`, `free` de dirección no asignada, estado
+   134). `gettid`, `tgkill` y creación AF_UNIX tienen stubs guest acotados; no existe servicio de
+   sockets ni networking host. Una prueba de alineación mmap no eliminó el fallo y se retiró.
+   Próximo: aislar el estado de heap con fixtures Bionic pequeñas y el Bash real; comprobar qué
+   diferencia en `mmap`/`munmap`/`mprotect`/`madvise`, CPU o bytes del guest produce la dirección
+   libre inválida. La salida objetivo es una orden `printf` ejecutada y Bash aún viva, medida en Go
+   nativo y WASM. Después conectar entrada/salida PTY, resize/`SIGWINCH` y ANSI entre el worker
+   WASM y Studio/Chromium. No llamar ejecución interactiva al eco de input.
+   Luego completar `libdl` Go y `DT_INIT`/`DT_INIT_ARRAY` en orden, ampliar TLS/syscalls y modelar
+   endpoints AF_UNIX guest. Mantener hijo/proceso y filesystem dentro de límites medidos. Las
+   señales, `termios`, concurrencia y x86_64 siguen parciales; Godot y un juego son pruebas de
+   estrés, no supuestos de compatibilidad. Este host no tiene ART, adb, emulator ni KVM.
 
 
 **Criterio de cierre:** la primera prueba mínima ya pasa con la APK fixture Glide de §§516-517: la
@@ -639,26 +640,21 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-§611 añade una continuación cooperativa del ELF tras `pselect6`, `clone(SIGCHLD)`/`wait4` con
-límites explícitos y overrides Go para `time`, `localtime_r` y `strftime` de Bionic. Los focos de
-reanudación y reloj pasan en Go nativo y WASM/Node; `Runtime.exec` y `ProcessBuilder.start` ejecutan
-el PIE real Termux `update-alternatives` con libc API 26 y persisten `--install`. La prueba de la
-APK real también inicia la Activity, crea `TerminalSession` FD 64/PID 1000 y verifica `login` con
-código 0 y un prompt en Go y WASM/Node. El intento deja `/.bash_profile: Permission denied` y un
-Bash ARM64 secundario con código 126 antes de otro con 0. La PTY no recibe stdin desde el navegador;
-el test de reanudación `pselect6` es directo. El WASM de producción mide 24.076.240 bytes (gzip
-5.861.050). La suite amplia pasa con seis pruebas excluidas porque faltan
-`android-stub-34-full.jar`, `APK_FDROID` o `preview-post.json`.
+§612 conserva ahora la espera PTY con timeout finito, comprueba que la entrada de Termux se recibe y
+registra el cierre real de Bash: Bionic `free` rechaza `0x72c27800` como dirección no asignada y
+termina con 134. Los focos de `pselect6`, `gettid`, `tgkill`, socket Unix y reanudación pasan en Go
+nativo y WASM/Node. La prueba de APK pasa en ambos porque exige el resultado medido y visible; no
+afirma que se haya ejecutado la orden. El WASM de producción mide 24.078.439 bytes, SHA-256
+`6be0f66742661ecbf7ad24eda59eecece4f037591186dae48fcc257afbe6711d`, gzip `-9 -n` 5.860.109.
 
-Siguiente: seguir el primer Bash con código 126 y corregir la búsqueda/permisos que producen
-`/.bash_profile: Permission denied`. Después conservar la espera del login en la PTY, tratar el
-`pselect6` con timeout finito sin declararlo vencido inmediatamente y transportar stdin/salida de la
-sesión real desde el panel Studio/Chromium. Cerrar con el mismo test de la APK y una comprobación de
-entrada interactiva, no solo con el texto del prompt.
+Siguiente: diagnosticar y corregir el estado de allocator/heap que causa el `free` inválido. Usar el
+ELF Bash y Bionic reales, reducir la ruta con tests pequeños y corregir solo una diferencia de
+memoria o CPU medida. El criterio de salida es que `printf APKC_PTY_RESUMED` produzca su salida y
+Bash continúe vivo en Go nativo y WASM/Node. Después conectar el terminal de Studio/Chromium al PTY
+real y cubrir salida, redimensionado y señales de terminal.
 
-Después ampliar `libdl` Go con semántica de handles, correr `DT_INIT`/`DT_INIT_ARRAY` en orden de
-dependencias y extender TLS/estado de hilo con casos Bionic. `mmap` file-backed, señales y
-`termios` completo siguen pendientes. §§606-§611 no demuestran compatibilidad general de Termux,
-soporte arbitrario de ELFs, ART ni instalación Android. F0/F4/F7 siguen abiertos; F-Droid,
+Luego ampliar `libdl`, constructores ELF, TLS general, señales, `termios`, procesos y sockets guest.
+`mmap` file-backed, networking y multitud de syscalls siguen pendientes. §§606-§612 no demuestran
+compatibilidad general de Termux, soporte arbitrario de ELFs, ART ni instalación Android. F0/F4/F7 siguen abiertos; F-Droid,
 ApkShare, el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y recorridos,
 sin transferir compatibilidad por nombre.

@@ -717,6 +717,14 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `codex/emulador-audit`; el cambio Go/WASM y la evidencia quedan en la rama web
     `codex/termux-final`.
 
+    Actualización (§612, input PTY y fallo del allocator Bionic, fecha 2026-12-05): el test del
+    emulador quedó en `68e5b8debfe3e258f59b6e322176399d498963a1`; Studio fija ese submódulo en
+    `07b84c99f8592c9ecb1694b4968d3525055037a3`. Ambos commits están empujados a
+    `codex/emulador-audit`. Go registra que Bash acepta stdin y termina 134 por `free` inválido en
+    `je_free`; no se da por ejecutada la orden. El siguiente trabajo es reproducir y corregir el
+    estado de heap con libc Bionic y Bash antes de conectar el DOM. Implementación y evidencia en
+    la rama web `codex/termux-final`.
+
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
     verificaciones, documentación y diagnóstico cuentan. No se dejan huecos por prudencia de

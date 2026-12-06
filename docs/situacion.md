@@ -2796,3 +2796,16 @@ bytes. La suite Go amplia pasó con seis exclusiones por `android-stub-34-full.j
 `preview-post.json` ausentes. El perfil solo trae `libc.so`. `clone`/`wait4`/`execve` y `strftime`
 son subconjuntos acotados. No implica soporte general de Termux, ART, JNI completo, AAB, Godot ni
 Compose. Reproducción y límites: [§611](evidencia/212-termux-pselect6-resume.md).
+
+## §612 — La PTY entrega input; el allocator Bionic aborta Bash
+
+`pselect6` ahora conserva la espera de Bash con timeout finito y stdin de PTY; el poll con timeout
+cero sigue venciendo inmediatamente. `gettid`, `tgkill(SIGABRT)` y creación/conexión AF_UNIX tienen
+modelos guest limitados. Los cinco tests focales pasan en Go nativo y WASM/Node.
+
+La APK Termux vuelve a alcanzar el prompt `$` con su Activity, servicio y sesión FD 64/PID 1000. Al
+enviar `printf APKC_PTY_RESUMED\r`, la PTY acepta y hace eco del texto, pero Bash termina con 134.
+Bionic reporta `Invalid address 0x72c27800 passed to free: value not allocated`; el backtrace cae
+en `ifree`/`je_free`. `exit\r` reproduce el mismo error, así que el comando no se considera
+ejecutado. La misma medición pasa por Go nativo y WASM/Node. Se probó y retiró una alineación mmap
+de 2 MiB: solo movía la dirección del error. Evidencia: [§612](evidencia/213-termux-pty-bionic-heap-abort.md).

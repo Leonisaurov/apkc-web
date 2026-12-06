@@ -17,14 +17,20 @@ func TestLinkedProcessExecutionResumesPselect6AfterPTYInput(t *testing.T) {
 	if err := memory.Map(0x2000, make([]byte, 8)); err != nil {
 		t.Fatal(err)
 	}
+	if err := memory.Map(0x3000, make([]byte, 16)); err != nil {
+		t.Fatal(err)
+	}
 	if err := memory.WriteUint(0x2000, 8, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.WriteUint(0x3000, 8, 1); err != nil {
 		t.Fatal(err)
 	}
 	cpu := NewCPU(memory)
 	cpu.PC = 0x1000 // pselect6 has returned; resume at the guest's next instruction.
 	process := &LinkedProcess{Memory: memory}
 	result := &ProcessResult{terminal: true, terminalCanonical: true, terminalEcho: true}
-	ready, wait, blocked := processPselect6(cpu, result, 1, 0x2000, 0, 0, 0, 0)
+	ready, wait, blocked := processPselect6(cpu, result, 1, 0x2000, 0, 0, 0x3000, 0)
 	if ready != 0 || !blocked || wait == nil || !result.blocked {
 		t.Fatalf("initial pselect6=(%d,%+v,%v), blocked=%v; want suspended wait", ready, wait, blocked, result.blocked)
 	}
@@ -48,5 +54,25 @@ func TestLinkedProcessExecutionResumesPselect6AfterPTYInput(t *testing.T) {
 	}
 	if got, err := memory.ReadUint(0x2000, 8); err != nil || got != 1 {
 		t.Fatalf("pselect6 readable set=%#x err=%v; want stdin fd set", got, err)
+	}
+}
+
+func TestProcessPselect6ZeroTimeoutPollDoesNotSuspendPTY(t *testing.T) {
+	memory := NewMemory()
+	if err := memory.Map(0x2000, make([]byte, 8)); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Map(0x3000, make([]byte, 16)); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.WriteUint(0x2000, 8, 1); err != nil {
+		t.Fatal(err)
+	}
+	cpu := NewCPU(memory)
+	result := &ProcessResult{terminal: true}
+	ready, wait, blocked := processPselect6(cpu, result, 1, 0x2000, 0, 0, 0x3000, 0)
+	if ready != 0 || wait != nil || blocked || result.blocked {
+		t.Fatalf("zero-timeout pselect6=(%d,%+v,%v), result blocked=%v; want immediate poll timeout",
+			ready, wait, blocked, result.blocked)
 	}
 }

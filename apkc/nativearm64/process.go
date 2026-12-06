@@ -87,6 +87,8 @@ const (
 	linuxSysFaccessat2    = 439
 	linuxSysGetpid        = 172
 	linuxSysGetppid       = 173
+	linuxSysGettid        = 178
+	linuxSysTgkill        = 131
 	linuxSysGetpgid       = 155
 	linuxSysGetrlimit     = 163
 	linuxSysDup           = 23
@@ -129,6 +131,8 @@ const (
 	linuxSysPrctl         = 167
 	linuxSysUmask         = 166
 	linuxSysClockGetTime  = 113
+	linuxSysSocket        = 198
+	linuxSysConnect       = 203
 	linuxSysWrite         = 64
 	linuxSysWritev        = 66
 	linuxSysExit          = 93
@@ -374,6 +378,9 @@ type processGuestFile struct {
 	dirOffset     int64
 	dirEntryBytes uint64
 	times         processStatTimes
+	socket        bool
+	socketDomain  uint64
+	socketType    uint64
 }
 
 type processStatTimes struct {
@@ -602,6 +609,16 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 		workingDirectory = result.WorkingDirectory
 	}
 	switch cpu.X[8] {
+	case linuxSysTgkill:
+		stop, syscallResult := processTgkill(result, cpu.X[0], cpu.X[1], cpu.X[2])
+		cpu.X[0] = syscallResult
+		return stop, nil
+	case linuxSysSocket:
+		cpu.X[0] = processSocket(result, cpu.X[0], cpu.X[1], cpu.X[2])
+		return false, nil
+	case linuxSysConnect:
+		cpu.X[0] = processSocketConnect(cpu, result, cpu.X[0], cpu.X[1], cpu.X[2])
+		return false, nil
 	case linuxSysGetcwd:
 		cpu.X[0] = processGetcwd(cpu, workingDirectory)
 		return false, nil
@@ -635,6 +652,13 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 			cpu.X[0] = uint64(result.GuestPPID)
 		} else {
 			cpu.X[0] = 1
+		}
+		return false, nil
+	case linuxSysGettid:
+		if result != nil && result.GuestPID > 0 {
+			cpu.X[0] = uint64(result.GuestPID)
+		} else {
+			cpu.X[0] = 1000
 		}
 		return false, nil
 	case linuxSysGetpgid:
@@ -1212,6 +1236,42 @@ func processRtSigprocmask(cpu *CPU, result *ProcessResult, how, setAddress, oldS
 	return 0
 }
 
+func processTgkill(result *ProcessResult, threadGroupID, threadID, signal uint64) (bool, uint64) {
+	if result == nil {
+		return false, ^uint64(13) // -EFAULT
+	}
+	currentPID := uint64(uint32(result.GuestPID))
+	if currentPID == 0 {
+		currentPID = 1000
+	}
+	if threadGroupID != currentPID || threadID != currentPID {
+		return false, ^uint64(2) // -ESRCH: only the single guest thread is modeled.
+	}
+	if signal > 64 {
+		return false, ^uint64(21) // -EINVAL
+	}
+	if signal == 0 {
+		return false, 0
+	}
+	if action, exists := result.signalActions[signal]; exists {
+		switch action.handler {
+		case 1: // SIG_IGN
+			return false, 0
+		case 0: // SIG_DFL
+		default:
+			return false, ^uint64(37) // -ENOSYS: guest signal-handler delivery is not implemented.
+		}
+	}
+	switch signal {
+	case 2, 3, 4, 6, 7, 8, 9, 15: // common default-fatal signals
+		result.ExitCode = int32(128 + signal)
+		return true, 0
+	default:
+		// Default-ignored and job-control signals have no scheduler or process-group model.
+		return false, 0
+	}
+}
+
 func processRtSigaction(cpu *CPU, result *ProcessResult, signal, actionAddress, oldActionAddress, setSize uint64) uint64 {
 	if setSize != 8 {
 		return ^uint64(21) // -EINVAL: AArch64 kernel sigset_t is 64 bits
@@ -1774,6 +1834,9 @@ func processRead(cpu *CPU, result *ProcessResult, fd, address, count uint64) uin
 	if file == nil {
 		return ^uint64(8) // -EBADF
 	}
+	if file.socket {
+		return ^uint64(10) // -EAGAIN: the virtual profile has no queued socket data.
+	}
 	if file.pathOnly {
 		return ^uint64(8) // -EBADF
 	}
@@ -1813,6 +1876,9 @@ func processLseek(result *ProcessResult, fd uint64, offset int64, whence uint64)
 	}
 	if file.pathOnly {
 		return ^uint64(8) // -EBADF
+	}
+	if file.socket {
+		return ^uint64(28) // -ESPIPE
 	}
 	var base int64
 	if file.directory {
@@ -2127,6 +2193,9 @@ func processWriteBytes(result *ProcessResult, filesystem VirtualFileSystem, fd u
 	}
 	if file == nil {
 		return ^uint64(8) // -EBADF
+	}
+	if file.socket {
+		return ^uint64(106) // -ENOTCONN
 	}
 	if file.pathOnly {
 		return ^uint64(8) // -EBADF
