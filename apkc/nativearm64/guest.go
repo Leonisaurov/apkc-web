@@ -149,6 +149,11 @@ type VirtualProcessWriteFileSystem interface {
 	WriteProcessFile(path string, data []byte, mode uint32) error
 }
 
+// VirtualProcessChmodFileSystem changes guest file permissions without rewriting file contents.
+type VirtualProcessChmodFileSystem interface {
+	ChmodProcessFile(path string, mode uint32) error
+}
+
 // VirtualProcessDirectoryFileSystem enumerates direct children of one guest directory.
 // Entries are guest metadata and names; the implementation must never inspect host paths.
 type VirtualProcessDirectoryFileSystem interface {
@@ -168,6 +173,11 @@ type VirtualSymlinkFileSystem interface {
 	Symlink(target, linkpath string) error
 }
 
+// VirtualReadlinkFileSystem reads the final symbolic link without following it.
+type VirtualReadlinkFileSystem interface {
+	Readlink(path string) (string, error)
+}
+
 // VirtualAlternativeFileSystem implements the bounded Go-backed `update-alternatives --install`
 // action without executing a guest ELF or consulting the host filesystem.
 type VirtualAlternativeFileSystem interface {
@@ -180,6 +190,8 @@ type VirtualPathInfo struct {
 	IsExecutable bool
 	Size         uint64
 	Mode         uint32
+	UID          uint32
+	GID          uint32
 }
 
 // VirtualStatFileSystem is an optional metadata capability. VirtualFileSystem implementations
@@ -243,8 +255,12 @@ type VirtualSubprocessRequest struct {
 	Environment      []string
 	// GuestUID is the modeled UID of the Android application process. It is guest
 	// metadata and must never be filled from the host process identity.
-	GuestUID   int32
-	Filesystem VirtualFileSystem
+	GuestUID                      int32
+	GuestPID                      int32
+	GuestPPID                     int32
+	Filesystem                    VirtualFileSystem
+	Terminal                      bool
+	TerminalRows, TerminalColumns uint16
 	// ProcessLinkOptions opts this invocation into bounded dynamic ELF linking. The library
 	// opener must resolve guest libraries only; omitting it preserves the fail-closed default.
 	ProcessLinkOptions *ProcessLinkOptions
@@ -264,10 +280,23 @@ type VirtualSubprocessExecution struct {
 	Stdout           []byte
 	Stderr           []byte
 	ExitCode         int
+	Running          bool
 	Steps            uint64
+	// GuestELFAttempts records nested ARM64 guest binaries attempted by the Go shell. It contains no
+	// arguments or environment values and is hidden from JSON because paths can be app data.
+	GuestELFAttempts []VirtualGuestELFAttempt `json:"-"`
+	GuestSystemLogs  []GuestSystemLogEntry    `json:"-"`
 	// Dispatched records command names and option flags only. It omits operands
 	// and is hidden from JSON because process arguments may contain private data.
 	Dispatched []VirtualShellCommandTrace `json:"-"`
+}
+
+// VirtualGuestELFAttempt is bounded evidence for a nested ELF attempt through the guest linker.
+type VirtualGuestELFAttempt struct {
+	Executable    string
+	ExitCode      int
+	Steps         uint64
+	FailedSyscall ProcessSyscallFailure `json:"-"`
 }
 
 // VirtualShellCommandTrace is a bounded record of selected Go-backed command dispatches. Path is
@@ -2197,14 +2226,44 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			break
 		}
 		identity, class := value, jniClassNameForField(object.class[1:])
+		hasRuntimeClass := false
 		if guestArray, isGuestArray := object.identity.(*guestObjectArray); isGuestArray && int(index) < len(guestArray.classes) {
 			if guestArray.classes[index] != "" {
 				class = jniClassNameForField(guestArray.classes[index])
+				hasRuntimeClass = true
 			}
-		} else if field, ok := value.(JNIObjectField); ok {
-			identity, class, err = field.JNIObjectField()
+		}
+		if text, isString := value.(string); isString {
+			// DEX stores const-string values as Go strings. Once one crosses JNI it must have
+			// an object identity so GetStringUTFChars and repeated array reads see a Java String.
+			ref, err := r.NewStringRef(text)
 			if err != nil {
 				return fmt.Errorf("JNI GetObjectArrayElement %s[%d]: %w", object.class, index, err)
+			}
+			identity, _ = r.ObjectRef(ref)
+			class = "java/lang/String"
+			if guestArray, isGuestArray := object.identity.(*guestObjectArray); isGuestArray {
+				err = guestArray.SetElement(int(index), identity, class)
+			} else {
+				err = array.SetJNIObjectArrayElement(int(index), identity)
+			}
+			if err != nil {
+				r.DeleteLocalRef(ref)
+				return fmt.Errorf("JNI GetObjectArrayElement %s[%d] materializing String: %w", object.class, index, err)
+			}
+			c.X[0] = ref
+			break
+		}
+		if _, isString := value.(*GuestString); isString {
+			class = "java/lang/String"
+		} else if field, ok := value.(JNIObjectField); ok {
+			var fieldClass string
+			identity, fieldClass, err = field.JNIObjectField()
+			if err != nil {
+				return fmt.Errorf("JNI GetObjectArrayElement %s[%d]: %w", object.class, index, err)
+			}
+			if !hasRuntimeClass {
+				class = fieldClass
 			}
 		}
 		ref, err := r.NewObjectRef(identity, class)
@@ -4897,14 +4956,20 @@ func (r *Guest) startVirtualSubprocess() (pid int, errno uint32, err error) {
 	if len(r.processes) >= maxGuestProcesses {
 		return -1, 11, nil // EAGAIN: bounded guest process table is full.
 	}
-	result := runVirtualShell(*request)
-	r.recordVirtualSubprocess(*request, result)
+	ptyRequest := *request
+	ptyRequest.Terminal = true
+	ptyRequest.TerminalRows = master.pty.rows
+	ptyRequest.TerminalColumns = master.pty.columns
+	result := runVirtualShell(ptyRequest)
+	recordIndex := r.recordVirtualSubprocess(ptyRequest, result)
 	output := append(append([]byte(nil), result.stdout...), result.stderr...)
 	if len(output) > maxGuestPTYQueueBytes {
 		output = output[:maxGuestPTYQueueBytes]
 	}
 	master.pty.toMaster = append(master.pty.toMaster, output...)
 	if result.running && result.session != nil {
+		result.session.subprocessRecord = recordIndex
+		result.session.subprocessRecorded = true
 		pid, err = r.registerVirtualRunningChild(master.pty, result.session)
 		if err != nil {
 			return -1, 11, nil
@@ -4920,9 +4985,9 @@ func (r *Guest) startVirtualSubprocess() (pid int, errno uint32, err error) {
 	return pid, 0, nil
 }
 
-func (r *Guest) recordVirtualSubprocess(request VirtualSubprocessRequest, result virtualShellResult) {
+func (r *Guest) recordVirtualSubprocess(request VirtualSubprocessRequest, result virtualShellResult) int {
 	if r == nil {
-		return
+		return -1
 	}
 	copyOutput := func(output []byte) []byte {
 		if len(output) > maxVirtualSubprocessOutput {
@@ -4934,13 +4999,18 @@ func (r *Guest) recordVirtualSubprocess(request VirtualSubprocessRequest, result
 		Executable: request.Executable, WorkingDirectory: request.WorkingDirectory,
 		Arguments: append([]string(nil), request.Arguments...), GuestUID: request.GuestUID,
 		Stdout: copyOutput(result.stdout), Stderr: copyOutput(result.stderr), ExitCode: result.exitCode,
-		Dispatched: cloneVirtualShellTrace(result.dispatched),
+		Running:          result.running,
+		Steps:            result.steps,
+		Dispatched:       cloneVirtualShellTrace(result.dispatched),
+		GuestELFAttempts: append([]VirtualGuestELFAttempt(nil), result.guestELFs...),
+		GuestSystemLogs:  append([]GuestSystemLogEntry(nil), result.guestLogs...),
 	}
 	if len(r.virtualSubprocesses) == maxVirtualSubprocessHistory {
 		copy(r.virtualSubprocesses, r.virtualSubprocesses[1:])
 		r.virtualSubprocesses = r.virtualSubprocesses[:maxVirtualSubprocessHistory-1]
 	}
 	r.virtualSubprocesses = append(r.virtualSubprocesses, entry)
+	return len(r.virtualSubprocesses) - 1
 }
 
 // VirtualSubprocessExecutions returns the bounded diagnostics for guest shell commands.
@@ -4956,6 +5026,8 @@ func (r *Guest) VirtualSubprocessExecutions() []VirtualSubprocessExecution {
 		entries[index].Stdout = append([]byte(nil), entry.Stdout...)
 		entries[index].Stderr = append([]byte(nil), entry.Stderr...)
 		entries[index].Dispatched = cloneVirtualShellTrace(entry.Dispatched)
+		entries[index].GuestELFAttempts = append([]VirtualGuestELFAttempt(nil), entry.GuestELFAttempts...)
+		entries[index].GuestSystemLogs = append([]GuestSystemLogEntry(nil), entry.GuestSystemLogs...)
 	}
 	return entries
 }
@@ -5091,7 +5163,29 @@ func (r *Guest) WriteVirtualPTYInput(fd int, input []byte) (int, error) {
 	}
 	session := *file.pty.shell
 	session.input = append([]byte(nil), session.input...)
-	result, err := session.writeInput(input)
+	var result virtualShellResult
+	var err error
+	if session.linkedExecution != nil {
+		processResult, stdout, stderr, resumeErr := session.linkedExecution.Resume(input)
+		if resumeErr != nil {
+			return 0, resumeErr
+		}
+		result.stdout, result.stderr = stdout, stderr
+		if processResult.execution == nil {
+			session.linkedExecution = nil
+			session.exited = true
+			session.exitCode = int(processResult.ExitCode)
+			result.exitCode = session.exitCode
+		} else {
+			session.linkedExecution = processResult.execution
+			result.running = true
+		}
+		if session.subprocessRecorded {
+			r.updateVirtualSubprocess(session.subprocessRecord, processResult, stdout, stderr, result.running)
+		}
+	} else {
+		result, err = session.writeInput(input)
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -5105,6 +5199,18 @@ func (r *Guest) WriteVirtualPTYInput(fd int, input []byte) (int, error) {
 		r.finishVirtualChild(file.pty.childPID, session.exitCode)
 	}
 	return len(input), nil
+}
+
+func (r *Guest) updateVirtualSubprocess(index int, result *ProcessResult, stdout, stderr []byte, running bool) {
+	if r == nil || result == nil || index < 0 || index >= len(r.virtualSubprocesses) {
+		return
+	}
+	entry := &r.virtualSubprocesses[index]
+	entry.Running = running
+	entry.ExitCode = int(result.ExitCode)
+	entry.Steps = result.Steps
+	entry.Stdout = appendBoundedShellOutput(entry.Stdout, stdout)
+	entry.Stderr = appendBoundedShellOutput(entry.Stderr, stderr)
 }
 
 // SetStaticFieldAccess attaches the DEX storage adapter used by JNI static field slots.

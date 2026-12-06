@@ -575,10 +575,12 @@ comportamiento; fallos con stack y método de DEX identificables.
    desde el PTY DEX/JNI real de Termux y conserva su estado en la ROM privada; §607 define y conecta
    un perfil Go de sistema API/ABI, con libc Bionic en memoria y fuera de esa ROM. §608 importa un
    ZIP de perfil desde Studio/OPFS y propaga su API al preview Go/WASM. §609 abre la APK real Termux
-   en Chromium y carga `libtermux-bootstrap.so` con Go/WASM, aunque aún no aparece una PTY. Siguiente:
-   hacer que el servicio de la Activity cree `createSubprocess` en el worker del navegador y conduzca
-   el shell por el panel PTY. Después completar el perfil desde una fuente confiable y reproducible,
-   con stdin y salida intercalada del ELF.
+   en Chromium y carga `libtermux-bootstrap.so` con Go/WASM. §610 ejecuta en Go/WASM/Node los ELFs
+   reales `update-alternatives`, `mkdir`, `rm` y `cp` desde la APK con libc Bionic API 26; el segundo
+   stage termina, conserva el DSO preload y la Activity crea `TerminalSession` FD 64. El proceso
+   `login` sale 127 por redirecciones y builtins `test`, `break`, `command` y `exec` ausentes.
+   Siguiente: completar esas operaciones del shell y conducir la PTY real de la Activity desde el
+   panel del navegador, empezando por stdin y salida intercalada del ELF.
    Implementar `execve`/hijos, `mmap` file-backed y persistencia según llamadas observadas. No
    presentar este fixture como instalación completa del bootstrap.
    Completar después funciones Go de `libdl.so`, `DT_INIT`/`DT_INIT_ARRAY`, TLS/estado de hilo y el
@@ -637,16 +639,25 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-§609 amplía §608 con una comprobación de la APK real Termux 0.118.3 ARM64 en Chromium. El worker Go/WASM
-abre `TermuxActivity` con API 26 y carga su DSO `libtermux-bootstrap.so` de 29.392.992 bytes. La
-prueba no encuentra PTY, así que no acredita el shell ni el PIE por la UI; la PTY y el PIE siguen
-comprobados solo en Go/WASM bajo Node. El perfil sigue siendo una fixture de una sola libc y el sitio
-no lo distribuye. Siguiente: ejecutar el servicio Termux hasta `createSubprocess` desde la sesión del
-navegador; después completar el perfil de fuente reproducible y transportar stdin/salida del ELF.
+§611 añade una continuación cooperativa del ELF tras `pselect6`, `clone(SIGCHLD)`/`wait4` con
+límites explícitos y overrides Go para `time`, `localtime_r` y `strftime` de Bionic. Los focos de
+reanudación y reloj pasan en Go nativo y WASM/Node; `Runtime.exec` y `ProcessBuilder.start` ejecutan
+el PIE real Termux `update-alternatives` con libc Bionic API 26 y persisten `--install`. El test
+integrado no ejercita `pselect6`: la pausa/reanudación está probada por separado. El preview sin
+DEX ya tolera `modelo.Ejecucion == nil`. El build WASM de producción mide 24.076.240 bytes (gzip
+5.861.050). La suite amplia pasa con seis pruebas excluidas porque faltan `android-stub-34-full.jar`,
+`APK_FDROID` o `preview-post.json`.
 
-Después ampliar `libdl` Go con semántica de handles, ejecutar `DT_INIT`/`DT_INIT_ARRAY` en orden de
-dependencias y ampliar TLS/estado de hilo con casos Bionic. `execve`/hijos, `mmap` file-backed,
-señales y `termios` siguen pendientes. §606-§609 no demuestran el bootstrap Termux completo, soporte
-arbitrario de ELFs, ART ni instalación Android. F0/F4/F7 siguen abiertos; F-Droid, ApkShare,
-el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y recorridos, sin
-transferir compatibilidad por nombre.
+La siguiente brecha es el login observado de la Activity: implementar una por una las redirecciones y
+los builtins `test`, `break`, `command` y `exec` que faltan, reproduciendo el script real y guardando
+su salida y código de retorno. Después, llevar la misma PTY de la Activity al panel de Studio y
+repetir entrada/salida con la APK real en Chromium. La nueva reanudación `pselect6` todavía solo pasa
+un test directo; no se afirma que el login llegue a ella. `clone`/`wait4`/`execve` se restringen a
+procesos cooperativos, no cubren hilos ni un árbol Linux general.
+
+Después ampliar `libdl` Go con semántica de handles, correr `DT_INIT`/`DT_INIT_ARRAY` en orden de
+dependencias y extender TLS/estado de hilo con casos Bionic. `mmap` file-backed, señales y
+`termios` completo siguen pendientes. §§606-§611 no demuestran compatibilidad general de Termux,
+soporte arbitrario de ELFs, ART ni instalación Android. F0/F4/F7 siguen abiertos; F-Droid,
+ApkShare, el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y recorridos,
+sin transferir compatibilidad por nombre.

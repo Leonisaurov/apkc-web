@@ -2,20 +2,29 @@ package nativearm64
 
 import (
 	"debug/elf"
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"io/fs"
 	"math"
+	"path"
+	"strings"
 )
 
 const (
-	processProbeBase      = uint64(0x01000000)
-	processLibraryBase    = uint64(0x50000000)
-	processImageGap       = uint64(0x10000)
-	processMaxLibraries   = 128
-	processMaxMappedBytes = 256 << 20
-	processMaxLibraryEnd  = processStackBase - processStackSize
-	processTLSBase        = uint64(0x71000000)
-	processThreadBase     = uint64(0x71100000)
-	processTLSSize        = 4096
+	processProbeBase          = uint64(0x01000000)
+	processLibraryBase        = uint64(0x50000000)
+	processImageGap           = uint64(0x10000)
+	processMaxLibraries       = 128
+	processMaxMappedBytes     = 256 << 20
+	processMaxLibraryEnd      = processStackBase - processStackSize
+	processTLSBase            = uint64(0x71000000)
+	processThreadBase         = uint64(0x71100000)
+	processBionicTLSBase      = uint64(0x71200000)
+	processTLSSize            = 4096
+	processBionicTLSSize      = 16 << 10
+	processImportOverrideBase = uint64(0x30010000)
+	processOverrideDataBase   = uint64(0x30020000)
 )
 
 // ProcessLibraryRequest gives a Go guest filesystem enough context to implement Android's
@@ -43,15 +52,70 @@ type ProcessBuiltinLibrary struct {
 	Functions map[uint64]ImportFunc
 }
 
+// ProcessImportOverride supplies one explicitly selected function through a Go handler while the
+// guest ELF libraries remain loaded normally. It is intended for narrow platform behaviors whose
+// data or initialization is owned by the Go guest runtime.
+type ProcessImportOverride struct {
+	Library  string
+	Name     string
+	Version  string
+	Function func(*CPU, []string) error
+}
+
 // ProcessLinkOptions supplies guest ELF files and Go-backed shared libraries to LinkDynamicProcess.
 type ProcessLinkOptions struct {
-	OpenLibrary      ProcessLibraryOpener
-	Builtins         []ProcessBuiltinLibrary
+	OpenLibrary ProcessLibraryOpener
+	Builtins    []ProcessBuiltinLibrary
+	Overrides   []ProcessImportOverride
+	guestLogs   *guestSystemLogStore
 	// SystemProfile takes precedence for Android platform SONAMEs; app libraries remain in OpenLibrary.
 	SystemProfile    *AndroidGuestSystemProfile
 	Filesystem       VirtualFileSystem
 	WorkingDirectory string
 	ExecutablePath   string
+	GuestUID         int32
+	GuestGID         int32
+	GuestPID         int32
+	GuestPPID        int32
+	Terminal         bool
+	TerminalRows     uint16
+	TerminalColumns  uint16
+	MaxSteps         uint64
+	processIDs       *guestProcessIDAllocator
+}
+
+type processImportOverrideKey struct {
+	library, name, version string
+}
+
+func processImportOverrideLookupKey(library, name, version string) processImportOverrideKey {
+	return processImportOverrideKey{library: library, name: name, version: version}
+}
+
+func indexProcessImportOverrides(overrides []ProcessImportOverride) (map[processImportOverrideKey]uint64, error) {
+	if len(overrides) > 4096 {
+		return nil, fmt.Errorf("process import override count %d exceeds limit 4096", len(overrides))
+	}
+	addresses := make(map[processImportOverrideKey]uint64, len(overrides))
+	for index, override := range overrides {
+		if override.Library == "" || override.Name == "" || override.Version == "" || override.Function == nil ||
+			strings.ContainsAny(override.Library+override.Name+override.Version, "\x00") {
+			return nil, fmt.Errorf("invalid process import override at index %d", index)
+		}
+		key := processImportOverrideLookupKey(override.Library, override.Name, override.Version)
+		if _, exists := addresses[key]; exists {
+			return nil, fmt.Errorf("duplicate process import override %s!%s@%s", override.Library, override.Name, override.Version)
+		}
+		addresses[key] = processImportOverrideBase + uint64(index)*16
+	}
+	return addresses, nil
+}
+
+func validateProcessDependencySONAME(needed, actual string) error {
+	if actual != "" && actual != needed {
+		return fmt.Errorf("dependency %s resolved to ELF SONAME %q", needed, actual)
+	}
+	return nil
 }
 
 // LinkedProcess owns the main image, the recursively loaded ELF dependency graph, guest memory and
@@ -70,6 +134,11 @@ type LinkedProcess struct {
 	Imports          map[uint64]ImportFunc
 	Filesystem       VirtualFileSystem
 	WorkingDirectory string
+	GuestUID         int32
+	GuestGID         int32
+	GuestPID         int32
+	GuestPPID        int32
+	linkOptions      ProcessLinkOptions
 }
 
 type processLinkNode struct {
@@ -179,8 +248,11 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		if err != nil {
 			return fmt.Errorf("inspect dependency %s: %w", needed, err)
 		}
-		if probe.SONAME != needed {
-			return fmt.Errorf("dependency %s resolved to ELF SONAME %q", needed, probe.SONAME)
+		// Android's loader accepts a shared object opened by its requested filename even when
+		// the ELF omits DT_SONAME. The resolved guest path is already constrained by OpenLibrary;
+		// reject a conflicting SONAME, but do not reject ordinary filename-only DSOs.
+		if err := validateProcessDependencySONAME(needed, probe.SONAME); err != nil {
+			return err
 		}
 		span := probe.MaxVAddr - probe.MinVAddr
 		if span > processMaxMappedBytes-mappedBytes {
@@ -233,7 +305,15 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 			providers = append(providers, rebaseProviderImage(node.probe, node.base))
 		}
 	}
+	overrideAddresses, err := indexProcessImportOverrides(options.Overrides)
+	if err != nil {
+		return nil, err
+	}
 	resolve := func(requirement ImportRequirement) (uint64, bool) {
+		if address, ok := overrideAddresses[processImportOverrideLookupKey(requirement.Library,
+			requirement.Name, requirement.Version)]; ok {
+			return address, true
+		}
 		for _, provider := range providers {
 			if requirement.Library != "" && provider.SONAME != requirement.Library {
 				continue
@@ -273,14 +353,38 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 	if err := initializeProcessThreadTLS(memory); err != nil {
 		return nil, fmt.Errorf("initialize guest thread TLS: %w", err)
 	}
+	if _, needsZoneStorage := overrideAddresses[processImportOverrideLookupKey("libc.so", "localtime_r", "LIBC")]; needsZoneStorage {
+		if err := memory.Map(processOverrideDataBase, make([]byte, pageSize)); err != nil {
+			return nil, fmt.Errorf("map Go libc override data: %w", err)
+		}
+	}
 	if err := memory.Map(processStackBase, make([]byte, processStackSize)); err != nil {
 		return nil, fmt.Errorf("map process stack: %w", err)
 	}
 	entry := mainImage.Base + info.Entry
+	guestUID := options.GuestUID
+	if guestUID <= 0 {
+		guestUID = 10000
+	}
+	guestGID := options.GuestGID
+	if guestGID <= 0 {
+		guestGID = guestUID
+	}
+	guestPID := options.GuestPID
+	if guestPID <= 0 {
+		guestPID = 1000
+	}
+	guestPPID := options.GuestPPID
+	if guestPPID <= 0 {
+		guestPPID = 1
+	}
 	stackPointer, err := buildInitialProcessStack(memory, processStackBase, processStackSize,
-		argv, envp, initialProcessAuxv(info, entry))
+		argv, envp, initialProcessAuxv(info, entry, uint64(uint32(guestUID)), uint64(uint32(guestGID))))
 	if err != nil {
 		return nil, err
+	}
+	if err := initializeProcessEnvironment(memory, libraries, stackPointer, len(argv)); err != nil {
+		return nil, fmt.Errorf("initialize Bionic environment pointer: %w", err)
 	}
 	usedBuiltins := make([]ProcessBuiltinLibrary, 0)
 	for _, node := range ordered {
@@ -292,12 +396,47 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 	if err != nil {
 		return nil, err
 	}
+	for index, override := range options.Overrides {
+		address := processImportOverrideBase + uint64(index)*16
+		if _, exists := imports[address]; exists {
+			return nil, fmt.Errorf("duplicate Go process function trampoline %#x", address)
+		}
+		function := override.Function
+		environment := append([]string(nil), envp...)
+		imports[address] = func(cpu *CPU) error { return function(cpu, environment) }
+	}
 	return &LinkedProcess{
 		Info: info, Interpreter: info.Interpreter, Main: mainImage, Libraries: libraries,
 		BuiltinLibraries: builtinList, Memory: memory, Entry: entry, StackPointer: stackPointer,
 		TLS: processTLSBase, Imports: imports, Filesystem: options.Filesystem,
-		WorkingDirectory: options.WorkingDirectory,
+		WorkingDirectory: options.WorkingDirectory, GuestUID: guestUID, GuestGID: guestGID,
+		GuestPID: guestPID, GuestPPID: guestPPID, linkOptions: options,
 	}, nil
+}
+
+func initializeProcessEnvironment(memory *Memory, libraries []*Image, stackPointer uint64, argc int) error {
+	if memory == nil || stackPointer == 0 || argc < 0 ||
+		uint64(argc+2) > math.MaxUint64/8 || stackPointer > math.MaxUint64-uint64(argc+2)*8 {
+		return fmt.Errorf("invalid initial environment vector")
+	}
+	environmentVector := stackPointer + uint64(argc+2)*8
+	for _, library := range libraries {
+		if library == nil {
+			continue
+		}
+		for symbol, definition := range library.DynamicSymbols {
+			if symbol.Name != "environ" && symbol.Name != "__environ" {
+				continue
+			}
+			if definition.Type != elf.STT_OBJECT || definition.Address == 0 {
+				continue
+			}
+			if err := memory.WriteUint(definition.Address, 8, environmentVector); err != nil {
+				return fmt.Errorf("write %s in %s: %w", symbol.Name, library.SONAME, err)
+			}
+		}
+	}
+	return nil
 }
 
 func initializeProcessThreadTLS(memory *Memory) error {
@@ -310,6 +449,9 @@ func initializeProcessThreadTLS(memory *Memory) error {
 	if err := memory.Map(processThreadBase, make([]byte, processTLSSize)); err != nil {
 		return fmt.Errorf("map single-thread Bionic state: %w", err)
 	}
+	if err := memory.Map(processBionicTLSBase, make([]byte, processBionicTLSSize)); err != nil {
+		return fmt.Errorf("map single-thread Bionic TLS state: %w", err)
+	}
 	// Bionic's AArch64 fast paths read the pthread state from TLS slot 1 and its
 	// thread-specific-data pointer from slot 5. The minimal process runner has a
 	// single guest thread, so both slots point at its zeroed pthread storage.
@@ -318,6 +460,11 @@ func initializeProcessThreadTLS(memory *Memory) error {
 	}
 	if err := memory.WriteUint(processTLSBase+40, 8, processThreadBase); err != nil {
 		return fmt.Errorf("initialize Bionic TLS-specific-data slot: %w", err)
+	}
+	// Bionic's pthread_internal_t points at its per-thread libc state. API 26 libc
+	// stores passwd/group lookup buffers in this block, among other thread-local data.
+	if err := memory.WriteUint(processThreadBase+0xb00, 8, processBionicTLSBase); err != nil {
+		return fmt.Errorf("initialize Bionic libc thread state: %w", err)
 	}
 	return nil
 }
@@ -332,17 +479,244 @@ func RunLinkedProcess(process *LinkedProcess) (*ProcessResult, error) {
 	cpu := NewCPU(process.Memory)
 	cpu.Imports = process.Imports
 	cpu.TLS = process.TLS
-	result := &ProcessResult{}
-	if err := cpu.Run(process.Entry, process.StackPointer, func(cpu *CPU, immediate uint16) (bool, error) {
-		if immediate != 0 {
-			return false, fmt.Errorf("unsupported SVC immediate %#x", immediate)
-		}
-		return handleProcessSyscallWithFilesystem(cpu, result, process.Filesystem, process.WorkingDirectory)
-	}); err != nil {
-		return nil, err
+	result := &ProcessResult{WorkingDirectory: process.WorkingDirectory,
+		GuestUID: process.GuestUID, GuestGID: process.GuestGID,
+		GuestPID: process.GuestPID, GuestPPID: process.GuestPPID,
+		terminal: process.linkOptions.Terminal, terminalRows: process.linkOptions.TerminalRows,
+		terminalColumns: process.linkOptions.TerminalColumns, terminalEcho: process.linkOptions.Terminal,
+		terminalCanonical: process.linkOptions.Terminal}
+	if process.linkOptions.MaxSteps > 0 && process.linkOptions.MaxSteps <= maxProcessInstructionLimit {
+		cpu.MaxSteps = process.linkOptions.MaxSteps
 	}
-	result.Steps = cpu.Steps
+	if process.linkOptions.processIDs == nil {
+		process.linkOptions.processIDs = &guestProcessIDAllocator{next: process.GuestPID + 1, count: 1}
+	}
+	if err := cpu.Run(process.Entry, process.StackPointer, func(cpu *CPU, immediate uint16) (bool, error) {
+		return runLinkedProcessSyscall(process, cpu, result, process.linkOptions.processIDs, 0, immediate)
+	}); err != nil {
+		pc := cpu.PC - 4
+		frameLR := uint64(0)
+		if cpu.X[29] <= math.MaxUint64-16 {
+			frameRecord := make([]byte, 16)
+			if readErr := cpu.Memory.Read(cpu.X[29], frameRecord); readErr == nil {
+				frameLR = binary.LittleEndian.Uint64(frameRecord[8:16])
+			}
+		}
+		result.Steps = cpu.Steps
+		return result, fmt.Errorf("guest execution fault at %s (LR %s, frame-LR %s, callers %s): %w",
+			linkedProcessAddress(process, pc), linkedProcessAddress(process, cpu.X[30]),
+			linkedProcessAddress(process, frameLR), linkedProcessBacktrace(process, cpu), err)
+	}
+	if result.ExitCode == 0 {
+		result.FailedSyscall = ProcessSyscallFailure{}
+	}
+	result.Steps += cpu.Steps
+	if result.blocked {
+		result.execution = &LinkedProcessExecution{process: process, cpu: cpu, result: result,
+			ids: process.linkOptions.processIDs, stdoutOffset: len(result.Stdout), stderrOffset: len(result.Stderr)}
+	}
 	return result, nil
+}
+
+func runLinkedProcessSyscall(process *LinkedProcess, cpu *CPU, result *ProcessResult,
+	ids *guestProcessIDAllocator, depth int, immediate uint16) (bool, error) {
+	if immediate != 0 {
+		return false, fmt.Errorf("unsupported SVC immediate %#x", immediate)
+	}
+	number := cpu.X[8]
+	args := [4]uint64{cpu.X[0], cpu.X[1], cpu.X[2], cpu.X[3]}
+	var stop bool
+	var syscallErr error
+	switch number {
+	case linuxSysClone:
+		cpu.X[0], syscallErr = runLinkedProcessFork(process, cpu, result, ids, depth)
+	case linuxSysWait4:
+		cpu.X[0] = processWait4(cpu, result, int32(uint32(cpu.X[0])), cpu.X[1], cpu.X[2], cpu.X[3], resultChildren(result))
+	case linuxSysExecve:
+		cpu.X[0], stop, syscallErr = runLinkedProcessExec(process, cpu, result)
+	case linuxSysPselect6:
+		var wait *processWaitState
+		cpu.X[0], wait, result.blocked = processPselect6(cpu, result, cpu.X[0], cpu.X[1], cpu.X[2],
+			cpu.X[3], cpu.X[4], cpu.X[5])
+		if result.blocked {
+			result.pendingWait = wait
+			stop = true
+		}
+	default:
+		stop, syscallErr = handleProcessSyscallWithFilesystem(cpu, result, process.Filesystem, process.WorkingDirectory)
+	}
+	if syscallErr == nil && cpu.X[0] >= ^uint64(4094) {
+		errno := ^cpu.X[0] + 1
+		if number <= math.MaxUint16 && errno <= 4095 {
+			failure := ProcessSyscallFailure{Number: uint16(number), Errno: uint16(errno), Args: args}
+			switch number {
+			case linuxSysOpenAt, linuxSysNewfstatAt:
+				failure.Path, _ = readGuestCString(cpu.Memory, args[1], processMaxPathBytes)
+			case linuxSysFstat:
+				if file := result.openFiles[uint64(uint32(args[0]))]; file != nil {
+					failure.Path = file.path
+				}
+			case linuxSysExecve:
+				failure.Path, _ = readGuestCString(cpu.Memory, args[0], processMaxPathBytes)
+			}
+			result.FailedSyscall = failure
+		}
+	}
+	return stop, syscallErr
+}
+
+func runLinkedProcessExec(process *LinkedProcess, cpu *CPU, result *ProcessResult) (uint64, bool, error) {
+	filename, err := readGuestCString(cpu.Memory, cpu.X[0], processMaxPathBytes)
+	if err != nil {
+		return ^uint64(13), false, nil // -EFAULT
+	}
+	arguments, err := readGuestStringVector(cpu.Memory, cpu.X[1], processMaxArgs)
+	if err != nil {
+		return ^uint64(7), false, nil // -E2BIG
+	}
+	environment, err := readGuestStringVector(cpu.Memory, cpu.X[2], processMaxEnv)
+	if err != nil {
+		return ^uint64(7), false, nil // -E2BIG
+	}
+	if !path.IsAbs(filename) {
+		filename = path.Join(result.WorkingDirectory, filename)
+	}
+	filename = path.Clean(filename)
+	contents, err := readVirtualExecutable(process.Filesystem, filename)
+	if err != nil {
+		return uint64(negativeProcessErrno(err)), false, nil
+	}
+	if len(arguments) == 0 {
+		arguments = []string{filename}
+	}
+	linkOptions := process.linkOptions
+	linkOptions.Filesystem = process.Filesystem
+	linkOptions.WorkingDirectory = result.WorkingDirectory
+	linkOptions.ExecutablePath = filename
+	linkOptions.GuestUID = result.GuestUID
+	linkOptions.GuestGID = result.GuestGID
+	linkOptions.GuestPID = result.GuestPID
+	linkOptions.GuestPPID = result.GuestPPID
+	linkOptions.Terminal = result.terminal
+	linkOptions.TerminalRows = result.terminalRows
+	linkOptions.TerminalColumns = result.terminalColumns
+	request := VirtualSubprocessRequest{Executable: filename, WorkingDirectory: result.WorkingDirectory,
+		Arguments: arguments, Environment: environment, GuestUID: result.GuestUID,
+		GuestPID: result.GuestPID, GuestPPID: result.GuestPPID, Filesystem: process.Filesystem,
+		Terminal: result.terminal, TerminalRows: result.terminalRows, TerminalColumns: result.terminalColumns,
+		ProcessLinkOptions: &linkOptions}
+	var child virtualShellResult
+	if isELF(contents) {
+		child = runLinkedVirtualExecutableBytes(request, filename, arguments, contents)
+	} else {
+		child = runVirtualShell(request)
+	}
+	appendBoundedProcessOutput(&result.Stdout, child.stdout)
+	appendBoundedProcessOutput(&result.Stderr, child.stderr)
+	result.GuestELFAttempts = appendProcessGuestELFAttempts(result.GuestELFAttempts, child.guestELFs)
+	result.GuestSystemLogs = appendProcessGuestLogs(result.GuestSystemLogs, child.guestLogs)
+	result.Steps += child.steps
+	result.ExitCode = int32(child.exitCode)
+	result.FailedSyscall = ProcessSyscallFailure{}
+	return 0, true, nil
+}
+
+func readGuestStringVector(memory *Memory, address uint64, limit int) ([]string, error) {
+	if address == 0 {
+		return nil, nil
+	}
+	values := make([]string, 0)
+	for len(values) < limit {
+		if address > math.MaxUint64-uint64(len(values))*8 {
+			return nil, fmt.Errorf("guest string vector pointer overflow")
+		}
+		item, err := memory.ReadUint(address+uint64(len(values))*8, 8)
+		if err != nil {
+			return nil, err
+		}
+		if item == 0 {
+			return values, nil
+		}
+		value, err := readGuestCString(memory, item, processMaxStringBytes)
+		if err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+	}
+	return nil, fmt.Errorf("guest string vector exceeds %d entries", limit)
+}
+
+func negativeProcessErrno(err error) int {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return -2 // ENOENT
+	case errors.Is(err, fs.ErrPermission):
+		return -13 // EACCES
+	case errors.Is(err, ErrVirtualShellSourceTooLarge):
+		return -7 // E2BIG
+	default:
+		return -8 // ENOEXEC
+	}
+}
+
+func linkedProcessBacktrace(process *LinkedProcess, cpu *CPU) string {
+	if cpu == nil || cpu.Memory == nil {
+		return "unavailable"
+	}
+	frame := cpu.X[29]
+	addresses := make([]string, 0, 8)
+	for depth := 0; depth < 16 && frame != 0 && frame%16 == 0 && frame <= math.MaxUint64-16; depth++ {
+		record := make([]byte, 16)
+		if err := cpu.Memory.Read(frame, record); err != nil {
+			break
+		}
+		previous := binary.LittleEndian.Uint64(record[:8])
+		returnAddress := binary.LittleEndian.Uint64(record[8:])
+		if returnAddress == 0 {
+			break
+		}
+		label := linkedProcessAddress(process, returnAddress)
+		if strings.HasPrefix(label, "main+") && previous >= 8 {
+			savedGuard, savedErr := cpu.Memory.ReadUint(previous-8, 8)
+			tlsGuard, tlsErr := cpu.Memory.ReadUint(process.TLS+40, 8)
+			if savedErr == nil && tlsErr == nil {
+				label = fmt.Sprintf("%s(fp=%#x canary=%#x tls=%#x)", label, previous, savedGuard, tlsGuard)
+			}
+		}
+		addresses = append(addresses, label)
+		if previous <= frame {
+			break
+		}
+		frame = previous
+	}
+	if len(addresses) == 0 {
+		return "unavailable"
+	}
+	return strings.Join(addresses, " <- ")
+}
+
+func linkedProcessAddress(process *LinkedProcess, address uint64) string {
+	if process == nil {
+		return fmt.Sprintf("%#x", address)
+	}
+	images := make([]*Image, 0, len(process.Libraries)+1)
+	images = append(images, process.Main)
+	images = append(images, process.Libraries...)
+	for _, image := range images {
+		if image == nil || image.Base > math.MaxUint64-image.MinVAddr || image.Base > math.MaxUint64-image.MaxVAddr {
+			continue
+		}
+		start, end := image.Base+image.MinVAddr, image.Base+image.MaxVAddr
+		if address < start || address >= end {
+			continue
+		}
+		name := image.SONAME
+		if name == "" {
+			name = "main"
+		}
+		return fmt.Sprintf("%s+%#x", name, address-image.Base)
+	}
+	return fmt.Sprintf("unmapped:%#x", address)
 }
 
 func indexBuiltinLibraries(builtins []ProcessBuiltinLibrary) (map[string]*ProcessBuiltinLibrary, error) {

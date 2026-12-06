@@ -19,18 +19,22 @@ type virtualShellResult struct {
 	running    bool
 	session    *virtualShellSession
 	dispatched []VirtualShellCommandTrace
+	guestELFs  []VirtualGuestELFAttempt
+	guestLogs  []GuestSystemLogEntry
 	traceIndex int
 }
 
 // VirtualProcessResult is the bounded output of a one-shot command run by the Go shell guest.
 // It contains no host process handle and does not expose host files or environment variables.
 type VirtualProcessResult struct {
-	Stdout       []byte
-	Stderr       []byte
-	ExitCode     int
-	Steps        uint64
-	MissingPaths []string
-	Dispatched   []VirtualShellCommandTrace `json:"-"`
+	Stdout           []byte
+	Stderr           []byte
+	ExitCode         int
+	Steps            uint64
+	MissingPaths     []string
+	GuestELFAttempts []VirtualGuestELFAttempt   `json:"-"`
+	GuestSystemLogs  []GuestSystemLogEntry      `json:"-"`
+	Dispatched       []VirtualShellCommandTrace `json:"-"`
 }
 
 // RunVirtualProcess evaluates the supported subset of a one-shot shell request entirely in Go.
@@ -42,7 +46,9 @@ func RunVirtualProcess(request VirtualSubprocessRequest) VirtualProcessResult {
 	result := runVirtualShell(request)
 	return VirtualProcessResult{Stdout: result.stdout, Stderr: result.stderr, ExitCode: result.exitCode,
 		Steps: result.steps, MissingPaths: append([]string(nil), result.missing...),
-		Dispatched: cloneVirtualShellTrace(result.dispatched)}
+		GuestELFAttempts: append([]VirtualGuestELFAttempt(nil), result.guestELFs...),
+		GuestSystemLogs:  append([]GuestSystemLogEntry(nil), result.guestLogs...),
+		Dispatched:       cloneVirtualShellTrace(result.dispatched)}
 }
 
 func isELF(contents []byte) bool {
@@ -91,19 +97,75 @@ func runLinkedVirtualExecutableBytes(request VirtualSubprocessRequest, executabl
 	// Process syscalls must mutate the exact ROM from which the command was read.
 	options.Filesystem = request.Filesystem
 	options.ExecutablePath = cleanGuestExecutablePath(request.WorkingDirectory, executable)
+	if request.GuestPID > 0 {
+		options.GuestPID = request.GuestPID
+	}
+	if request.GuestPPID > 0 {
+		options.GuestPPID = request.GuestPPID
+	}
+	if options.GuestUID <= 0 {
+		options.GuestUID = request.GuestUID
+	}
+	if options.GuestUID <= 0 {
+		options.GuestUID = 10000
+	}
+	if options.GuestGID <= 0 {
+		options.GuestGID = options.GuestUID
+	}
 	if request.WorkingDirectory != "" {
 		options.WorkingDirectory = request.WorkingDirectory
 	}
+	if request.Terminal {
+		options.Terminal = true
+		options.TerminalRows = request.TerminalRows
+		options.TerminalColumns = request.TerminalColumns
+		if options.MaxSteps < terminalProcessInstructionLimit {
+			options.MaxSteps = terminalProcessInstructionLimit
+		}
+	}
 	linked, err := LinkDynamicProcess(contents, argv, request.Environment, options)
 	if err != nil {
-		return virtualShellResult{stderr: []byte(fmt.Sprintf("%s: guest ELF link failed: %v\n", executable, err)), exitCode: 126}
+		return virtualShellResult{stderr: []byte(fmt.Sprintf("%s: guest ELF link failed: %v\n", executable, err)), exitCode: 126,
+			guestELFs: []VirtualGuestELFAttempt{{Executable: options.ExecutablePath, ExitCode: 126}}}
 	}
 	result, err := RunLinkedProcess(linked)
+	var guestLogs []GuestSystemLogEntry
+	if options.guestLogs != nil {
+		guestLogs = options.guestLogs.snapshot()
+	}
 	if err != nil {
-		return virtualShellResult{stderr: []byte(fmt.Sprintf("%s: guest ELF execution failed: %v\n", executable, err)), exitCode: 126}
+		stderr := append([]byte(nil), result.Stderr...)
+		stderr = append(stderr, []byte(fmt.Sprintf("%s: guest ELF execution failed: %v\n", executable, err))...)
+		attempts := appendProcessGuestELFAttempts(result.GuestELFAttempts,
+			[]VirtualGuestELFAttempt{{Executable: options.ExecutablePath, ExitCode: 126, Steps: result.Steps}})
+		guestLogs = appendProcessGuestLogs(result.GuestSystemLogs, guestLogs)
+		return virtualShellResult{stdout: result.Stdout, stderr: stderr, exitCode: 126,
+			steps: result.Steps, guestELFs: attempts, guestLogs: guestLogs}
+	}
+	attempts := appendProcessGuestELFAttempts(result.GuestELFAttempts,
+		[]VirtualGuestELFAttempt{{Executable: options.ExecutablePath, ExitCode: int(result.ExitCode),
+			Steps: result.Steps, FailedSyscall: result.FailedSyscall}})
+	guestLogs = appendProcessGuestLogs(result.GuestSystemLogs, guestLogs)
+	if result.blocked && result.execution != nil {
+		session := &virtualShellSession{name: path.Base(executable), environment: make(map[string]string),
+			workingDir: result.WorkingDirectory, filesystem: request.Filesystem, processLink: request.ProcessLinkOptions,
+			guestUID: request.GuestUID, guestPID: request.GuestPID, guestPPID: request.GuestPPID,
+			terminal: request.Terminal, terminalRows: request.TerminalRows, terminalColumns: request.TerminalColumns,
+			linkedExecution: result.execution}
+		for _, entry := range request.Environment {
+			key, value, found := strings.Cut(entry, "=")
+			if found && key != "" {
+				session.environment[key] = value
+			}
+		}
+		return virtualShellResult{stdout: result.Stdout, stderr: result.Stderr, exitCode: int(result.ExitCode),
+			steps: result.Steps, missing: append([]string(nil), result.MissingPaths...), guestELFs: attempts,
+			guestLogs: guestLogs, running: true, session: session}
 	}
 	return virtualShellResult{stdout: result.Stdout, stderr: result.Stderr, exitCode: int(result.ExitCode),
-		steps: result.Steps, missing: append([]string(nil), result.MissingPaths...)}
+		steps: result.Steps, missing: append([]string(nil), result.MissingPaths...),
+		guestELFs: attempts,
+		guestLogs: guestLogs}
 }
 
 func environmentEntries(environment map[string]string) []string {
@@ -135,19 +197,48 @@ func isVirtualShellPositional(key string) bool {
 }
 
 type virtualShellSession struct {
-	name         string
-	environment  map[string]string
-	workingDir   string
-	filesystem   VirtualFileSystem
-	processLink  *ProcessLinkOptions
-	guestUID     int32
-	scriptDepth  int
-	positional   []string
-	input        []byte
-	lastStatus   int
-	exitCode     int
-	exited       bool
-	ignoreNextLF bool
+	name               string
+	environment        map[string]string
+	workingDir         string
+	filesystem         VirtualFileSystem
+	processLink        *ProcessLinkOptions
+	guestUID           int32
+	guestPID           int32
+	guestPPID          int32
+	terminal           bool
+	terminalRows       uint16
+	terminalColumns    uint16
+	scriptDepth        int
+	positional         []string
+	input              []byte
+	lastStatus         int
+	exitCode           int
+	exited             bool
+	ignoreNextLF       bool
+	linkedExecution    *LinkedProcessExecution
+	subprocessRecord   int
+	subprocessRecorded bool
+}
+
+func virtualShellProcessIdentity(session *virtualShellSession) (pid, ppid int32) {
+	if session == nil || session.guestPID <= 0 {
+		pid = 1000
+	} else {
+		pid = session.guestPID
+	}
+	if session == nil || session.guestPPID <= 0 {
+		ppid = 1
+	} else {
+		ppid = session.guestPPID
+	}
+	return pid, ppid
+}
+
+func virtualShellChildPID(parentPID int32) int32 {
+	if parentPID < 1 || parentPID == int32(^uint32(0)>>1) {
+		return 1001
+	}
+	return parentPID + 1
 }
 
 var virtualAndroidProperties = []struct{ key, value string }{
@@ -269,7 +360,9 @@ func runVirtualShell(request VirtualSubprocessRequest) virtualShellResult {
 	}
 	workingDirectory = path.Clean(workingDirectory)
 	session := &virtualShellSession{name: name, environment: environment, workingDir: workingDirectory,
-		filesystem: request.Filesystem, processLink: request.ProcessLinkOptions, guestUID: request.GuestUID}
+		filesystem: request.Filesystem, processLink: request.ProcessLinkOptions, guestUID: request.GuestUID,
+		guestPID: request.GuestPID, guestPPID: request.GuestPPID, terminal: request.Terminal,
+		terminalRows: request.TerminalRows, terminalColumns: request.TerminalColumns}
 	if !hasCommand && scriptPath == "" {
 		return virtualShellResult{stdout: []byte("$ "), running: true, session: session}
 	}
@@ -303,7 +396,9 @@ func runVirtualShell(request VirtualSubprocessRequest) virtualShellResult {
 	} else {
 		result = session.execute(script)
 	}
-	session.exited = true
+	if !result.running {
+		session.exited = true
+	}
 	return result
 }
 
@@ -366,7 +461,7 @@ func (session *virtualShellSession) writeInput(input []byte) (virtualShellResult
 			combined.stdout = append(combined.stdout, result.stdout...)
 			combined.stderr = append(combined.stderr, result.stderr...)
 			combined.exitCode = result.exitCode
-			if !session.exited {
+			if !session.exited && !result.running {
 				combined.stdout = append(combined.stdout, '$', ' ')
 			}
 		case '\b', 0x7f:
@@ -392,7 +487,7 @@ func (session *virtualShellSession) writeInput(input []byte) (virtualShellResult
 				combined.stdout = append(combined.stdout, result.stdout...)
 				combined.stderr = append(combined.stderr, result.stderr...)
 				combined.exitCode = result.exitCode
-				if !session.exited {
+				if !session.exited && !result.running {
 					combined.stdout = append(combined.stdout, '$', ' ')
 				}
 			}

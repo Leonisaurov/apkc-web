@@ -128,10 +128,10 @@ func (files *testVirtualWorkingDirFiles) Stat(path string) (VirtualPathInfo, err
 	const root = "/data/data/com.termux/files/usr"
 	if path == root || strings.HasPrefix(path, root+"/") {
 		if files.directories[path] {
-			return VirtualPathInfo{IsDir: true}, nil
+			return VirtualPathInfo{IsDir: true, UID: 10000, GID: 10000}, nil
 		}
 		if _, exists := files.testVirtualFiles[path]; exists {
-			return VirtualPathInfo{IsExecutable: files.executable[path]}, nil
+			return VirtualPathInfo{IsExecutable: files.executable[path], UID: 10000, GID: 10000}, nil
 		}
 		return VirtualPathInfo{}, fs.ErrNotExist
 	}
@@ -213,6 +213,85 @@ func TestVirtualBashCommandSubstitutionMergesStderrAndStripsTrailingNewlines(t *
 	if len(result.Dispatched) < 1 || result.Dispatched[0].Name != "id" ||
 		len(result.Dispatched[0].Options) != 0 {
 		t.Fatalf("command dispatch trace = %+v", result.Dispatched)
+	}
+}
+
+func TestVirtualBashSourcesGuestProfileWithTildeAndReturn(t *testing.T) {
+	const scriptPath = "/data/data/com.termux/files/usr/bin/profile-test.sh"
+	const profilePath = "/data/data/com.termux/files/home/.bashrc"
+	files := testVirtualFiles{
+		scriptPath:  []byte("#!/system/bin/bash\n. ~/.bashrc inner\nprintf '%s|%s|%s|%s\\n' \"$ANSWER\" \"$SOURCED_ARG\" \"$1\" \"$HOME\"\n"),
+		profilePath: []byte("ANSWER=loaded\nSOURCED_ARG=$1\nreturn 7\nANSWER=late\n"),
+	}
+	result := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: scriptPath, Arguments: []string{scriptPath, "outer"},
+		Environment: []string{"HOME=/data/data/com.termux/files/home"}, Filesystem: files,
+	})
+	if result.ExitCode != 0 || string(result.Stdout) != "loaded|inner|outer|/data/data/com.termux/files/home\n" || len(result.Stderr) != 0 {
+		t.Fatalf("sourced profile result = stdout %q stderr %q exit %d", result.Stdout, result.Stderr, result.ExitCode)
+	}
+}
+
+func TestVirtualBashTestChecksGuestOwnerAndGroup(t *testing.T) {
+	const scriptPath = "/data/data/com.termux/files/usr/bin/owner-test.sh"
+	const filePath = "/data/data/com.termux/files/usr/etc/termux/profile"
+	files := &testVirtualWorkingDirFiles{
+		testVirtualOwnerExecuteFiles: testVirtualOwnerExecuteFiles{testVirtualFiles: testVirtualFiles{
+			scriptPath: []byte("#!/system/bin/bash\nif [ -G " + filePath + " ] && [ -O " + filePath + " ]; then echo owned; else exit 9; fi\n"),
+			filePath:   []byte("profile"),
+		}},
+		directories: map[string]bool{}, executable: map[string]bool{},
+	}
+	result := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: scriptPath, Arguments: []string{scriptPath}, GuestUID: 10000, Filesystem: files,
+	})
+	if result.ExitCode != 0 || string(result.Stdout) != "owned\n" || len(result.Stderr) != 0 {
+		t.Fatalf("owner/group test = stdout %q stderr %q exit %d", result.Stdout, result.Stderr, result.ExitCode)
+	}
+}
+
+func TestCompareDebianVersions(t *testing.T) {
+	tests := []struct {
+		left, right string
+		want        int
+	}{
+		{left: "0.118.3", right: "0.119.0", want: -1},
+		{left: "1.0~rc1", right: "1.0", want: -1},
+		{left: "1.0", right: "1.0-0", want: 0},
+		{left: "2:1.0", right: "10:1.0", want: -1},
+		{left: "1.10", right: "1.9", want: 1},
+		{left: "1.0-2", right: "1.0-1", want: 1},
+		{left: "1.01", right: "1.1", want: 0},
+	}
+	for _, test := range tests {
+		got, err := compareDebianVersions(test.left, test.right)
+		if err != nil || got != test.want {
+			t.Errorf("compareDebianVersions(%q, %q) = %d, %v; want %d", test.left, test.right, got, err, test.want)
+		}
+	}
+	if _, err := compareDebianVersions("", "1.0"); err == nil {
+		t.Fatal("empty version operand was accepted")
+	}
+}
+
+func TestVirtualBashLoginBuiltinsAndDevNullRedirection(t *testing.T) {
+	const workDir = "/data/data/com.termux/files/usr"
+	const filePath = workDir + "/etc/bash.bashrc"
+	filesystem := &testVirtualWorkingDirFiles{
+		testVirtualOwnerExecuteFiles: testVirtualOwnerExecuteFiles{
+			testVirtualFiles: testVirtualFiles{filePath: []byte("fixture")},
+		},
+		directories: map[string]bool{workDir: true, workDir + "/etc": true},
+	}
+	script := "printf hidden 1>/dev/null; test -f " + filePath + " && printf 'found\\n'; " +
+		"for item in one two; do printf '%s\\n' \"$item\"; break; done; command -v printf; exec"
+	result := RunVirtualProcess(VirtualSubprocessRequest{
+		Executable: "/system/bin/sh", WorkingDirectory: workDir,
+		Arguments: []string{"sh", "-c", script}, Environment: []string{"PATH=/system/bin"},
+		Filesystem: filesystem,
+	})
+	if result.ExitCode != 0 || string(result.Stdout) != "found\none\nprintf\n" || len(result.Stderr) != 0 {
+		t.Fatalf("login builtins result = stdout %q stderr %q exit %d", result.Stdout, result.Stderr, result.ExitCode)
 	}
 }
 

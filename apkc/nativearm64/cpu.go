@@ -9,22 +9,70 @@ import (
 	"github.com/ajinasokan/apkc/internal/arm64asm"
 )
 
-// Memory is a small, bounded guest address space. Mappings are byte slices owned by the caller;
-// it never exposes guest pointers to the host process.
-type Memory struct{ regions []memoryRegion }
-
-type memoryRegion struct {
-	base uint64
-	data []byte
+// Memory is a bounded guest address space. Regular mappings are byte slices owned by the caller;
+// anonymous reservations use zero-filled pages allocated on first write. It never exposes guest
+// pointers to the host process.
+type Memory struct {
+	regions     []memoryRegion
+	sparseBytes uint64
+	sparseLimit uint64
 }
 
-func NewMemory() *Memory { return &Memory{} }
+type memoryRegion struct {
+	base        uint64
+	size        uint64
+	data        []byte
+	pages       map[uint64][]byte
+	copyOnWrite bool
+}
+
+const maxSparseMemoryResidentBytes = uint64(256 << 20)
+
+func NewMemory() *Memory { return &Memory{sparseLimit: maxSparseMemoryResidentBytes} }
+
+// Clone creates a fork-style address-space snapshot. Dense mappings are shared until either
+// address space writes them; sparse anonymous pages are copied because their allocation is already
+// proportional to bytes the guest touched.
+func (m *Memory) Clone() (*Memory, error) {
+	if m == nil {
+		return nil, fmt.Errorf("cannot clone nil guest memory")
+	}
+	clone := &Memory{sparseLimit: m.sparseLimit, sparseBytes: m.sparseBytes,
+		regions: append([]memoryRegion(nil), m.regions...)}
+	for i := range m.regions {
+		if m.regions[i].pages != nil {
+			pages := make(map[uint64][]byte, len(m.regions[i].pages))
+			for offset, page := range m.regions[i].pages {
+				pages[offset] = append([]byte(nil), page...)
+			}
+			clone.regions[i].pages = pages
+			continue
+		}
+		m.regions[i].copyOnWrite = true
+		clone.regions[i].copyOnWrite = true
+	}
+	return clone, nil
+}
 
 func (m *Memory) Map(base uint64, data []byte) error {
 	if err := m.checkMap(base, len(data)); err != nil {
 		return err
 	}
-	m.regions = append(m.regions, memoryRegion{base: base, data: data})
+	m.regions = append(m.regions, memoryRegion{base: base, size: uint64(len(data)), data: data})
+	return nil
+}
+
+// Reserve adds a page-aligned zero-filled guest range without allocating its full virtual size.
+// Backing pages are materialized only when the guest writes them and remain subject to a strict
+// per-process resident-memory limit.
+func (m *Memory) Reserve(base, size uint64) error {
+	if size == 0 || base%pageSize != 0 || size%pageSize != 0 {
+		return fmt.Errorf("invalid sparse guest reservation %#x+%d", base, size)
+	}
+	if err := m.checkMapRange(base, size); err != nil {
+		return err
+	}
+	m.regions = append(m.regions, memoryRegion{base: base, size: size, pages: make(map[uint64][]byte)})
 	return nil
 }
 
@@ -39,10 +87,13 @@ func (m *Memory) Grow(base uint64, size int) error {
 		if region.base != base {
 			continue
 		}
-		if size < len(region.data) {
-			return fmt.Errorf("guest region at %#x cannot shrink from %d to %d bytes", base, len(region.data), size)
+		if region.pages != nil {
+			return fmt.Errorf("sparse guest region at %#x cannot grow in place", base)
 		}
-		if size == len(region.data) {
+		if uint64(size) < region.size {
+			return fmt.Errorf("guest region at %#x cannot shrink from %d to %d bytes", base, region.size, size)
+		}
+		if uint64(size) == region.size {
 			return nil
 		}
 		if uint64(size) > math.MaxUint64-base {
@@ -53,7 +104,7 @@ func (m *Memory) Grow(base uint64, size int) error {
 			if j == i {
 				continue
 			}
-			otherEnd := other.base + uint64(len(other.data))
+			otherEnd := other.base + other.size
 			if base < otherEnd && other.base < end {
 				return fmt.Errorf("grown guest mapping [%#x,%#x) overlaps [%#x,%#x)",
 					base, end, other.base, otherEnd)
@@ -62,6 +113,7 @@ func (m *Memory) Grow(base uint64, size int) error {
 		grown := make([]byte, size)
 		copy(grown, region.data)
 		region.data = grown
+		region.size = uint64(size)
 		return nil
 	}
 	return fmt.Errorf("guest region at %#x is not mapped", base)
@@ -77,22 +129,36 @@ func (m *Memory) Unmap(base, size uint64) error {
 	end := base + size
 	remaining := make([]memoryRegion, 0, len(m.regions)+1)
 	for _, region := range m.regions {
-		regionEnd := region.base + uint64(len(region.data))
+		regionEnd := region.base + region.size
 		if base >= regionEnd || region.base >= end {
 			remaining = append(remaining, region)
 			continue
 		}
+		if region.pages != nil && (base%pageSize != 0 || end%pageSize != 0) {
+			return fmt.Errorf("sparse guest unmap range must be page aligned")
+		}
 		if region.base < base {
 			leftEnd := base
-			left := append([]byte(nil), region.data[:leftEnd-region.base]...)
-			remaining = append(remaining, memoryRegion{base: region.base, data: left})
+			if region.pages == nil {
+				left := append([]byte(nil), region.data[:int(leftEnd-region.base)]...)
+				remaining = append(remaining, memoryRegion{base: region.base, size: leftEnd - region.base, data: left})
+			} else {
+				remaining = append(remaining, memoryRegion{base: region.base, size: leftEnd - region.base,
+					pages: selectSparsePages(region.pages, region.base, leftEnd)})
+			}
 		}
 		if regionEnd > end {
-			right := append([]byte(nil), region.data[end-region.base:]...)
-			remaining = append(remaining, memoryRegion{base: end, data: right})
+			if region.pages == nil {
+				right := append([]byte(nil), region.data[int(end-region.base):]...)
+				remaining = append(remaining, memoryRegion{base: end, size: regionEnd - end, data: right})
+			} else {
+				remaining = append(remaining, memoryRegion{base: end, size: regionEnd - end,
+					pages: selectSparsePages(region.pages, end, regionEnd)})
+			}
 		}
 	}
 	m.regions = remaining
+	m.recountSparseBytes()
 	return nil
 }
 
@@ -100,12 +166,16 @@ func (m *Memory) checkMap(base uint64, size int) error {
 	if size <= 0 {
 		return fmt.Errorf("cannot map an empty guest region")
 	}
-	if uint64(size) > math.MaxUint64-base {
+	return m.checkMapRange(base, uint64(size))
+}
+
+func (m *Memory) checkMapRange(base, size uint64) error {
+	if size == 0 || size > math.MaxUint64-base {
 		return fmt.Errorf("guest mapping overflows address space")
 	}
-	end := base + uint64(size)
+	end := base + size
 	for _, r := range m.regions {
-		re := r.base + uint64(len(r.data))
+		re := r.base + r.size
 		if base < re && r.base < end {
 			return fmt.Errorf("guest mapping [%#x,%#x) overlaps [%#x,%#x)", base, end, r.base, re)
 		}
@@ -113,7 +183,7 @@ func (m *Memory) checkMap(base uint64, size int) error {
 	return nil
 }
 
-func (m *Memory) region(addr uint64, size int) (*memoryRegion, int, error) {
+func (m *Memory) region(addr uint64, size int) (*memoryRegion, uint64, error) {
 	if size < 0 {
 		return nil, 0, fmt.Errorf("negative guest memory size")
 	}
@@ -125,27 +195,58 @@ func (m *Memory) region(addr uint64, size int) (*memoryRegion, int, error) {
 			continue
 		}
 		off := addr - r.base
-		if off <= uint64(len(r.data)) && uint64(size) <= uint64(len(r.data))-off {
-			return r, int(off), nil
+		if off <= r.size && uint64(size) <= r.size-off {
+			return r, off, nil
 		}
 	}
-	// The real Bionic allocator used by Termux can form an internal heap lookup pointer with
-	// bit 55 set. Treat it as an alias only when clearing that bit resolves to an existing guest
-	// mapping; this never creates a mapping or widens the guest address space.
-	if addr&(1<<55) != 0 {
-		untagged := addr &^ (1 << 55)
+	// The real Bionic allocator used by Termux can form internal heap lookup pointers with bit 54
+	// or bit 55 set. Treat each as an alias only when clearing that bit resolves to an existing
+	// guest mapping; this never creates a mapping or widens the guest address space.
+	for _, tagBit := range []uint{55, 54} {
+		if addr&(uint64(1)<<tagBit) == 0 {
+			continue
+		}
+		untagged := addr &^ (uint64(1) << tagBit)
 		for i := range m.regions {
 			r := &m.regions[i]
 			if untagged < r.base {
 				continue
 			}
 			off := untagged - r.base
-			if off <= uint64(len(r.data)) && uint64(size) <= uint64(len(r.data))-off {
-				return r, int(off), nil
+			if off <= r.size && uint64(size) <= r.size-off {
+				return r, off, nil
 			}
 		}
 	}
 	return nil, 0, fmt.Errorf("unmapped guest address range %#x+%d", addr, size)
+}
+
+// Covers reports whether a guest range is fully backed by existing mappings, including when it
+// spans adjacent regions. It does not expose or change the mapped bytes.
+func (m *Memory) Covers(addr, size uint64) bool {
+	addr &= 0x00ffffffffffffff
+	if size == 0 || size > math.MaxUint64-addr {
+		return false
+	}
+	end := addr + size
+	for cursor := addr; cursor < end; {
+		var coveredUntil uint64
+		for _, region := range m.regions {
+			regionEnd := region.base + region.size
+			if cursor >= region.base && cursor < regionEnd {
+				coveredUntil = regionEnd
+				break
+			}
+		}
+		if coveredUntil == 0 {
+			return false
+		}
+		if coveredUntil > end {
+			coveredUntil = end
+		}
+		cursor = coveredUntil
+	}
+	return true
 }
 
 func (m *Memory) Read(addr uint64, dst []byte) error {
@@ -153,7 +254,11 @@ func (m *Memory) Read(addr uint64, dst []byte) error {
 	if err != nil {
 		return err
 	}
-	copy(dst, r.data[off:off+len(dst)])
+	if r.pages == nil {
+		copy(dst, r.data[int(off):int(off)+len(dst)])
+		return nil
+	}
+	readSparsePages(r, off, dst)
 	return nil
 }
 
@@ -162,8 +267,103 @@ func (m *Memory) Write(addr uint64, src []byte) error {
 	if err != nil {
 		return err
 	}
-	copy(r.data[off:off+len(src)], src)
+	if r.pages == nil {
+		if r.copyOnWrite {
+			data := append([]byte(nil), r.data...)
+			r.data = data
+			r.copyOnWrite = false
+		}
+		copy(r.data[int(off):int(off)+len(src)], src)
+		return nil
+	}
+	if err := m.ensureSparsePages(r, off, uint64(len(src))); err != nil {
+		return err
+	}
+	writeSparsePages(r, off, src)
 	return nil
+}
+
+func readSparsePages(region *memoryRegion, offset uint64, dst []byte) {
+	for len(dst) > 0 {
+		address := region.base + offset
+		pageBase := address &^ (pageSize - 1)
+		pageOffset := address - pageBase
+		chunkSize := int(pageSize - pageOffset)
+		if chunkSize > len(dst) {
+			chunkSize = len(dst)
+		}
+		if page := region.pages[pageBase]; page == nil {
+			clear(dst[:chunkSize])
+		} else {
+			copy(dst[:chunkSize], page[int(pageOffset):int(pageOffset)+chunkSize])
+		}
+		dst = dst[chunkSize:]
+		offset += uint64(chunkSize)
+	}
+}
+
+func writeSparsePages(region *memoryRegion, offset uint64, src []byte) {
+	for len(src) > 0 {
+		address := region.base + offset
+		pageBase := address &^ (pageSize - 1)
+		pageOffset := address - pageBase
+		chunkSize := int(pageSize - pageOffset)
+		if chunkSize > len(src) {
+			chunkSize = len(src)
+		}
+		copy(region.pages[pageBase][int(pageOffset):int(pageOffset)+chunkSize], src[:chunkSize])
+		src = src[chunkSize:]
+		offset += uint64(chunkSize)
+	}
+}
+
+func (m *Memory) ensureSparsePages(region *memoryRegion, offset, size uint64) error {
+	if size == 0 {
+		return nil
+	}
+	first := (region.base + offset) &^ (pageSize - 1)
+	last := (region.base + offset + size - 1) &^ (pageSize - 1)
+	missing := uint64(0)
+	for pageBase := first; ; pageBase += pageSize {
+		if region.pages[pageBase] == nil {
+			missing++
+		}
+		if pageBase == last {
+			break
+		}
+	}
+	if missing > (m.sparseLimit-m.sparseBytes)/pageSize {
+		return fmt.Errorf("sparse guest memory exceeds resident limit of %d bytes", m.sparseLimit)
+	}
+	for pageBase := first; ; pageBase += pageSize {
+		if region.pages[pageBase] == nil {
+			region.pages[pageBase] = make([]byte, int(pageSize))
+			m.sparseBytes += pageSize
+		}
+		if pageBase == last {
+			break
+		}
+	}
+	return nil
+}
+
+func selectSparsePages(pages map[uint64][]byte, start, end uint64) map[uint64][]byte {
+	selected := make(map[uint64][]byte)
+	for address, page := range pages {
+		if address >= start && address < end {
+			selected[address] = page
+		}
+	}
+	return selected
+}
+
+func (m *Memory) recountSparseBytes() {
+	m.sparseBytes = 0
+	for _, region := range m.regions {
+		for range region.pages {
+			m.sparseBytes += pageSize
+		}
+	}
 }
 
 func (m *Memory) ReadUint(addr uint64, size int) (uint64, error) {
@@ -314,6 +514,20 @@ func (c *CPU) Run(entry, stackPointer uint64, syscalls SyscallHandler) error {
 	c.syscallHandler = syscalls
 	c.halted = false
 	defer func() { c.syscallHandler = nil }()
+	return c.runFromState(syscalls)
+}
+
+// runFromState continues an explicitly copied CPU state, as used by the cooperative fork model.
+func (c *CPU) runFromState(syscalls SyscallHandler) error {
+	if c.Memory == nil {
+		return fmt.Errorf("AArch64 CPU has no guest memory")
+	}
+	if syscalls == nil {
+		return fmt.Errorf("AArch64 process requires an explicit syscall handler")
+	}
+	c.syscallHandler = syscalls
+	c.halted = false
+	defer func() { c.syscallHandler = nil }()
 	for c.Steps < c.MaxSteps {
 		if c.halted {
 			return nil
@@ -445,6 +659,12 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	rd, rn, rm := int(w&31), int((w>>5)&31), int((w>>16)&31)
 	if op == "LD1" {
 		return c.execSIMDStructureLoad(w, rn, rm, rd)
+	}
+	if op == "LD1R" {
+		return c.execSIMDLoadReplicate(w, rn, rd)
+	}
+	if op == "USHL" || op == "SSHL" {
+		return c.execSIMDShiftByVector(w, op, rd, rn, rm)
 	}
 	if op == "CMEQ" {
 		return c.execVectorCompareEqual(w, rn, rm, rd)
@@ -940,14 +1160,18 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		c.setAddSubFlags(a, b, result, true, width)
 		return true, nil
 	}
-	if op == "CCMP" { // conditional compare, immediate or register form
+	if op == "CCMP" || op == "CCMN" { // conditional compare, immediate or register form
 		cond := uint8((w >> 12) & 15)
 		if c.condition(cond) {
 			a, b := readX(rn), uint64((w>>16)&31)
 			if w&(1<<11) == 0 { // bit 11 selects the immediate form
 				b = readX(rm)
 			}
-			c.setAddSubFlags(a, b, a-b, true, width)
+			if op == "CCMP" {
+				c.setAddSubFlags(a, b, a-b, true, width)
+			} else {
+				c.setAddSubFlags(a, b, a+b, false, width)
+			}
 		} else {
 			nzcv := uint8(w & 15)
 			c.N = nzcv&8 != 0
@@ -1159,6 +1383,57 @@ func (c *CPU) execSIMDStructureLoad(w uint32, rn, rm, firstVector int) (bool, er
 			c.X[rn] += increment
 		}
 	}
+	return true, nil
+}
+
+func (c *CPU) execSIMDLoadReplicate(w uint32, rn, vectorReg int) (bool, error) {
+	elementBytes := 1 << ((w >> 10) & 3)
+	vectorBytes := 8
+	if w&(1<<30) != 0 {
+		vectorBytes = 16
+	}
+	address := c.X[rn]
+	if rn == 31 {
+		address = c.SP
+	}
+	var element [8]byte
+	if err := c.Memory.Read(address, element[:elementBytes]); err != nil {
+		return true, fmt.Errorf("LD1R read element at %#x: %w", address, err)
+	}
+	var output Vector
+	for offset := 0; offset < vectorBytes; offset += elementBytes {
+		copy(output[offset:offset+elementBytes], element[:elementBytes])
+	}
+	c.V[vectorReg] = output
+	return true, nil
+}
+
+func (c *CPU) execSIMDShiftByVector(w uint32, op string, rd, rn, rm int) (bool, error) {
+	elementBytes := 1 << ((w >> 22) & 3)
+	vectorBytes := 8
+	if w&(1<<30) != 0 {
+		vectorBytes = 16
+	}
+	elementBits := elementBytes * 8
+	mask := bitRangeMask(elementBits)
+	var output Vector
+	for offset := 0; offset < vectorBytes; offset += elementBytes {
+		value := readVectorLane(c.V[rn], offset, elementBytes) & mask
+		shift := signExtend(readVectorLane(c.V[rm], offset, elementBytes), uint(elementBits))
+		var shifted uint64
+		switch {
+		case shift >= int64(elementBits) || shift <= -int64(elementBits):
+			shifted = 0
+		case shift >= 0:
+			shifted = (value << uint(shift)) & mask
+		case op == "SSHL":
+			shifted = uint64(signExtend(value, uint(elementBits))>>uint(-shift)) & mask
+		default:
+			shifted = value >> uint(-shift)
+		}
+		writeVectorLane(&output, offset, elementBytes, shifted)
+	}
+	c.V[rd] = output
 	return true, nil
 }
 
@@ -1536,7 +1811,8 @@ func (c *CPU) execUnsignedMem(w uint32, readBase func(int) uint64, write func(in
 	}
 	v, e := c.Memory.ReadUint(addr, elem)
 	if e != nil {
-		return e
+		return fmt.Errorf("integer memory operation %#x base x%d=%#x offset=%#x address=%#x dst/src x%d: %w",
+			w, rn, readBase(rn), uint64((w>>10)&0xfff)*uint64(elem), addr, rt, e)
 	}
 	if load {
 		bits := 0
@@ -1690,6 +1966,89 @@ func vectorElementSize(w uint32) int {
 	}
 }
 func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int) uint64, readV func(int, int) uint64, write func(int, uint64, int), writeV func(int, int, uint64)) (bool, error) {
+	if op == "FCVTZU" || op == "FCVTZS" {
+		integerWidth := 4
+		if w&(1<<31) != 0 {
+			integerWidth = 8
+		}
+		floatWidth := 4
+		if w&(1<<22) != 0 {
+			floatWidth = 8
+		}
+		var value float64
+		if floatWidth == 4 {
+			value = float64(math.Float32frombits(uint32(readV(rn, 4))))
+		} else {
+			value = math.Float64frombits(readV(rn, 8))
+		}
+		var result uint64
+		if op == "FCVTZU" {
+			limit := math.Ldexp(1, integerWidth*8)
+			if math.IsNaN(value) || value <= 0 {
+				result = 0
+			} else if value >= limit {
+				if integerWidth == 4 {
+					result = math.MaxUint32
+				} else {
+					result = math.MaxUint64
+				}
+			} else {
+				result = uint64(math.Trunc(value))
+			}
+		} else {
+			limit := math.Ldexp(1, integerWidth*8-1)
+			if math.IsNaN(value) {
+				result = 0
+			} else if value >= limit {
+				if integerWidth == 4 {
+					result = math.MaxInt32
+				} else {
+					result = math.MaxInt64
+				}
+			} else if value <= -limit {
+				if integerWidth == 4 {
+					result = uint64(uint32(1 << 31))
+				} else {
+					result = uint64(1 << 63)
+				}
+			} else if integerWidth == 4 {
+				result = uint64(uint32(int32(math.Trunc(value))))
+			} else {
+				result = uint64(int64(math.Trunc(value)))
+			}
+		}
+		write(rd, result, integerWidth*8)
+		return true, nil
+	}
+	if op == "UCVTF" || op == "SCVTF" {
+		integerWidth := 4
+		if w&(1<<31) != 0 {
+			integerWidth = 8
+		}
+		floatWidth := 4
+		if w&(1<<22) != 0 {
+			floatWidth = 8
+		}
+		integer := readX(rn)
+		var value float64
+		if op == "SCVTF" {
+			if integerWidth == 4 {
+				value = float64(int32(integer))
+			} else {
+				value = float64(int64(integer))
+			}
+		} else if integerWidth == 4 {
+			value = float64(uint32(integer))
+		} else {
+			value = float64(integer)
+		}
+		if floatWidth == 4 {
+			writeV(rd, 4, uint64(math.Float32bits(float32(value))))
+		} else {
+			writeV(rd, 8, math.Float64bits(value))
+		}
+		return true, nil
+	}
 	if op == "FCVT" {
 		switch w & 0xfffffc00 {
 		case 0x1e22c000: // FCVT Dd, Sn
@@ -2069,22 +2428,16 @@ func bitRangeMask(bits int) uint64 {
 	return (uint64(1) << bits) - 1
 }
 func rotateRight(v uint64, amount uint, width int) uint64 {
-	if width == 32 {
-		v = uint64(uint32(v))
-		amount %= 32
-		return uint64(bitsRotateRight32(uint32(v), amount))
+	if width <= 0 || width > 64 {
+		return 0
 	}
-	amount %= 64
+	mask := bitRangeMask(width)
+	v &= mask
+	amount %= uint(width)
 	if amount == 0 {
 		return v
 	}
-	return (v >> amount) | (v << (64 - amount))
-}
-func bitsRotateRight32(v uint32, amount uint) uint32 {
-	if amount == 0 {
-		return v
-	}
-	return (v >> amount) | (v << (32 - amount))
+	return ((v >> amount) | (v << (uint(width) - amount))) & mask
 }
 
 func decodeBitmask(w uint32, width int) (uint64, bool) {

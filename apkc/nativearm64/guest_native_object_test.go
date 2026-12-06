@@ -1402,6 +1402,55 @@ func TestGuestJNINewObjectArrayPreservesTypeElementsAndLocalLifetime(t *testing.
 	}
 }
 
+func TestGuestJNIGetObjectArrayElementMaterializesDEXStrings(t *testing.T) {
+	runtime, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := runtime.memory.ReadUint(runtime.JNIEnvHandle(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	function, err := runtime.memory.ReadUint(table+uint64(173*8), 8)
+	if err != nil || function == 0 {
+		t.Fatalf("JNIEnv.GetObjectArrayElement entry=%#x error=%v", function, err)
+	}
+	array := &nativeObjectArrayFixture{values: []any{"termux", "terminal 🦦"}}
+	arrayRef, err := runtime.NewObjectRef(array, "[Ljava/lang/String;")
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := runtime.BeginLocalRefFrame()
+	defer runtime.EndLocalRefFrame(frame)
+	get := func(index uint64) uint64 {
+		t.Helper()
+		value, callErr := runtime.Call(function, []uint64{runtime.JNIEnvHandle(), arrayRef, index}, nil)
+		if callErr != nil {
+			t.Fatalf("GetObjectArrayElement(%d): %v", index, callErr)
+		}
+		return value
+	}
+	first := get(0)
+	identity, ok := runtime.ObjectRef(first)
+	javaString, isString := identity.(*GuestString)
+	if !ok || !isString || javaString.String() != "termux" || runtime.objectRefs[first].class != "java/lang/String" {
+		t.Fatalf("first String[] element: identity=%T %#v class=%q", identity, identity, runtime.objectRefs[first].class)
+	}
+	if _, ok := array.values[0].(*GuestString); !ok {
+		t.Fatalf("String[] did not retain Java object identity after JNI access: %T %#v", array.values[0], array.values[0])
+	}
+	firstAgain := get(0)
+	if !runtime.IsSameObject(first, firstAgain) {
+		t.Fatalf("re-reading a DEX String[] element changed Java identity: %#x != %#x", first, firstAgain)
+	}
+	second := get(1)
+	identity, ok = runtime.ObjectRef(second)
+	javaString, isString = identity.(*GuestString)
+	if !ok || !isString || javaString.String() != "terminal 🦦" {
+		t.Fatalf("UTF-16 String[] element: identity=%T %#v", identity, identity)
+	}
+}
+
 func TestGuestJNIObjectArrayChecksRuntimeAssignability(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

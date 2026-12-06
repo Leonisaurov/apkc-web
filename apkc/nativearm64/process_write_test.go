@@ -99,6 +99,17 @@ func (files *testWritableProcessFiles) WriteProcessFile(path string, contents []
 	return nil
 }
 
+func (files *testWritableProcessFiles) ChmodProcessFile(path string, mode uint32) error {
+	if files.directories[path] {
+		return fmt.Errorf("guest path %q: %w", path, syscall.EISDIR)
+	}
+	if _, ok := files.files[path]; !ok {
+		return fmt.Errorf("guest path %q: %w", path, fs.ErrNotExist)
+	}
+	files.modes[path] = mode
+	return nil
+}
+
 func (files *testWritableProcessFiles) RemoveFile(path string) error {
 	if files.directories[path] {
 		return fmt.Errorf("guest path %q: %w", path, syscall.EISDIR)

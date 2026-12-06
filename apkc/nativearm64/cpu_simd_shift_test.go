@@ -56,3 +56,29 @@ func TestAArch64AdvSIMDShiftLeftImmediate(t *testing.T) {
 		})
 	}
 }
+
+func TestAArch64AdvSIMDUnsignedVariableShift(t *testing.T) {
+	const entry = uint64(0x1000)
+	memory := NewMemory()
+	code := make([]byte, 4)
+	binary.LittleEndian.PutUint32(code, 0x6ea24400) // ushl v0.4s, v0.4s, v2.4s
+	if err := memory.Map(entry, code); err != nil {
+		t.Fatal(err)
+	}
+	cpu := NewCPU(memory)
+	cpu.PC = entry
+	for lane, value := range []uint32{1, 0x80000000, 0x12345678, 0xffffffff} {
+		binary.LittleEndian.PutUint32(cpu.V[0][lane*4:], value)
+	}
+	for lane, shift := range []int32{1, -1, 32, -1} {
+		binary.LittleEndian.PutUint32(cpu.V[2][lane*4:], uint32(shift))
+	}
+	if err := cpu.step(); err != nil {
+		t.Fatal(err)
+	}
+	for lane, want := range []uint32{2, 0x40000000, 0, 0x7fffffff} {
+		if got := binary.LittleEndian.Uint32(cpu.V[0][lane*4:]); got != want {
+			t.Errorf("USHL lane %d=%#x; want %#x", lane, got, want)
+		}
+	}
+}

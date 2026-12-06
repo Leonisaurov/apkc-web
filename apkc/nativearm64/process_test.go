@@ -30,7 +30,7 @@ func TestBuildInitialProcessStackHasArgvEnvpAndAuxv(t *testing.T) {
 		t.Fatal(err)
 	}
 	info := &ExecutableInfo{ProgramHeaderVA: 0x40, ProgramHeaderSz: 56, ProgramHeaders: 1}
-	auxv := initialProcessAuxv(info, 0x40001000)
+	auxv := initialProcessAuxv(info, 0x40001000, 10000, 10000)
 	stackPointer, err := buildInitialProcessStack(memory, base, 4096,
 		[]string{"guest", "--check"}, []string{"MODE=test"}, auxv)
 	if err != nil {

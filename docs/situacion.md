@@ -2753,3 +2753,43 @@ El modelo no publica terminales: la carga de la Activity y de su DSO no prueba q
 `createSubprocess` en Chromium ni ejecuta el PIE Termux desde la terminal UI. La fixture API 26
 contiene solo `libc.so`, no es un sistema completo y no se distribuye con Studio. Evidencia:
 [§609](evidencia/210-termux-apk-bionic-dso-chromium.md).
+
+## §610 — El segundo stage Termux ejecuta coreutils ARM64 en Go/WASM
+
+La prueba `TestTermuxAPKIniciaYEnlazaSuServicio` usa la APK oficial v0.118.3 ARM64 y un perfil
+API 26 con `libc.so` real. La Activity enlaza el servicio y crea `TerminalSession` FD 64/PID 1000.
+El bootstrap de segunda etapa termina con código 0: `update-alternatives --install`, `mkdir`,
+`rm` y `cp` se ejecutan como ELFs ARM64 invitados bajo el linker Go y dejan los cambios en la ROM
+privada. `cp -a` conserva el DSO real `libtermux-exec-direct-ld-preload.so` de 53.432 bytes, modo
+`0644`, SHA-256 `d5b6b3c481f3a818487ed18d6ae2defaade2b1164b699f023a0a54eb9a717353`.
+
+La inicialización de Bionic pidió un `mmap` anónimo de 4 GiB. La memoria Go ahora reserva rangos
+virtuales sparse y crea páginas de 4 KiB al escribir, con límite residente de 256 MiB por proceso;
+se valida escritura al final de los 4 GiB y liberación por `munmap`. La prueba nativa tarda 1,9 s y
+la prueba del APK bajo Go/WASM/Node, 7,3 s. `go test -count=1 ./nativearm64` y los focos WASM de
+memoria, syscalls y JNI pasan.
+
+El proceso `login` de la Activity todavía termina en 127: la shell AST no implementa las
+redirecciones ni los builtins `test`, `break`, `command` y `exec` que usa el script de login. La
+prueba mide Go/WASM bajo Node, no una PTY conectada al DOM/Chromium. El perfil solo contiene una
+libc; no demuestra una instalación completa, ejecución del DSO preload, `execve`/hijos, carga
+general de `libdl`, ART ni otros ABI. Reproducción y detalle: [§610](evidencia/211-termux-coreutils-elf-go-wasm.md).
+
+
+## §611 — ELF reanudable tras espera PTY
+
+`pselect6` puede ceder un ELF ARM64 que espera entrada PTY y `LinkedProcessExecution.Resume` continúa
+el mismo CPU, registros, memoria y descriptores. Las pruebas cubren pausa/entrada/reanudación,
+`clone(SIGCHLD)`/`wait4` limitado y overrides Go para `time`, `localtime_r` y directivas comunes de
+`strftime`. El PIE Termux `update-alternatives` con Bionic API 26 también pasa desde
+`Runtime.exec`/`ProcessBuilder.start` en Go nativo y WASM/Node: `--help` entrega 2.429 bytes;
+`--install` ejecuta 130.031 instrucciones y persiste estado, log y dos enlaces. La prueba integrada
+no atraviesa `pselect6`; esa capacidad se midió por separado.
+
+El WASM de producción mide 24.076.240 bytes, SHA-256
+`6c72aae353a573f8a6d3c6669c63c5203ef75731d342a0837dbda933b8482a59` y gzip `-9 -n` de 5.861.050
+bytes. La suite Go amplia pasó con seis exclusiones por `android-stub-34-full.jar`, `APK_FDROID` o
+`preview-post.json` ausentes. El login de Termux aún sale 127 y la PTY no está enlazada al DOM; el
+perfil solo trae `libc.so`. `clone`/`wait4`/`execve` y el `strftime` son subconjuntos acotados. No
+implica soporte general de Termux, ART, JNI completo, AAB, Godot ni Compose. Reproducción y límites:
+[§611](evidencia/212-termux-pselect6-resume.md).

@@ -10,6 +10,59 @@ import (
 	"testing"
 )
 
+func TestProcessLinkerAcceptsFilenameOnlyGuestLibrarySONAME(t *testing.T) {
+	if err := validateProcessDependencySONAME("libandroid-support.so", ""); err != nil {
+		t.Fatalf("filename-resolved Android support DSO without DT_SONAME was rejected: %v", err)
+	}
+	if err := validateProcessDependencySONAME("libc.so", "libm.so"); err == nil ||
+		!strings.Contains(err.Error(), `dependency libc.so resolved to ELF SONAME "libm.so"`) {
+		t.Fatalf("conflicting guest library SONAME error=%v", err)
+	}
+}
+
+func TestInitializeProcessThreadTLSConnectsBionicPerThreadState(t *testing.T) {
+	memory := NewMemory()
+	if err := initializeProcessThreadTLS(memory); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		address uint64
+		want    uint64
+	}{
+		{address: processTLSBase + 8, want: processThreadBase},
+		{address: processTLSBase + 40, want: processThreadBase},
+		{address: processThreadBase + 0xb00, want: processBionicTLSBase},
+	} {
+		got, err := memory.ReadUint(test.address, 8)
+		if err != nil || got != test.want {
+			t.Fatalf("TLS pointer at %#x=%#x error=%v; want %#x", test.address, got, err, test.want)
+		}
+	}
+	if err := memory.WriteUint(processBionicTLSBase+0x2718, 1, 0x5a); err != nil {
+		t.Fatalf("Bionic per-thread libc state does not cover passwd lookup slot: %v", err)
+	}
+}
+
+func TestInitializeProcessEnvironmentPointsBionicAtInitialStackVector(t *testing.T) {
+	memory := NewMemory()
+	if err := memory.Map(0x1000, make([]byte, 0x100)); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Map(0x3000, make([]byte, 8)); err != nil {
+		t.Fatal(err)
+	}
+	libc := &Image{SONAME: "libc.so", DynamicSymbols: map[SymbolVersion]DynamicSymbol{
+		{Name: "environ"}: {Address: 0x3000, Type: elf.STT_OBJECT},
+	}}
+	if err := initializeProcessEnvironment(memory, []*Image{libc}, 0x1000, 2); err != nil {
+		t.Fatal(err)
+	}
+	got, err := memory.ReadUint(0x3000, 8)
+	if err != nil || got != 0x1020 {
+		t.Fatalf("libc environ=%#x error=%v; want initial envp vector %#x", got, err, uint64(0x1020))
+	}
+}
+
 func TestLinkRealTermuxPIEThroughBionicDependencyGraph(t *testing.T) {
 	termuxPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE")
 	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
@@ -199,14 +252,19 @@ func TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker(t *testing.T) 
 		t.Fatalf("shell-to-ELF process result: exit=%d steps=%d stdout=%q stderr=%q",
 			result.ExitCode, result.Steps, string(result.Stdout), string(result.Stderr))
 	}
+	if len(result.GuestELFAttempts) != 1 ||
+		result.GuestELFAttempts[0].Executable != prefix+"/bin/update-alternatives" ||
+		result.GuestELFAttempts[0].ExitCode != 0 || result.GuestELFAttempts[0].Steps < 12_000 {
+		t.Fatalf("shell-to-ELF attempt trace=%+v; want one successful Termux ELF run", result.GuestELFAttempts)
+	}
 	if linkOptions.SystemProfile != profile || profile.Identity() != "android-api26-arm64-v8a" ||
 		!equalStrings(profile.LibraryNames(), []string{"libc.so"}) ||
 		string(files.files[prefix+"/lib/libc.so"]) != "application ROM must not replace system libc" {
 		t.Fatalf("Android system profile resolution changed app ROM state: profile=%q libraries=%v",
 			profile.Identity(), profile.LibraryNames())
 	}
-	t.Logf("shell dispatched and executed real Termux ELF through %s without consuming app ROM libc: exit=%d, %d ARM64 instructions, %d output bytes",
-		profile.Identity(), result.ExitCode, result.Steps, len(result.Stdout))
+	t.Logf("shell dispatched real Termux ELF through %s without consuming app ROM libc: exit=%d, %d ARM64 instructions (%d in ELF), %d output bytes",
+		profile.Identity(), result.ExitCode, result.Steps, result.GuestELFAttempts[0].Steps, len(result.Stdout))
 }
 
 func TestAndroidGuestSystemProfileRejectsInvalidIdentityAndNonPlatformSONAME(t *testing.T) {
@@ -373,8 +431,9 @@ func TestNewGuestProcessLinkOptionsResolvesOnlyNamedGuestLibraries(t *testing.T)
 	}}
 	options := NewGuestProcessLinkOptions(files, prefix, prefix+"/bin/probe")
 	if options.Filesystem != files || options.WorkingDirectory != prefix || options.OpenLibrary == nil ||
-		len(options.Builtins) != 1 || options.Builtins[0].SONAME != "libdl.so" {
-		t.Fatalf("guest link options do not carry bounded filesystem and libdl profile: %+v", options)
+		len(options.Builtins) != 2 || options.Builtins[0].SONAME != "libdl.so" ||
+		options.Builtins[1].SONAME != "liblog.so" || options.guestLogs == nil {
+		t.Fatalf("guest link options do not carry bounded filesystem, libdl and Go liblog providers: %+v", options)
 	}
 	contents, err := options.OpenLibrary(ProcessLibraryRequest{
 		Needed: "libexample.so", RunPath: []string{prefix + "/lib"},
@@ -395,6 +454,31 @@ func TestNewGuestProcessLinkOptionsResolvesOnlyNamedGuestLibraries(t *testing.T)
 	if _, err := options.OpenLibrary(ProcessLibraryRequest{Needed: "libhost.so", RunPath: []string{"/system/lib64"}}); err == nil ||
 		!strings.Contains(err.Error(), "bounded guest library paths") {
 		t.Fatalf("unavailable system library error = %v; want bounded guest-path failure", err)
+	}
+}
+
+func TestAndroidGuestLiblogBuffersWritesInGo(t *testing.T) {
+	logs := &guestSystemLogStore{}
+	builtin := androidGuestLiblog(logs)
+	writeSymbol := builtin.Exports[SymbolVersion{Name: "__android_log_buf_write"}]
+	write := builtin.Functions[writeSymbol.Address]
+	if write == nil || writeSymbol.Address == 0 {
+		t.Fatal("Go liblog provider did not export __android_log_buf_write")
+	}
+	memory := NewMemory()
+	if err := memory.Map(0x1000, []byte("Termux\x00tty attached\x00")); err != nil {
+		t.Fatal(err)
+	}
+	cpu := NewCPU(memory)
+	cpu.X[0], cpu.X[1], cpu.X[2], cpu.X[3] = 3, 4, 0x1000, 0x1007
+	if err := write(cpu); err != nil {
+		t.Fatalf("Go liblog write callback: %v", err)
+	}
+	entries := logs.snapshot()
+	if cpu.X[0] != 1 || len(entries) != 1 || entries[0] != (GuestSystemLogEntry{
+		Function: "__android_log_buf_write", Buffer: 3, Priority: 4, Tag: "Termux", Message: "tty attached",
+	}) {
+		t.Fatalf("Go liblog result: return=%d entries=%+v", cpu.X[0], entries)
 	}
 }
 

@@ -66,6 +66,92 @@ func TestGuestMemoryResolvesBionicHeapLookupAliasOnlyForMappedMemory(t *testing.
 	if err := memory.Read(0x0080000075500000, read[:]); err == nil {
 		t.Fatal("unmapped bit-55 lookup resolved outside guest mappings")
 	}
+	if err := memory.Read(0x0040000074401958, read[:]); err != nil || string(read[:]) != "bionic!\x00" {
+		t.Fatalf("tagged bit-54 Bionic heap lookup=%q err=%v", read[:], err)
+	}
+	if err := memory.Read(0x0040000075500000, read[:]); err == nil {
+		t.Fatal("unmapped bit-54 lookup resolved outside guest mappings")
+	}
+}
+
+func TestGuestMemoryReservesLargeRangesWithResidentPagesOnDemand(t *testing.T) {
+	const base = uint64(0x74000000)
+	const size = uint64(4 << 30)
+	memory := NewMemory()
+	if err := memory.Reserve(base, size); err != nil {
+		t.Fatalf("reserve 4 GiB guest range: %v", err)
+	}
+	if !memory.Covers(base, size) {
+		t.Fatal("large sparse guest range is not fully mapped")
+	}
+	if memory.sparseBytes != 0 {
+		t.Fatalf("reservation committed %d resident bytes before guest writes", memory.sparseBytes)
+	}
+	if value, err := memory.ReadUint(base+size-8, 8); err != nil || value != 0 {
+		t.Fatalf("uncommitted guest memory read=%#x err=%v, want zero-filled", value, err)
+	}
+	if err := memory.WriteUint(base+size-8, 8, 0xfeedbeef); err != nil {
+		t.Fatalf("write at end of sparse guest range: %v", err)
+	}
+	if value, err := memory.ReadUint(base+size-8, 8); err != nil || value != 0xfeedbeef {
+		t.Fatalf("sparse guest memory readback=%#x err=%v", value, err)
+	}
+	if memory.sparseBytes != pageSize {
+		t.Fatalf("sparse guest write committed %d bytes, want one page (%d)", memory.sparseBytes, pageSize)
+	}
+	if err := memory.Unmap(base+size-pageSize, pageSize); err != nil {
+		t.Fatalf("unmap resident sparse page: %v", err)
+	}
+	if memory.sparseBytes != 0 || memory.Covers(base+size-pageSize, pageSize) {
+		t.Fatalf("sparse unmap retained %d resident bytes or mapped tail", memory.sparseBytes)
+	}
+	if !memory.Covers(base, size-pageSize) {
+		t.Fatal("partial sparse unmap damaged the preceding reservation")
+	}
+}
+
+func TestGuestMemoryEnforcesSparseResidentPageLimit(t *testing.T) {
+	const base = uint64(0x75000000)
+	memory := NewMemory()
+	memory.sparseLimit = pageSize
+	if err := memory.Reserve(base, 2*pageSize); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Write(base, make([]byte, 2*pageSize)); err == nil {
+		t.Fatal("sparse write committed more pages than the resident limit")
+	}
+	if memory.sparseBytes != 0 {
+		t.Fatalf("rejected sparse write partially committed %d resident bytes", memory.sparseBytes)
+	}
+}
+
+func TestGuestMemoryCloneUsesCopyOnWriteForDenseMappings(t *testing.T) {
+	memory := NewMemory()
+	if err := memory.Map(0x1000, []byte{1, 2, 3, 4}); err != nil {
+		t.Fatal(err)
+	}
+	child, err := memory.Clone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Write(0x1001, []byte{9}); err != nil {
+		t.Fatal(err)
+	}
+	parentValue, err := memory.ReadUint(0x1001, 1)
+	if err != nil || parentValue != 2 {
+		t.Fatalf("child write changed parent memory: value=%d error=%v", parentValue, err)
+	}
+	childValue, err := child.ReadUint(0x1001, 1)
+	if err != nil || childValue != 9 {
+		t.Fatalf("child memory=%d error=%v; want 9", childValue, err)
+	}
+	if err := memory.Write(0x1002, []byte{8}); err != nil {
+		t.Fatal(err)
+	}
+	childValue, err = child.ReadUint(0x1002, 1)
+	if err != nil || childValue != 3 {
+		t.Fatalf("parent write changed child memory: value=%d error=%v", childValue, err)
+	}
 }
 
 func TestCPUConditionalCompareSupportsRegisterAndImmediateForms(t *testing.T) {
@@ -75,6 +161,7 @@ func TestCPUConditionalCompareSupportsRegisterAndImmediateForms(t *testing.T) {
 		left        uint64
 		right       uint64
 		carry       bool
+		zero        bool
 		wantNZCV    [4]bool
 	}{
 		{name: "ccmp w register", instruction: 0x7a432040, left: 0x100000005, right: 5, carry: true, wantNZCV: [4]bool{false, true, true, false}},
@@ -82,6 +169,8 @@ func TestCPUConditionalCompareSupportsRegisterAndImmediateForms(t *testing.T) {
 		{name: "ccmp w immediate", instruction: 0x7a43284a, left: 3, carry: true, wantNZCV: [4]bool{false, true, true, false}},
 		{name: "ccmp x immediate", instruction: 0xfa43284a, left: 3, carry: true, wantNZCV: [4]bool{false, true, true, false}},
 		{name: "ccmp failed condition uses fallback flags", instruction: 0x7a43204a, left: 5, right: 5, wantNZCV: [4]bool{true, false, true, false}},
+		{name: "ccmn x immediate", instruction: 0xba410844, left: 0, zero: true, wantNZCV: [4]bool{false, false, false, false}},
+		{name: "ccmn failed condition uses fallback flags", instruction: 0xba410844, left: 0, wantNZCV: [4]bool{false, true, false, false}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -94,7 +183,7 @@ func TestCPUConditionalCompareSupportsRegisterAndImmediateForms(t *testing.T) {
 			cpu := NewCPU(memory)
 			cpu.PC = 0x1000
 			cpu.X[2], cpu.X[3] = test.left, test.right
-			cpu.C = test.carry
+			cpu.C, cpu.Z = test.carry, test.zero
 			if err := cpu.step(); err != nil {
 				t.Fatal(err)
 			}
@@ -150,6 +239,30 @@ func TestCPULD1LoadsTwoVectorsAndPostIncrementsBase(t *testing.T) {
 	}
 	if cpu.X[2] != 0x3020 {
 		t.Fatalf("LD1 post-indexed base=%#x; want %#x", cpu.X[2], uint64(0x3020))
+	}
+}
+
+func TestCPULD1RReplicatesLoadedElementAcrossVector(t *testing.T) {
+	memory := NewMemory()
+	var code [4]byte
+	binary.LittleEndian.PutUint32(code[:], 0x4d40c900) // ld1r {v0.4s}, [x8]
+	if err := memory.Map(0x1000, code[:]); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Map(0x3000, []byte{0x78, 0x56, 0x34, 0x12}); err != nil {
+		t.Fatal(err)
+	}
+	cpu := NewCPU(memory)
+	cpu.PC, cpu.X[8] = 0x1000, 0x3000
+	cpu.V[0] = Vector{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+		0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
+	if err := cpu.step(); err != nil {
+		t.Fatal(err)
+	}
+	want := Vector{0x78, 0x56, 0x34, 0x12, 0x78, 0x56, 0x34, 0x12,
+		0x78, 0x56, 0x34, 0x12, 0x78, 0x56, 0x34, 0x12}
+	if cpu.V[0] != want {
+		t.Fatalf("LD1R vector=%x; want %x", cpu.V[0], want)
 	}
 }
 
@@ -375,6 +488,29 @@ func TestAArch64RegisterOffsetByteLoads(t *testing.T) {
 	}
 }
 
+func TestCPULogicalImmediateRotatesWithinEightBitElement(t *testing.T) {
+	memory := NewMemory()
+	code := make([]byte, 8)
+	words := []uint32{
+		0x7201c0a5, // ands w5, w5, #0x80808080
+		0xd65f03c0, // ret
+	}
+	for index, word := range words {
+		binary.LittleEndian.PutUint32(code[index*4:], word)
+	}
+	if err := memory.Map(0x1000, code); err != nil {
+		t.Fatal(err)
+	}
+	cpu := NewCPU(memory)
+	if _, err := cpu.Call(0x1000, 0x2000, 0x4000,
+		[]uint64{0, 0, 0, 0, 0, 0xff010100}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if cpu.X[5] != 0x80000000 || cpu.Z {
+		t.Fatalf("ANDS result=%#x Z=%v; want 0x80000000 with Z clear", cpu.X[5], cpu.Z)
+	}
+}
+
 func TestAArch64ExtractAliasRotateRight(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -427,6 +563,67 @@ func TestAArch64ScalarFloatWidthConversions(t *testing.T) {
 		}
 		if got := math.Float32frombits(binary.LittleEndian.Uint32(cpu.V[0][:4])); got != 1.5 {
 			t.Fatalf("FCVT S0,D1=%v, want 1.5", got)
+		}
+	})
+}
+
+func TestAArch64UnsignedAndSignedIntegerToFloatConversions(t *testing.T) {
+	t.Run("unsigned X to single", func(t *testing.T) {
+		cpu := NewCPU(NewMemory())
+		cpu.X[0] = 1<<32 + 3
+		handled, err := cpu.exec(0x9e230000, "UCVTF", 0x1000) // ucvtf s0, x0
+		if err != nil || !handled {
+			t.Fatalf("UCVTF handled=%v error=%v", handled, err)
+		}
+		if got := math.Float32frombits(binary.LittleEndian.Uint32(cpu.V[0][:4])); got != float32(1<<32+3) {
+			t.Fatalf("UCVTF S0,X0=%v; want float32 conversion of 2^32+3", got)
+		}
+	})
+	t.Run("unsigned X to double", func(t *testing.T) {
+		cpu := NewCPU(NewMemory())
+		cpu.X[1] = ^uint64(0)
+		handled, err := cpu.exec(0x9e630020, "UCVTF", 0x1000) // ucvtf d0, x1
+		if err != nil || !handled {
+			t.Fatalf("UCVTF handled=%v error=%v", handled, err)
+		}
+		if got, want := math.Float64frombits(binary.LittleEndian.Uint64(cpu.V[0][:8])), float64(^uint64(0)); got != want {
+			t.Fatalf("UCVTF D0,X1=%v; want %v", got, want)
+		}
+	})
+	t.Run("signed W to double", func(t *testing.T) {
+		cpu := NewCPU(NewMemory())
+		cpu.X[1] = uint64(uint32(0xfffffffd))
+		handled, err := cpu.exec(0x1e620020, "SCVTF", 0x1000) // scvtf d0, w1
+		if err != nil || !handled {
+			t.Fatalf("SCVTF handled=%v error=%v", handled, err)
+		}
+		if got := math.Float64frombits(binary.LittleEndian.Uint64(cpu.V[0][:8])); got != -3 {
+			t.Fatalf("SCVTF D0,W1=%v; want -3", got)
+		}
+	})
+}
+
+func TestAArch64FloatToIntegerConversionsRoundTowardZero(t *testing.T) {
+	t.Run("single to unsigned X", func(t *testing.T) {
+		cpu := NewCPU(NewMemory())
+		binary.LittleEndian.PutUint32(cpu.V[0][:4], math.Float32bits(123.75))
+		handled, err := cpu.exec(0x9e390000, "FCVTZU", 0x1000) // fcvtzu x0, s0
+		if err != nil || !handled {
+			t.Fatalf("FCVTZU handled=%v error=%v", handled, err)
+		}
+		if cpu.X[0] != 123 {
+			t.Fatalf("FCVTZU X0,S0=%d; want 123", cpu.X[0])
+		}
+	})
+	t.Run("double to signed W", func(t *testing.T) {
+		cpu := NewCPU(NewMemory())
+		binary.LittleEndian.PutUint64(cpu.V[1][:8], math.Float64bits(-123.75))
+		handled, err := cpu.exec(0x1e780020, "FCVTZS", 0x1000) // fcvtzs w0, d1
+		if err != nil || !handled {
+			t.Fatalf("FCVTZS handled=%v error=%v", handled, err)
+		}
+		if int32(cpu.X[0]) != -123 {
+			t.Fatalf("FCVTZS W0,D1=%d; want -123", int32(cpu.X[0]))
 		}
 	})
 }

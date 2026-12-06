@@ -24,8 +24,13 @@ func NewGuestProcessLinkOptionsWithSystemProfile(filesystem VirtualFileSystem, w
 	workingDirectory = cleanGuestWorkingDirectory(workingDirectory)
 	executable = cleanGuestExecutablePath(workingDirectory, executable)
 	builtins := []ProcessBuiltinLibrary{}
+	var guestLogs *guestSystemLogStore
 	if profile == nil || !profile.HasLibrary("libdl.so") {
 		builtins = append(builtins, androidGuestLibdl())
+	}
+	if profile == nil || !profile.HasLibrary("liblog.so") {
+		guestLogs = &guestSystemLogStore{}
+		builtins = append(builtins, androidGuestLiblog(guestLogs))
 	}
 	return ProcessLinkOptions{
 		OpenLibrary: func(request ProcessLibraryRequest) ([]byte, error) {
@@ -86,6 +91,8 @@ func NewGuestProcessLinkOptionsWithSystemProfile(filesystem VirtualFileSystem, w
 			return nil, fmt.Errorf("%s has no bounded guest library search paths", request.Needed)
 		},
 		Builtins:         builtins,
+		Overrides:        androidGuestTimeOverrides(),
+		guestLogs:        guestLogs,
 		SystemProfile:    profile,
 		Filesystem:       filesystem,
 		WorkingDirectory: workingDirectory,
