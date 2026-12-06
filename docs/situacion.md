@@ -2959,3 +2959,15 @@ camino del run conduce a esa página sin mapbit asignado. La reproducción vuelv
 `free`
 134 antes del input PTY; Bash secundario sigue buscando `=oreutils` y termina 127. Evidencia:
 [§622](evidencia/223-termux-bionic-tcache-origin.md).
+
+## §623 — El alias ARM64 MNEG desplazaba metadata de jemalloc
+
+El free(0x72c27870) se originaba en un MNEG ejecutado por arena_dalloc_bin_locked_impl. El emulador
+trataba el acumulador XZR como producto simple y omitía la negación. Para la página 14, jemalloc
+debía calcular el metadata del run de la página 13 en 0x72c01010; el resultado incorrecto apuntaba
+a 0x72c019d0, correspondiente a la página 39. MNEG W/X quedó corregido y cubierto en
+TestAArch64MultiplyAccumulateAndMulAlias.
+
+La prueba de la APK Termux pasa en Go nativo y WASM/Node: printf se ejecuta a través de la PTY y
+Bash sigue vivo tras recibir el comando. La búsqueda secundaria de =oreutils aún termina 127 y la
+interfaz Studio/Chromium todavía no controla esta PTY. Evidencia: [§623](evidencia/224-termux-bionic-mneg-run-pointer.md).

@@ -661,16 +661,23 @@ func TestAArch64MultiplyAccumulateAndMulAlias(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		word uint32
+		op   string
 		want uint64
 	}{
 		{name: "mul w", word: 0x1b0a7d68, want: 42},
-		{name: "madd x", word: 0x9b0a3168, want: 47}, // x8 = x11*x10 + x12
-		{name: "msub x", word: 0x9b0ab168, want: 37}, // x8 = x11*x10 - x12
+		{name: "madd x", word: 0x9b0a3168, want: 47},                      // x8 = x11*x10 + x12
+		{name: "msub x", word: 0x9b0ab168, want: 37},                      // x8 = x11*x10 - x12
+		{name: "mneg x", word: 0x9b0afd68, op: "MNEG", want: ^uint64(41)}, // x8 = -(x11*x10)
+		{name: "mneg w", word: 0x1b0afd68, op: "MNEG", want: 0xffffffd6},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cpu := NewCPU(NewMemory())
 			cpu.X[11], cpu.X[10], cpu.X[12] = 6, 7, 5
-			handled, err := cpu.exec(test.word, "MUL", 0x1000)
+			op := test.op
+			if op == "" {
+				op = "MUL"
+			}
+			handled, err := cpu.exec(test.word, op, 0x1000)
 			if err != nil || !handled {
 				t.Fatalf("multiply handled=%v error=%v", handled, err)
 			}

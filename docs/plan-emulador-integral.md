@@ -594,23 +594,15 @@ comportamiento; fallos con stack y método de DEX identificables.
    hilo. §618 añade `statfs`/`fstatfs` sobre la VFS y `getsockname`/`getpeername` para AF_UNIX. §619
    inicializa el puntero Bionic `alternate_signal_stack` y modela `sigaltstack(132)` con guardia sin
    mapear, tamaño mínimo AArch64, estado heredable al clonar y limpieza del TID principal al salir; la
-entrega de señales no existe. La APK
-   real ahora completa bootstrap y crea `TerminalSession` FD 64/PID 1000 en nativo y WASM/Node; Bash
-   termina durante el arranque con 134 al liberar `0x72c27870`, y el test falla antes de inyectar
-   input. §620 identifica que la entrada jemalloc de esa página vale cero desde el retorno de
-   `malloc(6)` hasta `free`, pero aún no explica por qué no se escribió. §621 demuestra otro defecto:
-   TPIDR_EL0 estaba desplazado 16 bytes respecto al ABI API 26 y ya se corrigió; la prueba Termux
-   sigue roja, así que no se atribuye a ese cambio el mapbit cero. §622 demuestra que `malloc(6)` toma
-   `0x72c27870` del bin tcache de 8 bytes tras un refill; el `STR` se ubica en
-   `je_arena_tcache_fill_small+0x104`. La traza dinámica sigue la búsqueda `RBIT`/`CLZ` de la bitmap
-   del run y omite el fallback `arena_bin_malloc_hard`. El cálculo del puntero selecciona la página
-   `0x27`, pero los stores de mapbits observados llegan a las páginas 13–15; la entrada
-   `0x72c00148` queda
-   sin escribir. Sigue sin explicar por qué la consulta de mapbits lee cero. También busca `=oreutils` y
-   una ejecución secundaria termina 127. No llamar ejecución interactiva al eco de input. Próximo:
-   seguir el estado/creación del run y comparar sus bitmap, mapbits y escrituras antes del refill;
-   después corregir la búsqueda de comando y hacer que `printf` se ejecute
-   por PTY y Bash siga viva; después conectar PTY/resize/señales a Studio/Chromium. Mantener hijos y filesystem
+entrega de señales no existe.
+   La APK real completa bootstrap y crea TerminalSession FD 64/PID 1000 en nativo y WASM/Node. Antes de §623,
+   Bash abortaba con 134 al liberar 0x72c27870. §620 localizó en cero el mapbit consultado por free;
+   §621 corrigió el offset TPIDR_EL0, defecto de ABI independiente; §622 ubicó el puntero en el
+   tcache y siguió el refill hasta la página 39. §623 encontró el error causal en MNEG: calculaba
+   +13*96 en vez de -13*96 y desplazaba metadata de la página 13 a la 39. La instrucción quedó
+   corregida. El test de la APK real pasa en Go nativo y WASM/Node: printf se ejecuta por PTY y
+   Bash permanece vivo. Una ejecución secundaria todavía busca =oreutils y termina 127. Próximo:
+   corregir esa resolución y conectar PTY/resize/señales a Studio/Chromium. Mantener hijos y filesystem
    dentro de límites medidos. Señales, `termios`, concurrencia y x86_64 siguen parciales; Godot y un
    juego son pruebas de estrés, no supuestos de compatibilidad. Este host no tiene ART, adb,
    emulator ni KVM.
@@ -679,17 +671,13 @@ crea `TerminalSession` FD 64/PID 1000 en ambos targets. El build §619 mide 24.1
 SHA-256 `ed321facf8e1b56edb3fa28713938c71a198a9f3842d33cecf026e88c483faa6`, gzip `-9 -n`
 5.884.426 bytes.
 
-`TestTermuxAPKIniciaYEnlazaSuServicio` falla en ambos targets después de crear `TerminalSession`:
-`login` acaba con 134 en el allocator Bionic antes del input PTY, y Bash intenta resolver `=oreutils`
-con una llamada relativa que no encuentra. §622 confirma que `malloc(6)` obtiene el puntero del
-tcache de 8 bytes y que el refill lo escribió en su slot; el PC sitúa el `STR` en
-`je_arena_tcache_fill_small+0x104`. La traza omite el fallback `arena_bin_malloc_hard` y recorre la
-bitmap del run; el cálculo selecciona la página `0x27`, que no tiene store observado en la entrada
-de mapbits `0x72c00148`, aunque el mismo chunk sí recibe escrituras para las páginas 13–15. La causa
-de esa asociación inconsistente
-permanece abierta. El siguiente paso es seguir la inicialización y el enlace del `arena_run_t` con
-su `arena_chunk_map_t`; no contar el bootstrap ni la
-sesión como ejecución interactiva. También faltan
+TestTermuxAPKIniciaYEnlazaSuServicio pasa en Go nativo y Go/WASM/Node: Bash recibe un comando
+por PTY, publica el resultado y permanece vivo. §622 localizó el puntero en el tcache y el refill.
+§623 demostró que MNEG devolvía el producto positivo cuando debía restarlo, desplazando el run de
+la página 13 a la 39; la semántica está corregida y free(0x72c27870) ya no falla. El Bash
+secundario aún termina 127 al buscar =oreutils. La PTY todavía no está conectada a la UI de
+Chromium.
+También faltan
 `__libc_init_main_thread`, TLS Bionic completo, `DT_FINI`, `dlopen` de objetos nuevos, `linker64`,
 `mmap` file-backed, señales, `termios`, sockets y la ruta UI de Chromium. F0/F4/F7 siguen abiertos;
 F-Droid, ApkShare, el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y

@@ -1086,12 +1086,17 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 			left, right = uint64(uint32(left)), uint64(uint32(right))
 		}
 		value := left * right
-		if accumulator != 31 {
+		subtract := w&(1<<15) != 0
+		if accumulator == 31 {
+			if subtract { // MNEG alias: 0 - (left * right).
+				value = 0 - value
+			}
+		} else {
 			acc := readX(accumulator)
 			if width == 32 {
 				acc = uint64(uint32(acc))
 			}
-			if w&(1<<15) != 0 {
+			if subtract {
 				value -= acc
 			} else {
 				value += acc
