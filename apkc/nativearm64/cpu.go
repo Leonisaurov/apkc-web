@@ -933,8 +933,9 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		case 1:
 			b >>= amount
 		case 2:
-			b = uint64(int64(int32(b)) >> amount)
-			if width == 64 {
+			if width == 32 {
+				b = uint64(int64(int32(b)) >> amount)
+			} else {
 				b = uint64(int64(b) >> amount)
 			}
 		default:

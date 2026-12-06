@@ -32,6 +32,23 @@ func TestCPUExecutesGuestCodeAgainstBoundedMemory(t *testing.T) {
 	}
 }
 
+func TestCPUAddRegisterArithmeticShiftUsesFull64BitOperand(t *testing.T) {
+	cpu := NewCPU(NewMemory())
+	const stackArgv = uint64(0x700ffda8)
+	cpu.X[20] = stackArgv
+	cpu.X[8] = uint64(4) << 32
+
+	// This is Bionic's `add x8, x20, x8, asr #29` while calculating envp from argc.
+	// The high 32 bits carry argc; truncating before ASR incorrectly returns stackArgv.
+	handled, err := cpu.exec(0x8b887688, "ADD", 0x1000)
+	if err != nil || !handled {
+		t.Fatalf("execute 64-bit add with ASR: handled=%t err=%v", handled, err)
+	}
+	if want := stackArgv + 32; cpu.X[8] != want {
+		t.Fatalf("x8=%#x, want argv + argc*8 = %#x", cpu.X[8], want)
+	}
+}
+
 func TestGuestMemoryIgnoresTaggedTopByteOnAArch64Pointers(t *testing.T) {
 	memory := NewMemory()
 	if err := memory.Map(0x1000, []byte{1, 2, 3, 4}); err != nil {

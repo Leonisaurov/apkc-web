@@ -2989,6 +2989,24 @@ que la interposición `execve` haya arreglado el probe real. La suite completa `
 ambos targets y el build WASM de producción pasa (24.215.958 bytes). Evidencia y comandos:
 [§624](evidencia/225-termux-ld-preload-go-wasm.md).
 
-Pendiente inmediato: localizar por qué el proceso secundario no resuelve `=oreutils`, luego conectar
-la PTY a la UI Studio/Chromium. El linker Android completo, descarga dinámica, `mmap` file-backed,
-señales y `termios` siguen incompletos.
+En el corte de §624 quedaba localizar por qué el proceso secundario no resolvía `=oreutils`; §625
+identificó y corrigió el `ASR` que hacía que Bionic pasara `argv` como `envp`. Sigue pendiente
+conectar la PTY a la UI Studio/Chromium. El linker Android completo, descarga dinámica,
+`mmap` file-backed, señales y `termios` siguen incompletos.
+
+## §625 — Bionic `ASR` de 64 bits entregaba `argv` como entorno a Bash
+
+La instrucción `ADD X8, X20, X8, ASR #29` de `__libc_init` recibía `argc << 32`; el intérprete
+truncaba el operando a 32 bits antes del desplazamiento y calculaba cero. Bionic pasaba entonces
+`argv[1]` como `envp`. Bash procesaba el texto `-c` como variable de entorno y reemplazaba su
+primer carácter por `=`, lo que producía `=oreutils`. Ahora el `ASR` de 64 bits usa el registro
+completo; el test de CPU fija el patrón de Bionic y el resultado `argv + argc + 1`.
+
+La integración con Termux 0.118.3 vuelve a pasar en nativo y WASM/Node: `login` valida el DSO
+`LD_PRELOAD`, ejecuta `coreutils --coreutils-prog=true` con código 0 y deja Bash vivo en la PTY tras
+recibir `printf`. Pasan la suite completa `nativearm64` en ambos targets y el build WASM de
+producción (23.858.420 bytes). La ejecución de APK/Activity/PTY usó el harness local ignorado
+`apkc/previewvisual_test.go`; la regresión de CPU sí está versionada. La PTY aún no se controla
+desde Studio/Chromium; linker Android completo, carga/descarga dinámica, `mmap` file-backed,
+señales/`termios`, AAB/splits y otras ABI siguen pendientes. Evidencia:
+[§625](evidencia/226-termux-bionic-asr64-envp.md).

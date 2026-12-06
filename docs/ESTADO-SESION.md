@@ -7,24 +7,23 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-06
 
-### Avance actual: §624 — el linker Go carga `LD_PRELOAD` invitado
+### Avance actual: §625 — corrección de `envp` de Bionic y prueba Termux
 
-§623 corrigió MNEG y el fallo de `free(0x72c27870)`: la APK real de Termux ahora acepta un comando
-`printf` por PTY y conserva Bash vivo en Go nativo y WASM/Node. §624 añade resolución acotada de
-`LD_PRELOAD` desde el filesystem invitado, expansión de `$ORIGIN`, precedencia de símbolos e
-inicialización de constructores. Un ELF sintético prueba la interposición sobre un builtin y la APK
-real carga/enlaza `libtermux-exec-ld-preload.so`.
+§625 encuentra que el `ASR` de 64 bits truncaba `argc << 32` al calcular `envp`: Bash recibía `argv`
+como entorno y mutaba `coreutils` a `=oreutils`. La APK real ahora ejecuta el probe con código 0 en
+Go nativo y WASM/Node; Bash permanece vivo tras el comando PTY. Pasan las suites completas
+`nativearm64` en ambos targets y el build WASM de producción mide 23.858.420 bytes, SHA-256
+`1c299446ddd03099cece53608a7023fab0f0d24ef9294cb5ce9344bb9310fa1b`. §624 añade la carga de
+`LD_PRELOAD` invitado y su interposición sintética; §623 corrige MNEG y el abort de jemalloc.
 
-El probe secundario de `login` para `coreutils --coreutils-prog=true` todavía termina 127 al buscar
-`./=oreutils`; aunque el script continúa sin preload y el test PTY pasa, la interposición `execve`
-no está demostrada en ese camino. La PTY tampoco está conectada a Studio/Chromium. Suites completas
-`nativearm64` pasan en Go nativo y WASM/Node; WASM de producción: 24.215.958 bytes, SHA-256
-`d8eb8ef51c3bf18d852ad0c8f10569efef105b6fe89fb66a1ee195c719494fec`.
-Siguiente: localizar la salida 127 y luego conectar la PTY a teclado, resize y señales del preview.
-Detalle: [§624](evidencia/225-termux-ld-preload-go-wasm.md), con el arreglo MNEG en
-[§623](evidencia/224-termux-bionic-mneg-run-pointer.md).
+El siguiente paso es conectar PTY, teclado, resize y señales al preview; el linker Android y la
+interacción de Studio aún son parciales. Evidencia: [§625](evidencia/226-termux-bionic-asr64-envp.md),
+con [§624](evidencia/225-termux-ld-preload-go-wasm.md) y [§623](evidencia/224-termux-bionic-mneg-run-pointer.md).
 
-### Entrega más reciente: §609 — Termux real carga su DSO en Chromium Go/WASM
+La integración de APK/Activity/PTY de §625 usó `apkc/previewvisual_test.go`, excluido por `.gitignore`;
+la regresión CPU de ASR sí está versionada en `apkc/nativearm64/cpu_test.go`.
+
+### Contexto previo: §609 — Termux real carga su DSO en Chromium Go/WASM
 
 El linker dinámico recibe `AndroidGuestSystemProfile` por API/ABI y carga sus bibliotecas desde
 memoria separada de la ROM de la app. La prueba real de Termux deja una libc falsa en el RUNPATH de
