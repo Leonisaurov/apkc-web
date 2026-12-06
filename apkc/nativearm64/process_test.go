@@ -84,6 +84,17 @@ func TestBuildInitialProcessStackHasArgvEnvpAndAuxv(t *testing.T) {
 			t.Errorf("auxv tag %d = %#x, want %#x", tag, got, want)
 		}
 	}
+	randomAddress := auxValues[linuxATRandom]
+	if randomAddress < base || randomAddress+16 > base+4096 {
+		t.Fatalf("AT_RANDOM address %#x is outside initial stack", randomAddress)
+	}
+	var randomBytes [16]byte
+	if err := memory.Read(randomAddress, randomBytes[:]); err != nil {
+		t.Fatalf("read AT_RANDOM bytes: %v", err)
+	}
+	if bytes.Equal(randomBytes[:], make([]byte, len(randomBytes))) {
+		t.Fatal("AT_RANDOM bytes are all zero")
+	}
 }
 
 func TestRunStaticPIERejectsAndroidLinkerAndDynamicMetadata(t *testing.T) {

@@ -2809,3 +2809,15 @@ Bionic reporta `Invalid address 0x72c27800 passed to free: value not allocated`;
 en `ifree`/`je_free`. `exit\r` reproduce el mismo error, así que el comando no se considera
 ejecutado. La misma medición pasa por Go nativo y WASM/Node. Se probó y retiró una alineación mmap
 de 2 MiB: solo movía la dirección del error. Evidencia: [§612](evidencia/213-termux-pty-bionic-heap-abort.md).
+
+## §613 — AT_RANDOM y frontera de malloc/free Bionic
+
+La pila inicial ya incluye 16 bytes `AT_RANDOM`, comprobados en Go nativo y WASM/Node. Un test
+construye el `KernelArgumentBlock` desde argv/envp/auxv y ejecuta las tres entradas reales de
+`DT_INIT_ARRAY` de Bionic con SP Linux. La prueba devuelve `NULL` para el `dlopen` del DSO opcional
+`libnetd_client.so`, ausente del perfil; en producción `dlopen` sigue sin implementación. El syscall
+guest ahora responde a `FUTEX_WAKE_PRIVATE` en el modelo de un hilo (cero waiters); `FUTEX_WAIT` con
+valor distinto da `EAGAIN` y una espera real aún devuelve `ENOSYS`. Tras esos inicializadores, libera
+bloques hasta 65.536 bytes; `free` de 1 MiB sigue fallando en `arena_run_heap_remove`
+(`libc.so+0x88654`, `x10=0`). `RunLinkedProcess` aún entra al ELF sin arranque de hilo Bionic ni
+constructores de dependencias. Evidencia: [§613](evidencia/214-termux-bionic-allocator-startup.md).

@@ -517,6 +517,39 @@ func TestProcessSyscallGetcwdReturnsBoundedGuestPath(t *testing.T) {
 	}
 }
 
+func TestProcessSyscallFutexModelsSingleThreadWakeAndWaitErrors(t *testing.T) {
+	const address = uint64(0x1000)
+	memory := NewMemory()
+	if err := memory.Map(address, make([]byte, 16)); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.WriteUint(address, 4, 7); err != nil {
+		t.Fatal(err)
+	}
+	cpu := NewCPU(memory)
+	invoke := func(pointer, operation, value uint64) int64 {
+		t.Helper()
+		cpu.X[8], cpu.X[0], cpu.X[1], cpu.X[2] = linuxSysFutex, pointer, operation, value
+		stop, err := handleProcessSyscall(cpu, &ProcessResult{GuestPID: 1000})
+		if err != nil || stop {
+			t.Fatalf("futex(%#x, %#x, %#x) stop=%v err=%v", pointer, operation, value, stop, err)
+		}
+		return int64(cpu.X[0])
+	}
+	if got := invoke(address, 0x81, ^uint64(0)); got != 0 {
+		t.Fatalf("FUTEX_WAKE_PRIVATE with no waiters=%d; want 0", got)
+	}
+	if got := invoke(address, 0x80, 8); got != -11 {
+		t.Fatalf("FUTEX_WAIT_PRIVATE with different value=%d; want -EAGAIN", got)
+	}
+	if got := invoke(address, 0x80, 7); got != -38 {
+		t.Fatalf("FUTEX_WAIT_PRIVATE with matching value=%d; want bounded -ENOSYS", got)
+	}
+	if got := invoke(address+1, 0x81, 0); got != -22 {
+		t.Fatalf("misaligned FUTEX_WAKE_PRIVATE=%d; want -EINVAL", got)
+	}
+}
+
 func TestProcessSyscallsReturnVirtualProcessIDs(t *testing.T) {
 	cpu := NewCPU(NewMemory())
 	result := &ProcessResult{GuestPID: 4242, GuestPPID: 123}

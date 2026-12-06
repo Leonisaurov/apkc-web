@@ -580,12 +580,19 @@ comportamiento; fallos con stack y método de DEX identificables.
    stage termina, conserva el DSO preload y la Activity crea `TerminalSession` FD 64. §611 mantiene
    Bash en el prompt; §612 reanuda esa PTY con input real en Go nativo y WASM/Node, pero Bionic
    aborta al liberar el búfer de línea (`ifree`/`je_free`, `free` de dirección no asignada, estado
-   134). `gettid`, `tgkill` y creación AF_UNIX tienen stubs guest acotados; no existe servicio de
-   sockets ni networking host. Una prueba de alineación mmap no eliminó el fallo y se retiró.
-   Próximo: aislar el estado de heap con fixtures Bionic pequeñas y el Bash real; comprobar qué
-   diferencia en `mmap`/`munmap`/`mprotect`/`madvise`, CPU o bytes del guest produce la dirección
-   libre inválida. La salida objetivo es una orden `printf` ejecutada y Bash aún viva, medida en Go
-   nativo y WASM. Después conectar entrada/salida PTY, resize/`SIGWINCH` y ANSI entre el worker
+   134). §613 pone `AT_RANDOM` en la pila inicial, modela `FUTEX_WAKE_PRIVATE` sin waiters y ejecuta
+   las tres entradas `DT_INIT_ARRAY` de libc en una prueba aislada con KAB y SP Linux. `dlopen` de
+   `libnetd_client.so` ausente se hace retornar `NULL` solo en esa prueba. Después, `malloc/free` de
+   hasta 65.536 bytes pasa; `free` de 1 MiB cae en `arena_run_heap_remove` con `x10=0`. El runner de
+   producción aún salta el inicio Bionic del hilo, las dependencias y sus constructores; hacen falta
+   `dlopen` real acotado, orden ELF y TLS completos. `gettid`, `tgkill` y creación AF_UNIX tienen
+   stubs guest acotados; no existe servicio de sockets
+   ni networking host. Una prueba de alineación mmap no eliminó el fallo y se retiró. Próximo:
+   llevar el KAB, SP Linux, TLS, `dlopen` y la inicialización ELF medidos a `RunLinkedProcess` sin
+   los overrides exclusivos de la prueba. Luego repetir la frontera de allocator y la sesión Bash
+   real con trazas del puntero. La salida objetivo es una orden
+   `printf` ejecutada y Bash aún viva, medida en Go nativo y WASM. Después conectar entrada/salida
+   PTY, resize/`SIGWINCH` y ANSI entre el worker
    WASM y Studio/Chromium. No llamar ejecución interactiva al eco de input.
    Luego completar `libdl` Go y `DT_INIT`/`DT_INIT_ARRAY` en orden, ampliar TLS/syscalls y modelar
    endpoints AF_UNIX guest. Mantener hijo/proceso y filesystem dentro de límites medidos. Las
@@ -642,19 +649,24 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 §612 conserva ahora la espera PTY con timeout finito, comprueba que la entrada de Termux se recibe y
 registra el cierre real de Bash: Bionic `free` rechaza `0x72c27800` como dirección no asignada y
-termina con 134. Los focos de `pselect6`, `gettid`, `tgkill`, socket Unix y reanudación pasan en Go
-nativo y WASM/Node. La prueba de APK pasa en ambos porque exige el resultado medido y visible; no
-afirma que se haya ejecutado la orden. El WASM de producción mide 24.078.439 bytes, SHA-256
-`6be0f66742661ecbf7ad24eda59eecece4f037591186dae48fcc257afbe6711d`, gzip `-9 -n` 5.860.109.
+termina con 134. §613 añade `AT_RANDOM`, un `FUTEX_WAKE_PRIVATE` de un hilo y ejecuta los tres
+constructores de la libc en una prueba aislada con KAB y SP Linux; el `dlopen` de la DSO opcional
+ausente solo se sustituye en ese test. `malloc/free` pasa hasta 64 KiB, pero 1 MiB cae en
+`arena_run_heap_remove`; el runtime de producción todavía no hace arranque Bionic ni llama los
+constructores. Los focos pasan en Go nativo y WASM/Node. La prueba
+de APK exige el resultado medido y visible; no afirma que se haya ejecutado la orden. El WASM de
+producción §613 mide 24.080.228 bytes, SHA-256
+`8bc53e8e241d9c13160946f83a291661ab078cefbbee54b13945777169a746cf`, gzip `-9 -n` 5.860.747.
 
-Siguiente: diagnosticar y corregir el estado de allocator/heap que causa el `free` inválido. Usar el
-ELF Bash y Bionic reales, reducir la ruta con tests pequeños y corregir solo una diferencia de
-memoria o CPU medida. El criterio de salida es que `printf APKC_PTY_RESUMED` produzca su salida y
-Bash continúe vivo en Go nativo y WASM/Node. Después conectar el terminal de Studio/Chromium al PTY
-real y cubrir salida, redimensionado y señales de terminal.
+Siguiente: llevar KAB, SP Linux, TLS e init arrays en orden a `RunLinkedProcess`; implementar
+`dlopen` guest para DSOs presentes y ausentes y conservar el retorno `NULL` de la API. Después aislar
+el allocator con la libc inicializada y trazas guest; corregir solo una diferencia medida. El
+criterio de salida es que `printf APKC_PTY_RESUMED` produzca su salida y Bash continúe
+vivo en Go nativo y WASM/Node. Después conectar el terminal de Studio/Chromium al PTY real y cubrir
+salida, redimensionado y señales de terminal.
 
 Luego ampliar `libdl`, constructores ELF, TLS general, señales, `termios`, procesos y sockets guest.
-`mmap` file-backed, networking y multitud de syscalls siguen pendientes. §§606-§612 no demuestran
+`mmap` file-backed, networking y multitud de syscalls siguen pendientes. §§606-§613 no demuestran
 compatibilidad general de Termux, soporte arbitrario de ELFs, ART ni instalación Android. F0/F4/F7 siguen abiertos; F-Droid,
 ApkShare, el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y recorridos,
 sin transferir compatibilidad por nombre.

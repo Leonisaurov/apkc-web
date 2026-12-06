@@ -196,6 +196,191 @@ func TestRunRealTermuxUpdateAlternativesHelp(t *testing.T) {
 		result.ExitCode, result.Steps, len(result.Stdout))
 }
 
+func TestBionicMallocFreeAfterLibcInitArrayOnLinkedProcessMemory(t *testing.T) {
+	termuxPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE")
+	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
+	if termuxPath == "" || libcPath == "" {
+		t.Skip("set Termux ARM64 process and Bionic libc fixtures to isolate guest malloc/free")
+	}
+	termux, err := os.ReadFile(termuxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libc, err := os.ReadFile(libcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked, err := LinkDynamicProcess(withoutELFSectionHeaders(termux),
+		[]string{"update-alternatives"}, nil, ProcessLinkOptions{
+			OpenLibrary: func(request ProcessLibraryRequest) ([]byte, error) {
+				if request.Needed != "libc.so" {
+					return nil, fmt.Errorf("fixture has no guest library %s", request.Needed)
+				}
+				return libc, nil
+			},
+			Builtins: []ProcessBuiltinLibrary{testBionicLibdlProvider()}, GuestUID: 10000, GuestPID: 4321,
+		})
+	if err != nil {
+		t.Fatalf("link Termux process with Bionic libc: %v", err)
+	}
+	var bionic *Image
+	for _, library := range linked.Libraries {
+		if library.SONAME == "libc.so" {
+			bionic = library
+			break
+		}
+	}
+	if bionic == nil || bionic.ExportedSymbols["malloc"] == 0 || bionic.ExportedSymbols["free"] == 0 {
+		t.Fatalf("Bionic malloc/free exports missing: libc=%v", bionic != nil)
+	}
+	cpu := NewCPU(linked.Memory)
+	cpu.Imports, cpu.TLS = linked.Imports, linked.TLS
+	for _, builtin := range linked.BuiltinLibraries {
+		if builtin.SONAME != "libdl.so" {
+			continue
+		}
+		definition := builtin.Exports[SymbolVersion{Name: "dlopen", Version: "LIBC"}]
+		if definition.Address == 0 {
+			t.Fatal("Bionic libdl provider has no dlopen export")
+		}
+		cpu.Imports[definition.Address] = func(cpu *CPU) error {
+			name, err := readGuestCString(cpu.Memory, cpu.X[0], processMaxPathBytes)
+			if err != nil {
+				return fmt.Errorf("read Bionic dlopen name: %w", err)
+			}
+			if name != "libnetd_client.so" || cpu.X[1] != 2 {
+				return fmt.Errorf("unexpected Bionic dlopen(%q, %#x)", name, cpu.X[1])
+			}
+			cpu.X[0] = 0 // Android's optional netd client DSO is absent from this API 26 fixture.
+			return nil
+		}
+	}
+	result := &ProcessResult{GuestUID: 10000, GuestGID: 10000, GuestPID: 4321, GuestPPID: 1,
+		WorkingDirectory: "/data/data/com.termux/files/usr"}
+	cpu.syscallHandler = func(cpu *CPU, immediate uint16) (bool, error) {
+		if immediate != 0 {
+			return false, fmt.Errorf("unsupported SVC immediate %#x", immediate)
+		}
+		return handleProcessSyscallWithFilesystem(cpu, result, linked.Filesystem, linked.WorkingDirectory)
+	}
+	argc, err := linked.Memory.ReadUint(linked.StackPointer, 8)
+	if err != nil || argc > processMaxArgs {
+		t.Fatalf("read Bionic startup argc=%d err=%v", argc, err)
+	}
+	argv := linked.StackPointer + 8
+	envp := argv + (argc+1)*8
+	foundEnvEnd := false
+	for index := 0; index < processMaxEnv; index++ {
+		entry, readErr := linked.Memory.ReadUint(envp+uint64(index)*8, 8)
+		if readErr != nil {
+			t.Fatalf("read Bionic startup envp[%d]: %v", index, readErr)
+		}
+		if entry == 0 {
+			envp += uint64(index+1) * 8
+			foundEnvEnd = true
+			break
+		}
+	}
+	if !foundEnvEnd {
+		t.Fatal("Bionic startup envp has no terminator")
+	}
+	kernelArguments := processStackBase + 0x100
+	for index, value := range []uint64{argc, argv, argv + (argc+1)*8, envp} {
+		if err := linked.Memory.WriteUint(kernelArguments+uint64(index)*8, 8, value); err != nil {
+			t.Fatalf("write Bionic KernelArgumentBlock field %d: %v", index, err)
+		}
+	}
+	if got, readErr := linked.Memory.ReadUint(kernelArguments+24, 8); readErr != nil || got != envp {
+		t.Fatalf("Bionic KAB auxv=%#x err=%v; want %#x", got, readErr, envp)
+	}
+	var randomAddress uint64
+	for offset := uint64(0); offset < 64*16; offset += 16 {
+		tag, readErr := linked.Memory.ReadUint(envp+offset, 8)
+		if readErr != nil {
+			t.Fatalf("read Bionic auxv tag at %#x: %v", envp+offset, readErr)
+		}
+		value, readErr := linked.Memory.ReadUint(envp+offset+8, 8)
+		if readErr != nil {
+			t.Fatalf("read Bionic auxv value at %#x: %v", envp+offset+8, readErr)
+		}
+		if tag == linuxATRandom {
+			randomAddress = value
+			break
+		}
+		if tag == linuxATNull {
+			break
+		}
+	}
+	if randomAddress == 0 || !linked.Memory.Covers(randomAddress, 16) {
+		t.Fatalf("Bionic startup AT_RANDOM pointer=%#x is not a mapped 16-byte block", randomAddress)
+	}
+	if err := linked.Memory.WriteUint(linked.TLS+24, 8, kernelArguments); err != nil {
+		t.Fatalf("store Bionic preinit argument pointer: %v", err)
+	}
+	const returnAddress = uint64(0xdeadbeef)
+	stackTop := linked.StackPointer
+	libcELF, err := elf.NewFile(bytes.NewReader(libc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	initArray, err := libcELF.DynValue(elf.DT_INIT_ARRAY)
+	if err != nil || len(initArray) == 0 {
+		t.Fatalf("Bionic libc init array=%v err=%v", initArray, err)
+	}
+	initArraySize, err := libcELF.DynValue(elf.DT_INIT_ARRAYSZ)
+	if err != nil || len(initArraySize) == 0 {
+		t.Fatalf("Bionic libc init array size=%v err=%v", initArraySize, err)
+	}
+	for offset := uint64(0); offset+8 <= initArraySize[0]; offset += 8 {
+		initializer, readErr := linked.Memory.ReadUint(bionic.Base+initArray[0]+offset, 8)
+		if readErr != nil {
+			t.Fatalf("read Bionic initializer at offset %#x: %v", offset, readErr)
+		}
+		if initializer == 0 || initializer == ^uint64(0) {
+			continue
+		}
+		if _, callErr := cpu.Call(initializer, returnAddress, stackTop, nil, nil); callErr != nil {
+			t.Fatalf("Bionic libc initializer %#x: %v; KAB=%#x auxv=%#x x0=%#x x1=%#x x2=%#x callers=%s",
+				initializer, callErr, kernelArguments, envp, cpu.X[0], cpu.X[1], cpu.X[2], linkedProcessBacktrace(linked, cpu))
+		}
+		t.Logf("ran Bionic libc initializer %#x", initializer)
+	}
+	for _, size := range []uint64{1, 16, 128, 128, 1024, 4096, 65536} {
+		pointer, callErr := cpu.Call(bionic.ExportedSymbols["malloc"], returnAddress, stackTop, []uint64{size}, nil)
+		if callErr != nil || pointer == 0 || !linked.Memory.Covers(pointer, size) {
+			t.Fatalf("Bionic malloc(%d)=%#x mapped=%v err=%v", size, pointer,
+				linked.Memory.Covers(pointer, size), callErr)
+		}
+		if writeErr := linked.Memory.WriteUint(pointer+size-1, 1, 0x5a); writeErr != nil {
+			t.Fatalf("touch Bionic malloc(%d) payload at %#x: %v", size, pointer+size-1, writeErr)
+		}
+		if _, callErr := cpu.Call(bionic.ExportedSymbols["free"], returnAddress, stackTop, []uint64{pointer}, nil); callErr != nil {
+			t.Fatalf("Bionic free(%#x) after malloc(%d): %v; pc=%s lr=%s sp=%#x x0=%#x x10=%#x callers=%s",
+				pointer, size, callErr, linkedProcessAddress(linked, cpu.PC-4),
+				linkedProcessAddress(linked, cpu.X[30]), cpu.SP, cpu.X[0], cpu.X[10],
+				linkedProcessBacktrace(linked, cpu))
+		}
+	}
+	largeAllocation, err := cpu.Call(bionic.ExportedSymbols["malloc"], returnAddress, stackTop, []uint64{1 << 20}, nil)
+	if err != nil || largeAllocation == 0 || !linked.Memory.Covers(largeAllocation, 1<<20) {
+		t.Fatalf("Bionic malloc(1048576)=%#x mapped=%v err=%v", largeAllocation,
+			linked.Memory.Covers(largeAllocation, 1<<20), err)
+	}
+	if writeErr := linked.Memory.WriteUint(largeAllocation+(1<<20)-1, 1, 0x5a); writeErr != nil {
+		t.Fatalf("touch large Bionic allocation at %#x: %v", largeAllocation+(1<<20)-1, writeErr)
+	}
+	if _, err := cpu.Call(bionic.ExportedSymbols["free"], returnAddress, stackTop, []uint64{largeAllocation}, nil); err == nil ||
+		!strings.Contains(err.Error(), "unmapped guest address range 0x8+8") {
+		t.Fatalf("Bionic free(1 MiB pointer %#x) error=%v; expected the measured allocator arena boundary", largeAllocation, err)
+	}
+	if address := linkedProcessAddress(linked, cpu.PC-4); address != "libc.so+0x88654" || cpu.X[10] != 0 {
+		t.Fatalf("Bionic large-free boundary pc=%s x10=%#x; want arena_run_heap_remove+0x24 with null heap parent",
+			address, cpu.X[10])
+	}
+	t.Logf("Bionic small malloc/free sizes 1..65536 pass; freeing 1 MiB reaches arena_run_heap_remove with x10=0 (pc=%s callers=%s)",
+		linkedProcessAddress(linked, cpu.PC-4), linkedProcessBacktrace(linked, cpu))
+}
+
 func TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker(t *testing.T) {
 	termuxPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE")
 	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")

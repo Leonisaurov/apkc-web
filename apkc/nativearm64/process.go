@@ -78,6 +78,7 @@ const (
 	linuxATEUID   = 12
 	linuxATGID    = 13
 	linuxATEGID   = 14
+	linuxATRandom = 25
 	linuxATExecFN = 31
 
 	linuxSysOpenAt        = 56
@@ -91,6 +92,7 @@ const (
 	linuxSysTgkill        = 131
 	linuxSysGetpgid       = 155
 	linuxSysGetrlimit     = 163
+	linuxSysFutex         = 98
 	linuxSysDup           = 23
 	linuxSysDup3          = 24
 	linuxSysPselect6      = 72
@@ -515,6 +517,7 @@ func initialProcessAuxv(info *ExecutableInfo, entry, uid, gid uint64) []initialS
 		{tag: linuxATEUID, value: uid},
 		{tag: linuxATGID, value: gid},
 		{tag: linuxATEGID, value: gid},
+		{tag: linuxATRandom},
 	}
 }
 
@@ -558,6 +561,25 @@ func buildInitialProcessStack(memory *Memory, base uint64, size int, argv, envp 
 	envpPointers, err := writeStrings(envp)
 	if err != nil {
 		return 0, err
+	}
+	for index := range auxv {
+		if auxv[index].tag != linuxATRandom {
+			continue
+		}
+		var randomBytes [16]byte
+		if _, err := rand.Read(randomBytes[:]); err != nil {
+			return 0, fmt.Errorf("read process startup randomness: %w", err)
+		}
+		cursor &^= 15
+		if cursor < base || uint64(len(randomBytes)) > cursor-base {
+			return 0, fmt.Errorf("initial process random bytes exceed mapped stack")
+		}
+		cursor -= uint64(len(randomBytes))
+		if err := memory.Write(cursor, randomBytes[:]); err != nil {
+			return 0, fmt.Errorf("write process startup randomness: %w", err)
+		}
+		auxv[index].value = cursor
+		break
 	}
 	hasExecFN := false
 	for _, item := range auxv {
@@ -676,6 +698,9 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 		}
 		// The single-process guest runner starts each process group with its own PID.
 		cpu.X[0] = uint64(uint32(currentPID))
+		return false, nil
+	case linuxSysFutex:
+		cpu.X[0] = processFutex(cpu, cpu.X[0], cpu.X[1], cpu.X[2])
 		return false, nil
 	case linuxSysGetrlimit:
 		resource := cpu.X[0]
@@ -1269,6 +1294,36 @@ func processTgkill(result *ProcessResult, threadGroupID, threadID, signal uint64
 	default:
 		// Default-ignored and job-control signals have no scheduler or process-group model.
 		return false, 0
+	}
+}
+
+func processFutex(cpu *CPU, address, operation, value uint64) uint64 {
+	const (
+		futexWait        = uint64(0)
+		futexWake        = uint64(1)
+		futexPrivateFlag = uint64(128)
+		futexCommandMask = uint64(0x7f)
+		futexAllowedBits = futexPrivateFlag | futexCommandMask
+	)
+	if address&3 != 0 || operation&^futexAllowedBits != 0 {
+		return ^uint64(21) // -EINVAL
+	}
+	word, err := cpu.Memory.ReadUint(address, 4)
+	if err != nil {
+		return ^uint64(13) // -EFAULT
+	}
+	switch operation & futexCommandMask {
+	case futexWake:
+		// The runner has one cooperative guest thread and no futex wait queue. A
+		// valid wake therefore has no waiters and returns zero, as Linux does.
+		return 0
+	case futexWait:
+		if uint32(word) != uint32(value) {
+			return ^uint64(10) // -EAGAIN
+		}
+		return ^uint64(37) // -ENOSYS until the scheduler can suspend on futexes.
+	default:
+		return ^uint64(37) // -ENOSYS for operations outside the single-thread subset.
 	}
 }
 
