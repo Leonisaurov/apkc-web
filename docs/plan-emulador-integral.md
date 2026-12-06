@@ -139,9 +139,11 @@ ofrece Studio.
   `rm` y `cp`; conserva `usr`, instala los enlaces de `editor` y copia el DSO preload. No ejecuta
   ese DSO ni los binarios ELF `update-alternatives`/`getprop`; el registro de `system_linker_exec`
   sigue en `false` por el contexto SELinux vacío modelado en `/proc/self/attr/current`. El parser
-  Go cubre solo las construcciones y comandos medidos, no Bash completo. §590 conecta las dos
-  superficies de Studio con PTY publicadas, pero no conduce la APK Termux real desde el DOM. Faltan
-  señales, `SIGWINCH`, `termios` completo, scheduler y procesos arbitrarios. §592 implementa RELR
+  Go cubre solo las construcciones y comandos medidos, no Bash completo. En el corte de §590 Studio
+  mostraba PTY, pero aún no conducía la APK Termux real desde el DOM; §626 ya inicia la instancia
+  persistente de la APK real en Chromium y envía un `printf` desde el formulario a Bash. Faltan
+  terminal VT/ANSI, entrada por tecla, resize, señales, `SIGWINCH`, `termios` completo, scheduler y
+  procesos arbitrarios. §592 implementa RELR
   dinámico con carga ET_DYN sintética sin section headers; el barrido de 50 bibliotecas reales no
   encontró RELR ni APS2. APS2 continúa pendiente.
   §594 inspecciona el ELF real `bin/update-alternatives`: es PIE `ET_DYN`, entra en `0x5b50`, usa
@@ -563,8 +565,9 @@ comportamiento; fallos con stack y método de DEX identificables.
    busca `update-alternatives` solo en PATH de la ROM. La ruta llega a su ELF AArch64 real y se
    detiene con 126 porque aún no existe ejecución de ELF ejecutable; Termux limpia el prefijo.
    §593 completa el segundo stage de la APK Termux en Go con applets ROM acotados; no usa el runner
-   ELF ni el DSO preload. Chromium verifica AAB/OPFS y JNI AndroidX, pero no conduce una PTY Termux
-   real desde el DOM.
+   ELF ni el DSO preload. Chromium verifica AAB/OPFS y JNI AndroidX. La integración de Termux real
+   desde el DOM se cerró en §626: Studio inicia la sesión Go/WASM y ejecuta `printf` por la PTY; aún
+   faltan terminal VT/ANSI, entrada por tecla, resize y señales.
    El parser/evaluador AST, command substitution y los comandos Go `id`, `ln`, `dpkg`, `head`, `sed`,
    `chmod` y `cd` solo cubren las operaciones probadas del perfil apt; no constituyen Bash completo.
    El FS invitado modela lecturas, metadatos, enlaces, glob y permisos acotados; no proporciona una
@@ -604,9 +607,11 @@ entrega de señales no existe.
    de dependencias/builtins y ejecuta sus constructores. Un ELF sintético verifica la interposición;
    la APK real carga el DSO de Termux. El test pasa en Go nativo y WASM/Node: printf se ejecuta por
    PTY y Bash permanece vivo. §625 corrige el `ASR` de 64 bits de Bionic que hacía que Bash recibiera
-   `argv` como `envp`; la APK real completa ahora el probe `coreutils` con código 0 y sigue viva en
-   la PTY, en Go nativo y WASM/Node. Próximo: conectar PTY/resize/señales a Studio/Chromium. Mantener hijos y filesystem
-   dentro de límites medidos. Señales, `termios`, concurrencia y x86_64 siguen parciales; Godot y un
+  `argv` como `envp`; la APK real completa ahora el probe `coreutils` con código 0 y sigue viva en
+  la PTY, en Go nativo y WASM/Node. §626 inicia esa APK desde el Terminal de Studio en Chromium y
+  ejecuta un `printf` por el formulario DOM; sigue pendiente un terminal VT/ANSI con entrada por
+  tecla, resize y señales. Mantener hijos y filesystem dentro de límites medidos. `termios`,
+  concurrencia y x86_64 siguen parciales; Godot y un
    juego son pruebas de estrés, no supuestos de compatibilidad. Este host no tiene ART, adb,
    emulator ni KVM.
 
@@ -681,9 +686,11 @@ con código 0. §622 localizó el puntero en el tcache y el refill.
 §623 demostró que MNEG devolvía el producto positivo cuando debía restarlo, desplazando el run de
 la página 13 a la 39; la semántica está corregida y free(0x72c27870) ya no falla. §624 añade carga
 guest de `LD_PRELOAD`, precedencia de símbolos y constructores; la APK carga su DSO real y un ELF
-sintético confirma la interposición. La PTY todavía no está conectada a la UI de Chromium.
+sintético confirma la interposición. §626 conecta el panel Terminal de Chromium con la instancia
+Go/WASM persistente de Termux y ejecuta un comando por PTY desde el DOM. Siguen pendientes terminal
+VT/ANSI, entrada por tecla, resize, señales y `termios` completo.
 También faltan
 `__libc_init_main_thread`, TLS Bionic completo, `DT_FINI`, `dlopen` de objetos nuevos, `linker64`,
-`mmap` file-backed, señales, `termios`, sockets y la ruta UI de Chromium. F0/F4/F7 siguen abiertos;
+`mmap` file-backed, señales, `termios` y sockets. F0/F4/F7 siguen abiertos;
 F-Droid, ApkShare, el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y
 recorridos, sin transferir compatibilidad por nombre.

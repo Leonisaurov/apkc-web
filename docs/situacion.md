@@ -3010,3 +3010,21 @@ producción (23.858.420 bytes). La ejecución de APK/Activity/PTY usó el harnes
 desde Studio/Chromium; linker Android completo, carga/descarga dinámica, `mmap` file-backed,
 señales/`termios`, AAB/splits y otras ABI siguen pendientes. Evidencia:
 [§625](evidencia/226-termux-bionic-asr64-envp.md).
+
+## §626 — Studio inicia la PTY de Termux real desde Chromium
+
+La vista previa de una pasada cerraba su instancia Go/WASM al publicar el primer modelo; por eso la
+APK Termux aparecía con `terminales=[]` y la interfaz no tenía a qué enviar entrada. Studio muestra
+ahora **Iniciar sesión interactiva** en la pestaña Terminal. `preview --sesion <id>` vuelve a iniciar
+la APK, ROM y perfil seleccionados dentro de una instancia Go/WASM persistente, publica la PTY de
+Termux y mantiene vivo Bash. El formulario DOM manda la entrada a fd 64/pid 1000.
+
+La salida de Termux incluye bytes C1 no válidos como UTF-8. Go preserva la secuencia en Base64 y
+Studio la decodifica con reemplazo para que el prompt, el eco y la salida de Bash se lean en pantalla.
+La prueba Chromium de la APK oficial termina **276 comprobaciones, cero fallos**: carga Bionic API
+26, inicia la PTY, envía `printf 'APKC_TERMUX_BROWSER_PTY_OK\\n'` desde el formulario y confirma el
+marcador de salida con Bash todavía activo. `node prueba.js` y `node prueba-navegador.js` también pasan.
+
+La consola es aún una salida de texto acotada: no interpreta VT/ANSI, no acepta entrada por tecla,
+no redimensiona la PTY ni entrega señales/`SIGWINCH`; `termios` completo y las demás limitaciones de
+Bionic/linker continúan. Evidencia: [§626](evidencia/227-termux-studio-pty-chromium.md).

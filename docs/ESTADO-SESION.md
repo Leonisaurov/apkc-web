@@ -7,21 +7,24 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-06
 
-### Avance actual: §625 — corrección de `envp` de Bionic y prueba Termux
+### Avance actual: §626 — PTY de Termux conectada al panel Studio en Chromium
 
-§625 encuentra que el `ASR` de 64 bits truncaba `argc << 32` al calcular `envp`: Bash recibía `argv`
-como entorno y mutaba `coreutils` a `=oreutils`. La APK real ahora ejecuta el probe con código 0 en
-Go nativo y WASM/Node; Bash permanece vivo tras el comando PTY. Pasan las suites completas
-`nativearm64` en ambos targets y el build WASM de producción mide 23.858.420 bytes, SHA-256
-`1c299446ddd03099cece53608a7023fab0f0d24ef9294cb5ce9344bb9310fa1b`. §624 añade la carga de
-`LD_PRELOAD` invitado y su interposición sintética; §623 corrige MNEG y el abort de jemalloc.
+§626 añade **Iniciar sesión interactiva** a ambas superficies Terminal. El botón crea la instancia
+persistente Go/WASM desde el último preview; la APK Termux oficial crea su PTY fd 64/pid 1000 y el
+formulario DOM ejecuta `printf 'APKC_TERMUX_BROWSER_PTY_OK\\n'` en Bash, que permanece activo. La
+salida con controles C1 se muestra decodificada como UTF-8 con reemplazo.
 
-El siguiente paso es conectar PTY, teclado, resize y señales al preview; el linker Android y la
-interacción de Studio aún son parciales. Evidencia: [§625](evidencia/226-termux-bionic-asr64-envp.md),
+Pasan `node prueba.js`, `node prueba-navegador.js` y la prueba completa de pestaña con Termux real:
+276 comprobaciones, cero fallos. La regresión Bionic §625 pasa también nativa y WASM/Node; ese build
+Go/WASM mide 23.858.420 bytes y su SHA-256 es
+`1c299446ddd03099cece53608a7023fab0f0d24ef9294cb5ce9344bb9310fa1b`. Siguiente: un terminal VT/ANSI
+con entrada por tecla, resize y señales. El linker Android y el resto de Bionic siguen parciales.
+Evidencia: [§626](evidencia/227-termux-studio-pty-chromium.md), [§625](evidencia/226-termux-bionic-asr64-envp.md),
 con [§624](evidencia/225-termux-ld-preload-go-wasm.md) y [§623](evidencia/224-termux-bionic-mneg-run-pointer.md).
 
-La integración de APK/Activity/PTY de §625 usó `apkc/previewvisual_test.go`, excluido por `.gitignore`;
-la regresión CPU de ASR sí está versionada en `apkc/nativearm64/cpu_test.go`.
+La prueba §625 de APK/Activity/PTY en Go usó `apkc/previewvisual_test.go`, excluido por `.gitignore`;
+la regresión CPU de ASR sí está versionada en `apkc/nativearm64/cpu_test.go`. §626 añade prueba
+versionada de la interfaz Chromium y Termux real en `studio/prueba-pestana.js`.
 
 ### Contexto previo: §609 — Termux real carga su DSO en Chromium Go/WASM
 
