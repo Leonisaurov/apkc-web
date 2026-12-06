@@ -2928,5 +2928,18 @@ puntero en el mismo proceso; la entrada de mapa de la página `0x27` permanece e
 escritura invitada a esa entrada. El test se repitió en el árbol limpio: sigue abortando con 134
 antes de la entrada PTY; el paquete `nativearm64` pasa. La referencia de jemalloc AOSP
 `android-8.0.0_r1` recorre cada página del run y fija `CHUNK_MAP_ALLOCATED`, pero no se probó que
-la libc fixture sea idéntica a ese build. La causa sigue abierta; no se atribuye a TLS ni a una
-instrucción sin una traza de escrituras con PC. Evidencia y comandos: [§620](evidencia/221-termux-bionic-jemalloc-mapbits.md).
+la libc fixture sea idéntica a ese build. La causa del mapbit sigue abierta; no se atribuye a una
+instrucción sin una traza de escrituras con PC. §621 corrige un desplazamiento real de TPIDR_EL0,
+pero no se demostró que causara este mapbit. Evidencia y comandos: [§620](evidencia/221-termux-bionic-jemalloc-mapbits.md).
+
+## §621 — El TPIDR_EL0 estaba desplazado 16 bytes en Bionic API 26
+
+La fuente AOSP `android-8.0.0_r1` y el `libc.so` del perfil API 26 ubican los nueve slots TLS en
+`pthread_internal_t+0x98..+0xd8`; `pthread_key_data_t` comienza en `+0xe0`, como confirma la
+instrucción de `pthread_getspecific` en `libc.so+0x7d7a4`. El enlazador ARM64 usaba `+0xa8`. Se
+cambió el offset y se añadió una aserción para que los slots no invadan `key_data`.
+
+`go test -count=1 ./nativearm64` pasa. La prueba real Termux sigue abortando con 134 en
+`free(0x72c27870)` y el Bash secundario termina 127 en `=oreutils`; el cambio TLS es un defecto de
+ABI corregido, no una causa demostrada del mapbit cero. El siguiente paso es inspeccionar el bin de
+tcache de 8 bytes y el run del que entrega el puntero. Evidencia: [§621](evidencia/222-termux-bionic-tls-slot-offset.md).

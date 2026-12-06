@@ -18,7 +18,8 @@ volver de `malloc` como al entrar a `free`; por eso `arena_dalloc` observa el bl
 asignado. La traza tampoco vio una escritura invitada a esa entrada durante la vida observada del
 proceso. Las inicializaciones visibles solo tocaron las primeras entradas de mapa del chunk. Esto
 localiza el fallo en el estado del allocator o del hilo que consume, pero **no demuestra por qué**
-jemalloc no marcó la página; no se atribuye aún a TLS, traducción de memoria o una instrucción ARM64.
+jemalloc no marcó la página. §621 encuentra y corrige un desplazamiento real de 16 bytes en
+TPIDR_EL0; aún no se demostró que explique este mapbit cero.
 
 El test sigue rojo con `Invalid address 0x72c27870 passed to free: value not allocated`. El Bash
 secundario también busca `=oreutils` y termina con 127. Crear `TerminalSession` no equivale a tener

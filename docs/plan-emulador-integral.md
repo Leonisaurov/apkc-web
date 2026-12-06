@@ -598,12 +598,12 @@ entrega de señales no existe. La APK
    real ahora completa bootstrap y crea `TerminalSession` FD 64/PID 1000 en nativo y WASM/Node; Bash
    termina durante el arranque con 134 al liberar `0x72c27870`, y el test falla antes de inyectar
    input. §620 identifica que la entrada jemalloc de esa página vale cero desde el retorno de
-   `malloc(6)` hasta `free`, pero aún no explica por qué no se escribió. La referencia AOSP
-   `android-8.0.0_r1` define que `arena_run_split_small` marca cada página asignada; no se halló
-   causa en TLS ni se debe cambiar sin evidencia. También busca `=oreutils` y una ejecución
-   secundaria termina 127. No llamar ejecución interactiva al eco de input. Próximo: trazar la
-   dirección y el PC de las escrituras a la tabla del chunk durante `je_malloc`; después corregir
-   la búsqueda de comando y hacer que `printf` se ejecute
+   `malloc(6)` hasta `free`, pero aún no explica por qué no se escribió. §621 demuestra otro defecto:
+   TPIDR_EL0 estaba desplazado 16 bytes respecto al ABI API 26 y ya se corrigió; la prueba Termux
+   sigue roja, así que no se atribuye a ese cambio el mapbit cero. También busca `=oreutils` y una
+   ejecución secundaria termina 127. No llamar ejecución interactiva al eco de input. Próximo:
+   inspeccionar el bin `tcache` de 8 bytes que entrega `0x72c27870` y la creación del run asociado;
+   después corregir la búsqueda de comando y hacer que `printf` se ejecute
    por PTY y Bash siga viva; después conectar PTY/resize/señales a Studio/Chromium. Mantener hijos y filesystem
    dentro de límites medidos. Señales, `termios`, concurrencia y x86_64 siguen parciales; Godot y un
    juego son pruebas de estrés, no supuestos de compatibilidad. Este host no tiene ART, adb,

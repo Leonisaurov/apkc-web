@@ -21,6 +21,11 @@ func TestProcessLinkerAcceptsFilenameOnlyGuestLibrarySONAME(t *testing.T) {
 }
 
 func TestInitializeProcessThreadTLSConnectsBionicPerThreadState(t *testing.T) {
+	if processTLSBase-processThreadBase != 0x98 ||
+		processTLSBase+9*8 != processThreadBase+0xe0 {
+		t.Fatalf("API 26 Bionic TLS layout uses TPIDR offset %#x; want slots at +0x98..+0xd8 and key_data at +0xe0",
+			processTLSBase-processThreadBase)
+	}
 	memory := NewMemory()
 	if err := initializeProcessThreadTLS(memory, 4321); err != nil {
 		t.Fatal(err)

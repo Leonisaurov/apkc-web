@@ -19,7 +19,9 @@ const (
 	processMaxMappedBytes       = 256 << 20
 	processMaxLibraryEnd        = processStackBase - processStackSize
 	processThreadBase           = uint64(0x71100000)
-	processThreadTLSOffset      = uint64(0xa8)
+	// Bionic Android 8 has nine TLS slots at pthread_internal_t + 0x98. The
+	// pthread_key_data_t array starts immediately after those slots at +0xe0.
+	processThreadTLSOffset      = uint64(0x98)
 	processThreadTIDOffset      = uint64(0x10)
 	processThreadCachedPID      = uint64(0x14)
 	processThreadAltSignalStack = uint64(0x78)
