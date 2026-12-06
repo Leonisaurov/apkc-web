@@ -135,6 +135,79 @@ func TestProcessSyscallsReadGuestFilesWithRelativePaths(t *testing.T) {
 	}
 }
 
+func TestProcessSyscallsStatFSUseGuestNamespace(t *testing.T) {
+	const (
+		pathAddress = uint64(0x1000)
+		statAddress = uint64(0x2000)
+	)
+	memory := NewMemory()
+	if err := memory.Map(pathAddress, make([]byte, 0x2000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Write(pathAddress, []byte("/data/data/com.example\x00")); err != nil {
+		t.Fatal(err)
+	}
+	cpu := NewCPU(memory)
+	filesystem := testProcessAccessFS{
+		"/data/data/com.example": {IsDir: true, Mode: 0x4000 | 0o700},
+	}
+	result := &ProcessResult{}
+	cpu.X[8], cpu.X[0], cpu.X[1] = linuxSysStatFS, pathAddress, statAddress
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/"); stop || err != nil || cpu.X[0] != 0 {
+		t.Fatalf("statfs result=%#x stop=%v err=%v", cpu.X[0], stop, err)
+	}
+	stat := make([]byte, 120)
+	if err := memory.Read(statAddress, stat); err != nil {
+		t.Fatal(err)
+	}
+	if got := binary.LittleEndian.Uint64(stat[0:]); got != 0xef53 {
+		t.Fatalf("statfs f_type=%#x, want Android app-data ext4 magic 0xef53", got)
+	}
+	if got := binary.LittleEndian.Uint64(stat[8:]); got != 4096 {
+		t.Fatalf("statfs f_bsize=%d, want 4096", got)
+	}
+	if got := binary.LittleEndian.Uint64(stat[64:]); got != 255 {
+		t.Fatalf("statfs f_namelen=%d, want 255", got)
+	}
+
+	if err := memory.Write(pathAddress, []byte("/data/data/missing\x00")); err != nil {
+		t.Fatal(err)
+	}
+	cpu.X[8], cpu.X[0], cpu.X[1] = linuxSysStatFS, pathAddress, statAddress
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/"); stop || err != nil || cpu.X[0] != ^uint64(1) {
+		t.Fatalf("statfs missing guest path result=%#x stop=%v err=%v; want -ENOENT", cpu.X[0], stop, err)
+	}
+
+	fd := processAllocateOpenFile(result, &processGuestFile{path: "/data/data/com.example/file", readable: true})
+	cpu.X[8], cpu.X[0], cpu.X[1] = linuxSysFstatFS, fd, statAddress
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/"); stop || err != nil || cpu.X[0] != 0 {
+		t.Fatalf("fstatfs result=%#x stop=%v err=%v", cpu.X[0], stop, err)
+	}
+	if _, err := memory.ReadUint(statAddress, 8); err != nil {
+		t.Fatal(err)
+	}
+	socketFD := processAllocateOpenFile(result, &processGuestFile{socket: true})
+	cpu.X[8], cpu.X[0], cpu.X[1] = linuxSysFstatFS, socketFD, statAddress
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/"); stop || err != nil || cpu.X[0] != 0 {
+		t.Fatalf("fstatfs socket result=%#x stop=%v err=%v", cpu.X[0], stop, err)
+	}
+	if got, err := memory.ReadUint(statAddress, 8); err != nil || got != linuxSockfsMagic {
+		t.Fatalf("fstatfs socket type=%#x err=%v; want SOCKFS", got, err)
+	}
+	result.terminal = true
+	cpu.X[8], cpu.X[0], cpu.X[1] = linuxSysFstatFS, 0, statAddress
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/"); stop || err != nil || cpu.X[0] != 0 {
+		t.Fatalf("fstatfs terminal stdin result=%#x stop=%v err=%v", cpu.X[0], stop, err)
+	}
+	if got, err := memory.ReadUint(statAddress, 8); err != nil || got != linuxDevptsMagic {
+		t.Fatalf("fstatfs terminal type=%#x err=%v; want DEVPTS", got, err)
+	}
+	cpu.X[8], cpu.X[0], cpu.X[1] = linuxSysFstatFS, 99, statAddress
+	if stop, err := handleProcessSyscallWithFilesystem(cpu, result, filesystem, "/"); stop || err != nil || cpu.X[0] != ^uint64(8) {
+		t.Fatalf("fstatfs invalid fd result=%#x stop=%v err=%v; want -EBADF", cpu.X[0], stop, err)
+	}
+}
+
 func TestProcessSyscallNewfstatAtUsesGuestFilesystemAndPath(t *testing.T) {
 	const (
 		pathAddress = uint64(0x1000)

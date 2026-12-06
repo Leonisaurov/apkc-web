@@ -137,6 +137,7 @@ func TestInitializeProcessEnvironmentPointsBionicAtInitialStackVector(t *testing
 func TestRunLinkedProcessExecutesELFInitializersBeforeEntryInDependencyOrder(t *testing.T) {
 	memory := NewMemory()
 	if err := memory.Map(processImageBase, []byte{
+		0x40, 0x00, 0x00, 0x94, // bl main DT_INIT_ARRAY callback from the Bionic CRT handoff
 		0xa8, 0x0b, 0x80, 0xd2, // movz x8, #93 (exit)
 		0x00, 0x00, 0x80, 0xd2, // movz x0, #0
 		0x01, 0x00, 0x00, 0xd4, // svc #0
@@ -163,7 +164,7 @@ func TestRunLinkedProcessExecutesELFInitializersBeforeEntryInDependencyOrder(t *
 		depInit         = uint64(0x30000010)
 		depArray        = uint64(0x30000020)
 		mainInit        = uint64(0x30000030)
-		mainArray       = uint64(0x30000040)
+		mainArray       = processImageBase + 0x100
 	)
 	for index, function := range []uint64{preinitFunction, depArray, mainArray} {
 		if err := memory.WriteUint(0x2000+uint64(index*8), 8, function); err != nil {
@@ -189,7 +190,7 @@ func TestRunLinkedProcessExecutesELFInitializersBeforeEntryInDependencyOrder(t *
 		preinit: processELFInitializers{SONAME: "<main>", InitArray: 0x2000, InitArraySize: 8},
 		initOrder: []processELFInitializers{
 			{SONAME: "libdependency.so", Init: depInit, InitArray: 0x2008, InitArraySize: 8},
-			{SONAME: "<main>", Init: mainInit, InitArray: 0x2010, InitArraySize: 8},
+			{SONAME: "<main>", Main: true, Init: mainInit, InitArray: 0x2010, InitArraySize: 8},
 		},
 	}
 	result, err := RunLinkedProcess(process)
@@ -199,6 +200,29 @@ func TestRunLinkedProcessExecutesELFInitializersBeforeEntryInDependencyOrder(t *
 	want := []string{"preinit", "dependency DT_INIT", "dependency DT_INIT_ARRAY", "main DT_INIT", "main DT_INIT_ARRAY"}
 	if !equalStrings(order, want) || result.ExitCode != 0 {
 		t.Fatalf("initializer order=%v exit=%d; want %v and exit 0", order, result.ExitCode, want)
+	}
+}
+
+func TestProcessELFInitializerPlanMarksMainArrayForBionicCRTHandoff(t *testing.T) {
+	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
+	if libcPath == "" {
+		t.Skip("set APKC_ANDROID_BIONIC_LIBC_FIXTURE to inspect the real Bionic init array")
+	}
+	data, err := os.ReadFile(libcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := &Image{Base: processImageBase, MaxVAddr: 0x100000, SONAME: "libc.so"}
+	mainNode := &processLinkNode{soname: "<main>", data: data}
+	preinit, order, err := processELFInitializerOrder(withoutELFSectionHeaders(data), image,
+		mainNode, nil, nil)
+	if err != nil {
+		t.Fatalf("plan main image initializers from PT_DYNAMIC: %v", err)
+	}
+	if preinit.InitArraySize != 0 || len(order) != 1 || !order[0].Main ||
+		order[0].InitArraySize == 0 || order[0].InitArray == 0 {
+		t.Fatalf("Bionic main initializer plan preinit=%+v order=%+v; expected the main array to be marked for CRT handoff",
+			preinit, order)
 	}
 }
 

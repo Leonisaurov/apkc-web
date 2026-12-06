@@ -1,25 +1,25 @@
-# ESTADO-SESION — traspaso para una sesión limpia (2026-12-05)
+# ESTADO-SESION — traspaso para una sesión limpia (2026-12-06)
 
 Este fichero no es una medición nueva: es el índice operativo de lo que ya está en disco y de lo que
  quedaba en marcha al cortar la sesión. Las cifras y los comandos de cada línea están en el `§` que se
  cita, en `docs/evidencia.md` y en `docs/evidencia/NN-*.md`; la tabla de fases vigente es `docs/plan.md`
  y el recap histórico, `docs/situacion.md`. Nada de aquí se da por verde por analogía (regla 11).
 
-## Actualización al 2026-12-05
+## Actualización al 2026-12-06
 
-### Avance actual: §616 — constructores ELF y `libdl` precargado
+### Avance actual: §618 — Termux supera `statfs` y crea su sesión
 
-`RunLinkedProcess` ejecuta preinit y constructores del grafo ELF en orden de dependencias. El parser
-lee `PT_DYNAMIC` sin requerir section headers; el `libdl` Go resuelve objetos precargados,
-`RTLD_DEFAULT`/`RTLD_NEXT` y `dlerror`, pero no carga DSOs nuevas ni descarga objetos. La libc Bionic
-API 26 y el PIE Termux real pasan `--help`/`--install` en Go nativo y WASM/Node; las suites completas
-`nativearm64` pasan. WASM de producción: 24.171.622 bytes, SHA-256
-`cd1991e82b4287a99b8808acd37d2f1a6250cc29ce601b8354d361a678a6eb43`, gzip 5.882.101 bytes.
-La prueba `TestTermuxAPKIniciaYEnlazaSuServicio` falla actualmente en ambos targets antes de crear
-`TerminalSession`, con el campo `Error` vacío pero advertencias de APIs incompletas, y sin lanzar
-procesos invitados. El allocator Bash sigue abortando en `free`; el próximo trabajo es trazar esa
-ruta guest y después reparar el recorrido de la Activity y la PTY. Detalle y comandos:
-[§616](evidencia/217-termux-bionic-process-init-libdl.md).
+Go procesa `statfs(43)`/`fstatfs(44)` en la VFS invitada, y `getsockname`/`getpeername` devuelven
+metadatos y errores Linux para AF_UNIX. Las suites completas `nativearm64` pasan en nativo y
+WASM/Node. La APK real de Termux ya crea `TerminalSession` (FD 64/PID 1000) en ambos targets; el
+proceso `login` aborta con 134 porque Bionic rechaza un `free` en `0x72c27870`. Antes, Bash busca
+`=oreutils` y termina una ejecución secundaria con 127. El fallo ocurre antes de enviar input PTY,
+así que no hay orden interactiva verificada. El test de Activity termina rojo en ambos targets por
+esa aserción de proceso vivo. WASM de producción: 24.185.498 bytes, SHA-256
+`6c0a4967baff6c2032ccc65dbe221fc45df78b3423f8de6118a4544a3eadd85e`, gzip 5.883.429 bytes.
+Siguiente: trazar el heap Bionic y la ruta `=oreutils`, ejecutar una orden real por PTY y conservar
+Bash viva. Detalle y comandos: [§618](evidencia/219-termux-statfs-sockname.md); el handoff del CRT
+y constructores ELF están en [§617](evidencia/218-bionic-main-init-array-handoff.md).
 
 ### Entrega más reciente: §609 — Termux real carga su DSO en Chromium Go/WASM
 

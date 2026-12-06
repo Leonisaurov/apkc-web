@@ -72,3 +72,40 @@ func processSocketConnect(cpu *CPU, result *ProcessResult, fd, address, addressL
 	// descriptor in the guest and report the absent endpoint without touching host sockets.
 	return ^uint64(110) // -ECONNREFUSED
 }
+
+func processSocketName(cpu *CPU, result *ProcessResult, fd, address, addressLength uint64, peer bool) uint64 {
+	_, file, ok := processResolveFD(result, fd)
+	if !ok {
+		return ^uint64(8) // -EBADF
+	}
+	if file == nil || !file.socket {
+		return ^uint64(87) // -ENOTSOCK
+	}
+	if peer {
+		// The bounded guest profile can create AF_UNIX sockets but has no local socket service or
+		// connectable peer. Match Linux's result for a valid, unconnected descriptor.
+		return ^uint64(106) // -ENOTCONN
+	}
+	if addressLength == 0 {
+		return ^uint64(13) // -EFAULT
+	}
+	providedLength, err := cpu.Memory.ReadUint(addressLength, 4)
+	if err != nil {
+		return ^uint64(13) // -EFAULT
+	}
+	const familyLength = uint64(2)
+	if providedLength != 0 {
+		if address == 0 {
+			return ^uint64(13) // -EFAULT
+		}
+		family := make([]byte, familyLength)
+		binary.LittleEndian.PutUint16(family, uint16(file.socketDomain))
+		if err := cpu.Memory.Write(address, family[:min(providedLength, familyLength)]); err != nil {
+			return ^uint64(13) // -EFAULT
+		}
+	}
+	if err := cpu.Memory.WriteUint(addressLength, 4, familyLength); err != nil {
+		return ^uint64(13) // -EFAULT
+	}
+	return 0
+}

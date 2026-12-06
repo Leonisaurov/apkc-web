@@ -154,6 +154,7 @@ type LinkedProcess struct {
 
 type processELFInitializers struct {
 	SONAME           string
+	Main             bool
 	Init             uint64
 	InitArray        uint64
 	InitArraySize    uint64

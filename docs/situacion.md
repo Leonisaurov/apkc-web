@@ -2870,3 +2870,36 @@ La APK Termux de Activity no pasa hoy `TestTermuxAPKIniciaYEnlazaSuServicio`: fa
 cero ejecuciones de procesos invitados. Bash sigue abortando con 134 en el `free` de §612. Faltan
 `dlopen` de bibliotecas nuevas, linker64, inicialización Bionic completa, `DT_FINI`, TLS general y
 el recorrido de Activity/PTY. Evidencia: [§616](evidencia/217-termux-bionic-process-init-libdl.md).
+
+## §617 — El CRT Bionic recibe el `DT_INIT_ARRAY` del ejecutable
+
+El entrypoint Android llama `__libc_init` con la metadata del ejecutable; Bionic ejecuta allí el
+array principal. `RunLinkedProcess` ya ejecutaba ese array antes de entrar, con riesgo de duplicar
+constructores de la app. Ahora corre preinit, constructores de DSO en orden de dependencia y el
+`DT_INIT` principal, pero deja el `DT_INIT_ARRAY` principal al CRT Bionic. La prueba sintética
+invoca ese callback desde el entrypoint y comprueba que ocurre una sola vez; una prueba separada
+lee el array real de 24 bytes de libc API 26 desde `PT_DYNAMIC` y verifica que se identifica como
+principal. El PIE Termux `update-alternatives --help`/`--install` y las suites `nativearm64` completas
+pasan en Go nativo y WASM/Node. WASM de producción: 24.171.779 bytes,
+SHA-256 `e1e15ee85bf26fd749dc35456fc8205543128eaecca0c063993d450ab032fafc`, gzip `-9 -n`
+5.881.259 bytes.
+
+En esa medición la prueba superior de Activity fallaba antes de crear `TerminalSession`; la siguiente
+medición (§618) documenta cómo `statfs` permite superar ese bloqueo. Evidencia:
+[§617](evidencia/218-bionic-main-init-array-handoff.md).
+
+## §618 — Termux supera `statfs` y crea su sesión
+
+Se implementan `statfs`/`fstatfs` AArch64 sobre la VFS del invitado, con struct de 120 bytes,
+comprobación de rutas y capacidades deterministas; no consulta el filesystem del host. También se
+modelan `getsockname` para el socket AF_UNIX sin nombre y `getpeername` con los errores Linux de
+descriptor inválido, descriptor no socket y peer inexistente. Las pruebas nativa y WASM de
+`nativearm64` pasan completas.
+
+La APK Termux real completa el bootstrap, infla `TerminalView` y crea `TerminalSession` FD 64/PID
+1000 en Go nativo y WASM/Node. La prueba de Activity sigue fallando antes de inyectar input: Bash
+busca `=oreutils`, una ejecución secundaria sale 127 y Bionic termina `login` con 134 al liberar
+`0x72c27870`. Esta dirección cae en la frontera de allocator de 1 MiB de §613; no se afirma que
+exista ejecución interactiva. El WASM de producción mide 24.185.498 bytes, SHA-256
+`6c0a4967baff6c2032ccc65dbe221fc45df78b3423f8de6118a4544a3eadd85e`, gzip `-9 -n` 5.883.429
+bytes. Evidencia, comandos y límites: [§618](evidencia/219-termux-statfs-sockname.md).

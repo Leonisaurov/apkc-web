@@ -53,7 +53,7 @@ func processELFInitializerOrder(mainData []byte, mainImage *Image, mainNode *pro
 				}
 			}
 		}
-		metadata, err := readProcessELFInitializers(data, image, false)
+		metadata, err := readProcessELFInitializers(data, image, node == mainNode)
 		if err != nil {
 			return fmt.Errorf("read %q initializers: %w", key, err)
 		}
@@ -84,7 +84,7 @@ func readProcessELFInitializers(data []byte, image *Image, allowPreinit bool) (p
 	if dynamicErr != nil && !errors.Is(dynamicErr, errNoPTDynamic) {
 		return processELFInitializers{}, fmt.Errorf("read PT_DYNAMIC initializer tags: %w", dynamicErr)
 	}
-	metadata := processELFInitializers{SONAME: image.SONAME}
+	metadata := processELFInitializers{SONAME: image.SONAME, Main: allowPreinit}
 	init, hasInit, err := processDynamicValue(f, dynamic, elf.DT_INIT)
 	if err != nil {
 		return processELFInitializers{}, err
@@ -226,6 +226,11 @@ func runProcessELFInitializers(process *LinkedProcess, cpu *CPU, result *Process
 	for _, image := range process.initOrder {
 		if err := call(image.Init, image.SONAME, "DT_INIT"); err != nil {
 			return err
+		}
+		// Android's executable entry calls Bionic __libc_init, which runs its own init array.
+		// The dynamic linker runs the main image's DT_INIT here but must not invoke its array too.
+		if image.Main {
+			continue
 		}
 		if err := runProcessInitArray(process, cpu, result, instructionLimit, image, stackTop); err != nil {
 			return err

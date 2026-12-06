@@ -103,6 +103,8 @@ const (
 	linuxSysWait4         = 260
 	linuxSysFsync         = 82
 	linuxSysFdatasync     = 83
+	linuxSysStatFS        = 43
+	linuxSysFstatFS       = 44
 	linuxSysUtimensAt     = 88
 	linuxSysUnlinkAt      = 35
 	linuxSysSymlinkAt     = 36
@@ -136,6 +138,8 @@ const (
 	linuxSysClockGetTime  = 113
 	linuxSysSocket        = 198
 	linuxSysConnect       = 203
+	linuxSysGetsockname   = 204
+	linuxSysGetpeername   = 205
 	linuxSysSetTidAddress = 96
 	linuxSysWrite         = 64
 	linuxSysWritev        = 66
@@ -719,6 +723,12 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 	case linuxSysConnect:
 		cpu.X[0] = processSocketConnect(cpu, result, cpu.X[0], cpu.X[1], cpu.X[2])
 		return false, nil
+	case linuxSysGetsockname:
+		cpu.X[0] = processSocketName(cpu, result, cpu.X[0], cpu.X[1], cpu.X[2], false)
+		return false, nil
+	case linuxSysGetpeername:
+		cpu.X[0] = processSocketName(cpu, result, cpu.X[0], cpu.X[1], cpu.X[2], true)
+		return false, nil
 	case linuxSysGetcwd:
 		cpu.X[0] = processGetcwd(cpu, workingDirectory)
 		return false, nil
@@ -1103,6 +1113,17 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 		return false, nil
 	case linuxSysFstat:
 		cpu.X[0] = processFstat(cpu, result, cpu.X[0], cpu.X[1])
+		return false, nil
+	case linuxSysStatFS:
+		guestPath, err := readGuestCString(cpu.Memory, cpu.X[0], processMaxPathBytes)
+		if err != nil {
+			cpu.X[0] = ^uint64(13) // -EFAULT
+			return false, nil
+		}
+		cpu.X[0] = processStatFS(cpu, result, filesystem, workingDirectory, guestPath, cpu.X[1])
+		return false, nil
+	case linuxSysFstatFS:
+		cpu.X[0] = processFstatFS(cpu, result, cpu.X[0], cpu.X[1])
 		return false, nil
 	case linuxSysNewfstatAt:
 		guestPath, err := readGuestCString(cpu.Memory, cpu.X[1], processMaxPathBytes)
@@ -2485,6 +2506,112 @@ func processFstat(cpu *CPU, result *ProcessResult, fd, address uint64) uint64 {
 		return ^uint64(13) // -EFAULT
 	}
 	return 0
+}
+
+func processStatFS(cpu *CPU, result *ProcessResult, filesystem VirtualFileSystem,
+	workingDirectory, guestPath string, address uint64) uint64 {
+	resolvedPath, errno := processResolveAtPathWithFiles(guestPath, workingDirectory, linuxATFDCWD, result)
+	if errno != 0 {
+		return errno
+	}
+	if filesystem == nil {
+		appendMissingProcessPath(result, resolvedPath)
+		return ^uint64(1) // -ENOENT
+	}
+	if statFilesystem, ok := filesystem.(VirtualStatFileSystem); ok {
+		if _, err := statFilesystem.Stat(resolvedPath); err != nil {
+			appendMissingProcessPath(result, resolvedPath)
+			return processFilesystemError(err)
+		}
+	} else if _, err := processReadGuestFile(filesystem, resolvedPath); err != nil {
+		appendMissingProcessPath(result, resolvedPath)
+		return processFilesystemError(err)
+	}
+	if err := writeProcessStatFS(cpu.Memory, address, resolvedPath); err != nil {
+		return ^uint64(13) // -EFAULT
+	}
+	return 0
+}
+
+func processFstatFS(cpu *CPU, result *ProcessResult, fd, address uint64) uint64 {
+	standard, file, ok := processResolveFD(result, fd)
+	if !ok {
+		return ^uint64(8) // -EBADF
+	}
+	filesystemType := uint64(0)
+	if file != nil {
+		if file.socket {
+			filesystemType = linuxSockfsMagic
+		} else if file.path != "" {
+			filesystemType = processStatFSMagic(file.path)
+		}
+	} else if standard <= 2 {
+		filesystemType = linuxPipefsMagic
+		if result.terminal {
+			filesystemType = linuxDevptsMagic
+		}
+	} else {
+		return ^uint64(9) // -EBADF
+	}
+	if filesystemType == 0 {
+		filesystemType = linuxExt4Magic
+	}
+	if err := writeProcessStatFSWithType(cpu.Memory, address, filesystemType); err != nil {
+		return ^uint64(13) // -EFAULT
+	}
+	return 0
+}
+
+const (
+	linuxRootfsMagic = uint64(0x858458f6)
+	linuxProcfsMagic = uint64(0x00009fa0)
+	linuxSysfsMagic  = uint64(0x62656572)
+	linuxTmpfsMagic  = uint64(0x01021994)
+	linuxDevptsMagic = uint64(0x00001cd1)
+	linuxPipefsMagic = uint64(0x50495045)
+	linuxSockfsMagic = uint64(0x534f434b)
+	linuxExt4Magic   = uint64(0x0000ef53)
+)
+
+// writeProcessStatFS writes the 120-byte AArch64 struct statfs. The guest VFS currently exposes
+// app-private ROM paths rather than host mounts, so capacity values are deterministic bounded
+// metadata while f_type follows the Android mount namespace for the resolved virtual path.
+func writeProcessStatFS(memory *Memory, address uint64, guestPath string) error {
+	return writeProcessStatFSWithType(memory, address, processStatFSMagic(guestPath))
+}
+
+func processStatFSMagic(guestPath string) uint64 {
+	switch {
+	case guestPath == "/":
+		return linuxRootfsMagic
+	case guestPath == "/proc" || strings.HasPrefix(guestPath, "/proc/"):
+		return linuxProcfsMagic
+	case guestPath == "/sys" || strings.HasPrefix(guestPath, "/sys/"):
+		return linuxSysfsMagic
+	case guestPath == "/dev/pts" || strings.HasPrefix(guestPath, "/dev/pts/"):
+		return linuxDevptsMagic
+	case guestPath == "/dev" || strings.HasPrefix(guestPath, "/dev/"):
+		return linuxTmpfsMagic
+	default:
+		return linuxExt4Magic
+	}
+}
+
+func writeProcessStatFSWithType(memory *Memory, address, filesystemType uint64) error {
+	if memory == nil || address == 0 {
+		return fmt.Errorf("invalid guest statfs output address")
+	}
+	stat := make([]byte, 120)
+	binary.LittleEndian.PutUint64(stat[0:], filesystemType) // f_type
+	binary.LittleEndian.PutUint64(stat[8:], 4096)           // f_bsize
+	binary.LittleEndian.PutUint64(stat[16:], 1<<20)         // f_blocks
+	binary.LittleEndian.PutUint64(stat[24:], 1<<19)         // f_bfree
+	binary.LittleEndian.PutUint64(stat[32:], 1<<19)         // f_bavail
+	binary.LittleEndian.PutUint64(stat[40:], 1<<20)         // f_files
+	binary.LittleEndian.PutUint64(stat[48:], 1<<20)         // f_ffree
+	binary.LittleEndian.PutUint64(stat[64:], 255)           // f_namelen
+	binary.LittleEndian.PutUint64(stat[72:], 4096)          // f_frsize
+	return memory.Write(address, stat)
 }
 
 func processFchmod(result *ProcessResult, filesystem VirtualFileSystem, fd, mode uint64) uint64 {

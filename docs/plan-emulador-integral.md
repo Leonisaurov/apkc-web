@@ -587,14 +587,16 @@ comportamiento; fallos con stack y método de DEX identificables.
    TLS slot 5: Bionic API 26 reserva `TLS+40` para stack guard y `TLS+8` para el hilo; el canario
    ahora procede de `AT_RANDOM`. §615 fija la tabla dentro de `pthread_internal_t`, construye el KAB
    y modela la identidad inicial/`set_tid_address`. §616 lleva preinit y constructores del grafo
-   precargado a `RunLinkedProcess`, y `libdl` resuelve handles/símbolos de esos objetos. El linker
-   todavía no ejecuta `linker64`, no llama `__libc_init_main_thread`, no carga DSOs nuevas ni
-   ejecuta `DT_FINI`; TLS sigue limitado a un hilo. `gettid`, `tgkill` y creación AF_UNIX tienen
-   modelos guest acotados, sin sockets generales ni networking host. El allocator aún aborta Bash
-   con 134. La prueba de Activity `TestTermuxAPKIniciaYEnlazaSuServicio` falla ahora antes de
-   crear `TerminalSession` y no lanza procesos invitados. Próximo: trazar y corregir el `free` guest,
-   repetir la APK hasta que la sesión recorra el PIE, y después conectar la PTY/resize/señales a
-   Studio/Chromium. No llamar ejecución interactiva al eco de input. Mantener hijos y filesystem
+   precargado a `RunLinkedProcess`, y `libdl` resuelve handles/símbolos de esos objetos. §617 deja
+   el `DT_INIT_ARRAY` principal al `__libc_init` que invoca el entrypoint Bionic y evita una doble
+   llamada desde el runner. El linker todavía no ejecuta `linker64`, no llama
+   `__libc_init_main_thread`, no carga DSOs nuevas ni ejecuta `DT_FINI`; TLS sigue limitado a un
+   hilo. §618 añade `statfs`/`fstatfs` sobre la VFS y `getsockname`/`getpeername` para AF_UNIX. La APK
+   real ahora completa bootstrap y crea `TerminalSession` FD 64/PID 1000 en nativo y WASM/Node; Bash
+   termina durante el arranque con 134 al liberar `0x72c27870`, y el test falla antes de inyectar
+   input. También busca `=oreutils` y una ejecución secundaria termina 127. No llamar ejecución
+   interactiva al eco de input. Próximo: trazar heap y ruta de comando, hacer que `printf` se ejecute
+   por PTY y Bash siga viva; después conectar PTY/resize/señales a Studio/Chromium. Mantener hijos y filesystem
    dentro de límites medidos. Señales, `termios`, concurrencia y x86_64 siguen parciales; Godot y un
    juego son pruebas de estrés, no supuestos de compatibilidad. Este host no tiene ART, adb,
    emulator ni KVM.
@@ -647,23 +649,25 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-§612 prueba que la PTY entrega input, pero Bionic rechaza `free(0x72c27800)` y Bash aborta con 134.
+§612 probó input PTY; el estado actual vuelve a fallar antes de inyectar bytes, al procesar
+`free(0x72c27870)` y abortar con 134.
 §613 valida `AT_RANDOM`, `FUTEX_WAKE_PRIVATE` de un hilo y los tres constructores reales de libc en
 una prueba aislada; liberar 1 MiB falla en `arena_run_heap_remove`. §614 coloca el stack guard desde
 `AT_RANDOM`. §615 sitúa TLS dentro de `pthread_internal_t`, inicializa PID/TID, prueba
-`pthread_self()` real y modela `set_tid_address`/`clone(SIGCHLD)`. §616 lleva los constructores a
-`RunLinkedProcess`: lee `PT_DYNAMIC` aunque falten section headers, corre preinit antes de las
-librerías y cada DSO antes de su solicitante, con `DT_INIT` antes de `DT_INIT_ARRAY`. `libdl` resuelve
-objetos ya precargados, `RTLD_DEFAULT`/`RTLD_NEXT` y `dlerror`; no incorpora bibliotecas nuevas ni
-las descarga. Una libc Bionic API 26 sin section headers y los PIE Termux reales
-`update-alternatives --help`/`--install` pasan en Go nativo y WASM/Node. El build WASM de §616 mide
-24.171.622 bytes, SHA-256 `cd1991e82b4287a99b8808acd37d2f1a6250cc29ce601b8354d361a678a6eb43`, gzip
-`-9 -n` 5.882.101 bytes.
+`pthread_self()` real y modela `set_tid_address`/`clone(SIGCHLD)`. §616 lleva preinit y constructores
+de DSO a `RunLinkedProcess`, lee `PT_DYNAMIC` sin section headers y resuelve `libdl` sobre objetos
+precargados. §617 deja el `DT_INIT_ARRAY` principal al `__libc_init` llamado por el entrypoint Bionic;
+una prueba sintética confirma que el runner no lo duplica. Los PIE Termux reales
+`update-alternatives --help`/`--install` y las suites completas `nativearm64` pasan en Go nativo y
+WASM/Node. §618 implementa `statfs`/`fstatfs`, `getsockname` y `getpeername`; la APK real supera el
+bootstrap y crea `TerminalSession` FD 64/PID 1000 en ambos targets. El build §618 mide 24.185.498
+bytes, SHA-256 `6c0a4967baff6c2032ccc65dbe221fc45df78b3423f8de6118a4544a3eadd85e`, gzip `-9 -n`
+5.883.429 bytes.
 
-La prueba superior `TestTermuxAPKIniciaYEnlazaSuServicio` falla en ambos targets antes de crear
-`TerminalSession`; la evaluación registra errores vacíos y ninguna ejecución de subprocess. No se
-ejecutó el comando de Bash y su abort 134 sigue abierto. El próximo paso es trazar el heap guest en
-la ruta PTY y corregir `free`, después volver a conectar Activity, sesión y PTY. También faltan
+`TestTermuxAPKIniciaYEnlazaSuServicio` falla en ambos targets después de crear `TerminalSession`:
+`login` acaba con 134 en el allocator Bionic antes del input PTY, y Bash intenta resolver `=oreutils`
+con una llamada relativa que no encuentra. El siguiente paso es trazar ese heap y la búsqueda de
+comando; no contar el bootstrap ni la sesión como ejecución interactiva. También faltan
 `__libc_init_main_thread`, TLS Bionic completo, `DT_FINI`, `dlopen` de objetos nuevos, `linker64`,
 `mmap` file-backed, señales, `termios`, sockets y la ruta UI de Chromium. F0/F4/F7 siguen abiertos;
 F-Droid, ApkShare, el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y
