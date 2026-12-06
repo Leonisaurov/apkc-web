@@ -64,6 +64,15 @@ func processELFInitializerOrder(mainData []byte, mainImage *Image, mainNode *pro
 		visited[key] = true
 		return nil
 	}
+	for _, preload := range mainNode.preloads {
+		image := images[preload.soname]
+		if image == nil {
+			return processELFInitializers{}, nil, fmt.Errorf("initializer graph has no mapped LD_PRELOAD image %q", preload.soname)
+		}
+		if err := visit(preload, image, preload.data); err != nil {
+			return processELFInitializers{}, nil, err
+		}
+	}
 	if err := visit(mainNode, mainImage, mainData); err != nil {
 		return processELFInitializers{}, nil, err
 	}

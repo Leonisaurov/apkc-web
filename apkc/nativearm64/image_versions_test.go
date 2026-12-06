@@ -10,6 +10,21 @@ import (
 	"github.com/ajinasokan/apkc/internal/arm64asm"
 )
 
+func TestResolvePreloadedUnversionedSymbolForVersionedBionicImport(t *testing.T) {
+	provider := &Image{SONAME: "libtermux-exec-ld-preload.so", DynamicSymbols: map[SymbolVersion]DynamicSymbol{
+		{Name: "execve"}: {Address: 0x70001234, Type: elf.STT_FUNC, Binding: elf.STB_GLOBAL, Visibility: elf.STV_DEFAULT},
+	}}
+	requirement := ImportRequirement{Name: "execve", Version: "LIBC", Library: "libc.so", Type: elf.STT_FUNC,
+		Binding: elf.STB_GLOBAL, Visibility: elf.STV_DEFAULT}
+	if _, ok := ResolveDynamicImport(requirement, provider); ok {
+		t.Fatal("ordinary dependency resolution incorrectly ignored the requested provider")
+	}
+	definition, ok := resolvePreloadedDynamicImport(requirement, provider)
+	if !ok || definition.Address != 0x70001234 {
+		t.Fatalf("preloaded execve definition=%+v found=%v; want the unversioned interposer", definition, ok)
+	}
+}
+
 func TestReadDynamicSymbolVersions(t *testing.T) {
 	image := &Image{Base: 0x10000000, MinVAddr: 0, MaxVAddr: 0x1000, Memory: make([]byte, 0x1000)}
 	stringsData := []byte("\x00libc.so\x00LIBC\x00APKC_1\x00")

@@ -20,6 +20,83 @@ func TestProcessLinkerAcceptsFilenameOnlyGuestLibrarySONAME(t *testing.T) {
 	}
 }
 
+func TestProcessPreloadRequestsUseGuestPathsAndOrigin(t *testing.T) {
+	requests, err := processPreloadRequests([]string{
+		"PATH=/guest/bin", "LD_PRELOAD=${ORIGIN}/../lib/one.so:/vendor/lib/two.so bare.so",
+	}, "/guest/work", "/guest/bin/probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(requests) != 3 {
+		t.Fatalf("LD_PRELOAD requests=%+v; want three guest entries", requests)
+	}
+	want := []struct {
+		needed string
+		run    []string
+	}{
+		{"one.so", []string{"/guest/lib"}},
+		{"two.so", []string{"/vendor/lib"}},
+		{"bare.so", nil},
+	}
+	for index, request := range requests {
+		if request.Needed != want[index].needed || !equalStrings(request.RunPath, want[index].run) ||
+			request.ExecutablePath != "/guest/bin/probe" {
+			t.Fatalf("LD_PRELOAD request[%d]=%+v; want %q in %v", index, request, want[index].needed, want[index].run)
+		}
+	}
+	tooMany := make([]string, processMaxPreloadLibraries+1)
+	for index := range tooMany {
+		tooMany[index] = "lib.so"
+	}
+	if _, err := processPreloadRequests([]string{"LD_PRELOAD=" + strings.Join(tooMany, ":")}, "/", "/bin/probe"); err == nil {
+		t.Fatal("accepted more than the bounded LD_PRELOAD count")
+	}
+}
+
+func TestRunDynamicallyLinkedPIEPreloadsGuestSymbolInterposer(t *testing.T) {
+	main := minimalDynamicPIEWithBuiltinImport()
+	// Preserve the preloaded function's return value so the process exit proves which provider won.
+	binary.LittleEndian.PutUint32(main[0x100+3*4:], 0xd503201f) // nop instead of movz x0,#0
+	preload := minimalDynamicPIEWithBuiltinImport()
+	symbol := preload[0x2e0+24 : 0x2e0+48]
+	binary.LittleEndian.PutUint16(symbol[6:], 1) // define guest_log in this DSO
+	binary.LittleEndian.PutUint64(symbol[8:], 0x180)
+	binary.LittleEndian.PutUint64(symbol[16:], 8)
+	binary.LittleEndian.PutUint32(preload[0x180:], 0xd28000e0) // movz x0,#7
+	binary.LittleEndian.PutUint32(preload[0x184:], 0xd65f03c0) // ret
+
+	filesystem := testVirtualFiles{"/guest/lib/libpreload.so": preload}
+	options := NewGuestProcessLinkOptions(filesystem, "/guest/work", "/guest/bin/probe")
+	var builtinCalls int
+	const trampoline = uint64(0x30000000)
+	options.Builtins = append(options.Builtins, ProcessBuiltinLibrary{
+		SONAME: "libgo.so",
+		Exports: map[SymbolVersion]DynamicSymbol{
+			{Name: "guest_log"}: {Address: trampoline, Type: elf.STT_FUNC, Binding: elf.STB_GLOBAL, Visibility: elf.STV_DEFAULT},
+		},
+		Functions: map[uint64]ImportFunc{trampoline: func(cpu *CPU) error {
+			builtinCalls++
+			cpu.X[0] = 0
+			return nil
+		}},
+	})
+	linked, err := LinkDynamicProcess(main, []string{"/guest/bin/probe"},
+		[]string{"LD_PRELOAD=/guest/lib/libpreload.so"}, options)
+	if err != nil {
+		t.Fatalf("link dynamic PIE with guest LD_PRELOAD: %v", err)
+	}
+	if len(linked.Libraries) == 0 || linked.Libraries[0].SONAME != "libpreload.so" {
+		t.Fatalf("loaded guest libraries=%v; want LD_PRELOAD before dependencies", imageSONames(linked.Libraries))
+	}
+	result, err := RunLinkedProcess(linked)
+	if err != nil {
+		t.Fatalf("run dynamic PIE with guest LD_PRELOAD: %v", err)
+	}
+	if result.ExitCode != 7 || builtinCalls != 0 {
+		t.Fatalf("preload result exit=%d builtin calls=%d; want the guest interposer to return 7", result.ExitCode, builtinCalls)
+	}
+}
+
 func TestInitializeProcessThreadTLSConnectsBionicPerThreadState(t *testing.T) {
 	if processTLSBase-processThreadBase != 0x98 ||
 		processTLSBase+9*8 != processThreadBase+0xe0 {

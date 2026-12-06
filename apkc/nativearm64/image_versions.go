@@ -55,6 +55,21 @@ func ResolveDynamicImport(requirement ImportRequirement, provider *Image) (Dynam
 	return selected, found
 }
 
+func resolvePreloadedDynamicImport(requirement ImportRequirement, provider *Image) (DynamicSymbol, bool) {
+	requirement.Library = ""
+	if definition, ok := ResolveDynamicImport(requirement, provider); ok {
+		return definition, true
+	}
+	// Android preloads commonly export unversioned interposers for Bionic symbols that the
+	// executable imports with a LIBC version. Preserve the import's type/binding checks while
+	// allowing that unversioned preload definition to win the normal ELF interposition order.
+	if requirement.Version != "" {
+		requirement.Version = ""
+		return ResolveDynamicImport(requirement, provider)
+	}
+	return DynamicSymbol{}, false
+}
+
 // readDynamicSymbolVersions joins DT_VERSYM entries to the provider/version records in
 // DT_VERNEED and DT_VERDEF. It reads PT_LOAD-backed virtual addresses so section headers are not
 // required, as is normal for Android runtime ELF files.

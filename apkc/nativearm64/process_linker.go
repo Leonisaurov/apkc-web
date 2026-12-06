@@ -1,6 +1,7 @@
 package nativearm64
 
 import (
+	"bytes"
 	"debug/elf"
 	"encoding/binary"
 	"errors"
@@ -12,13 +13,14 @@ import (
 )
 
 const (
-	processProbeBase            = uint64(0x01000000)
-	processLibraryBase          = uint64(0x50000000)
-	processImageGap             = uint64(0x10000)
-	processMaxLibraries         = 128
-	processMaxMappedBytes       = 256 << 20
-	processMaxLibraryEnd        = processStackBase - processStackSize
-	processThreadBase           = uint64(0x71100000)
+	processProbeBase           = uint64(0x01000000)
+	processLibraryBase         = uint64(0x50000000)
+	processImageGap            = uint64(0x10000)
+	processMaxLibraries        = 128
+	processMaxMappedBytes      = 256 << 20
+	processMaxPreloadLibraries = 16
+	processMaxLibraryEnd       = processStackBase - processStackSize
+	processThreadBase          = uint64(0x71100000)
 	// Bionic Android 8 has nine TLS slots at pthread_internal_t + 0x98. The
 	// pthread_key_data_t array starts immediately after those slots at +0xe0.
 	processThreadTLSOffset      = uint64(0x98)
@@ -41,9 +43,8 @@ const (
 	processOverrideDataBase     = uint64(0x30020000)
 )
 
-// ProcessLibraryRequest gives a Go guest filesystem enough context to implement Android's
-// DT_NEEDED search order. The linker preserves the caller's RUNPATH/RPATH; the opener chooses the
-// corresponding file in the guest filesystem and returns its bytes.
+// ProcessLibraryRequest gives a Go guest filesystem enough context to resolve a DT_NEEDED library
+// or LD_PRELOAD entry. The linker preserves RUNPATH/RPATH; the opener chooses the guest file.
 type ProcessLibraryRequest struct {
 	RequesterSONAME string
 	ExecutablePath  string
@@ -52,8 +53,8 @@ type ProcessLibraryRequest struct {
 	RPath           []string
 }
 
-// ProcessLibraryOpener opens one dependency from the guest filesystem. It must return the ELF
-// bytes for the requested SONAME, or an error that identifies the unavailable guest path.
+// ProcessLibraryOpener opens one dependency or preloaded DSO from the guest filesystem. It must
+// return guest ELF bytes or an error that identifies the unavailable guest path.
 type ProcessLibraryOpener func(ProcessLibraryRequest) ([]byte, error)
 
 // ProcessBuiltinLibrary describes a Go-implemented shared library. Export addresses are guest
@@ -133,6 +134,55 @@ func validateProcessDependencySONAME(needed, actual string) error {
 	return nil
 }
 
+func processPreloadRequests(environment []string, workingDirectory, executable string) ([]ProcessLibraryRequest, error) {
+	var value string
+	for _, entry := range environment {
+		if key, item, found := strings.Cut(entry, "="); found && key == "LD_PRELOAD" {
+			value = item
+			break
+		}
+	}
+	if value == "" {
+		return nil, nil
+	}
+	if len(value) > processMaxStringBytes {
+		return nil, fmt.Errorf("LD_PRELOAD exceeds %d bytes", processMaxStringBytes)
+	}
+	workingDirectory = cleanGuestWorkingDirectory(workingDirectory)
+	executable = cleanGuestExecutablePath(workingDirectory, executable)
+	origin := path.Dir(executable)
+	entries := strings.FieldsFunc(value, func(character rune) bool {
+		return character == ':' || character == ' ' || character == '\t' || character == '\n'
+	})
+	if len(entries) > processMaxPreloadLibraries {
+		return nil, fmt.Errorf("LD_PRELOAD has %d entries; limit is %d", len(entries), processMaxPreloadLibraries)
+	}
+	requests := make([]ProcessLibraryRequest, 0, len(entries))
+	for _, entry := range entries {
+		entry = strings.ReplaceAll(entry, "${ORIGIN}", origin)
+		entry = strings.ReplaceAll(entry, "$ORIGIN", origin)
+		if entry == "" || len(entry) > processMaxPathBytes || containsNUL(entry) {
+			return nil, fmt.Errorf("invalid LD_PRELOAD entry %q", entry)
+		}
+		request := ProcessLibraryRequest{ExecutablePath: executable}
+		if strings.Contains(entry, "/") {
+			if !path.IsAbs(entry) {
+				entry = path.Join(workingDirectory, entry)
+			}
+			entry = path.Clean(entry)
+			if len(entry) > processMaxPathBytes || path.Base(entry) == "." || path.Base(entry) == "/" {
+				return nil, fmt.Errorf("invalid LD_PRELOAD path %q", entry)
+			}
+			request.Needed = path.Base(entry)
+			request.RunPath = []string{path.Dir(entry)}
+		} else {
+			request.Needed = entry
+		}
+		requests = append(requests, request)
+	}
+	return requests, nil
+}
+
 // LinkedProcess owns the main image, the recursively loaded ELF dependency graph, guest memory,
 // initializer metadata, and the initial stack. LinkDynamicProcess prepares and relocates the
 // process; RunLinkedProcess executes the bounded initializer set and main entry point.
@@ -171,11 +221,12 @@ type processELFInitializers struct {
 }
 
 type processLinkNode struct {
-	soname  string
-	data    []byte
-	probe   *Image
-	base    uint64
-	builtin *ProcessBuiltinLibrary
+	soname   string
+	data     []byte
+	probe    *Image
+	base     uint64
+	builtin  *ProcessBuiltinLibrary
+	preloads []*processLinkNode
 }
 
 // LinkDynamicProcess recursively loads PT_LOAD-backed ARM64 ELF dependencies, matches each import
@@ -302,6 +353,72 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		}
 		return nil
 	}
+	preloadRequests, err := processPreloadRequests(envp, options.WorkingDirectory, options.ExecutablePath)
+	if err != nil {
+		return nil, err
+	}
+	preloadNodes := make([]*processLinkNode, 0, len(preloadRequests))
+	for _, request := range preloadRequests {
+		request.RequesterSONAME = mainProbe.SONAME
+		var preloadData []byte
+		if request.Needed != "" && request.RunPath == nil && options.SystemProfile != nil &&
+			isGuestSystemLibrary(request.Needed) && options.SystemProfile.HasLibrary(request.Needed) {
+			preloadData, err = options.SystemProfile.OpenLibrary(request.Needed)
+		} else if options.OpenLibrary == nil {
+			return nil, fmt.Errorf("LD_PRELOAD %s has no guest library opener", request.Needed)
+		} else {
+			preloadData, err = options.OpenLibrary(request)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("load LD_PRELOAD %s: %w", request.Needed, err)
+		}
+		if len(preloadData) == 0 || uint64(len(preloadData)) > MaxProcessFileBytes {
+			return nil, fmt.Errorf("LD_PRELOAD %s has invalid guest ELF size %d", request.Needed, len(preloadData))
+		}
+		preloadFile, err := elf.NewFile(bytes.NewReader(preloadData))
+		if err != nil {
+			return nil, fmt.Errorf("inspect LD_PRELOAD %s: %w", request.Needed, err)
+		}
+		hasDynamicTable := false
+		for _, program := range preloadFile.Progs {
+			if program.Type == elf.PT_DYNAMIC {
+				hasDynamicTable = true
+				break
+			}
+		}
+		if preloadFile.Type != elf.ET_DYN || !hasDynamicTable {
+			return nil, fmt.Errorf("LD_PRELOAD %s must be a dynamic shared object", request.Needed)
+		}
+		probe, err := LoadAtVersioned(preloadData, processProbeBase, probeResolver)
+		if err != nil {
+			return nil, fmt.Errorf("relocate LD_PRELOAD %s: %w", request.Needed, err)
+		}
+		soname := probe.SONAME
+		if soname == "" {
+			soname = request.Needed
+		}
+		if bySONAME[soname] != nil {
+			continue
+		}
+		span := probe.MaxVAddr - probe.MinVAddr
+		if span > processMaxMappedBytes-mappedBytes {
+			return nil, fmt.Errorf("ELF process graph including LD_PRELOAD maps more than %d bytes", processMaxMappedBytes)
+		}
+		if len(ordered)+1 > processMaxLibraries {
+			return nil, fmt.Errorf("ELF process graph including LD_PRELOAD exceeds %d libraries", processMaxLibraries)
+		}
+		node := &processLinkNode{soname: soname, data: preloadData, probe: probe}
+		bySONAME[soname] = node
+		ordered = append(ordered, node)
+		preloadNodes = append(preloadNodes, node)
+		mappedBytes += span
+		for _, needed := range probe.Needed {
+			if err := loadDependency(probe, needed); err != nil {
+				return nil, fmt.Errorf("resolve LD_PRELOAD %s dependency: %w", soname, err)
+			}
+		}
+	}
+	main.preloads = preloadNodes
 	for _, needed := range mainProbe.Needed {
 		if err := loadDependency(mainProbe, needed); err != nil {
 			return nil, err
@@ -325,6 +442,10 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		}
 	}
 
+	preloadProviders := make([]*Image, 0, len(preloadNodes))
+	for _, node := range preloadNodes {
+		preloadProviders = append(preloadProviders, rebaseProviderImage(node.probe, node.base))
+	}
 	providers := make([]*Image, 0, len(ordered)+1)
 	providers = append(providers, rebaseProviderImage(mainProbe, main.base))
 	for _, node := range ordered {
@@ -339,6 +460,11 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		return nil, err
 	}
 	resolve := func(requirement ImportRequirement) (uint64, bool) {
+		for _, provider := range preloadProviders {
+			if definition, ok := resolvePreloadedDynamicImport(requirement, provider); ok {
+				return definition.Address, true
+			}
+		}
 		if address, ok := overrideAddresses[processImportOverrideLookupKey(requirement.Library,
 			requirement.Name, requirement.Version)]; ok {
 			return address, true

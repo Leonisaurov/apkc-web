@@ -600,9 +600,12 @@ entrega de señales no existe.
    §621 corrigió el offset TPIDR_EL0, defecto de ABI independiente; §622 ubicó el puntero en el
    tcache y siguió el refill hasta la página 39. §623 encontró el error causal en MNEG: calculaba
    +13*96 en vez de -13*96 y desplazaba metadata de la página 13 a la 39. La instrucción quedó
-   corregida. El test de la APK real pasa en Go nativo y WASM/Node: printf se ejecuta por PTY y
-   Bash permanece vivo. Una ejecución secundaria todavía busca =oreutils y termina 127. Próximo:
-   corregir esa resolución y conectar PTY/resize/señales a Studio/Chromium. Mantener hijos y filesystem
+   corregida. §624 procesa `LD_PRELOAD` desde el filesystem invitado, busca símbolos preloaded antes
+   de dependencias/builtins y ejecuta sus constructores. Un ELF sintético verifica la interposición;
+   la APK real carga el DSO de Termux. El test pasa en Go nativo y WASM/Node: printf se ejecuta por
+   PTY y Bash permanece vivo. El probe secundario aún busca =oreutils y termina 127; la prueba no
+   confirma que la interposición `execve` lo haya resuelto. Próximo: localizar esa salida y conectar
+   PTY/resize/señales a Studio/Chromium. Mantener hijos y filesystem
    dentro de límites medidos. Señales, `termios`, concurrencia y x86_64 siguen parciales; Godot y un
    juego son pruebas de estrés, no supuestos de compatibilidad. Este host no tiene ART, adb,
    emulator ni KVM.
@@ -674,8 +677,10 @@ SHA-256 `ed321facf8e1b56edb3fa28713938c71a198a9f3842d33cecf026e88c483faa6`, gzip
 TestTermuxAPKIniciaYEnlazaSuServicio pasa en Go nativo y Go/WASM/Node: Bash recibe un comando
 por PTY, publica el resultado y permanece vivo. §622 localizó el puntero en el tcache y el refill.
 §623 demostró que MNEG devolvía el producto positivo cuando debía restarlo, desplazando el run de
-la página 13 a la 39; la semántica está corregida y free(0x72c27870) ya no falla. El Bash
-secundario aún termina 127 al buscar =oreutils. La PTY todavía no está conectada a la UI de
+la página 13 a la 39; la semántica está corregida y free(0x72c27870) ya no falla. §624 añade carga
+guest de `LD_PRELOAD`, precedencia de símbolos y constructores; la APK carga su DSO real y un ELF
+sintético confirma la interposición. El probe `coreutils --coreutils-prog=true` aún termina 127 al
+buscar `=oreutils`. La PTY todavía no está conectada a la UI de
 Chromium.
 También faltan
 `__libc_init_main_thread`, TLS Bionic completo, `DT_FINI`, `dlopen` de objetos nuevos, `linker64`,

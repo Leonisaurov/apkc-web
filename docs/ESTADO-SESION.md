@@ -7,23 +7,22 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-06
 
-### Avance actual: §619 — Bionic configura la pila alternativa del hilo principal
+### Avance actual: §624 — el linker Go carga `LD_PRELOAD` invitado
 
-El hilo invitado ahora conserva el puntero de pila alternativa Bionic API 26 en `+0x78`; el rango
-de 16 KiB queda después de una guardia sin mapear de 4 KiB. `sigaltstack(132)` consulta, reemplaza
-y desactiva el `stack_t` AArch64, valida su tamaño/rango y hereda el estado al clonar. La salida
-también limpia el TID inicial registrado en `set_tid_address`. No se entrega
-señales y no se admite `SS_AUTODISARM`. Las suites completas `nativearm64` pasan en Go nativo y
-WASM/Node.
+§623 corrigió MNEG y el fallo de `free(0x72c27870)`: la APK real de Termux ahora acepta un comando
+`printf` por PTY y conserva Bash vivo en Go nativo y WASM/Node. §624 añade resolución acotada de
+`LD_PRELOAD` desde el filesystem invitado, expansión de `$ORIGIN`, precedencia de símbolos e
+inicialización de constructores. Un ELF sintético prueba la interposición sobre un builtin y la APK
+real carga/enlaza `libtermux-exec-ld-preload.so`.
 
-La APK real de Termux crea `TerminalSession` (FD 64/PID 1000) en ambos targets, pero `login` aborta
-con 134 porque Bionic rechaza `free(0x72c27870)`. Bash busca `=oreutils` y termina una ejecución
-secundaria con 127. El fallo ocurre antes de enviar input PTY; no hay orden interactiva verificada.
-Las pruebas de Activity quedan rojas en ambos targets. WASM de producción: 24.190.993 bytes,
-SHA-256 `ed321facf8e1b56edb3fa28713938c71a198a9f3842d33cecf026e88c483faa6`, gzip 5.884.426 bytes.
-Siguiente: trazar el heap Bionic y la ruta `=oreutils`, ejecutar una orden real por PTY y conservar
-Bash viva. Detalle: [§619](evidencia/220-bionic-sigaltstack-main-thread.md); `statfs` y el handoff
-de constructores están en [§618](evidencia/219-termux-statfs-sockname.md) y [§617](evidencia/218-bionic-main-init-array-handoff.md).
+El probe secundario de `login` para `coreutils --coreutils-prog=true` todavía termina 127 al buscar
+`./=oreutils`; aunque el script continúa sin preload y el test PTY pasa, la interposición `execve`
+no está demostrada en ese camino. La PTY tampoco está conectada a Studio/Chromium. Suites completas
+`nativearm64` pasan en Go nativo y WASM/Node; WASM de producción: 24.215.958 bytes, SHA-256
+`d8eb8ef51c3bf18d852ad0c8f10569efef105b6fe89fb66a1ee195c719494fec`.
+Siguiente: localizar la salida 127 y luego conectar la PTY a teclado, resize y señales del preview.
+Detalle: [§624](evidencia/225-termux-ld-preload-go-wasm.md), con el arreglo MNEG en
+[§623](evidencia/224-termux-bionic-mneg-run-pointer.md).
 
 ### Entrega más reciente: §609 — Termux real carga su DSO en Chromium Go/WASM
 

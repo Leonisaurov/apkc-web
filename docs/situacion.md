@@ -2971,3 +2971,24 @@ TestAArch64MultiplyAccumulateAndMulAlias.
 La prueba de la APK Termux pasa en Go nativo y WASM/Node: printf se ejecuta a través de la PTY y
 Bash sigue vivo tras recibir el comando. La búsqueda secundaria de =oreutils aún termina 127 y la
 interfaz Studio/Chromium todavía no controla esta PTY. Evidencia: [§623](evidencia/224-termux-bionic-mneg-run-pointer.md).
+
+## §624 — Termux carga `LD_PRELOAD` desde el filesystem invitado
+
+El linker de procesos ARM64 ahora interpreta `LD_PRELOAD` sin salir del filesystem invitado:
+acepta listas separadas por `:`/espacios, expande `$ORIGIN` y `${ORIGIN}`, limita la entrada a
+64 KiB y 16 bibliotecas, valida cada ELF `ET_DYN` con `PT_DYNAMIC` y carga sus dependencias en el
+grafo. Los símbolos de los preloads preceden dependencias y builtins Go; un símbolo sin versión
+puede interponer una importación versionada de Bionic. Sus constructores también entran en el orden
+de inicialización.
+
+Un ELF sintético demuestra que el interposer invitado gana sobre un builtin: devuelve 7 y el builtin
+no se invoca. En la APK Termux real se carga/enlaza `libtermux-exec-ld-preload.so` en Go nativo y
+WASM/Node, y el test conserva el Bash interactivo tras ejecutar `printf` por PTY. El probe opcional
+de `coreutils --coreutils-prog=true` aún termina 127 buscando `./=oreutils`; esta medición no prueba
+que la interposición `execve` haya arreglado el probe real. La suite completa `nativearm64` pasa en
+ambos targets y el build WASM de producción pasa (24.215.958 bytes). Evidencia y comandos:
+[§624](evidencia/225-termux-ld-preload-go-wasm.md).
+
+Pendiente inmediato: localizar por qué el proceso secundario no resuelve `=oreutils`, luego conectar
+la PTY a la UI Studio/Chromium. El linker Android completo, descarga dinámica, `mmap` file-backed,
+señales y `termios` siguen incompletos.
