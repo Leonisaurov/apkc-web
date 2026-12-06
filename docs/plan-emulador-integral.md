@@ -591,7 +591,10 @@ comportamiento; fallos con stack y método de DEX identificables.
    el `DT_INIT_ARRAY` principal al `__libc_init` que invoca el entrypoint Bionic y evita una doble
    llamada desde el runner. El linker todavía no ejecuta `linker64`, no llama
    `__libc_init_main_thread`, no carga DSOs nuevas ni ejecuta `DT_FINI`; TLS sigue limitado a un
-   hilo. §618 añade `statfs`/`fstatfs` sobre la VFS y `getsockname`/`getpeername` para AF_UNIX. La APK
+   hilo. §618 añade `statfs`/`fstatfs` sobre la VFS y `getsockname`/`getpeername` para AF_UNIX. §619
+   inicializa el puntero Bionic `alternate_signal_stack` y modela `sigaltstack(132)` con guardia sin
+   mapear, tamaño mínimo AArch64, estado heredable al clonar y limpieza del TID principal al salir; la
+entrega de señales no existe. La APK
    real ahora completa bootstrap y crea `TerminalSession` FD 64/PID 1000 en nativo y WASM/Node; Bash
    termina durante el arranque con 134 al liberar `0x72c27870`, y el test falla antes de inyectar
    input. También busca `=oreutils` y una ejecución secundaria termina 127. No llamar ejecución
@@ -659,10 +662,11 @@ de DSO a `RunLinkedProcess`, lee `PT_DYNAMIC` sin section headers y resuelve `li
 precargados. §617 deja el `DT_INIT_ARRAY` principal al `__libc_init` llamado por el entrypoint Bionic;
 una prueba sintética confirma que el runner no lo duplica. Los PIE Termux reales
 `update-alternatives --help`/`--install` y las suites completas `nativearm64` pasan en Go nativo y
-WASM/Node. §618 implementa `statfs`/`fstatfs`, `getsockname` y `getpeername`; la APK real supera el
-bootstrap y crea `TerminalSession` FD 64/PID 1000 en ambos targets. El build §618 mide 24.185.498
-bytes, SHA-256 `6c0a4967baff6c2032ccc65dbe221fc45df78b3423f8de6118a4544a3eadd85e`, gzip `-9 -n`
-5.883.429 bytes.
+WASM/Node. §618 implementa `statfs`/`fstatfs`, `getsockname` y `getpeername`; §619 inicializa el
+`stack_t` alternativo API 26 y el syscall `sigaltstack` en Go. La APK real supera el bootstrap y
+crea `TerminalSession` FD 64/PID 1000 en ambos targets. El build §619 mide 24.190.993 bytes,
+SHA-256 `ed321facf8e1b56edb3fa28713938c71a198a9f3842d33cecf026e88c483faa6`, gzip `-9 -n`
+5.884.426 bytes.
 
 `TestTermuxAPKIniciaYEnlazaSuServicio` falla en ambos targets después de crear `TerminalSession`:
 `login` acaba con 134 en el allocator Bionic antes del input PTY, y Bash intenta resolver `=oreutils`

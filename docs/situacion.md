@@ -2903,3 +2903,20 @@ busca `=oreutils`, una ejecución secundaria sale 127 y Bionic termina `login` c
 exista ejecución interactiva. El WASM de producción mide 24.185.498 bytes, SHA-256
 `6c0a4967baff6c2032ccc65dbe221fc45df78b3423f8de6118a4544a3eadd85e`, gzip `-9 -n` 5.883.429
 bytes. Evidencia, comandos y límites: [§618](evidencia/219-termux-statfs-sockname.md).
+
+## §619 — Bionic configura la pila alternativa del hilo principal
+
+Bionic API 26 guarda `pthread_internal_t.alternate_signal_stack` en `+0x78` y prepara una reserva
+de 20 KiB con guardia de 4 KiB y 16 KiB de pila. El runner Go ahora inicializa ese puntero, deja la
+guardia sin mapear, entrega el `stack_t` inicial al `ProcessResult` e implementa `sigaltstack(132)`
+para consultar, reemplazar o desactivar la pila. El estado se hereda al clonar. `RunLinkedProcess`
+registra el TID principal para limpiarlo al salir, como hace Bionic con `set_tid_address`. Se valida
+el tamaño mínimo AArch64 de 5120 bytes, el rango invitado, flags permitidos y punteros inválidos. No se
+implementa entrega de señales ni `SS_AUTODISARM`.
+
+Las suites completas de `nativearm64` pasan en Go nativo y WASM/Node. La APK real Termux crea
+`TerminalSession` FD 64/PID 1000, pero el test sigue rojo: Bionic aborta `login` con 134 al liberar
+`0x72c27870`; el Bash secundario busca `=oreutils` y termina con 127. No llega input por PTY ni se
+afirma que el allocator esté corregido. El WASM de producción mide 24.190.993 bytes, SHA-256
+`ed321facf8e1b56edb3fa28713938c71a198a9f3842d33cecf026e88c483faa6`, gzip `-9 -n` 5.884.426
+bytes. Evidencia y comandos: [§619](evidencia/220-bionic-sigaltstack-main-thread.md).

@@ -891,6 +891,126 @@ func TestProcessSyscallRtSigprocmaskTracksOneThreadSignalMask(t *testing.T) {
 	}
 }
 
+func TestProcessSyscallSigaltstackQueriesReplacesAndDisablesStack(t *testing.T) {
+	const base = uint64(0x77000000)
+	const (
+		queryAddress   = base
+		requestAddress = base + 0x40
+		oldAddress     = base + 0x80
+	)
+	memory := NewMemory()
+	if err := memory.Map(base, make([]byte, 0x100)); err != nil {
+		t.Fatal(err)
+	}
+	result := &ProcessResult{signalStack: processSignalStack{
+		sp:   processAltSignalStackBase + processAltSignalStackGuard,
+		size: processAltSignalStackSize - processAltSignalStackGuard,
+	}}
+	cpu := NewCPU(memory)
+	cpu.X[8], cpu.X[0], cpu.X[1] = linuxSysSigaltstack, 0, queryAddress
+	if stop, err := handleProcessSyscall(cpu, result); stop || err != nil || cpu.X[0] != 0 {
+		t.Fatalf("sigaltstack initial query returned %#x stop=%v err=%v", cpu.X[0], stop, err)
+	}
+	if sp, _ := memory.ReadUint(queryAddress, 8); sp != result.signalStack.sp {
+		t.Fatalf("initial alternate stack pointer=%#x, want %#x", sp, result.signalStack.sp)
+	}
+	if flags, _ := memory.ReadUint(queryAddress+8, 4); flags != 0 {
+		t.Fatalf("initial alternate stack flags=%#x, want enabled", flags)
+	}
+	if size, _ := memory.ReadUint(queryAddress+16, 8); size != result.signalStack.size {
+		t.Fatalf("initial alternate stack size=%#x, want %#x", size, result.signalStack.size)
+	}
+
+	request := make([]byte, linuxSignalStackBytes)
+	binary.LittleEndian.PutUint64(request[0:8], 0x4000)
+	binary.LittleEndian.PutUint64(request[16:24], 8192)
+	if err := memory.Write(requestAddress, request); err != nil {
+		t.Fatal(err)
+	}
+	cpu.X[0], cpu.X[1] = requestAddress, oldAddress
+	if stop, err := handleProcessSyscall(cpu, result); stop || err != nil || cpu.X[0] != 0 {
+		t.Fatalf("sigaltstack replacement returned %#x stop=%v err=%v", cpu.X[0], stop, err)
+	}
+	if oldSP, _ := memory.ReadUint(oldAddress, 8); oldSP != processAltSignalStackBase+processAltSignalStackGuard {
+		t.Fatalf("replaced stack's prior pointer=%#x", oldSP)
+	}
+	if result.signalStack.sp != 0x4000 || result.signalStack.size != 8192 || result.signalStack.flags != 0 {
+		t.Fatalf("replacement stack state=%+v", result.signalStack)
+	}
+
+	clear(request)
+	binary.LittleEndian.PutUint32(request[8:12], linuxSSDisable)
+	if err := memory.Write(requestAddress, request); err != nil {
+		t.Fatal(err)
+	}
+	cpu.X[0], cpu.X[1] = requestAddress, oldAddress
+	if stop, err := handleProcessSyscall(cpu, result); stop || err != nil || cpu.X[0] != 0 {
+		t.Fatalf("sigaltstack disable returned %#x stop=%v err=%v", cpu.X[0], stop, err)
+	}
+	if oldSP, _ := memory.ReadUint(oldAddress, 8); oldSP != 0x4000 {
+		t.Fatalf("disabled stack's prior pointer=%#x, want 0x4000", oldSP)
+	}
+	if result.signalStack != (processSignalStack{flags: linuxSSDisable}) {
+		t.Fatalf("disabled stack state=%+v", result.signalStack)
+	}
+}
+
+func TestProcessSyscallSigaltstackRejectsInvalidConfiguration(t *testing.T) {
+	const base = uint64(0x77001000)
+	memory := NewMemory()
+	if err := memory.Map(base, make([]byte, 0x100)); err != nil {
+		t.Fatal(err)
+	}
+	result := &ProcessResult{}
+	cpu := NewCPU(memory)
+	cpu.X[8], cpu.X[0], cpu.X[1] = linuxSysSigaltstack, 0x9000, 0
+	if stop, err := handleProcessSyscall(cpu, result); stop || err != nil || cpu.X[0] != ^uint64(13) {
+		t.Fatalf("bad sigaltstack input pointer returned %#x stop=%v err=%v; want -EFAULT", cpu.X[0], stop, err)
+	}
+
+	request := make([]byte, linuxSignalStackBytes)
+	binary.LittleEndian.PutUint64(request[0:8], 0x4000)
+	binary.LittleEndian.PutUint64(request[16:24], linuxMinSignalStackSize-1)
+	if err := memory.Write(base, request); err != nil {
+		t.Fatal(err)
+	}
+	cpu.X[0] = base
+	if stop, err := handleProcessSyscall(cpu, result); stop || err != nil || cpu.X[0] != ^uint64(12) {
+		t.Fatalf("undersized sigaltstack returned %#x stop=%v err=%v; want -ENOMEM", cpu.X[0], stop, err)
+	}
+
+	binary.LittleEndian.PutUint64(request[16:24], linuxMinSignalStackSize)
+	binary.LittleEndian.PutUint32(request[8:12], 1) // SS_ONSTACK cannot be installed by a guest.
+	if err := memory.Write(base, request); err != nil {
+		t.Fatal(err)
+	}
+	cpu.X[0] = base
+	if stop, err := handleProcessSyscall(cpu, result); stop || err != nil || cpu.X[0] != ^uint64(22) {
+		t.Fatalf("SS_ONSTACK install returned %#x stop=%v err=%v; want -EINVAL", cpu.X[0], stop, err)
+	}
+
+	binary.LittleEndian.PutUint32(request[8:12], 0)
+	binary.LittleEndian.PutUint64(request[0:8], processGuestAddressLimit-4096)
+	if err := memory.Write(base, request); err != nil {
+		t.Fatal(err)
+	}
+	cpu.X[0] = base
+	if stop, err := handleProcessSyscall(cpu, result); stop || err != nil || cpu.X[0] != ^uint64(13) {
+		t.Fatalf("out-of-range sigaltstack returned %#x stop=%v err=%v; want -EFAULT", cpu.X[0], stop, err)
+	}
+	binary.LittleEndian.PutUint64(request[0:8], 0x4000)
+	if err := memory.Write(base, request); err != nil {
+		t.Fatal(err)
+	}
+	cpu.X[0], cpu.X[1] = base, 0x9000
+	if stop, err := handleProcessSyscall(cpu, result); stop || err != nil || cpu.X[0] != ^uint64(13) {
+		t.Fatalf("bad old sigaltstack pointer returned %#x stop=%v err=%v; want -EFAULT", cpu.X[0], stop, err)
+	}
+	if result.signalStack != (processSignalStack{}) {
+		t.Fatalf("failed sigaltstack output pointer changed state: %+v", result.signalStack)
+	}
+}
+
 func TestProcessSyscallRtSigactionStoresAndQueriesGuestActions(t *testing.T) {
 	const base = uint64(0x77000000)
 	const (

@@ -7,19 +7,23 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-06
 
-### Avance actual: §618 — Termux supera `statfs` y crea su sesión
+### Avance actual: §619 — Bionic configura la pila alternativa del hilo principal
 
-Go procesa `statfs(43)`/`fstatfs(44)` en la VFS invitada, y `getsockname`/`getpeername` devuelven
-metadatos y errores Linux para AF_UNIX. Las suites completas `nativearm64` pasan en nativo y
-WASM/Node. La APK real de Termux ya crea `TerminalSession` (FD 64/PID 1000) en ambos targets; el
-proceso `login` aborta con 134 porque Bionic rechaza un `free` en `0x72c27870`. Antes, Bash busca
-`=oreutils` y termina una ejecución secundaria con 127. El fallo ocurre antes de enviar input PTY,
-así que no hay orden interactiva verificada. El test de Activity termina rojo en ambos targets por
-esa aserción de proceso vivo. WASM de producción: 24.185.498 bytes, SHA-256
-`6c0a4967baff6c2032ccc65dbe221fc45df78b3423f8de6118a4544a3eadd85e`, gzip 5.883.429 bytes.
+El hilo invitado ahora conserva el puntero de pila alternativa Bionic API 26 en `+0x78`; el rango
+de 16 KiB queda después de una guardia sin mapear de 4 KiB. `sigaltstack(132)` consulta, reemplaza
+y desactiva el `stack_t` AArch64, valida su tamaño/rango y hereda el estado al clonar. La salida
+también limpia el TID inicial registrado en `set_tid_address`. No se entrega
+señales y no se admite `SS_AUTODISARM`. Las suites completas `nativearm64` pasan en Go nativo y
+WASM/Node.
+
+La APK real de Termux crea `TerminalSession` (FD 64/PID 1000) en ambos targets, pero `login` aborta
+con 134 porque Bionic rechaza `free(0x72c27870)`. Bash busca `=oreutils` y termina una ejecución
+secundaria con 127. El fallo ocurre antes de enviar input PTY; no hay orden interactiva verificada.
+Las pruebas de Activity quedan rojas en ambos targets. WASM de producción: 24.190.993 bytes,
+SHA-256 `ed321facf8e1b56edb3fa28713938c71a198a9f3842d33cecf026e88c483faa6`, gzip 5.884.426 bytes.
 Siguiente: trazar el heap Bionic y la ruta `=oreutils`, ejecutar una orden real por PTY y conservar
-Bash viva. Detalle y comandos: [§618](evidencia/219-termux-statfs-sockname.md); el handoff del CRT
-y constructores ELF están en [§617](evidencia/218-bionic-main-init-array-handoff.md).
+Bash viva. Detalle: [§619](evidencia/220-bionic-sigaltstack-main-thread.md); `statfs` y el handoff
+de constructores están en [§618](evidencia/219-termux-statfs-sockname.md) y [§617](evidencia/218-bionic-main-init-array-handoff.md).
 
 ### Entrega más reciente: §609 — Termux real carga su DSO en Chromium Go/WASM
 

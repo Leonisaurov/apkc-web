@@ -33,6 +33,7 @@ func TestInitializeProcessThreadTLSConnectsBionicPerThreadState(t *testing.T) {
 		{address: processTLSBase + 8, want: processThreadBase},
 		{address: processThreadBase + processThreadTIDOffset, want: 4321},
 		{address: processThreadBase + processThreadCachedPID, want: 4321},
+		{address: processThreadBase + processThreadAltSignalStack, want: processAltSignalStackBase},
 		{address: processThreadBase + processThreadBionicTLS, want: processBionicTLSBase},
 	} {
 		width := 8
@@ -47,6 +48,11 @@ func TestInitializeProcessThreadTLSConnectsBionicPerThreadState(t *testing.T) {
 	}
 	if err := memory.WriteUint(processBionicTLSBase+0x2718, 1, 0x5a); err != nil {
 		t.Fatalf("Bionic per-thread libc state does not cover passwd lookup slot: %v", err)
+	}
+	if memory.Covers(processAltSignalStackBase, processAltSignalStackGuard) ||
+		!memory.Covers(processAltSignalStackBase+processAltSignalStackGuard,
+			processAltSignalStackSize-processAltSignalStackGuard) {
+		t.Fatalf("Bionic alternate signal stack mapping does not preserve guard and usable ranges")
 	}
 	if got, err := memory.ReadUint(processTLSBase+40, 8); err != nil || got != 0 {
 		t.Fatalf("TLS_SLOT_STACK_GUARD=%#x err=%v before AT_RANDOM setup; want it left unset", got, err)
@@ -984,12 +990,19 @@ func TestRunDynamicallyLinkedPIEThroughGoImportHandler(t *testing.T) {
 	if err != nil {
 		t.Fatalf("link synthetic dynamic PIE: %v", err)
 	}
+	if linked.clearTIDAddress != processThreadBase+processThreadTIDOffset {
+		t.Fatalf("initial clear-TID address=%#x; want main pthread tid at %#x",
+			linked.clearTIDAddress, processThreadBase+processThreadTIDOffset)
+	}
 	result, err := RunLinkedProcess(linked)
 	if err != nil {
 		t.Fatalf("execute synthetic dynamic PIE: %v", err)
 	}
 	if calls != 1 || result.ExitCode != 0 || result.Steps != 7 || len(result.Stdout) != 0 || len(result.Stderr) != 0 {
 		t.Fatalf("dynamic PIE run: calls=%d result=%+v; want one import call, exit 0, seven guest steps", calls, result)
+	}
+	if tid, readErr := linked.Memory.ReadUint(linked.clearTIDAddress, 4); readErr != nil || tid != 0 {
+		t.Fatalf("main Bionic TID after process exit=%d err=%v; want kernel-style clear to zero", tid, readErr)
 	}
 	t.Logf("Go linked and executed a PT_INTERP PIE entry, dispatched one Go export, and exited in %d ARM64 instructions",
 		result.Steps)

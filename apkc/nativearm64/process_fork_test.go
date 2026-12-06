@@ -86,3 +86,13 @@ func TestProcessWait4RejectsInvalidStatusPointerAndUnsupportedCloneMode(t *testi
 		t.Fatalf("unsupported clone returned %#x, error=%v; want -ENOSYS", got, err)
 	}
 }
+
+func TestCloneProcessResultInheritsAlternateSignalStack(t *testing.T) {
+	parent := &ProcessResult{GuestPID: 1000, signalStack: processSignalStack{
+		sp: 0x72001000, size: linuxMinSignalStackSize,
+	}}
+	child := cloneProcessResultForFork(parent, 1001, 1000)
+	if child.signalStack != parent.signalStack {
+		t.Fatalf("fork child signal stack=%+v; want inherited parent stack %+v", child.signalStack, parent.signalStack)
+	}
+}

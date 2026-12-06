@@ -12,27 +12,31 @@ import (
 )
 
 const (
-	processProbeBase          = uint64(0x01000000)
-	processLibraryBase        = uint64(0x50000000)
-	processImageGap           = uint64(0x10000)
-	processMaxLibraries       = 128
-	processMaxMappedBytes     = 256 << 20
-	processMaxLibraryEnd      = processStackBase - processStackSize
-	processThreadBase         = uint64(0x71100000)
-	processThreadTLSOffset    = uint64(0xa8)
-	processThreadTIDOffset    = uint64(0x10)
-	processThreadCachedPID    = uint64(0x14)
-	processThreadBionicTLS    = uint64(0xb00)
-	processTLSBase            = processThreadBase + processThreadTLSOffset
-	processBionicTLSBase      = uint64(0x71200000)
-	processKernelArgsBase     = uint64(0x71300000)
-	processLibdlStateBase     = uint64(0x71400000)
-	processLibdlStateSize     = uint64(64 << 10)
-	processKernelArgsSize     = uint64(40)
-	processTLSSize            = 4096
-	processBionicTLSSize      = 16 << 10
-	processImportOverrideBase = uint64(0x30010000)
-	processOverrideDataBase   = uint64(0x30020000)
+	processProbeBase            = uint64(0x01000000)
+	processLibraryBase          = uint64(0x50000000)
+	processImageGap             = uint64(0x10000)
+	processMaxLibraries         = 128
+	processMaxMappedBytes       = 256 << 20
+	processMaxLibraryEnd        = processStackBase - processStackSize
+	processThreadBase           = uint64(0x71100000)
+	processThreadTLSOffset      = uint64(0xa8)
+	processThreadTIDOffset      = uint64(0x10)
+	processThreadCachedPID      = uint64(0x14)
+	processThreadAltSignalStack = uint64(0x78)
+	processThreadBionicTLS      = uint64(0xb00)
+	processTLSBase              = processThreadBase + processThreadTLSOffset
+	processBionicTLSBase        = uint64(0x71200000)
+	processKernelArgsBase       = uint64(0x71300000)
+	processLibdlStateBase       = uint64(0x71400000)
+	processAltSignalStackBase   = uint64(0x71500000)
+	processAltSignalStackSize   = uint64(20 << 10)
+	processAltSignalStackGuard  = uint64(4 << 10)
+	processLibdlStateSize       = uint64(64 << 10)
+	processKernelArgsSize       = uint64(40)
+	processTLSSize              = 4096
+	processBionicTLSSize        = 16 << 10
+	processImportOverrideBase   = uint64(0x30010000)
+	processOverrideDataBase     = uint64(0x30020000)
 )
 
 // ProcessLibraryRequest gives a Go guest filesystem enough context to implement Android's
@@ -149,6 +153,8 @@ type LinkedProcess struct {
 	GuestGID         int32
 	GuestPID         int32
 	GuestPPID        int32
+	clearTIDAddress  uint64
+	signalStack      processSignalStack
 	linkOptions      ProcessLinkOptions
 }
 
@@ -446,7 +452,10 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		BuiltinLibraries: builtinList, Memory: memory, Entry: entry, StackPointer: stackPointer,
 		TLS: processTLSBase, Imports: imports, preinit: preinit, initOrder: initOrder, Filesystem: options.Filesystem,
 		WorkingDirectory: options.WorkingDirectory, GuestUID: guestUID, GuestGID: guestGID,
-		GuestPID: guestPID, GuestPPID: guestPPID, linkOptions: options,
+		GuestPID: guestPID, GuestPPID: guestPPID,
+		clearTIDAddress: processThreadBase + processThreadTIDOffset,
+		signalStack: processSignalStack{sp: processAltSignalStackBase + processAltSignalStackGuard,
+			size: processAltSignalStackSize - processAltSignalStackGuard}, linkOptions: options,
 	}, nil
 }
 
@@ -485,6 +494,12 @@ func initializeProcessThreadTLS(memory *Memory, guestTID int32) error {
 	if err := memory.Map(processBionicTLSBase, make([]byte, processBionicTLSSize)); err != nil {
 		return fmt.Errorf("map single-thread Bionic TLS state: %w", err)
 	}
+	// Keep Bionic's first 4 KiB guard page unmapped; the signal stack begins
+	// immediately after it, while pthread_internal_t retains the mapping base.
+	if err := memory.Map(processAltSignalStackBase+processAltSignalStackGuard,
+		make([]byte, processAltSignalStackSize-processAltSignalStackGuard)); err != nil {
+		return fmt.Errorf("map Bionic main-thread alternate signal stack: %w", err)
+	}
 	// Bionic API 26 stores its TLS slots inside pthread_internal_t. Slot zero is
 	// the address of that array, slot one points back to pthread_internal_t and
 	// slot five receives the stack guard after the initial Linux stack is built.
@@ -501,6 +516,9 @@ func initializeProcessThreadTLS(memory *Memory, guestTID int32) error {
 	// stores passwd/group lookup buffers in this block, among other thread-local data.
 	if err := memory.WriteUint(processThreadBase+processThreadBionicTLS, 8, processBionicTLSBase); err != nil {
 		return fmt.Errorf("initialize Bionic libc thread state: %w", err)
+	}
+	if err := memory.WriteUint(processThreadBase+processThreadAltSignalStack, 8, processAltSignalStackBase); err != nil {
+		return fmt.Errorf("initialize Bionic alternate signal stack pointer: %w", err)
 	}
 	return nil
 }
@@ -604,7 +622,9 @@ func RunLinkedProcess(process *LinkedProcess) (*ProcessResult, error) {
 	result := &ProcessResult{WorkingDirectory: process.WorkingDirectory,
 		GuestUID: process.GuestUID, GuestGID: process.GuestGID,
 		GuestPID: process.GuestPID, GuestPPID: process.GuestPPID,
-		terminal: process.linkOptions.Terminal, terminalRows: process.linkOptions.TerminalRows,
+		clearTIDAddress: process.clearTIDAddress,
+		signalStack:     process.signalStack,
+		terminal:        process.linkOptions.Terminal, terminalRows: process.linkOptions.TerminalRows,
 		terminalColumns: process.linkOptions.TerminalColumns, terminalEcho: process.linkOptions.Terminal,
 		terminalCanonical: process.linkOptions.Terminal}
 	if process.linkOptions.MaxSteps > 0 && process.linkOptions.MaxSteps <= maxProcessInstructionLimit {

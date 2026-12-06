@@ -67,6 +67,9 @@ const (
 	linuxMAPAnonymous             = uint64(0x20)
 	linuxMAPNoReserve             = uint64(0x4000)
 	linuxMAPFixedNoReplace        = uint64(0x100000)
+	linuxSSDisable                = uint32(2)
+	linuxMinSignalStackSize       = uint64(5120) // AArch64 UAPI MINSIGSTKSZ.
+	linuxSignalStackBytes         = 24
 
 	linuxATNull   = 0
 	linuxATPHDR   = 3
@@ -91,6 +94,7 @@ const (
 	linuxSysGetppid       = 173
 	linuxSysGettid        = 178
 	linuxSysTgkill        = 131
+	linuxSysSigaltstack   = 132
 	linuxSysGetpgid       = 155
 	linuxSysGetrlimit     = 163
 	linuxSysFutex         = 98
@@ -354,6 +358,7 @@ type ProcessResult struct {
 	terminalColumns     uint16
 	terminalEcho        bool
 	terminalCanonical   bool
+	signalStack         processSignalStack
 	stdinData           []byte
 	stdinEOF            bool
 	blocked             bool
@@ -406,6 +411,12 @@ type processSignalAction struct {
 	flags    uint64
 	restorer uint64
 	mask     uint64
+}
+
+type processSignalStack struct {
+	sp    uint64
+	size  uint64
+	flags uint32
 }
 
 type processGuestMapping struct {
@@ -965,6 +976,9 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 	case linuxSysRtSigprocmask:
 		cpu.X[0] = processRtSigprocmask(cpu, result, cpu.X[0], cpu.X[1], cpu.X[2], cpu.X[3])
 		return false, nil
+	case linuxSysSigaltstack:
+		cpu.X[0] = processSigaltstack(cpu, result, cpu.X[0], cpu.X[1])
+		return false, nil
 	case linuxSysRtSigaction:
 		cpu.X[0] = processRtSigaction(cpu, result, cpu.X[0], cpu.X[1], cpu.X[2], cpu.X[3])
 		return false, nil
@@ -1365,6 +1379,57 @@ func processRtSigprocmask(cpu *CPU, result *ProcessResult, how, setAddress, oldS
 		result.signalMask = nextMask
 	default:
 		return ^uint64(21) // -EINVAL
+	}
+	return 0
+}
+
+func processSigaltstack(cpu *CPU, result *ProcessResult, newAddress, oldAddress uint64) uint64 {
+	if result == nil {
+		return ^uint64(14) // -EFAULT
+	}
+	var requested processSignalStack
+	if newAddress != 0 {
+		var raw [linuxSignalStackBytes]byte
+		if err := cpu.Memory.Read(newAddress, raw[:]); err != nil {
+			return ^uint64(13) // -EFAULT
+		}
+		requested = processSignalStack{
+			sp:    binary.LittleEndian.Uint64(raw[0:8]),
+			flags: binary.LittleEndian.Uint32(raw[8:12]),
+			size:  binary.LittleEndian.Uint64(raw[16:24]),
+		}
+		switch requested.flags {
+		case linuxSSDisable:
+			requested = processSignalStack{flags: linuxSSDisable}
+		case 0:
+			if requested.size < linuxMinSignalStackSize {
+				return ^uint64(12) // -ENOMEM: below AArch64 MINSIGSTKSZ
+			}
+			if requested.sp >= processGuestAddressLimit ||
+				requested.size > processGuestAddressLimit-requested.sp {
+				return ^uint64(13) // -EFAULT: stack range is outside guest user address space
+			}
+		default:
+			// Signal delivery and SS_AUTODISARM are not modeled. SS_ONSTACK is an
+			// output-only flag and the kernel rejects it when installing a stack.
+			return ^uint64(22) // -EINVAL
+		}
+	}
+	if oldAddress != 0 {
+		previous := result.signalStack
+		if previous.sp == 0 && previous.size == 0 && previous.flags == 0 {
+			previous.flags = linuxSSDisable
+		}
+		var raw [linuxSignalStackBytes]byte
+		binary.LittleEndian.PutUint64(raw[0:8], previous.sp)
+		binary.LittleEndian.PutUint32(raw[8:12], previous.flags)
+		binary.LittleEndian.PutUint64(raw[16:24], previous.size)
+		if err := cpu.Memory.Write(oldAddress, raw[:]); err != nil {
+			return ^uint64(13) // -EFAULT
+		}
+	}
+	if newAddress != 0 {
+		result.signalStack = requested
 	}
 	return 0
 }
