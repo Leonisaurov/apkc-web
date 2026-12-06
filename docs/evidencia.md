@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** La tabla contiene 592 entradas indexadas, de `§1` a `§621`, con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** La tabla contiene 593 entradas indexadas, de `§1` a `§622`, con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -636,6 +636,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §619 | Bionic API 26 recibe la pila alternativa, `sigaltstack` y limpieza inicial del TID; Termux continúa abortando en el allocator | [220-bionic-sigaltstack-main-thread.md](evidencia/220-bionic-sigaltstack-main-thread.md) |
 | §620 | Termux Bash recibe `malloc(6)` en `0x72c27870`, pero la entrada jemalloc de su página sigue en cero al entrar en `free`; AOSP confirma el bit de asignación esperado, sin causa probada | [221-termux-bionic-jemalloc-mapbits.md](evidencia/221-termux-bionic-jemalloc-mapbits.md) |
 | §621 | Se corrige el TPIDR_EL0 de Bionic API 26 de `pthread_internal_t+0xa8` a `+0x98`; la prueba de Termux sigue abortando en `free`, sin relación causal probada con el mapbit | [222-termux-bionic-tls-slot-offset.md](evidencia/222-termux-bionic-tls-slot-offset.md) |
+| §622 | `malloc(6)` obtiene `0x72c27870` del tcache de 8 bytes; jemalloc consulta después un mapbit cero, pero aún no se conoce por qué el refill aceptó esa página | [223-termux-bionic-tcache-origin.md](evidencia/223-termux-bionic-tcache-origin.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

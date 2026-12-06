@@ -2943,3 +2943,13 @@ cambió el offset y se añadió una aserción para que los slots no invadan `key
 `free(0x72c27870)` y el Bash secundario termina 127 en `=oreutils`; el cambio TLS es un defecto de
 ABI corregido, no una causa demostrada del mapbit cero. El siguiente paso es inspeccionar el bin de
 tcache de 8 bytes y el run del que entrega el puntero. Evidencia: [§621](evidencia/222-termux-bionic-tls-slot-offset.md).
+
+## §622 — El objeto salió del tcache de 8 bytes
+
+La clave pthread 1 de Bash apunta al wrapper TSD `0x7320d000`; su campo `tcache` contiene
+`0x7260d000`. En el bin de 8 bytes, `avail=0x7260d608` y `ncached=4`. Jemalloc escribe el puntero
+`0x72c27870` en `0x7260d5e8`, lo devuelve desde ese slot y baja el contador a 3. En el mismo proceso,
+la consulta del mapbit `0x72c00148` sigue leyendo cero. La hipótesis de que la llamada de `malloc(6)`
+retorne directamente desde un run queda descartada: el refill del tcache metió el objeto al bin. La
+causa de esa inconsistencia sigue sin probarse; tampoco hay PC fiable para atribuirla a una
+instrucción. Evidencia y reproducción: [§622](evidencia/223-termux-bionic-tcache-origin.md).
