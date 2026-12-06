@@ -2769,11 +2769,12 @@ se valida escritura al final de los 4 GiB y liberación por `munmap`. La prueba 
 la prueba del APK bajo Go/WASM/Node, 7,3 s. `go test -count=1 ./nativearm64` y los focos WASM de
 memoria, syscalls y JNI pasan.
 
-El proceso `login` de la Activity todavía termina en 127: la shell AST no implementa las
-redirecciones ni los builtins `test`, `break`, `command` y `exec` que usa el script de login. La
-prueba mide Go/WASM bajo Node, no una PTY conectada al DOM/Chromium. El perfil solo contiene una
-libc; no demuestra una instalación completa, ejecución del DSO preload, `execve`/hijos, carga
-general de `libdl`, ART ni otros ABI. Reproducción y detalle: [§610](evidencia/211-termux-coreutils-elf-go-wasm.md).
+En §610 el proceso `login` todavía salía 127. La reproducción posterior §611 ahora llega al prompt
+con código 0 en Go nativo y WASM/Node, aunque deja `bash: /.bash_profile: Permission denied` y un
+intento Bash con código 126 antes de otro con 0. Se creó `TerminalSession` FD 64/PID 1000, pero no
+se envió stdin desde el DOM. El perfil solo contiene `libc.so`; el resultado no prueba instalación
+completa, DSO preload ejecutado, `libdl` general, ART ni otras ABI. Evidencia histórica del segundo
+stage: [§610](evidencia/211-termux-coreutils-elf-go-wasm.md); estado actual: [§611](evidencia/212-termux-pselect6-resume.md).
 
 
 ## §611 — ELF reanudable tras espera PTY
@@ -2781,15 +2782,17 @@ general de `libdl`, ART ni otros ABI. Reproducción y detalle: [§610](evidencia
 `pselect6` puede ceder un ELF ARM64 que espera entrada PTY y `LinkedProcessExecution.Resume` continúa
 el mismo CPU, registros, memoria y descriptores. Las pruebas cubren pausa/entrada/reanudación,
 `clone(SIGCHLD)`/`wait4` limitado y overrides Go para `time`, `localtime_r` y directivas comunes de
-`strftime`. El PIE Termux `update-alternatives` con Bionic API 26 también pasa desde
+`strftime`. El PIE Termux `update-alternatives` con Bionic API 26 pasa desde
 `Runtime.exec`/`ProcessBuilder.start` en Go nativo y WASM/Node: `--help` entrega 2.429 bytes;
-`--install` ejecuta 130.031 instrucciones y persiste estado, log y dos enlaces. La prueba integrada
-no atraviesa `pselect6`; esa capacidad se midió por separado.
+`--install` ejecuta 130.031 instrucciones y persiste estado, log y dos enlaces. La APK real también
+crea Activity, servicio y `TerminalSession` FD 64/PID 1000; `login` termina 0 y publica el prompt en
+Go y WASM/Node. Quedan el aviso `/.bash_profile: Permission denied`, un Bash secundario con código
+126 y el transporte interactivo de stdin al DOM. El test de Activity no recorre la reanudación
+`pselect6`, medida aparte.
 
 El WASM de producción mide 24.076.240 bytes, SHA-256
 `6c72aae353a573f8a6d3c6669c63c5203ef75731d342a0837dbda933b8482a59` y gzip `-9 -n` de 5.861.050
 bytes. La suite Go amplia pasó con seis exclusiones por `android-stub-34-full.jar`, `APK_FDROID` o
-`preview-post.json` ausentes. El login de Termux aún sale 127 y la PTY no está enlazada al DOM; el
-perfil solo trae `libc.so`. `clone`/`wait4`/`execve` y el `strftime` son subconjuntos acotados. No
-implica soporte general de Termux, ART, JNI completo, AAB, Godot ni Compose. Reproducción y límites:
-[§611](evidencia/212-termux-pselect6-resume.md).
+`preview-post.json` ausentes. El perfil solo trae `libc.so`. `clone`/`wait4`/`execve` y `strftime`
+son subconjuntos acotados. No implica soporte general de Termux, ART, JNI completo, AAB, Godot ni
+Compose. Reproducción y límites: [§611](evidencia/212-termux-pselect6-resume.md).

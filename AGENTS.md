@@ -711,9 +711,9 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `60b7ee4b53e500e42fc04bea480d8ac1fb3ebbe7`. Evidencia:
     `docs/evidencia/204-termux-process-vfs-write-go.md`.
 
-    Actualización (§611, espera PTY y ejecución reanudable, fecha 2026-12-05): el pin del emulador
-    pasó a `3d65d0cec377b18e00946f1cc1e2acc369fec372` y el gitlink `HEAD:studio` a
-    `e24e469d3c6bfad2e7f8b32a7a60e2b108e9c05f`. Ambos commits se empujaron a
+    Actualización (§611, espera PTY y prompt Termux, fecha 2026-12-05): el pin del emulador pasó a
+    `0cece3dc145ffcb834f81661a498c0312061f7aa` y el gitlink `HEAD:studio` a
+    `69ea45859628be3b0486676a8b17e67356711d26`. Ambos commits se empujaron a
     `codex/emulador-audit`; el cambio Go/WASM y la evidencia quedan en la rama web
     `codex/termux-final`.
 

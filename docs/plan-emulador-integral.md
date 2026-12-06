@@ -642,18 +642,19 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 §611 añade una continuación cooperativa del ELF tras `pselect6`, `clone(SIGCHLD)`/`wait4` con
 límites explícitos y overrides Go para `time`, `localtime_r` y `strftime` de Bionic. Los focos de
 reanudación y reloj pasan en Go nativo y WASM/Node; `Runtime.exec` y `ProcessBuilder.start` ejecutan
-el PIE real Termux `update-alternatives` con libc Bionic API 26 y persisten `--install`. El test
-integrado no ejercita `pselect6`: la pausa/reanudación está probada por separado. El preview sin
-DEX ya tolera `modelo.Ejecucion == nil`. El build WASM de producción mide 24.076.240 bytes (gzip
-5.861.050). La suite amplia pasa con seis pruebas excluidas porque faltan `android-stub-34-full.jar`,
-`APK_FDROID` o `preview-post.json`.
+el PIE real Termux `update-alternatives` con libc API 26 y persisten `--install`. La prueba de la
+APK real también inicia la Activity, crea `TerminalSession` FD 64/PID 1000 y verifica `login` con
+código 0 y un prompt en Go y WASM/Node. El intento deja `/.bash_profile: Permission denied` y un
+Bash ARM64 secundario con código 126 antes de otro con 0. La PTY no recibe stdin desde el navegador;
+el test de reanudación `pselect6` es directo. El WASM de producción mide 24.076.240 bytes (gzip
+5.861.050). La suite amplia pasa con seis pruebas excluidas porque faltan
+`android-stub-34-full.jar`, `APK_FDROID` o `preview-post.json`.
 
-La siguiente brecha es el login observado de la Activity: implementar una por una las redirecciones y
-los builtins `test`, `break`, `command` y `exec` que faltan, reproduciendo el script real y guardando
-su salida y código de retorno. Después, llevar la misma PTY de la Activity al panel de Studio y
-repetir entrada/salida con la APK real en Chromium. La nueva reanudación `pselect6` todavía solo pasa
-un test directo; no se afirma que el login llegue a ella. `clone`/`wait4`/`execve` se restringen a
-procesos cooperativos, no cubren hilos ni un árbol Linux general.
+Siguiente: seguir el primer Bash con código 126 y corregir la búsqueda/permisos que producen
+`/.bash_profile: Permission denied`. Después conservar la espera del login en la PTY, tratar el
+`pselect6` con timeout finito sin declararlo vencido inmediatamente y transportar stdin/salida de la
+sesión real desde el panel Studio/Chromium. Cerrar con el mismo test de la APK y una comprobación de
+entrada interactiva, no solo con el texto del prompt.
 
 Después ampliar `libdl` Go con semántica de handles, correr `DT_INIT`/`DT_INIT_ARRAY` en orden de
 dependencias y extender TLS/estado de hilo con casos Bionic. `mmap` file-backed, señales y

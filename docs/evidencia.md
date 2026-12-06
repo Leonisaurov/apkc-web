@@ -625,7 +625,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §608 | Studio importa un perfil Android ZIP por OPFS y el preview Go/WASM usa el nivel API declarado | [209-android-system-profile-preview-go-wasm.md](evidencia/209-android-system-profile-preview-go-wasm.md) |
 | §609 | Chromium abre la APK real de Termux con perfil API 26 y Go/WASM carga su DSO ARM64 de bootstrap | [210-termux-apk-bionic-dso-chromium.md](evidencia/210-termux-apk-bionic-dso-chromium.md) |
 | §610 | El segundo stage de Termux termina con `update-alternatives`, `mkdir`, `rm` y `cp` ARM64 ejecutados en Go/WASM; `mmap` reserva 4 GiB con páginas residentes diferidas | [211-termux-coreutils-elf-go-wasm.md](evidencia/211-termux-coreutils-elf-go-wasm.md) |
-| §611 | `pselect6` suspende y reanuda un ELF ARM64 con la misma PTY; el modelo acotado añade `clone`/`wait4` y overrides Go para tiempo Bionic; `Runtime.exec` ejecuta el PIE Termux real en WASM/Node | [212-termux-pselect6-resume.md](evidencia/212-termux-pselect6-resume.md) |
+| §611 | `pselect6` suspende y reanuda un ELF; Termux inicia el servicio, crea sesión y alcanza el prompt con `login` 0 en Go y WASM/Node; `Runtime.exec` ejecuta el PIE real | [212-termux-pselect6-resume.md](evidencia/212-termux-pselect6-resume.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
