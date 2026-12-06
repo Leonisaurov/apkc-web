@@ -7,6 +7,20 @@ Este fichero no es una medición nueva: es el índice operativo de lo que ya est
 
 ## Actualización al 2026-12-05
 
+### Avance actual: §616 — constructores ELF y `libdl` precargado
+
+`RunLinkedProcess` ejecuta preinit y constructores del grafo ELF en orden de dependencias. El parser
+lee `PT_DYNAMIC` sin requerir section headers; el `libdl` Go resuelve objetos precargados,
+`RTLD_DEFAULT`/`RTLD_NEXT` y `dlerror`, pero no carga DSOs nuevas ni descarga objetos. La libc Bionic
+API 26 y el PIE Termux real pasan `--help`/`--install` en Go nativo y WASM/Node; las suites completas
+`nativearm64` pasan. WASM de producción: 24.171.622 bytes, SHA-256
+`cd1991e82b4287a99b8808acd37d2f1a6250cc29ce601b8354d361a678a6eb43`, gzip 5.882.101 bytes.
+La prueba `TestTermuxAPKIniciaYEnlazaSuServicio` falla actualmente en ambos targets antes de crear
+`TerminalSession`, con el campo `Error` vacío pero advertencias de APIs incompletas, y sin lanzar
+procesos invitados. El allocator Bash sigue abortando en `free`; el próximo trabajo es trazar esa
+ruta guest y después reparar el recorrido de la Activity y la PTY. Detalle y comandos:
+[§616](evidencia/217-termux-bionic-process-init-libdl.md).
+
 ### Entrega más reciente: §609 — Termux real carga su DSO en Chromium Go/WASM
 
 El linker dinámico recibe `AndroidGuestSystemProfile` por API/ABI y carga sus bibliotecas desde

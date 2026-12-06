@@ -26,6 +26,8 @@ const (
 	processTLSBase            = processThreadBase + processThreadTLSOffset
 	processBionicTLSBase      = uint64(0x71200000)
 	processKernelArgsBase     = uint64(0x71300000)
+	processLibdlStateBase     = uint64(0x71400000)
+	processLibdlStateSize     = uint64(64 << 10)
 	processKernelArgsSize     = uint64(40)
 	processTLSSize            = 4096
 	processBionicTLSSize      = 16 << 10
@@ -83,6 +85,7 @@ type ProcessLinkOptions struct {
 	GuestGID         int32
 	GuestPID         int32
 	GuestPPID        int32
+	TargetSDKVersion uint32
 	Terminal         bool
 	TerminalRows     uint16
 	TerminalColumns  uint16
@@ -124,9 +127,9 @@ func validateProcessDependencySONAME(needed, actual string) error {
 	return nil
 }
 
-// LinkedProcess owns the main image, the recursively loaded ELF dependency graph, guest memory and
-// the initial stack. LinkDynamicProcess prepares and relocates the process; it does not execute the
-// PT_INTERP image, constructors, TLS callbacks, or the main entry point.
+// LinkedProcess owns the main image, the recursively loaded ELF dependency graph, guest memory,
+// initializer metadata, and the initial stack. LinkDynamicProcess prepares and relocates the
+// process; RunLinkedProcess executes the bounded initializer set and main entry point.
 type LinkedProcess struct {
 	Info             *ExecutableInfo
 	Interpreter      string
@@ -138,6 +141,8 @@ type LinkedProcess struct {
 	StackPointer     uint64
 	TLS              uint64
 	Imports          map[uint64]ImportFunc
+	preinit          processELFInitializers
+	initOrder        []processELFInitializers
 	Filesystem       VirtualFileSystem
 	WorkingDirectory string
 	GuestUID         int32
@@ -145,6 +150,15 @@ type LinkedProcess struct {
 	GuestPID         int32
 	GuestPPID        int32
 	linkOptions      ProcessLinkOptions
+}
+
+type processELFInitializers struct {
+	SONAME           string
+	Init             uint64
+	InitArray        uint64
+	InitArraySize    uint64
+	PreinitArray     uint64
+	PreinitArraySize uint64
 }
 
 type processLinkNode struct {
@@ -156,10 +170,10 @@ type processLinkNode struct {
 }
 
 // LinkDynamicProcess recursively loads PT_LOAD-backed ARM64 ELF dependencies, matches each import
-// by SONAME/version/type, applies relocations, maps the complete ELF set, and builds argv/envp/auxv.
-// Android's /system/bin/linker64 path is handled by this Go linker; it is recorded in the result
-// rather than loaded as a guest ELF. The runtime still needs constructors, TLS, Bionic/libdl
-// semantics and process syscalls before this can run an arbitrary Android PIE.
+// by SONAME/version/type, applies relocations, maps the complete ELF set, records constructor order,
+// and builds argv/envp/auxv. Android's /system/bin/linker64 path is handled by this Go linker; it is
+// recorded in the result rather than loaded as a guest ELF. The runtime models one Bionic thread and
+// only prelinked-object libdl semantics; it is not a general Android dynamic linker.
 func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOptions) (*LinkedProcess, error) {
 	info, err := InspectExecutable(data)
 	if err != nil {
@@ -343,6 +357,7 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		return nil, fmt.Errorf("map main process image: %w", err)
 	}
 	libraries := make([]*Image, 0, len(ordered))
+	imagesBySONAME := make(map[string]*Image, len(ordered))
 	for _, node := range ordered {
 		if node.builtin != nil {
 			continue
@@ -354,7 +369,15 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		if err := memory.Map(image.Base+image.MinVAddr, image.Memory); err != nil {
 			return nil, fmt.Errorf("map dependency %s: %w", node.soname, err)
 		}
+		if image.SONAME == "" {
+			image.SONAME = node.soname
+		}
 		libraries = append(libraries, image)
+		imagesBySONAME[node.soname] = image
+	}
+	preinit, initOrder, err := processELFInitializerOrder(data, mainImage, main, bySONAME, imagesBySONAME)
+	if err != nil {
+		return nil, err
 	}
 	guestUID := options.GuestUID
 	if guestUID <= 0 {
@@ -420,7 +443,7 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 	return &LinkedProcess{
 		Info: info, Interpreter: info.Interpreter, Main: mainImage, Libraries: libraries,
 		BuiltinLibraries: builtinList, Memory: memory, Entry: entry, StackPointer: stackPointer,
-		TLS: processTLSBase, Imports: imports, Filesystem: options.Filesystem,
+		TLS: processTLSBase, Imports: imports, preinit: preinit, initOrder: initOrder, Filesystem: options.Filesystem,
 		WorkingDirectory: options.WorkingDirectory, GuestUID: guestUID, GuestGID: guestGID,
 		GuestPID: guestPID, GuestPPID: guestPPID, linkOptions: options,
 	}, nil
@@ -567,9 +590,9 @@ func initializeProcessKernelArgumentBlock(memory *Memory, tlsBase, stackPointer 
 	return nil
 }
 
-// RunLinkedProcess starts the main ELF entry using the Go linker state, a minimal single-thread
-// Bionic TLS block, and explicitly dispatched Go import handlers. It does not execute the guest
-// linker ELF or run ELF init arrays and constructors.
+// RunLinkedProcess initializes the prelinked ELF graph, then starts the main image using the Go
+// linker state, a single-thread Bionic TLS block, and explicitly dispatched Go import handlers.
+// It does not execute the guest linker ELF or dynamically load new ELF objects.
 func RunLinkedProcess(process *LinkedProcess) (*ProcessResult, error) {
 	if process == nil || process.Memory == nil || process.Entry == 0 || process.StackPointer == 0 || process.TLS == 0 {
 		return nil, fmt.Errorf("linked process has incomplete guest state")
@@ -586,12 +609,38 @@ func RunLinkedProcess(process *LinkedProcess) (*ProcessResult, error) {
 	if process.linkOptions.MaxSteps > 0 && process.linkOptions.MaxSteps <= maxProcessInstructionLimit {
 		cpu.MaxSteps = process.linkOptions.MaxSteps
 	}
+	instructionLimit := cpu.MaxSteps
 	if process.linkOptions.processIDs == nil {
 		process.linkOptions.processIDs = &guestProcessIDAllocator{next: process.GuestPID + 1, count: 1}
 	}
-	if err := cpu.Run(process.Entry, process.StackPointer, func(cpu *CPU, immediate uint16) (bool, error) {
+	syscalls := func(cpu *CPU, immediate uint16) (bool, error) {
 		return runLinkedProcessSyscall(process, cpu, result, process.linkOptions.processIDs, 0, immediate)
-	}); err != nil {
+	}
+	if err := initializeProcessLibdl(process, cpu); err != nil {
+		return nil, fmt.Errorf("initialize guest libdl: %w", err)
+	}
+	cpu.syscallHandler = func(cpu *CPU, immediate uint16) (bool, error) {
+		stop, err := syscalls(cpu, immediate)
+		if err != nil {
+			return false, err
+		}
+		if stop {
+			return false, fmt.Errorf("ELF initializer attempted to terminate or block the process")
+		}
+		return false, nil
+	}
+	if err := runProcessELFInitializers(process, cpu, result, instructionLimit); err != nil {
+		return result, err
+	}
+	if result.ExitCode != 0 || result.blocked {
+		return result, nil
+	}
+	if result.Steps >= instructionLimit {
+		return result, fmt.Errorf("AArch64 process instruction limit %d exhausted during ELF initialization", instructionLimit)
+	}
+	remaining := instructionLimit - result.Steps
+	cpu.MaxSteps = remaining
+	if err := cpu.Run(process.Entry, process.StackPointer, syscalls); err != nil {
 		pc := cpu.PC - 4
 		frameLR := uint64(0)
 		if cpu.X[29] <= math.MaxUint64-16 {
@@ -600,7 +649,7 @@ func RunLinkedProcess(process *LinkedProcess) (*ProcessResult, error) {
 				frameLR = binary.LittleEndian.Uint64(frameRecord[8:16])
 			}
 		}
-		result.Steps = cpu.Steps
+		result.Steps += cpu.Steps
 		return result, fmt.Errorf("guest execution fault at %s (LR %s, frame-LR %s, callers %s): %w",
 			linkedProcessAddress(process, pc), linkedProcessAddress(process, cpu.X[30]),
 			linkedProcessAddress(process, frameLR), linkedProcessBacktrace(process, cpu), err)

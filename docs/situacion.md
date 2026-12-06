@@ -2852,3 +2852,21 @@ ejecutó la orden. Se modeló el bloque ABI inicial; aún no se ejecutan `__libc
 El WASM de producción mide 24.099.429 bytes, SHA-256
 `488f6f2a2d02398c6ef870b7673a5092d39acbcbb8eb09d13750b56b7203aae7`, gzip de 5.864.487 bytes.
 Evidencia: [§615](evidencia/216-bionic-pthread-internal-main-thread.md).
+
+## §616 — `RunLinkedProcess` ejecuta constructores ELF y resuelve `libdl` precargado
+
+El linker recoge `DT_PREINIT_ARRAY`, `DT_INIT` y `DT_INIT_ARRAY` desde `PT_DYNAMIC`, incluidos ELF
+sin section headers; el runner ejecuta preinit primero y después las dependencias antes del objeto
+principal. El `libdl` Go resuelve handles del grafo precargado, `RTLD_DEFAULT`/`RTLD_NEXT` y errores
+de `dlerror`; `dlclose` conserva los objetos cargados y `dlopen` no incorpora DSOs nuevos. La libc
+Bionic API 26 sectionless entrega sus tres constructores. `update-alternatives --help` termina con
+0 en 41.276 instrucciones; `--install` termina con 0 en 145.866, escribe estado/log y crea dos
+enlaces. Ambas pruebas y la suite completa `nativearm64` pasan en Go nativo y WASM/Node. WASM de
+producción: 24.171.622 bytes, SHA-256 `cd1991e82b4287a99b8808acd37d2f1a6250cc29ce601b8354d361a678a6eb43`,
+gzip `-9 -n`: 5.882.101 bytes.
+
+La APK Termux de Activity no pasa hoy `TestTermuxAPKIniciaYEnlazaSuServicio`: falla antes de crear
+`TerminalSession`; el diagnóstico puntual muestra `error=""`, advertencias de ExtraKeys/ViewPager y
+cero ejecuciones de procesos invitados. Bash sigue abortando con 134 en el `free` de §612. Faltan
+`dlopen` de bibliotecas nuevas, linker64, inicialización Bionic completa, `DT_FINI`, TLS general y
+el recorrido de Activity/PTY. Evidencia: [§616](evidencia/217-termux-bionic-process-init-libdl.md).

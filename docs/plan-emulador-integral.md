@@ -585,21 +585,19 @@ comportamiento; fallos con stack y método de DEX identificables.
    `libnetd_client.so` ausente se hace retornar `NULL` solo en esa prueba. Después, `malloc/free` de
    hasta 65.536 bytes pasa; `free` de 1 MiB cae en `arena_run_heap_remove` con `x10=0`. §614 corrige
    TLS slot 5: Bionic API 26 reserva `TLS+40` para stack guard y `TLS+8` para el hilo; el canario
-   ahora procede de `AT_RANDOM`. El `free` de Bash continúa fallando en la APK real. El runner de
-   producción aún salta el inicio Bionic del hilo, las dependencias y sus constructores; hacen falta
-   `dlopen` real acotado, orden ELF y TLS completo. `gettid`, `tgkill` y creación AF_UNIX tienen
-   stubs guest acotados; no existe servicio de sockets
-   ni networking host. Una prueba de alineación mmap no eliminó el fallo y se retiró. Próximo:
-   llevar el KAB, SP Linux, TLS, `dlopen` y la inicialización ELF medidos a `RunLinkedProcess` sin
-   los overrides exclusivos de la prueba. Luego repetir la frontera de allocator y la sesión Bash
-   real con trazas del puntero. La salida objetivo es una orden
-   `printf` ejecutada y Bash aún viva, medida en Go nativo y WASM. Después conectar entrada/salida
-   PTY, resize/`SIGWINCH` y ANSI entre el worker
-   WASM y Studio/Chromium. No llamar ejecución interactiva al eco de input.
-   Luego completar `libdl` Go y `DT_INIT`/`DT_INIT_ARRAY` en orden, ampliar TLS/syscalls y modelar
-   endpoints AF_UNIX guest. Mantener hijo/proceso y filesystem dentro de límites medidos. Las
-   señales, `termios`, concurrencia y x86_64 siguen parciales; Godot y un juego son pruebas de
-   estrés, no supuestos de compatibilidad. Este host no tiene ART, adb, emulator ni KVM.
+   ahora procede de `AT_RANDOM`. §615 fija la tabla dentro de `pthread_internal_t`, construye el KAB
+   y modela la identidad inicial/`set_tid_address`. §616 lleva preinit y constructores del grafo
+   precargado a `RunLinkedProcess`, y `libdl` resuelve handles/símbolos de esos objetos. El linker
+   todavía no ejecuta `linker64`, no llama `__libc_init_main_thread`, no carga DSOs nuevas ni
+   ejecuta `DT_FINI`; TLS sigue limitado a un hilo. `gettid`, `tgkill` y creación AF_UNIX tienen
+   modelos guest acotados, sin sockets generales ni networking host. El allocator aún aborta Bash
+   con 134. La prueba de Activity `TestTermuxAPKIniciaYEnlazaSuServicio` falla ahora antes de
+   crear `TerminalSession` y no lanza procesos invitados. Próximo: trazar y corregir el `free` guest,
+   repetir la APK hasta que la sesión recorra el PIE, y después conectar la PTY/resize/señales a
+   Studio/Chromium. No llamar ejecución interactiva al eco de input. Mantener hijos y filesystem
+   dentro de límites medidos. Señales, `termios`, concurrencia y x86_64 siguen parciales; Godot y un
+   juego son pruebas de estrés, no supuestos de compatibilidad. Este host no tiene ART, adb,
+   emulator ni KVM.
 
 
 **Criterio de cierre:** la primera prueba mínima ya pasa con la APK fixture Glide de §§516-517: la
@@ -649,33 +647,24 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-§612 conserva ahora la espera PTY con timeout finito, comprueba que la entrada de Termux se recibe y
-registra el cierre real de Bash: Bionic `free` rechaza `0x72c27800` como dirección no asignada y
-termina con 134. §613 añade `AT_RANDOM`, un `FUTEX_WAKE_PRIVATE` de un hilo y ejecuta los tres
-constructores de la libc en una prueba aislada con KAB y SP Linux; el `dlopen` de la DSO opcional
-ausente solo se sustituye en ese test. `malloc/free` pasa hasta 64 KiB, pero 1 MiB cae en
-`arena_run_heap_remove`; el runtime de producción todavía no hace arranque Bionic ni llama los
-constructores. §614 corrige `TLS_SLOT_STACK_GUARD` desde el primer `uint64` de `AT_RANDOM`; aun así,
-la prueba de Activity conserva el mismo abort de Bash. §615 ubica la tabla TLS en `pthread_internal_t`,
-fija `tid`/`cached_pid`, actualiza la identidad del hijo en `clone(SIGCHLD)` y ejecuta el
-`pthread_self()` real de Bionic, que devuelve la dirección del hilo. El syscall `set_tid_address` ya registra el puntero de borrado y lo limpia al salir por `exit` o
-señal. La suite `nativearm64`, el inicializador real de libc y la prueba de APK pasan en Go nativo
-y WASM/Node; la sesión interactiva
-mantiene el mismo abort 134 y no ejecuta el comando. El WASM de producción §615 mide 24.099.429
-bytes, SHA-256 `488f6f2a2d02398c6ef870b7673a5092d39acbcbb8eb09d13750b56b7203aae7`, gzip `-9 -n`
-5.864.487.
+§612 prueba que la PTY entrega input, pero Bionic rechaza `free(0x72c27800)` y Bash aborta con 134.
+§613 valida `AT_RANDOM`, `FUTEX_WAKE_PRIVATE` de un hilo y los tres constructores reales de libc en
+una prueba aislada; liberar 1 MiB falla en `arena_run_heap_remove`. §614 coloca el stack guard desde
+`AT_RANDOM`. §615 sitúa TLS dentro de `pthread_internal_t`, inicializa PID/TID, prueba
+`pthread_self()` real y modela `set_tid_address`/`clone(SIGCHLD)`. §616 lleva los constructores a
+`RunLinkedProcess`: lee `PT_DYNAMIC` aunque falten section headers, corre preinit antes de las
+librerías y cada DSO antes de su solicitante, con `DT_INIT` antes de `DT_INIT_ARRAY`. `libdl` resuelve
+objetos ya precargados, `RTLD_DEFAULT`/`RTLD_NEXT` y `dlerror`; no incorpora bibliotecas nuevas ni
+las descarga. Una libc Bionic API 26 sin section headers y los PIE Termux reales
+`update-alternatives --help`/`--install` pasan en Go nativo y WASM/Node. El build WASM de §616 mide
+24.171.622 bytes, SHA-256 `cd1991e82b4287a99b8808acd37d2f1a6250cc29ce601b8354d361a678a6eb43`, gzip
+`-9 -n` 5.882.101 bytes.
 
-Siguiente: ejecutar en producción el arranque completo del hilo Bionic: llamar el modelo Go de
-`__libc_init_main_thread`, invocar el syscall `set_tid_address`, registrar el hilo y preparar la
-pila de señales alternativa. Después transferir KAB, SP Linux, `dlopen` acotado y `DT_INIT`/`DT_INIT_ARRAY`
-en orden a `RunLinkedProcess`. Aislar entonces el allocator con trazas guest y corregir la diferencia
-que invalida el búfer de Bash. El
-criterio de salida es que `printf APKC_PTY_RESUMED` produzca su salida y Bash continúe
-vivo en Go nativo y WASM/Node. Después conectar el terminal de Studio/Chromium al PTY real y cubrir
-salida, redimensionado y señales de terminal.
-
-Luego ampliar `libdl`, constructores ELF, TLS general, señales, `termios`, procesos y sockets guest.
-`mmap` file-backed, networking y multitud de syscalls siguen pendientes. §§606-§613 no demuestran
-compatibilidad general de Termux, soporte arbitrario de ELFs, ART ni instalación Android. F0/F4/F7 siguen abiertos; F-Droid,
-ApkShare, el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y recorridos,
-sin transferir compatibilidad por nombre.
+La prueba superior `TestTermuxAPKIniciaYEnlazaSuServicio` falla en ambos targets antes de crear
+`TerminalSession`; la evaluación registra errores vacíos y ninguna ejecución de subprocess. No se
+ejecutó el comando de Bash y su abort 134 sigue abierto. El próximo paso es trazar el heap guest en
+la ruta PTY y corregir `free`, después volver a conectar Activity, sesión y PTY. También faltan
+`__libc_init_main_thread`, TLS Bionic completo, `DT_FINI`, `dlopen` de objetos nuevos, `linker64`,
+`mmap` file-backed, señales, `termios`, sockets y la ruta UI de Chromium. F0/F4/F7 siguen abiertos;
+F-Droid, ApkShare, el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y
+recorridos, sin transferir compatibilidad por nombre.

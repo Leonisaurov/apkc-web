@@ -134,6 +134,159 @@ func TestInitializeProcessEnvironmentPointsBionicAtInitialStackVector(t *testing
 	}
 }
 
+func TestRunLinkedProcessExecutesELFInitializersBeforeEntryInDependencyOrder(t *testing.T) {
+	memory := NewMemory()
+	if err := memory.Map(processImageBase, []byte{
+		0xa8, 0x0b, 0x80, 0xd2, // movz x8, #93 (exit)
+		0x00, 0x00, 0x80, 0xd2, // movz x0, #0
+		0x01, 0x00, 0x00, 0xd4, // svc #0
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Map(0x2000, make([]byte, 0x100)); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Map(processStackBase, make([]byte, processStackSize)); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Map(processThreadBase, make([]byte, processTLSSize)); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.WriteUint(processTLSBase+24, 8, processKernelArgsBase); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Map(processKernelArgsBase, make([]byte, processKernelArgsSize)); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		preinitFunction = uint64(0x30000000)
+		depInit         = uint64(0x30000010)
+		depArray        = uint64(0x30000020)
+		mainInit        = uint64(0x30000030)
+		mainArray       = uint64(0x30000040)
+	)
+	for index, function := range []uint64{preinitFunction, depArray, mainArray} {
+		if err := memory.WriteUint(0x2000+uint64(index*8), 8, function); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var order []string
+	imports := make(map[uint64]ImportFunc)
+	for address, name := range map[uint64]string{
+		preinitFunction: "preinit", depInit: "dependency DT_INIT", depArray: "dependency DT_INIT_ARRAY",
+		mainInit: "main DT_INIT", mainArray: "main DT_INIT_ARRAY",
+	} {
+		functionName := name
+		imports[address] = func(*CPU) error {
+			order = append(order, functionName)
+			return nil
+		}
+	}
+	process := &LinkedProcess{
+		Main:   &Image{Base: processImageBase, MinVAddr: 0, MaxVAddr: 0x1000},
+		Memory: memory, Entry: processImageBase, StackPointer: processStackBase + processStackSize - 0x100,
+		TLS: processTLSBase, Imports: imports, GuestPID: 1000, GuestPPID: 1,
+		preinit: processELFInitializers{SONAME: "<main>", InitArray: 0x2000, InitArraySize: 8},
+		initOrder: []processELFInitializers{
+			{SONAME: "libdependency.so", Init: depInit, InitArray: 0x2008, InitArraySize: 8},
+			{SONAME: "<main>", Init: mainInit, InitArray: 0x2010, InitArraySize: 8},
+		},
+	}
+	result, err := RunLinkedProcess(process)
+	if err != nil {
+		t.Fatalf("run linked process and its constructors: %v", err)
+	}
+	want := []string{"preinit", "dependency DT_INIT", "dependency DT_INIT_ARRAY", "main DT_INIT", "main DT_INIT_ARRAY"}
+	if !equalStrings(order, want) || result.ExitCode != 0 {
+		t.Fatalf("initializer order=%v exit=%d; want %v and exit 0", order, result.ExitCode, want)
+	}
+}
+
+func TestGuestProcessLibdlResolvesPreloadedObjectsAndTracksErrors(t *testing.T) {
+	memory := NewMemory()
+	if err := memory.Map(0x1000, make([]byte, 0x1000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCString(memory, 0x1000, "libc.so"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCString(memory, 0x1100, "answer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCString(memory, 0x1200, "missing_symbol"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCString(memory, 0x1300, "libnot-preloaded.so"); err != nil {
+		t.Fatal(err)
+	}
+	const expectedSymbol = uint64(0x50001234)
+	libc := &Image{Base: 0x50000000, SONAME: "libc.so", DynamicSymbols: map[SymbolVersion]DynamicSymbol{
+		{Name: "answer", Version: "LIBC", Index: 2}: {
+			Address: expectedSymbol, Type: elf.STT_FUNC, Binding: elf.STB_GLOBAL, Visibility: elf.STV_DEFAULT,
+		},
+	}}
+	process := &LinkedProcess{
+		Main: &Image{Base: processImageBase, SONAME: ""}, Libraries: []*Image{libc},
+		BuiltinLibraries: []ProcessBuiltinLibrary{testBionicLibdlProvider()}, Memory: memory,
+		linkOptions: ProcessLinkOptions{TargetSDKVersion: 34},
+	}
+	cpu := NewCPU(memory)
+	if err := initializeProcessLibdl(process, cpu); err != nil {
+		t.Fatal(err)
+	}
+	call := func(name string, args ...uint64) uint64 {
+		t.Helper()
+		for _, builtin := range process.BuiltinLibraries {
+			for symbol, definition := range builtin.Exports {
+				if symbol.Name != name {
+					continue
+				}
+				value, err := cpu.Call(definition.Address, 0xdeadbeef, 0x1800, args, nil)
+				if err != nil {
+					t.Fatalf("libdl.%s%v: %v", name, args, err)
+				}
+				return value
+			}
+		}
+		t.Fatalf("libdl export %q missing", name)
+		return 0
+	}
+	if handle := call("dlopen", 0x1000, 2); handle != libc.Base {
+		t.Fatalf("dlopen preloaded libc=%#x; want handle %#x", handle, libc.Base)
+	}
+	if handle := call("dlopen", 0x1300, 2); handle != 0 {
+		t.Fatalf("dlopen absent DSO=%#x; want NULL", handle)
+	}
+	dlopenError := call("dlerror")
+	dlopenMessage, err := readGuestCString(memory, dlopenError, processLibdlErrorLimit)
+	if err != nil || !strings.Contains(dlopenMessage, "libnot-preloaded.so") {
+		t.Fatalf("dlopen error=%q at %#x err=%v", dlopenMessage, dlopenError, err)
+	}
+	if address := call("dlsym", libc.Base, 0x1100); address != expectedSymbol {
+		t.Fatalf("dlsym libc.answer=%#x; want %#x", address, expectedSymbol)
+	}
+	if address := call("dlsym", processRTLDDefault, 0x1100); address != expectedSymbol {
+		t.Fatalf("dlsym(RTLD_DEFAULT, answer)=%#x; want %#x", address, expectedSymbol)
+	}
+	if address := call("dlsym", libc.Base, 0x1200); address != 0 {
+		t.Fatalf("dlsym missing_symbol=%#x; want NULL", address)
+	}
+	errorAddress := call("dlerror")
+	message, err := readGuestCString(memory, errorAddress, processLibdlErrorLimit)
+	if err != nil || !strings.Contains(message, `symbol "missing_symbol"`) {
+		t.Fatalf("dlerror=%q at %#x err=%v", message, errorAddress, err)
+	}
+	if again := call("dlerror"); again != 0 {
+		t.Fatalf("second dlerror=%#x; want cleared NULL", again)
+	}
+	if result := call("dlclose", libc.Base); result != 0 {
+		t.Fatalf("dlclose preloaded libc=%#x; want 0", result)
+	}
+	if target := call("android_get_application_target_sdk_version"); target != 34 {
+		t.Fatalf("application target SDK=%d; want configured 34", target)
+	}
+}
+
 func TestLinkRealTermuxPIEThroughBionicDependencyGraph(t *testing.T) {
 	termuxPath := os.Getenv("APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE")
 	libcPath := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
@@ -148,6 +301,7 @@ func TestLinkRealTermuxPIEThroughBionicDependencyGraph(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	libcSectionless := withoutELFSectionHeaders(libc)
 	var requests []ProcessLibraryRequest
 	linked, err := LinkDynamicProcess(withoutELFSectionHeaders(termux),
 		[]string{"/data/data/com.termux/files/usr/bin/update-alternatives", "--help"},
@@ -157,7 +311,7 @@ func TestLinkRealTermuxPIEThroughBionicDependencyGraph(t *testing.T) {
 				if request.Needed != "libc.so" {
 					return nil, fmt.Errorf("fixture has no guest library %s", request.Needed)
 				}
-				return libc, nil
+				return libcSectionless, nil
 			},
 			Builtins: []ProcessBuiltinLibrary{testBionicLibdlProvider()},
 		})
@@ -178,6 +332,10 @@ func TestLinkRealTermuxPIEThroughBionicDependencyGraph(t *testing.T) {
 		len(linked.Imports) != 5 {
 		t.Fatalf("linked graph: ELF libraries=%v Go libraries=%v import handlers=%d",
 			imageSONames(linked.Libraries), builtinSONames(linked.BuiltinLibraries), len(linked.Imports))
+	}
+	if len(linked.initOrder) != 1 || linked.initOrder[0].SONAME != "libc.so" ||
+		linked.initOrder[0].InitArraySize != 24 || linked.initOrder[0].InitArray == 0 {
+		t.Fatalf("real Termux initializer plan=%+v; want libc.so's three-entry DT_INIT_ARRAY", linked.initOrder)
 	}
 	if len(linked.Main.ImportRequirements) != 64 || linked.Main.Relocations.Relative != 20 ||
 		linked.Main.Relocations.GlobDat != 4 || linked.Main.Relocations.JumpSlot != 60 {
@@ -643,8 +801,11 @@ func TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState(t *testing.T) 
 		}
 	}
 	wantMissingPaths := []string{
+		"/dev/urandom",
 		"/proc/sys/vm/overcommit_memory",
 		"/sys/devices/system/cpu/online",
+		"/dev/__properties__",
+		"/dev/__properties__",
 		prefix + "/var/lib/dpkg/alternatives/editor",
 		prefix + "/etc/alternatives/editor",
 		prefix + "/etc/alternatives/editor",
