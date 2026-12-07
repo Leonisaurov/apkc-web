@@ -3090,3 +3090,21 @@ por Bash. En esta medición todavía no se entregaba `SIGWINCH`; §630 añade es
 suspendidos, con frame ARM64 y retorno por `rt_sigreturn`. Scheduler general, señales POSIX
 completas, VT/ANSI y `termios` completo siguen pendientes. Detalle: [`docs/evidencia/230-termux-live-process-winsize.md`](evidencia/230-termux-live-process-winsize.md)
 y [`docs/evidencia/231-termux-pty-sigwinch.md`](evidencia/231-termux-pty-sigwinch.md).
+
+## §631 — `dlsym` respeta el ámbito global de `LD_PRELOAD`
+
+`dlsym(RTLD_DEFAULT, nombre)` buscaba el ejecutable antes de las bibliotecas precargadas, aunque
+las relocaciones ELF ya respetaban `LD_PRELOAD`. Ahora el runtime conserva los SONAME de los
+preloads y los busca antes del ejecutable; `RTLD_NEXT` desde un preload empieza justo después de
+ese objeto. El ámbito también incorpora todos los builtins Go registrados, no solo `libdl.so` y
+`liblog.so`, para que `dlsym(handle, nombre)` pueda resolver sus exportaciones.
+
+`TestGuestProcessLibdlUsesPreloadScopeAndAllBuiltinLibraries` fija el orden con tres definiciones
+del mismo símbolo, verifica la continuación de `RTLD_NEXT` y resuelve un export de `libandroid.so`.
+La suite `nativearm64`, esas pruebas bajo WASM/Node y la integración de la APK Termux real pasan.
+WASM de producción: 23.907.118 bytes, SHA-256
+`4d8b222cadc8bcd5b3d6aa650626f91e3d1b75b595fa71476bc2c809dca69f0c`.
+
+La verificación de `dlsym` es sintética; Termux no invoca esta ruta en su prueba integrada. No se
+cargan todavía DSOs nuevos por `dlopen`, ni se descargan objetos con `dlclose`. Evidencia y
+comandos: [§631](evidencia/232-libdl-global-symbol-scope.md).

@@ -88,6 +88,10 @@ func TestRunDynamicallyLinkedPIEPreloadsGuestSymbolInterposer(t *testing.T) {
 	if len(linked.Libraries) == 0 || linked.Libraries[0].SONAME != "libpreload.so" {
 		t.Fatalf("loaded guest libraries=%v; want LD_PRELOAD before dependencies", imageSONames(linked.Libraries))
 	}
+	if !equalStrings(linked.preloadSONAMEs, []string{"libpreload.so"}) ||
+		len(linked.scopeSONAMEs) == 0 || linked.scopeSONAMEs[0] != "libpreload.so" {
+		t.Fatalf("linked lookup scope preloads=%v SONAMEs=%v; want preload first", linked.preloadSONAMEs, linked.scopeSONAMEs)
+	}
 	result, err := RunLinkedProcess(linked)
 	if err != nil {
 		t.Fatalf("run dynamic PIE with guest LD_PRELOAD: %v", err)
@@ -396,6 +400,75 @@ func TestGuestProcessLibdlResolvesPreloadedObjectsAndTracksErrors(t *testing.T) 
 	}
 	if target := call("android_get_application_target_sdk_version"); target != 34 {
 		t.Fatalf("application target SDK=%d; want configured 34", target)
+	}
+}
+
+func TestGuestProcessLibdlUsesPreloadScopeAndAllBuiltinLibraries(t *testing.T) {
+	memory := NewMemory()
+	if err := memory.Map(0x1000, make([]byte, 0x1000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCString(memory, 0x1000, "answer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCString(memory, 0x1100, "native_answer"); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		mainAnswer    = processImageBase + 0x100
+		preloadAnswer = uint64(0x50000100)
+		depAnswer     = uint64(0x50002100)
+		libcAnswer    = uint64(0x50004100)
+		builtinAnswer = uint64(0x30010000)
+	)
+	imageWithAnswer := func(base uint64, soname string, answer uint64) *Image {
+		return &Image{Base: base, MinVAddr: 0, MaxVAddr: 0x1000, SONAME: soname,
+			DynamicSymbols: map[SymbolVersion]DynamicSymbol{
+				{Name: "answer"}: {Address: answer, Type: elf.STT_FUNC, Binding: elf.STB_GLOBAL, Visibility: elf.STV_DEFAULT},
+			}}
+	}
+	builtin := ProcessBuiltinLibrary{SONAME: "libandroid.so", Exports: map[SymbolVersion]DynamicSymbol{
+		{Name: "answer", Version: "LIBANDROID"}: {
+			Address: builtinAnswer + 0x10, Type: elf.STT_FUNC, Binding: elf.STB_GLOBAL, Visibility: elf.STV_DEFAULT,
+		},
+		{Name: "native_answer", Version: "LIBANDROID"}: {
+			Address: builtinAnswer, Type: elf.STT_FUNC, Binding: elf.STB_GLOBAL, Visibility: elf.STV_DEFAULT,
+		},
+	}}
+	process := &LinkedProcess{
+		Main: imageWithAnswer(processImageBase, "<main>", mainAnswer),
+		Libraries: []*Image{
+			imageWithAnswer(0x50000000, "libpreload.so", preloadAnswer),
+			imageWithAnswer(0x50002000, "libdependency.so", depAnswer),
+			imageWithAnswer(0x50004000, "libc.so", libcAnswer),
+		},
+		preloadSONAMEs:   []string{"libpreload.so"},
+		scopeSONAMEs:     []string{"libandroid.so", "libdependency.so", "libc.so"},
+		BuiltinLibraries: []ProcessBuiltinLibrary{testBionicLibdlProvider(), builtin},
+		Memory:           memory,
+	}
+	runtime := &processLibdlRuntime{process: process, memory: memory}
+	cpu := NewCPU(memory)
+	call := func(handle, caller, symbolAddress uint64) uint64 {
+		t.Helper()
+		cpu.X[0], cpu.X[1], cpu.X[30] = handle, symbolAddress, caller
+		if err := runtime.dlsym(cpu); err != nil {
+			t.Fatalf("dlsym(%#x, %#x): %v", handle, symbolAddress, err)
+		}
+		return cpu.X[0]
+	}
+	if got := call(processRTLDDefault, 0, 0x1000); got != preloadAnswer {
+		t.Fatalf("dlsym(RTLD_DEFAULT, answer)=%#x; want LD_PRELOAD symbol %#x", got, preloadAnswer)
+	}
+	if got := call(processRTLDNext, 0x50000080, 0x1000); got != mainAnswer {
+		t.Fatalf("dlsym(RTLD_NEXT, answer) from preload=%#x; want main image symbol %#x", got, mainAnswer)
+	}
+	if got := call(processRTLDNext, processImageBase+0x80, 0x1000); got != builtinAnswer+0x10 {
+		t.Fatalf("dlsym(RTLD_NEXT, answer) from main=%#x; want first dependency-scope builtin %#x",
+			got, builtinAnswer+0x10)
+	}
+	if got := call(processBuiltinLibraryHandle(&builtin), 0, 0x1100); got != builtinAnswer {
+		t.Fatalf("dlsym(libandroid handle, native_answer)=%#x; want %#x", got, builtinAnswer)
 	}
 }
 

@@ -197,6 +197,8 @@ type LinkedProcess struct {
 	StackPointer     uint64
 	TLS              uint64
 	Imports          map[uint64]ImportFunc
+	preloadSONAMEs   []string
+	scopeSONAMEs     []string
 	preinit          processELFInitializers
 	initOrder        []processELFInitializers
 	Filesystem       VirtualFileSystem
@@ -562,6 +564,14 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 			usedBuiltins = append(usedBuiltins, *node.builtin)
 		}
 	}
+	preloadSONAMEs := make([]string, 0, len(preloadNodes))
+	for _, node := range preloadNodes {
+		preloadSONAMEs = append(preloadSONAMEs, node.soname)
+	}
+	scopeSONAMEs := make([]string, 0, len(ordered))
+	for _, node := range ordered {
+		scopeSONAMEs = append(scopeSONAMEs, node.soname)
+	}
 	imports, builtinList, err := collectBuiltinFunctions(usedBuiltins)
 	if err != nil {
 		return nil, err
@@ -578,7 +588,8 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 	return &LinkedProcess{
 		Info: info, Interpreter: info.Interpreter, Main: mainImage, Libraries: libraries,
 		BuiltinLibraries: builtinList, Memory: memory, Entry: entry, StackPointer: stackPointer,
-		TLS: processTLSBase, Imports: imports, preinit: preinit, initOrder: initOrder, Filesystem: options.Filesystem,
+		TLS: processTLSBase, Imports: imports, preloadSONAMEs: preloadSONAMEs, scopeSONAMEs: scopeSONAMEs,
+		preinit: preinit, initOrder: initOrder, Filesystem: options.Filesystem,
 		WorkingDirectory: options.WorkingDirectory, GuestUID: guestUID, GuestGID: guestGID,
 		GuestPID: guestPID, GuestPPID: guestPPID,
 		clearTIDAddress: processThreadBase + processThreadTIDOffset,

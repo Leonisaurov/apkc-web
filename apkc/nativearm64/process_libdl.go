@@ -203,23 +203,62 @@ func (r *processLibdlRuntime) findObject(name string) *processLibdlObject {
 
 func (r *processLibdlRuntime) objects() []processLibdlObject {
 	objects := make([]processLibdlObject, 0, len(r.process.Libraries)+len(r.process.BuiltinLibraries)+1)
-	if r.process.Main != nil {
-		objects = append(objects, processLibdlObject{handle: r.process.Main.Base, image: r.process.Main, soname: "<main>"})
-	}
-	for _, image := range r.process.Libraries {
-		if image != nil {
-			objects = append(objects, processLibdlObject{handle: image.Base, image: image, soname: image.SONAME})
+	seen := make(map[string]bool, len(r.process.Libraries)+len(r.process.BuiltinLibraries))
+	appendImage := func(image *Image) {
+		if image == nil || seen[image.SONAME] {
+			return
 		}
+		objects = append(objects, processLibdlObject{handle: image.Base, image: image, soname: image.SONAME})
+		seen[image.SONAME] = true
 	}
-	for index := range r.process.BuiltinLibraries {
-		builtin := &r.process.BuiltinLibraries[index]
-		if builtin.SONAME != "libdl.so" && builtin.SONAME != "liblog.so" {
-			continue
+	appendBuiltin := func(builtin *ProcessBuiltinLibrary) {
+		if builtin == nil || seen[builtin.SONAME] {
+			return
 		}
 		handle := processBuiltinLibraryHandle(builtin)
-		if handle != 0 {
-			objects = append(objects, processLibdlObject{handle: handle, builtin: builtin, soname: builtin.SONAME})
+		if handle == 0 {
+			return
 		}
+		objects = append(objects, processLibdlObject{handle: handle, builtin: builtin, soname: builtin.SONAME})
+		seen[builtin.SONAME] = true
+	}
+	for _, soname := range r.process.preloadSONAMEs {
+		for _, image := range r.process.Libraries {
+			if image != nil && image.SONAME == soname {
+				appendImage(image)
+				break
+			}
+		}
+	}
+	if r.process.Main != nil {
+		objects = append(objects, processLibdlObject{handle: r.process.Main.Base, image: r.process.Main, soname: "<main>"})
+		seen["<main>"] = true
+	}
+	if len(r.process.scopeSONAMEs) != 0 {
+		for _, soname := range r.process.scopeSONAMEs {
+			if seen[soname] {
+				continue
+			}
+			for _, image := range r.process.Libraries {
+				if image != nil && image.SONAME == soname {
+					appendImage(image)
+					break
+				}
+			}
+			for index := range r.process.BuiltinLibraries {
+				builtin := &r.process.BuiltinLibraries[index]
+				if builtin.SONAME == soname {
+					appendBuiltin(builtin)
+					break
+				}
+			}
+		}
+	}
+	for _, image := range r.process.Libraries {
+		appendImage(image)
+	}
+	for index := range r.process.BuiltinLibraries {
+		appendBuiltin(&r.process.BuiltinLibraries[index])
 	}
 	return objects
 }
