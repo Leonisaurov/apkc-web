@@ -563,7 +563,7 @@ comportamiento; fallos con stack y método de DEX identificables.
    importa `dlopen`. §634 conecta el guest JNI a libc Bionic API 26/arm64 desde el perfil del
    sistema y ejecuta el símbolo real `strnlen` desde una DSO cargada por una APK fixture. Los
    imports ya modelados por stubs Go conservan ese camino; el resto puede resolver contra los
-   exports del perfil. §635 abre `libc.so` del perfil con `dlopen`, busca `strnlen` con `dlsym` y ejecuta el símbolo Bionic real desde DEX/JNI en Go nativo y WASM/Node. Las DSOs llamadoras y los stubs libdl son fixtures/Go. El perfil JNI actual solo contiene `libc.so`; bibliotecas ausentes se
+   exports del perfil. §635 abre `libc.so` del perfil con `dlopen`, busca `strnlen` con `dlsym` y ejecuta el símbolo Bionic real desde DEX/JNI en Go nativo y WASM/Node. Las DSOs llamadoras y los stubs libdl son fixtures/Go. §636 carga el DEX `classes14.dex` y `libtermux.so` oficiales en el guest JNI con ese perfil; ejecuta PTY y comandos Termux en Go nativo y WASM/Node. El perfil JNI actual solo contiene `libc.so`; bibliotecas ausentes se
    rechazan. El loader reubica `RTLD_LAZY` eager, solo expone a `RTLD_DEFAULT` el grupo global y mantiene
    los mapeos tras `dlclose`; no implementa `DT_FINI`, versionado/namespace completo, TLS general
    ni concurrencia. La ruta sigue siendo un subconjunto ARM64 con límites explícitos.
@@ -676,15 +676,17 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-§632 añade dlopen de objetos nuevos al linker del proceso; §633 conecta esa capacidad con una APK
-fixture DEX/JNI/plugin. §634 ejecuta strnlen Bionic real desde el perfil API 26/arm64; §635 carga
-libc.so del perfil desde JNI con dlopen, obtiene strnlen por dlsym y lo ejecuta. Las pruebas focales,
-la suite nativearm64 y go vet pasan en Go nativo y WASM/Node. El WASM de producción mide 24.056.653
-bytes (e52d6183…). No se ejecutaron Chromium ni APKs externas.
+§634 conecta el guest JNI al perfil Bionic y ejecuta strnlen real; §635 abre libc.so desde JNI y
+resuelve ese símbolo por dlsym. §636 carga la APK oficial Termux, su classes14.dex y libtermux.so
+con el perfil API 26/arm64 también conectado al guest JNI. La DEX crea PTY, ejecuta
+update-alternatives --help/--install y conserva estado/log/enlace en Go nativo y WASM/Node.
+Las suites nativearm64, go vet y el build de producción pasan. No se arrancó TermuxActivity en
+Chromium.
 
-El siguiente paso es enlazar una APK real cuyo DT_NEEDED e imports usen libdl.so Bionic, y medir
-una aplicación externa que llame dlopen/dlsym desde JNI. Después quedan ampliar el perfil a otras
-API, ABI y bibliotecas, unload con refcounts/DT_FINI, símbolos versionados y namespaces,
-TLS/concurrencia y más recorridos reales. En paralelo siguen abiertos AAB multi-módulo, Compose
-completo y la matriz con F-Droid, ApkShare, explorador, Termux, Godot y juegos; cada uno requiere
-su APK fijada y su prueba propia. F0/F4/F7 siguen abiertos.
+El siguiente paso es ampliar el perfil más allá de libc.so y resolver desde Bionic real los imports
+que una DSO Android auténtica requiere, empezando por libdl/libm y verificando las relocaciones y
+símbolos con APKs que los importen. Después quedan otros niveles API/ABI, unload con refcounts y
+DT_FINI, símbolos versionados/namespaces, TLS/concurrencia y validación visual en Chromium. En
+paralelo siguen abiertos AAB multi-módulo, Compose completo y la matriz con F-Droid, ApkShare,
+explorador, Termux, Godot y juegos; cada uno requiere su APK fijada y su prueba propia. F0/F4/F7
+siguen abiertos.

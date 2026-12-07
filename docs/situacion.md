@@ -3166,3 +3166,17 @@ El DEX y las dos DSOs son sintéticos y dlopen/dlsym se resuelven a stubs Go. Es
 de libc.so real desde el perfil y la llamada de su símbolo, no el libdl.so Android ni una APK
 externa. API 26/arm64 y libc.so siguen siendo el único perfil conectado al guest JNI. Evidencia:
 [§635](evidencia/236-jni-libdl-bionic-profile.md).
+
+## §636 — Termux oficial carga su DSO JNI con libc Bionic del perfil
+
+La prueba de Termux v0.118.3 ahora entrega el perfil API 26/arm64 tanto al guest JNI como al
+runner de procesos. El DEX `classes14.dex` carga su `libtermux.so` real, crea la PTY y llama los
+métodos nativos de resize, escritura, cierre y espera. `update-alternatives --help` y `--install`
+se ejecutan en la PTY: quedan 94 bytes de estado, 274 de log y el enlace `editor`; `exit 7` llega
+a `waitFor`. La libc del perfil nunca entra en la ROM privada. El test pasa en Go nativo y
+WASM/Node; también pasan la suite `nativearm64` y `go vet`. WASM: 24.056.653 bytes,
+SHA-256 `e52d61839403d510125f675b849831eb53ce36206882f167f4c2510887ed83f4`.
+
+La prueba no inicia `TermuxActivity` en Chromium ni cubre todo Termux. El perfil sigue limitado a
+libc Bionic API 26/arm64; libdl/libm reales, otras API/ABI y APKs externas siguen pendientes.
+Evidencia: [§636](evidencia/237-termux-jni-bionic-profile.md).
