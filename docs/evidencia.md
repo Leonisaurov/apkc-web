@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** La tabla contiene 608 entradas indexadas, de `§1` a `§637`, con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** La tabla contiene 609 entradas indexadas, de `§1` a `§638`, con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -652,6 +652,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §635 | Una APK fixture hace `dlopen(libc.so)` desde JNI, resuelve `strnlen` con `dlsym` y ejecuta Bionic real; DEX recibe 9 en Go nativo y WASM/Node | [236-jni-libdl-bionic-profile.md](evidencia/236-jni-libdl-bionic-profile.md) |
 | §636 | El DEX y `libtermux.so` oficiales se cargan en el guest JNI con el perfil Bionic API 26; PTY, comandos `update-alternatives` y `exit 7` pasan en Go nativo/WASM | [237-termux-jni-bionic-profile.md](evidencia/237-termux-jni-bionic-profile.md) |
 | §637 | Una DEX/JNI llama `sqrtf` de `libm.so` Bionic real desde el perfil; Termux pasa con libc y libm en Go nativo/WASM | [238-jni-bionic-libm-profile.md](evidencia/238-jni-bionic-libm-profile.md) |
+| §638 | DEX/JNI ejecuta el wrapper `dlopen` de `libdl.so` Bionic API 26; el `JUMP_SLOT` enlaza a la exportación real y el plugin se carga por el puente Go | [239-jni-real-bionic-libdl-wrapper.md](evidencia/239-jni-real-bionic-libdl-wrapper.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

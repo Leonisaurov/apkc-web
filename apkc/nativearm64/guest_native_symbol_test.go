@@ -5,6 +5,27 @@ import (
 	"testing"
 )
 
+func TestGuestRealProfileLibdlOnlyOverridesItsExports(t *testing.T) {
+	guest := &Guest{
+		loaded:        map[string]*Image{},
+		libraryNeeded: map[string][]string{},
+		systemProfile: &AndroidGuestSystemProfile{libraries: map[string][]byte{"libdl.so": {1}}},
+	}
+	current := &pendingGuestLibrary{name: "libconsumer.so", needed: []string{"libdl.so"}}
+	pending := map[string]*pendingGuestLibrary{
+		"libdl.so": {image: &Image{SONAME: "libdl.so", ExportedSymbols: map[string]uint64{"dlopen": 0x10001000}}},
+	}
+	if !guest.usesRealProfileLibdl(current, ImportRequirement{Name: "dlopen"}, pending) {
+		t.Fatal("profile libdl export dlopen should bypass the generic Go stub fallback")
+	}
+	if guest.usesRealProfileLibdl(current, ImportRequirement{Name: "memcpy"}, pending) {
+		t.Fatal("profile libdl must not suppress Go fallbacks for symbols it does not export")
+	}
+	if guest.usesRealProfileLibdl(current, ImportRequirement{Name: "dlopen", Library: "libc.so"}, pending) {
+		t.Fatal("an import explicitly attributed to libc.so must not bind to profile libdl")
+	}
+}
+
 func TestResolveJavaNativeMethodPrefersRegisteredThenLongSymbol(t *testing.T) {
 	runtime, err := NewGuest(34)
 	if err != nil {

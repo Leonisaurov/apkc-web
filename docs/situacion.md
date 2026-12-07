@@ -3195,3 +3195,28 @@ arranca TermuxActivity en Chromium ni ejecuta el `libdl.so` real. El perfil cont
 API 26/arm64; ampliar APIs, ABIs y símbolos es la siguiente frontera.
 
 Evidencia: [§637](evidencia/238-jni-bionic-libm-profile.md).
+
+## §638 — DEX/JNI ejecuta `dlopen` de `libdl.so` Bionic real
+
+El perfil API 26/arm64 ahora incluye `libc.so`, `libm.so` y `libdl.so` extraídas de la misma imagen
+Google APIs arm64 r03 de Android 8.0.0. Una APK fixture carga su DSO JNI desde DEX; la ranura
+`JUMP_SLOT` de `dlopen` apunta exactamente a la exportación de la `libdl.so` Bionic mapeada. El
+wrapper real llama `__loader_dlopen`, que enlaza con el loader Go y carga un plugin ARM64 empaquetado
+en la APK. La prueba pasa en Go nativo y WASM/Node. El wrapper no cae al stub Go de `dlopen`.
+
+La APK oficial Termux mantiene su flujo JNI/PTy con libc+libm en ambos targets. También corregí la
+aserción antigua de `TestTermuxAPKIniciaYEnlazaSuServicio`: el Activity real escribe el resultado
+de `printf APKC_PTY_RESUMED` por la PTY y Bash sigue vivo al volver al prompt. El siguiente input
+encuentra `fchownat` (syscall 54), aún no modelado, así que la edición deja claro dónde se detiene
+la sesión interactiva.
+
+La suite nativa amplia pasa en 101,722 s con tres exclusiones por `android-stub-34-full.jar` ausente;
+la suite WASM/Node pasa en 80,227 s con las mismas exclusiones y omite además el test de arranque
+integral del Activity que supera el límite de memoria de Node/WASM (~4,24 GB). Toda `nativearm64`,
+`go vet . ./nativearm64` y el build WASM de producción pasan. El artefacto mide 24.064.853 bytes,
+SHA-256 `dca250e389af9c3df3ff826153a37f9e038fee99702cce549b5f18564b12e092`.
+
+El linker64 no se ejecuta; `__loader_dlopen` es un puente al loader Go y los imports internos no
+implementados quedan en stubs explícitos. Solo se midió API 26/arm64 y una APK fixture; faltan
+`dlsym`/`dlerror`/`dlclose` Bionic reales, namespaces, refcounts, otras API/ABI y APKs externas que
+importen `dlopen`. Evidencia: [§638](evidencia/239-jni-real-bionic-libdl-wrapper.md).

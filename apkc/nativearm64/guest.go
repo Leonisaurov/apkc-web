@@ -1047,7 +1047,7 @@ func neededLibraries(data []byte) ([]string, error) {
 
 func isGuestSystemLibrary(name string) bool {
 	switch name {
-	case "libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so", "libz.so", "libstdc++.so",
+	case "libc.so", "libm.so", "libdl.so", "ld-android.so", "liblog.so", "libandroid.so", "libz.so", "libstdc++.so",
 		"libEGL.so", "libGLESv1_CM.so", "libGLESv2.so", "libGLESv3.so", "libOpenSLES.so",
 		"libjnigraphics.so", "libvulkan.so", "libmediandk.so", "libnativewindow.so":
 		return true
@@ -1061,8 +1061,28 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 	if address, ok := platformDataSymbolAddress(symbol); ok {
 		return address, true, nil
 	}
+	if current.name == "libdl.so" && strings.HasPrefix(symbol, "__loader_") {
+		switch symbol {
+		case "__loader_dlopen":
+			return r.stub("dlopen"), true, nil
+		case "__loader_dlsym":
+			return r.stub("dlsym"), true, nil
+		case "__loader_dlclose":
+			return r.stub("dlclose"), true, nil
+		case "__loader_dlerror":
+			return r.stub("dlerror"), true, nil
+		case "__loader_android_dlopen_ext":
+			return r.stub("dlopen"), true, nil
+		default:
+			// Keep optional linker entry points explicit; an executed stub still traps with its
+			// exact internal symbol instead of silently jumping through an unresolved weak import.
+			return r.stub(symbol), true, nil
+		}
+	}
+	profileLibdl := r.usesRealProfileLibdl(current, requirement, pending)
 	if requirement.Library != "" && r.systemProfile != nil &&
-		r.systemProfile.HasLibrary(requirement.Library) && resolvableGuestImport(symbol) {
+		r.systemProfile.HasLibrary(requirement.Library) && resolvableGuestImport(symbol) &&
+		!profileLibdl {
 		return r.stub(symbol), true, nil
 	}
 	var matches []uint64
@@ -1117,10 +1137,64 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 	if len(matches) == 1 {
 		return matches[0], true, nil
 	}
-	if resolvableGuestImport(symbol) {
+	if resolvableGuestImport(symbol) && !profileLibdl {
 		return r.stub(symbol), true, nil
 	}
 	return 0, false, nil
+}
+
+func (r *Guest) usesRealProfileLibdl(current *pendingGuestLibrary, requirement ImportRequirement,
+	pending map[string]*pendingGuestLibrary) bool {
+	if r.systemProfile == nil || !r.systemProfile.HasLibrary("libdl.so") {
+		return false
+	}
+	if requirement.Library != "" {
+		return requirement.Library == "libdl.so"
+	}
+	if current == nil {
+		return false
+	}
+	var profileLibdl *Image
+	if library := pending["libdl.so"]; library != nil {
+		profileLibdl = library.image
+	}
+	if profileLibdl == nil {
+		profileLibdl = r.loaded["libdl.so"]
+	}
+	if profileLibdl == nil {
+		return false
+	}
+	seen := make(map[string]bool)
+	var hasLibrary func(string) bool
+	hasLibrary = func(name string) bool {
+		if name == "libdl.so" {
+			return true
+		}
+		if seen[name] {
+			return false
+		}
+		seen[name] = true
+		dependencies := r.libraryNeeded[name]
+		if library := pending[name]; library != nil {
+			dependencies = library.needed
+		}
+		for _, dependency := range dependencies {
+			if hasLibrary(dependency) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, dependency := range current.needed {
+		if hasLibrary(dependency) {
+			if requirement.Version != "" {
+				_, ok := ResolveDynamicImport(requirement, profileLibdl)
+				return ok
+			}
+			return profileLibdl.ExportedSymbols[requirement.Name] != 0
+		}
+	}
+	return false
 }
 
 func (r *Guest) finishJNILoad(name string, image *Image) (uint32, error) {
@@ -4866,6 +4940,16 @@ func (r *Guest) CallFloat64(entry uint64, args []uint64, floats []float64) (floa
 
 // Image returns the most recently loaded ELF image.
 func (r *Guest) Image() *Image { return r.image }
+
+// LoadedImage returns the mapped image recorded under the exact library name used by the guest.
+// It is useful for inspecting an already loaded dependency without changing its load scope.
+func (r *Guest) LoadedImage(name string) (*Image, bool) {
+	if r == nil {
+		return nil, false
+	}
+	image, ok := r.loaded[name]
+	return image, ok
+}
 
 // OpenVirtualFileDescriptor allocates a descriptor in the guest process without opening a host
 // file. OpenVirtualPTY adds bounded terminal state to a descriptor; a generic descriptor only
