@@ -572,6 +572,10 @@ type Guest struct {
 	initDone              map[string]bool
 	libraryNeeded         map[string][]string
 	libraryResolver       GuestLibraryResolver
+	systemProfile         *AndroidGuestSystemProfile
+	targetSDK             uint32
+	errnoAddress          uint64
+	bionicStackPointer    uint64
 	libraryOrder          []string
 	globalLibraries       []string
 	dlopenReferences      map[string]uint32
@@ -661,7 +665,7 @@ func NewGuest(api int) (*Guest, error) {
 		nativeSymbols:  map[string][]loadedNativeSymbol{}, nativeMethodCache: map[nativeMethodKey]NativeMethod{},
 		jniMethodIDs: map[uint64]jniMethodID{}, jniMethodByKey: map[jniMethodKey]uint64{},
 		jniFieldIDs: map[uint64]jniFieldID{}, jniFieldByKey: map[jniFieldKey]uint64{},
-		nextRef:  probeRefs,
+		nextRef: probeRefs, targetSDK: uint32(api), errnoAddress: probeTLS + probeErrnoOffset,
 		heapNext: probeHeap, heapLimit: probeHeap + probeHeapSize, heapAllocs: map[uint64]uint64{}, nextBase: imageBase, api: api,
 	}
 	r.memory = NewMemory()
@@ -772,7 +776,7 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.ReleaseIntArrayElements", "JNIEnv.GetIntArrayRegion", "JNIEnv.SetIntArrayRegion",
 		"JNIEnv.GetLongArrayElements", "JNIEnv.ReleaseLongArrayElements", "JNIEnv.GetLongArrayRegion", "JNIEnv.SetLongArrayRegion", "JNIEnv.ExceptionCheck",
 		"JNIEnv.Throw", "JNIEnv.ThrowNew", "JNIEnv.ExceptionOccurred", "JNIEnv.ExceptionClear",
-		"__android_log_print", "calloc", "memcpy", "memmove", "memset", "memcmp",
+		"__android_log_print", "android_get_application_target_sdk_version", "calloc", "memcpy", "memmove", "memset", "memcmp",
 		"realloc", "strlen", "strcmp", "strncmp",
 		"pthread_mutex_init", "pthread_mutex_destroy", "pthread_mutex_lock", "pthread_mutex_unlock",
 		"JNIEnv.CallStaticObjectMethod", "JNIEnv.CallStaticObjectMethodV", "JNIEnv.CallStaticObjectMethodA",
@@ -841,7 +845,7 @@ func (r *Guest) LoadLibrary(name string, data []byte) (*Image, uint32, error) {
 // resolves ELF imports only from that dependency graph or the guest's explicit Go imports.
 func (r *Guest) LoadLibraryWithResolver(name string, data []byte, resolveLibrary GuestLibraryResolver) (*Image, uint32, error) {
 	r.libraryResolver = resolveLibrary
-	return r.loadLibraryResolved(name, data, resolveLibrary, true, false)
+	return r.loadLibraryResolved(name, data, r.resolveLibraryData, true, false)
 }
 
 type pendingGuestLibrary struct {
@@ -939,8 +943,8 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 	var stagedBytes uint64
 	for _, library := range order {
 		var resolveErr error
-		image, err := LoadAt(library.data, base, func(symbol string) (uint64, bool) {
-			address, ok, linkErr := r.resolveLibraryImport(library, symbol, pending)
+		image, err := LoadAtVersioned(library.data, base, func(requirement ImportRequirement) (uint64, bool) {
+			address, ok, linkErr := r.resolveLibraryImport(library, requirement, pending)
 			if linkErr != nil {
 				resolveErr = linkErr
 				return 0, false
@@ -975,12 +979,24 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 	r.nextBase = base
 	for _, library := range order {
 		r.loaded[library.name] = library.image
+		if library.image.SONAME == "" {
+			library.image.SONAME = library.name
+		}
 		r.libraryNeeded[library.name] = append([]string(nil), library.needed...)
 		r.loadVersions[library.name] = 0
 		r.jniLoaded[library.name] = false
 		r.image = library.image
 		r.libraryOrder = append(r.libraryOrder, library.name)
 		r.indexNativeSymbols(library.name, library.image)
+	}
+	if r.systemProfile != nil && r.systemProfile.HasLibrary("libc.so") && r.bionicStackPointer != 0 {
+		images := make([]*Image, 0, len(r.libraryOrder))
+		for _, library := range r.libraryOrder {
+			images = append(images, r.loaded[library])
+		}
+		if err := initializeProcessEnvironment(r.memory, images, r.bionicStackPointer, 1); err != nil {
+			return failed(fmt.Errorf("initialize JNI guest Bionic environment: %w", err))
+		}
 	}
 	for _, library := range order {
 		var err error
@@ -1040,7 +1056,15 @@ func isGuestSystemLibrary(name string) bool {
 	}
 }
 
-func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, symbol string, pending map[string]*pendingGuestLibrary) (uint64, bool, error) {
+func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement ImportRequirement, pending map[string]*pendingGuestLibrary) (uint64, bool, error) {
+	symbol := requirement.Name
+	if address, ok := platformDataSymbolAddress(symbol); ok {
+		return address, true, nil
+	}
+	if requirement.Library != "" && r.systemProfile != nil &&
+		r.systemProfile.HasLibrary(requirement.Library) && resolvableGuestImport(symbol) {
+		return r.stub(symbol), true, nil
+	}
 	var matches []uint64
 	seenLibraries := map[string]bool{}
 	var visit func(string)
@@ -1058,7 +1082,17 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, symbol string
 		if image == nil {
 			return
 		}
-		if address := image.ExportedSymbols[symbol]; address != 0 {
+		if requirement.Library != "" && image.SONAME != requirement.Library {
+			return
+		}
+		definition, defined := ResolveDynamicImport(requirement, image)
+		address := uint64(0)
+		if defined {
+			address = definition.Address
+		} else if requirement.Version == "" {
+			address = image.ExportedSymbols[symbol]
+		}
+		if address != 0 {
 			found := false
 			for _, existing := range matches {
 				if existing == address {
@@ -1082,9 +1116,6 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, symbol string
 	}
 	if len(matches) == 1 {
 		return matches[0], true, nil
-	}
-	if address, ok := platformDataSymbolAddress(symbol); ok {
-		return address, true, nil
 	}
 	if resolvableGuestImport(symbol) {
 		return r.stub(symbol), true, nil
@@ -1265,7 +1296,11 @@ func (r *Guest) registerImport(name string, addr uint64) {
 }
 
 func (r *Guest) failGuestSyscall(c *CPU, errno uint32) error {
-	if err := c.Memory.WriteUint(c.TLS+probeErrnoOffset, 4, uint64(errno)); err != nil {
+	address := r.errnoAddress
+	if address == 0 {
+		address = c.TLS + probeErrnoOffset
+	}
+	if err := c.Memory.WriteUint(address, 4, uint64(errno)); err != nil {
 		return fmt.Errorf("write guest errno %d: %w", errno, err)
 	}
 	c.X[0] = uint64(uint32(0xffffffff))
@@ -3115,6 +3150,8 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return err
 		}
 		copy(values[start:start+count], updated)
+	case "android_get_application_target_sdk_version":
+		c.X[0] = uint64(r.targetSDK)
 	case "__system_property_get":
 		key, err := readCString(c.Memory, x0)
 		if err != nil {
@@ -3129,7 +3166,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		c.X[0] = uint64(len(value))
 	case "__errno":
-		c.X[0] = c.TLS + probeErrnoOffset
+		c.X[0] = r.errnoAddress
+		if c.X[0] == 0 {
+			c.X[0] = c.TLS + probeErrnoOffset
+		}
 	case "close":
 		fd := int(int32(x0))
 		file, open := r.fileDescriptors[fd]

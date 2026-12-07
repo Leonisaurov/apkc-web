@@ -157,7 +157,7 @@ func TestGuestLibdlRejectsBadFlagsAndDoesNotResolveSystemLibraryFromAPK(t *testi
 		if flags == 0x80000000 {
 			want = "unsupported flags"
 		} else if flags == guestRTLDNow {
-			want = "not mapped in the Go JNI guest"
+			want = "absent from the JNI guest profile"
 		}
 		if !strings.Contains(message, want) {
 			t.Fatalf("dlopen flags %#x error=%q; want %q", flags, message, want)

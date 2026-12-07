@@ -53,20 +53,20 @@ func (r *Guest) guestDlopen(cpu *CPU) error {
 		if flags&guestRTLDNoLoad != 0 {
 			return r.dlopenFailure(cpu, fmt.Errorf("dlopen(%q, RTLD_NOLOAD): object is not loaded", name))
 		}
-		if isGuestSystemLibrary(name) {
-			return r.dlopenFailure(cpu, fmt.Errorf("Android system library %q is not mapped in the Go JNI guest", name))
+		if isGuestSystemLibrary(name) && (r.systemProfile == nil || !r.systemProfile.HasLibrary(name)) {
+			return r.dlopenFailure(cpu, fmt.Errorf("Android system library %q is absent from the JNI guest profile", name))
 		}
-		if r.libraryResolver == nil {
+		if !isGuestSystemLibrary(name) && r.libraryResolver == nil {
 			return r.dlopenFailure(cpu, fmt.Errorf("no APK library resolver is available for %q", name))
 		}
-		data, err := r.libraryResolver(name)
+		data, err := r.resolveLibraryData(name)
 		if err != nil {
 			return r.dlopenFailure(cpu, fmt.Errorf("resolve APK library %q: %w", name, err))
 		}
 		if len(data) == 0 {
 			return r.dlopenFailure(cpu, fmt.Errorf("APK resolver returned empty bytes for %q", name))
 		}
-		image, _, err = r.loadLibraryResolved(name, data, r.libraryResolver, false, true)
+		image, _, err = r.loadLibraryResolved(name, data, r.resolveLibraryData, false, true)
 		if err != nil {
 			return r.dlopenFailure(cpu, err)
 		}

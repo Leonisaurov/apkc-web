@@ -731,6 +731,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     `codex/emulador-audit`; el runtime Go/WASM y la evidencia quedan en la rama web
     `codex/termux-final`.
 
+    Actualización (§634, libc Bionic desde JNI, fecha 2026-12-07): el pin del emulador pasó a
+    `d30a8d5638f4f4752481a93eebc0d721ab114775` y el gitlink `HEAD:studio` a
+    `56b42e4bc06a2dd2d8f6281d7dad4be061ecbc6f`. Ambos commits están empujados a
+    `codex/emulador-audit`; el runtime Go/WASM y la evidencia quedan en la rama web
+    `codex/termux-final`.
+
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
     verificaciones, documentación y diagnóstico cuentan. No se dejan huecos por prudencia de

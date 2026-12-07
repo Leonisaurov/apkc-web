@@ -560,8 +560,11 @@ comportamiento; fallos con stack y método de DEX identificables.
    DEX→`System.loadLibrary`→método JNI→`dlopen` y obtiene el handle del plugin incluido en esa APK,
    en Go nativo y WASM/Node. La misma medición corrige `DT_NEEDED` y constructores en ELF sin
    section headers. El plugin y el consumidor son sintéticos; ninguna APK externa de las probadas
-   importa `dlopen`. El guest JNI aún usa stubs Go para imports Bionic, rechaza abrir bibliotecas
-   del sistema, reubica `RTLD_LAZY` eager, solo expone a `RTLD_DEFAULT` el grupo global y mantiene
+   importa `dlopen`. §634 conecta el guest JNI a libc Bionic API 26/arm64 desde el perfil del
+   sistema y ejecuta el símbolo real `strnlen` desde una DSO cargada por una APK fixture. Los
+   imports ya modelados por stubs Go conservan ese camino; el resto puede resolver contra los
+   exports del perfil. El perfil JNI actual solo contiene `libc.so`; bibliotecas ausentes se
+   rechazan. El loader reubica `RTLD_LAZY` eager, solo expone a `RTLD_DEFAULT` el grupo global y mantiene
    los mapeos tras `dlclose`; no implementa `DT_FINI`, versionado/namespace completo, TLS general
    ni concurrencia. La ruta sigue siendo un subconjunto ARM64 con límites explícitos.
 9. Resolver shell, filesystem, señales, syscalls, memoria y concurrencia por hitos explícitos. §586
@@ -673,15 +676,15 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-§632 añade `dlopen` de objetos nuevos al linker del proceso; §633 conecta la misma capacidad con el
-guest JNI y una APK fixture DEX/JNI/plugin. `nativearm64` pasa completo en Go nativo y WASM/Node con
-fixtures reales AndroidX, Termux y Bionic API 26; `go vet` pasa, el recorrido DEX/JNI/dlopen pasa en
-ambos targets y el build de producción WASM mide 24.033.956 bytes (`30968069…`). El test de
-`malloc/free(1 MiB)` también pasa tras inicializar libc. No se ejecutó Chromium en esta entrega.
+§632 añade `dlopen` de objetos nuevos al linker del proceso; §633 conecta esa capacidad con una APK
+fixture DEX/JNI/plugin. §634 carga libc Bionic real API 26/arm64 desde un perfil separado de la APK:
+una DSO JNI ejecuta `strnlen` y devuelve el resultado a DEX en Go nativo y WASM/Node. `nativearm64`
+pasa completa en ambos targets, `go vet` pasa y el WASM de producción mide 24.056.653 bytes
+(`e52d6183…`). No se ejecutó Chromium ni una APK externa.
 
-El próximo límite nativo es enlazar el guest JNI con bibliotecas reales del perfil Bionic para que
-los imports y `dlopen("libc.so")` puedan ejecutarse con exports de plataforma, no solo stubs Go.
-Después quedan unload con refcounts/`DT_FINI`, símbolos versionados y namespaces, TLS/concurrencia y
-un recorrido de una APK externa que importe `dlopen`. En paralelo siguen abiertos AAB multi-módulo,
+El siguiente paso nativo es llamar desde JNI a `dlopen`/`dlsym` sobre la libc del perfil y ampliar
+las funciones Bionic ejercitadas por una APK real. Después quedan ampliar el perfil a otras API,
+ABI y bibliotecas, unload con refcounts/`DT_FINI`, símbolos versionados y namespaces,
+TLS/concurrencia y un recorrido de una APK externa. En paralelo siguen abiertos AAB multi-módulo,
 Compose completo y la matriz con F-Droid, ApkShare, explorador, Termux, Godot y juegos; cada uno
 requiere su APK fijada y su prueba propia. F0/F4/F7 siguen abiertos.

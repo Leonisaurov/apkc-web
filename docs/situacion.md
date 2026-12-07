@@ -3138,3 +3138,18 @@ invoque `dlopen` ni ejecuta `JNI_OnLoad`. Siguen pendientes un perfil Bionic com
 todas las variantes de relocación y namespace,
 refcounts/`DT_FINI`, TLS y concurrencia, ejecución desde Studio/Chromium y carga de DSOs reales en
 una app. Evidencia y comandos: [§632](evidencia/233-libdl-dlopen-guest-dso.md).
+
+## §634 — El guest JNI ejecuta una función Bionic del perfil del sistema
+
+El guest JNI ya puede recibir un perfil Android API 26/arm64 antes de cargar la primera DSO. El
+perfil mapea libc.so Bionic del sistema fuera de la APK, prepara TLS/KAB del hilo principal y
+atiende syscalls virtuales durante la inicialización. Una APK fixture con DEX y una DSO ARM64
+importa y ejecuta el strnlen real de esa libc; DEX recibe 9 para la cadena bionic-ok. La prueba
+pasa en Go nativo y WASM/Node, igual que toda la suite nativearm64 y go vet. El WASM de producción
+mide 24.056.653 bytes, SHA-256
+e52d61839403d510125f675b849831eb53ce36206882f167f4c2510887ed83f4.
+
+El alcance sigue limitado a API 26/arm64 y libc.so. Los imports cubiertos por stubs Go conservan
+esos stubs; no se probó Chromium, una APK externa ni la carga JNI de otras bibliotecas del sistema.
+El siguiente paso es probar dlopen/dlsym de libc Bionic desde JNI y ampliar la matriz de funciones
+reales que una APK requiere. Evidencia: [§634](evidencia/235-jni-guest-bionic-system-profile.md).
