@@ -3086,5 +3086,7 @@ teclado conservó la sesión activa.
 
 La lectura del proceso ARM64 suspendido se verifica con la prueba Go focal de `TIOCGWINSZ`; la
 corrida Chromium prueba el resize y la entrada en la sesión Termux, no una llamada de `ioctl` hecha
-por Bash. Aún no se entrega `SIGWINCH`; señales POSIX, VT/ANSI y `termios` completo siguen pendientes.
-Detalle: [`docs/evidencia/230-termux-live-process-winsize.md`](evidencia/230-termux-live-process-winsize.md).
+por Bash. En esta medición todavía no se entregaba `SIGWINCH`; §630 añade esa ruta para procesos
+suspendidos, con frame ARM64 y retorno por `rt_sigreturn`. Scheduler general, señales POSIX
+completas, VT/ANSI y `termios` completo siguen pendientes. Detalle: [`docs/evidencia/230-termux-live-process-winsize.md`](evidencia/230-termux-live-process-winsize.md)
+y [`docs/evidencia/231-termux-pty-sigwinch.md`](evidencia/231-termux-pty-sigwinch.md).

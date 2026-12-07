@@ -8,10 +8,12 @@ import (
 )
 
 type processWaitState struct {
-	nfds                         uint64
-	readfds, writefds, exceptfds uint64
-	timeout, sigmask             uint64
-	setBytes                     int
+	nfds                           uint64
+	readfds, writefds, exceptfds   uint64
+	timeout, sigmask               uint64
+	signalMask, previousSignalMask uint64
+	signalMaskSet                  bool
+	setBytes                       int
 }
 
 // LinkedProcessExecution is a resumable guest process that yielded while waiting for PTY input.
@@ -28,9 +30,41 @@ func processPselect6(cpu *CPU, result *ProcessResult, nfds, readfds, writefds, e
 	if nfds > 1024 {
 		return ^uint64(22), nil, false // -EINVAL; bounded fd_set size.
 	}
+	previousMask := result.signalMask
+	effectiveMask := previousMask
+	signalMaskSet := false
+	if sigmask != 0 {
+		var sigsetArgument [16]byte
+		if err := cpu.Memory.Read(sigmask, sigsetArgument[:]); err != nil {
+			return ^uint64(14), nil, false // -EFAULT
+		}
+		setAddress := binary.LittleEndian.Uint64(sigsetArgument[0:8])
+		setSize := binary.LittleEndian.Uint64(sigsetArgument[8:16])
+		if setAddress != 0 {
+			if setSize != 8 {
+				return ^uint64(22), nil, false // -EINVAL: AArch64 kernel sigset_t is 64 bits
+			}
+			var rawMask [8]byte
+			if err := cpu.Memory.Read(setAddress, rawMask[:]); err != nil {
+				return ^uint64(14), nil, false // -EFAULT
+			}
+			effectiveMask = binary.LittleEndian.Uint64(rawMask[:])
+			effectiveMask &^= processSignalBit(linuxSIGKILL) | processSignalBit(linuxSIGSTOP)
+			signalMaskSet = true
+		}
+	}
 	setBytes := int((nfds + 63) / 64 * 8)
 	wait := &processWaitState{nfds: nfds, readfds: readfds, writefds: writefds,
-		exceptfds: exceptfds, timeout: timeout, sigmask: sigmask, setBytes: setBytes}
+		exceptfds: exceptfds, timeout: timeout, sigmask: sigmask, setBytes: setBytes,
+		signalMask: effectiveMask, previousSignalMask: previousMask, signalMaskSet: signalMaskSet}
+	if processHasDeliverablePendingSignal(result, effectiveMask) {
+		result.signalMask = effectiveMask
+		if signalMaskSet {
+			result.signalRestoreMask = previousMask
+			result.signalRestoreMaskSet = true
+		}
+		return ^uint64(3), nil, false // -EINTR
+	}
 	readSet, err := readProcessFDSet(cpu.Memory, readfds, setBytes)
 	if err != nil {
 		return ^uint64(14), nil, false // -EFAULT
@@ -59,13 +93,16 @@ func processPselect6(cpu *CPU, result *ProcessResult, nfds, readfds, writefds, e
 			// Keep interactive processes alive when they wait for terminal input with a finite
 			// pselect timeout. The browser/session owner resumes this wait when input arrives;
 			// timer expiration is a separate event and is not synthesized here.
+			result.signalMask = effectiveMask
 			result.blocked = true
 			return 0, wait, true
 		}
 	} else if readyCount == 0 && result.terminal && processFDSetContains(readSet, 0) {
+		result.signalMask = effectiveMask
 		result.blocked = true
 		return 0, wait, true
 	}
+	result.signalMask = previousMask
 	if err := writeProcessFDSet(cpu.Memory, readfds, readSet, readReady, setBytes); err != nil {
 		return ^uint64(14), nil, false
 	}
@@ -199,6 +236,7 @@ func (execution *LinkedProcessExecution) Resume(input []byte) (*ProcessResult, [
 		appendBoundedProcessOutput(&execution.result.Stdout, echo)
 	}
 	wait := execution.result.pendingWait
+	execution.result.signalMask = wait.previousSignalMask
 	ready, nextWait, blocked := processPselect6(execution.cpu, execution.result,
 		wait.nfds, wait.readfds, wait.writefds, wait.exceptfds, wait.timeout, wait.sigmask)
 	if blocked {
@@ -213,24 +251,16 @@ func (execution *LinkedProcessExecution) Resume(input []byte) (*ProcessResult, [
 	execution.result.pendingWait = nil
 	execution.result.blocked = false
 	execution.cpu.X[0] = ready
-	execution.cpu.Steps = 0
-	err := execution.cpu.runFromState(func(cpu *CPU, immediate uint16) (bool, error) {
-		return runLinkedProcessSyscall(execution.process, cpu, execution.result, execution.ids, 0, immediate)
-	})
-	execution.result.Steps += execution.cpu.Steps
-	if err != nil {
-		pc := execution.cpu.PC - 4
-		return execution.result, nil, nil, fmt.Errorf("guest resume fault at %s (LR %s, callers %s): %w",
-			linkedProcessAddress(execution.process, pc), linkedProcessAddress(execution.process, execution.cpu.X[30]),
-			linkedProcessBacktrace(execution.process, execution.cpu), err)
+	stop, signalErr := processDeliverPendingSignal(execution.cpu, execution.result)
+	if signalErr != nil {
+		return execution.result, nil, nil, signalErr
 	}
-	stdout, stderr := execution.outputSinceResume()
-	if execution.result.blocked {
-		execution.result.execution = execution
-	} else {
+	if stop {
 		execution.result.execution = nil
+		stdout, stderr := execution.outputSinceResume()
+		return execution.result, stdout, stderr, nil
 	}
-	return execution.result, stdout, stderr, nil
+	return execution.runGuestFromState()
 }
 
 func (execution *LinkedProcessExecution) outputSinceResume() ([]byte, []byte) {

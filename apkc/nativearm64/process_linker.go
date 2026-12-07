@@ -858,6 +858,15 @@ func runLinkedProcessSyscall(process *LinkedProcess, cpu *CPU, result *ProcessRe
 			result.FailedSyscall = failure
 		}
 	}
+	if syscallErr == nil && !stop && !result.blocked {
+		signalStop, signalErr := processDeliverPendingSignal(cpu, result)
+		if signalErr != nil {
+			return true, signalErr
+		}
+		if signalStop {
+			return true, nil
+		}
+	}
 	return stop, syscallErr
 }
 

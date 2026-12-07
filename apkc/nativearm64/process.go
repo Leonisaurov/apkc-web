@@ -127,6 +127,7 @@ const (
 	linuxSysGetGID        = 176
 	linuxSysGetEGID       = 177
 	linuxSysRtSigaction   = 134
+	linuxSysRtSigreturn   = 139
 	linuxSysGetTimeOfDay  = 169
 	linuxSysFadvise64     = 223
 	linuxSysRtSigprocmask = 135
@@ -322,48 +323,53 @@ func programHeaderAddress(f *elf.File, headerOffset uint64, headerSize, headerCo
 
 // ProcessResult is the bounded result of one standalone guest process.
 type ProcessResult struct {
-	ExitCode            int32
-	GuestUID            int32 `json:"-"`
-	GuestGID            int32 `json:"-"`
-	GuestPID            int32 `json:"-"`
-	GuestPPID           int32 `json:"-"`
-	Stdout              []byte
-	Stderr              []byte
-	MissingPaths        []string
-	GuestELFAttempts    []VirtualGuestELFAttempt `json:"-"`
-	GuestSystemLogs     []GuestSystemLogEntry    `json:"-"`
-	Steps               uint64
-	WorkingDirectory    string `json:"-"`
-	standardCloseOnExec [3]bool
-	standardNonblock    [3]bool
-	fdCloseOnExec       map[uint64]bool
-	fdAliases           map[uint64]uint64
-	fdAliasFiles        map[uint64]*processGuestFile
-	mmapNext            uint64
-	mmapBytes           uint64
-	mmapRegions         []processGuestMapping
-	umask               uint32
-	umaskSet            bool
-	openFiles           map[uint64]*processGuestFile
-	statTimes           map[string]processStatTimes
-	signalActions       map[uint64]processSignalAction
-	closedFDs           map[uint64]bool
-	openFileBytes       uint64
-	FailedSyscall       ProcessSyscallFailure `json:"-"`
-	signalMask          uint64
-	children            map[int32]*guestChildProcess
-	clearTIDAddress     uint64
-	terminal            bool
-	terminalRows        uint16
-	terminalColumns     uint16
-	terminalEcho        bool
-	terminalCanonical   bool
-	signalStack         processSignalStack
-	stdinData           []byte
-	stdinEOF            bool
-	blocked             bool
-	pendingWait         *processWaitState
-	execution           *LinkedProcessExecution
+	ExitCode             int32
+	GuestUID             int32 `json:"-"`
+	GuestGID             int32 `json:"-"`
+	GuestPID             int32 `json:"-"`
+	GuestPPID            int32 `json:"-"`
+	Stdout               []byte
+	Stderr               []byte
+	MissingPaths         []string
+	GuestELFAttempts     []VirtualGuestELFAttempt `json:"-"`
+	GuestSystemLogs      []GuestSystemLogEntry    `json:"-"`
+	Steps                uint64
+	WorkingDirectory     string `json:"-"`
+	standardCloseOnExec  [3]bool
+	standardNonblock     [3]bool
+	fdCloseOnExec        map[uint64]bool
+	fdAliases            map[uint64]uint64
+	fdAliasFiles         map[uint64]*processGuestFile
+	mmapNext             uint64
+	mmapBytes            uint64
+	mmapRegions          []processGuestMapping
+	umask                uint32
+	umaskSet             bool
+	openFiles            map[uint64]*processGuestFile
+	statTimes            map[string]processStatTimes
+	signalActions        map[uint64]processSignalAction
+	closedFDs            map[uint64]bool
+	openFileBytes        uint64
+	FailedSyscall        ProcessSyscallFailure `json:"-"`
+	signalMask           uint64
+	children             map[int32]*guestChildProcess
+	clearTIDAddress      uint64
+	terminal             bool
+	terminalRows         uint16
+	terminalColumns      uint16
+	terminalEcho         bool
+	terminalCanonical    bool
+	signalStack          processSignalStack
+	pendingSignals       uint64
+	signalRestoreMask    uint64
+	signalRestoreMaskSet bool
+	signalFrames         []uint64
+	signalOnAltStack     bool
+	stdinData            []byte
+	stdinEOF             bool
+	blocked              bool
+	pendingWait          *processWaitState
+	execution            *LinkedProcessExecution
 }
 
 // ProcessSyscallFailure records the last errno returned to a process that exits unsuccessfully.
@@ -726,8 +732,9 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 		cpu.X[0] = syscallResult
 		if stop {
 			clearProcessTID(cpu, result)
+			return true, nil
 		}
-		return stop, nil
+		return processDeliverPendingSignal(cpu, result)
 	case linuxSysSocket:
 		cpu.X[0] = processSocket(result, cpu.X[0], cpu.X[1], cpu.X[2])
 		return false, nil
@@ -975,13 +982,22 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 		return false, nil
 	case linuxSysRtSigprocmask:
 		cpu.X[0] = processRtSigprocmask(cpu, result, cpu.X[0], cpu.X[1], cpu.X[2], cpu.X[3])
-		return false, nil
+		if cpu.X[0] >= ^uint64(4094) {
+			return false, nil
+		}
+		return processDeliverPendingSignal(cpu, result)
 	case linuxSysSigaltstack:
 		cpu.X[0] = processSigaltstack(cpu, result, cpu.X[0], cpu.X[1])
 		return false, nil
 	case linuxSysRtSigaction:
 		cpu.X[0] = processRtSigaction(cpu, result, cpu.X[0], cpu.X[1], cpu.X[2], cpu.X[3])
 		return false, nil
+	case linuxSysRtSigreturn:
+		stop := processRtSigreturn(cpu, result)
+		if stop {
+			return true, nil
+		}
+		return processDeliverPendingSignal(cpu, result)
 	case linuxSysPrctl:
 		if cpu.X[0] != 0x53564d41 || cpu.X[1] != 0 { // PR_SET_VMA / PR_SET_VMA_ANON_NAME
 			cpu.X[0] = ^uint64(21) // -EINVAL
@@ -1457,7 +1473,10 @@ func processTgkill(result *ProcessResult, threadGroupID, threadID, signal uint64
 			return false, 0
 		case 0: // SIG_DFL
 		default:
-			return false, ^uint64(37) // -ENOSYS: guest signal-handler delivery is not implemented.
+			// A signal sent by tgkill is queued. Linked executions deliver it at the
+			// next resumable boundary, where the interrupted CPU state is available.
+			result.pendingSignals |= uint64(1) << (signal - 1)
+			return false, 0
 		}
 	}
 	switch signal {

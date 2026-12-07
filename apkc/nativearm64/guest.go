@@ -3451,11 +3451,14 @@ func (r *Guest) callImport(c *CPU, name string) error {
 				}
 				break
 			}
-			file.pty.rows = binary.LittleEndian.Uint16(winsize[0:2])
-			file.pty.columns = binary.LittleEndian.Uint16(winsize[2:4])
-			file.pty.xPixels = binary.LittleEndian.Uint16(winsize[4:6])
-			file.pty.yPixels = binary.LittleEndian.Uint16(winsize[6:8])
-			r.fileDescriptors[fd] = file
+			if err := r.SetVirtualPTYWindowSize(fd, binary.LittleEndian.Uint16(winsize[0:2]),
+				binary.LittleEndian.Uint16(winsize[2:4]), binary.LittleEndian.Uint16(winsize[4:6]),
+				binary.LittleEndian.Uint16(winsize[6:8])); err != nil {
+				if writeErr := r.failGuestSyscall(c, 25); writeErr != nil { // ENOTTY
+					return fmt.Errorf("ioctl(TIOCSWINSZ): %w", writeErr)
+				}
+				break
+			}
 			c.X[0] = 0
 		case guestTIOCGWINSZ:
 			winsize := make([]byte, 8)
@@ -5121,9 +5124,8 @@ func (r *Guest) VirtualPTYWindowSize(fd int) (rows, columns, xPixels, yPixels ui
 	return file.pty.rows, file.pty.columns, file.pty.xPixels, file.pty.yPixels, true
 }
 
-// SetVirtualPTYWindowSize updates the guest winsize from a host-side terminal frontend. It shares
-// the same state as ioctl(TIOCSWINSZ), so subsequent guest ioctl(TIOCGWINSZ) calls observe it.
-// This only updates the virtual kernel's dimensions; delivery of SIGWINCH is a separate feature.
+// SetVirtualPTYWindowSize updates the virtual kernel winsize and sends SIGWINCH to a suspended
+// foreground ELF process, matching Linux PTY resize behavior.
 func (r *Guest) SetVirtualPTYWindowSize(fd int, rows, columns, xPixels, yPixels uint16) error {
 	file, open := r.fileDescriptors[fd]
 	if !open {
@@ -5147,6 +5149,31 @@ func (r *Guest) SetVirtualPTYWindowSize(fd int, rows, columns, xPixels, yPixels 
 			if execution.process != nil {
 				execution.process.linkOptions.TerminalRows = rows
 				execution.process.linkOptions.TerminalColumns = columns
+			}
+			if execution.cpu == nil || execution.result == nil {
+				return nil
+			}
+			result, stdout, stderr, err := execution.Interrupt(linuxSIGWINCH)
+			if err != nil {
+				return fmt.Errorf("deliver PTY SIGWINCH: %w", err)
+			}
+			output := append(append([]byte(nil), stdout...), stderr...)
+			if len(file.pty.toMaster)+len(output) > maxGuestPTYQueueBytes {
+				return fmt.Errorf("PTY output queue has insufficient space for SIGWINCH result")
+			}
+			file.pty.toMaster = append(file.pty.toMaster, output...)
+			if result.execution == nil {
+				session.linkedExecution = nil
+				session.exited = true
+				session.exitCode = int(result.ExitCode)
+			} else {
+				session.linkedExecution = result.execution
+			}
+			if session.subprocessRecorded {
+				r.updateVirtualSubprocess(session.subprocessRecord, result, stdout, stderr, result.execution != nil)
+			}
+			if session.exited {
+				r.finishVirtualChild(file.pty.childPID, session.exitCode)
 			}
 		}
 	}

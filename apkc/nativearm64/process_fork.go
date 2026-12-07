@@ -135,6 +135,8 @@ func cloneProcessResultForFork(parent *ProcessResult, pid, ppid int32) *ProcessR
 		umaskSet: parent.umaskSet, openFileBytes: parent.openFileBytes, signalMask: parent.signalMask,
 		signalStack: parent.signalStack,
 		terminal:    parent.terminal, terminalRows: parent.terminalRows, terminalColumns: parent.terminalColumns}
+	child.signalFrames = append([]uint64(nil), parent.signalFrames...)
+	child.signalOnAltStack = parent.signalOnAltStack
 	child.terminalEcho = parent.terminalEcho
 	child.terminalCanonical = parent.terminalCanonical
 	child.stdinData = append([]byte(nil), parent.stdinData...)
