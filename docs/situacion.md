@@ -3180,3 +3180,18 @@ SHA-256 `e52d61839403d510125f675b849831eb53ce36206882f167f4c2510887ed83f4`.
 La prueba no inicia `TermuxActivity` en Chromium ni cubre todo Termux. El perfil sigue limitado a
 libc Bionic API 26/arm64; libdl/libm reales, otras API/ABI y APKs externas siguen pendientes.
 Evidencia: [§636](evidencia/237-termux-jni-bionic-profile.md).
+
+## §637 — El perfil JNI incluye `libm.so` Bionic
+
+El perfil API 26/arm64 ahora admite simultáneamente la `libc.so` y la `libm.so` reales del SDK.
+Una DEX fixture carga una DSO ARM64 fixture que importa `sqrtf` de la libm del perfil; el código
+Bionic recibe 4.0 y devuelve 2.0, verificado desde DEX. La prueba pasa en Go nativo y WASM/Node.
+
+La APK oficial de Termux también pasa en ambos targets con ambas bibliotecas en el perfil: su DEX
+`classes14.dex` y su `libtermux.so` crean la PTY, ejecutan `update-alternatives --help/--install`,
+persisten 94 bytes de estado, 274 de log y el enlace `editor`, y entregan `exit 7` a `waitFor`.
+Las suites `nativearm64` y `go vet` siguen en verde; el WASM de producción no cambia. La prueba no
+arranca TermuxActivity en Chromium ni ejecuta el `libdl.so` real. El perfil continúa limitado a
+API 26/arm64; ampliar APIs, ABIs y símbolos es la siguiente frontera.
+
+Evidencia: [§637](evidencia/238-jni-bionic-libm-profile.md).
