@@ -3220,3 +3220,15 @@ El linker64 no se ejecuta; `__loader_dlopen` es un puente al loader Go y los imp
 implementados quedan en stubs explícitos. Solo se midió API 26/arm64 y una APK fixture; faltan
 `dlsym`/`dlerror`/`dlclose` Bionic reales, namespaces, refcounts, otras API/ABI y APKs externas que
 importen `dlopen`. Evidencia: [§638](evidencia/239-jni-real-bionic-libdl-wrapper.md).
+
+## §639 — DEX/JNI ejecuta `dlsym` de Bionic `libdl.so`
+
+La DEX fixture ahora carga una segunda DSO JNI. Tras abrir el plugin por el wrapper Bionic real
+`dlopen`, llama al wrapper Bionic real `dlsym` para resolver `plugin_answer` con el handle. La
+prueba compara el `JUMP_SLOT` de `dlsym` con la exportación de `libdl.so` y recibe la dirección
+`0x1010b000` en Go nativo y WASM/Node. Tiempos: 0,019 s nativo y 4,330 s WASM/Node.
+
+`__loader_dlsym` sigue conectado al resolver Go. El caso medido es una búsqueda exitosa en una
+fixture; no ejecuta linker64 ni verifica errores reales de búsqueda, `dlerror` o `dlclose`. Estos
+dos wrappers Bionic y la política de descarga/refcounts son el siguiente paso. Evidencia:
+[§639](evidencia/240-jni-real-bionic-dlsym-wrapper.md).

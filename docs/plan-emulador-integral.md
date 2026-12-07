@@ -684,9 +684,9 @@ Bionic y ejecuta sqrtf(4)=2 desde DEX/JNI; Termux crea PTY y ejecuta update-alte
 nativearm64, go vet y el build de producción pasan. §638 ejecuta desde DEX/JNI el wrapper real
 `dlopen` de `libdl.so` Bionic API 26/arm64; el `JUMP_SLOT` se compara con la dirección exportada y
 el plugin se carga por el puente Go. El test de Activity también confirma que `printf` sale por la
-PTY y Bash sigue vivo. No se arrancó TermuxActivity en Chromium para esta medición.
+PTY y Bash sigue vivo. §639 añade la ejecución del wrapper Bionic real `dlsym`: compara su `JUMP_SLOT` y resuelve `plugin_answer` del plugin por el puente `__loader_dlsym`→Go, en nativo y WASM/Node. No se arrancó TermuxActivity en Chromium para estas mediciones.
 
-El siguiente paso es ejecutar desde JNI los wrappers Bionic reales `dlsym`, `dlerror` y `dlclose`,
+§639 ejecuta desde JNI el wrapper Bionic real `dlsym`. El siguiente paso es ejecutar los wrappers Bionic reales `dlerror` y `dlclose`,
 y ampliar la tabla de imports internos del linker sin ocultar los que aún fallan. En paralelo,
 modelar `fchownat` (syscall 54) para que la segunda línea Bash pueda volver a la PTY. Después siguen
 refcounts y `DT_FINI`, símbolos versionados/namespaces, TLS/concurrencia, otras bibliotecas/API/ABI
