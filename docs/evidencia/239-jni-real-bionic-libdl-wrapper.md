@@ -17,7 +17,7 @@ Se extrajo `libc.so`, `libm.so` y `libdl.so` de la imagen Google APIs arm64 API 
 
 ## Ejecución
 
-`TestDexNativeJNIExecutesRealBionicDlopenAndDlsymWrappersFromSystemProfile` construye una APK fixture con
+`TestDexNativeJNIExecutesRealBionicLibdlWrappersFromSystemProfile` construye una APK fixture con
 DEX, un consumidor ELF ARM64 y un plugin ELF ARM64. DEX llama `System.loadLibrary`; el método JNI
 del consumidor importa `dlopen` desde `libdl.so` y carga el plugin incluido en la APK. La prueba
 comprueba que el `JUMP_SLOT` del consumidor contiene exactamente la dirección exportada por
@@ -52,9 +52,9 @@ export APKC_LIBDL_TERMUX_PROCESS_FIXTURE=/workspace/.cache/apkc-web/fixtures/ter
 export APKC_LIBDL_BIONIC_LIBC_FIXTURE=/workspace/.cache/apkc-env/android-sdk/build-tools/34.0.0/renderscript/lib/intermediates/arm64-v8a/libc.so
 export GOFLAGS=-buildvcs=false
 
-go test -count=1 -run '^(TestDexNativeJNIExecutesRealBionicDlopenAndDlsymWrappersFromSystemProfile|TestDexNativeJNIImportsRealBionicSqrtfFromSystemProfile|TestTermuxRealAPKLoadsItsNativeLibraryThroughDex)$' .
+go test -count=1 -run '^(TestDexNativeJNIExecutesRealBionicLibdlWrappersFromSystemProfile|TestDexNativeJNIImportsRealBionicSqrtfFromSystemProfile|TestTermuxRealAPKLoadsItsNativeLibraryThroughDex)$' .
 GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 \
-  -run '^(TestDexNativeJNIExecutesRealBionicDlopenAndDlsymWrappersFromSystemProfile|TestDexNativeJNIImportsRealBionicSqrtfFromSystemProfile|TestTermuxRealAPKLoadsItsNativeLibraryThroughDex)$' .
+  -run '^(TestDexNativeJNIExecutesRealBionicLibdlWrappersFromSystemProfile|TestDexNativeJNIImportsRealBionicSqrtfFromSystemProfile|TestTermuxRealAPKLoadsItsNativeLibraryThroughDex)$' .
 
 export JAVAC17=/workspace/.cache/apkc-env/jdk17/bin/javac
 go test -count=1 -skip '^(TestSAMDelStubSinSignatureCoincideConJavac17|TestFalsificacionDelStubRestauraElBloqueo|TestInterfazConDosAbstractosSeSigueRechazando)$' ./...

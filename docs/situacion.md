@@ -3229,6 +3229,17 @@ prueba compara el `JUMP_SLOT` de `dlsym` con la exportación de `libdl.so` y rec
 `0x1010b000` en Go nativo y WASM/Node. Tiempos: 0,019 s nativo y 4,330 s WASM/Node.
 
 `__loader_dlsym` sigue conectado al resolver Go. El caso medido es una búsqueda exitosa en una
-fixture; no ejecuta linker64 ni verifica errores reales de búsqueda, `dlerror` o `dlclose`. Estos
-dos wrappers Bionic y la política de descarga/refcounts son el siguiente paso. Evidencia:
-[§639](evidencia/240-jni-real-bionic-dlsym-wrapper.md).
+fixture; no ejecuta linker64 ni verifica búsquedas fallidas por `dlsym`. §640 amplía el mismo flujo
+con `dlerror` y `dlclose`. Evidencia: [§639](evidencia/240-jni-real-bionic-dlsym-wrapper.md).
+
+## §640 — DEX/JNI ejecuta `dlerror` y `dlclose` reales de Bionic
+
+La APK fixture usa la `libdl.so` Bionic API 26 real para abrir un plugin, resolver un símbolo,
+consultar el error tras pedir una biblioteca ausente y cerrar el handle. La DEX confirma que
+`dlerror` devuelve un puntero no nulo una vez y luego `NULL`; `dlclose` devuelve 0. Las cuatro
+ranuras `JUMP_SLOT` comparan con las exportaciones reales de `libdl.so`. Pasa en Go nativo y
+WASM/Node: 0,018 s y 4,781 s respectivamente.
+
+`__loader_dlerror` y `__loader_dlclose` siguen conectados a los puentes Go. Este pase no demuestra
+la liberación del mapeo: los DSOs quedan fijados, no se ejecuta `DT_FINI`, no se compara el texto
+del error y el plugin/consumidores son fixtures. Evidencia: [§640](evidencia/241-jni-real-bionic-dlerror-dlclose-wrappers.md).
