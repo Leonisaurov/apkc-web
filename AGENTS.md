@@ -725,6 +725,12 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
     estado de heap con libc Bionic y Bash antes de conectar el DOM. Implementación y evidencia en
     la rama web `codex/termux-final`.
 
+    Actualización (§633, `dlopen` desde JNI y APK fixture, fecha 2026-12-07): el pin del emulador
+    pasó a `11d21cd910d6a7483be6136e990173f43e607bfc` y el gitlink `HEAD:studio` a
+    `bedea1524f5ff1a4df88158b837cb4cc7043d9e7`. Ambos commits están empujados a
+    `codex/emulador-audit`; el runtime Go/WASM y la evidencia quedan en la rama web
+    `codex/termux-final`.
+
 15. **Cola llena mientras haya trabajo pendiente.** El orquestador mantiene ocupados los 8
     subagentes autorizados siempre que exista trabajo independiente pendiente: auditorías,
     verificaciones, documentación y diagnóstico cuentan. No se dejan huecos por prudencia de

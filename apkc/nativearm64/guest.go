@@ -571,6 +571,12 @@ type Guest struct {
 	jniLoaded             map[string]bool
 	initDone              map[string]bool
 	libraryNeeded         map[string][]string
+	libraryResolver       GuestLibraryResolver
+	libraryOrder          []string
+	globalLibraries       []string
+	dlopenReferences      map[string]uint32
+	dlopenError           string
+	dlopenErrorStorage    uint64
 	pthreadKeys           map[uint32]uint64
 	pthreadValues         map[uint32]uint64
 	nextPthreadKey        uint32
@@ -649,7 +655,8 @@ func NewGuest(api int) (*Guest, error) {
 		nextFileDescriptor: 64, ptys: map[uint32]*guestPTY{}, processes: map[int]guestProcess{}, nextProcessID: 1000,
 		loaded: map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{},
 		jniLoaded: map[string]bool{}, initDone: map[string]bool{}, libraryNeeded: map[string][]string{},
-		pthreadKeys: map[uint32]uint64{}, pthreadValues: map[uint32]uint64{}, nextPthreadKey: 1,
+		dlopenReferences: map[string]uint32{},
+		pthreadKeys:      map[uint32]uint64{}, pthreadValues: map[uint32]uint64{}, nextPthreadKey: 1,
 		pthreadMutexes: map[uint64]bool{},
 		nativeSymbols:  map[string][]loadedNativeSymbol{}, nativeMethodCache: map[nativeMethodKey]NativeMethod{},
 		jniMethodIDs: map[uint64]jniMethodID{}, jniMethodByKey: map[jniMethodKey]uint64{},
@@ -776,6 +783,7 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.ReleaseFloatArrayElements", "JNIEnv.ReleasePrimitiveArrayCritical",
 		"JNIEnv.GetFloatArrayRegion", "JNIEnv.SetFloatArrayRegion",
 		"pthread_getspecific", "pthread_key_create", "pthread_key_delete", "pthread_setspecific",
+		"dlopen", "dlsym", "dlclose", "dlerror",
 		"__errno", "__system_property_get", "atoi", "malloc", "free", "close", "ioctl", "read", "write", "waitpid", "fork", "strdup", "__open_2", "grantpt", "ptsname_r", "unlockpt", "__cxa_atexit",
 		"__cxa_finalize", "__stack_chk_fail":
 		return true
@@ -832,7 +840,8 @@ func (r *Guest) LoadLibrary(name string, data []byte) (*Image, uint32, error) {
 // LoadLibraryWithResolver loads APK-packaged DT_NEEDED dependencies before their consumers and
 // resolves ELF imports only from that dependency graph or the guest's explicit Go imports.
 func (r *Guest) LoadLibraryWithResolver(name string, data []byte, resolveLibrary GuestLibraryResolver) (*Image, uint32, error) {
-	return r.loadLibraryResolved(name, data, resolveLibrary)
+	r.libraryResolver = resolveLibrary
+	return r.loadLibraryResolved(name, data, resolveLibrary, true, false)
 }
 
 type pendingGuestLibrary struct {
@@ -842,7 +851,7 @@ type pendingGuestLibrary struct {
 	image  *Image
 }
 
-func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary GuestLibraryResolver) (*Image, uint32, error) {
+func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary GuestLibraryResolver, invokeJNI, nested bool) (*Image, uint32, error) {
 	if err := r.loadErrors[name]; err != nil {
 		return nil, 0, err
 	}
@@ -850,11 +859,14 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 		if !r.initDone[name] {
 			return nil, 0, fmt.Errorf("library %s is already mapped but its constructors are still running", name)
 		}
-		version, err := r.finishJNILoad(name, image)
-		if err != nil {
-			return nil, 0, err
+		if invokeJNI {
+			version, err := r.finishJNILoad(name, image)
+			if err != nil {
+				return nil, 0, err
+			}
+			return image, version, nil
 		}
-		return image, version, nil
+		return image, r.loadVersions[name], nil
 	}
 	failed := func(err error) (*Image, uint32, error) {
 		r.loadErrors[name] = err
@@ -919,6 +931,9 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 	if len(order) == 0 {
 		return failed(fmt.Errorf("library %s was not staged", name))
 	}
+	if len(r.loaded)+len(order) > guestMaxLibraries {
+		return failed(fmt.Errorf("guest ELF graph exceeds %d loaded libraries", guestMaxLibraries))
+	}
 
 	base := r.nextBase
 	var stagedBytes uint64
@@ -964,21 +979,31 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 		r.loadVersions[library.name] = 0
 		r.jniLoaded[library.name] = false
 		r.image = library.image
+		r.libraryOrder = append(r.libraryOrder, library.name)
 		r.indexNativeSymbols(library.name, library.image)
 	}
 	for _, library := range order {
-		if err := r.runInitArray(library.data, library.image); err != nil {
+		var err error
+		if nested {
+			err = r.runInitArrayNested(library.data, library.image)
+		} else {
+			err = r.runInitArray(library.data, library.image)
+		}
+		if err != nil {
 			wrapped := fmt.Errorf("constructors de %s: %w", library.name, err)
 			r.loadErrors[library.name] = wrapped
 			return failed(wrapped)
 		}
 		r.initDone[library.name] = true
 	}
-	version, err := r.finishJNILoad(name, r.loaded[name])
-	if err != nil {
-		return nil, 0, err
+	if invokeJNI {
+		version, err := r.finishJNILoad(name, r.loaded[name])
+		if err != nil {
+			return nil, 0, err
+		}
+		return r.loaded[name], version, nil
 	}
-	return r.loaded[name], version, nil
+	return r.loaded[name], r.loadVersions[name], nil
 }
 
 func neededLibraries(data []byte) ([]string, error) {
@@ -986,7 +1011,7 @@ func neededLibraries(data []byte) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read ELF dynamic dependencies: %w", err)
 	}
-	needed, err := file.DynString(elf.DT_NEEDED)
+	needed, err := executableNeededLibraries(file)
 	if err != nil {
 		return nil, fmt.Errorf("read DT_NEEDED: %w", err)
 	}
@@ -1120,40 +1145,35 @@ func validaVersionJNI(version uint32) error {
 }
 
 func (r *Guest) runInitArray(data []byte, img *Image) error {
-	f, err := elf.NewFile(bytes.NewReader(data))
+	return r.runInitArrayWith(data, img, func(entry uint64, _ string) error {
+		_, err := r.Call(entry, nil, nil)
+		return err
+	})
+}
+
+func (r *Guest) runInitArrayNested(data []byte, img *Image) error {
+	return r.runInitArrayWith(data, img, func(entry uint64, kind string) error {
+		return r.callNestedInitializer(entry, img.SONAME, kind)
+	})
+}
+
+func (r *Guest) runInitArrayWith(data []byte, img *Image, call func(uint64, string) error) error {
+	metadata, err := readProcessELFInitializers(data, img, false)
 	if err != nil {
 		return err
 	}
-	if init, err := f.DynValue(elf.DT_INIT); err == nil && len(init) > 0 && init[0] != 0 {
-		if _, err := r.Call(img.Base+init[0], nil, nil); err != nil {
-			return fmt.Errorf("DT_INIT at %#x: %w", img.Base+init[0], err)
+	if metadata.Init != 0 {
+		if err := call(metadata.Init, "DT_INIT"); err != nil {
+			return fmt.Errorf("DT_INIT at %#x: %w", metadata.Init, err)
 		}
 	}
-	arrayAddr, arraySize := uint64(0), uint64(0)
-	if addr, err := f.DynValue(elf.DT_INIT_ARRAY); err == nil && len(addr) > 0 {
-		arrayAddr = img.Base + addr[0]
-		if size, err := f.DynValue(elf.DT_INIT_ARRAYSZ); err == nil && len(size) > 0 {
-			arraySize = size[0]
-		}
-	}
-	if arrayAddr == 0 {
-		for _, section := range f.Sections {
-			if section.Name == ".init_array" {
-				arrayAddr, arraySize = img.Base+section.Addr, section.Size
-				break
-			}
-		}
-	}
-	if arraySize > maxImageSpan {
-		return fmt.Errorf("init array size %d exceeds limit", arraySize)
-	}
-	for offset := uint64(0); offset+8 <= arraySize; offset += 8 {
-		entry, err := r.memory.ReadUint(arrayAddr+offset, 8)
+	for offset := uint64(0); offset < metadata.InitArraySize; offset += 8 {
+		entry, err := r.memory.ReadUint(metadata.InitArray+offset, 8)
 		if err != nil {
 			return err
 		}
 		if entry != 0 && entry != math.MaxUint64 {
-			if _, err := r.Call(entry, nil, nil); err != nil {
+			if err := call(entry, fmt.Sprintf(".init_array[%d]", offset/8)); err != nil {
 				return fmt.Errorf(".init_array at %#x: %w", entry, err)
 			}
 		}
@@ -1293,6 +1313,14 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		return writeJNIStaticMethodResult(c, name, result, r.jniMethodIDs[x2].signature)
 	}
 	switch name {
+	case "dlopen":
+		return r.guestDlopen(c)
+	case "dlsym":
+		return r.guestDlsym(c)
+	case "dlclose":
+		return r.guestDlclose(c)
+	case "dlerror":
+		return r.guestDlerror(c)
 	case "JavaVM.GetEnv":
 		if err := c.Memory.WriteUint(x1, 8, probeJNIEnv); err != nil {
 			return err

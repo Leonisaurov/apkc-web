@@ -1182,16 +1182,11 @@ func TestBionicMallocFreeAfterLibcInitArrayOnLinkedProcessMemory(t *testing.T) {
 	if writeErr := linked.Memory.WriteUint(largeAllocation+(1<<20)-1, 1, 0x5a); writeErr != nil {
 		t.Fatalf("touch large Bionic allocation at %#x: %v", largeAllocation+(1<<20)-1, writeErr)
 	}
-	if _, err := cpu.Call(bionic.ExportedSymbols["free"], returnAddress, stackTop, []uint64{largeAllocation}, nil); err == nil ||
-		!strings.Contains(err.Error(), "unmapped guest address range 0x8+8") {
-		t.Fatalf("Bionic free(1 MiB pointer %#x) error=%v; expected the measured allocator arena boundary", largeAllocation, err)
+	if _, err := cpu.Call(bionic.ExportedSymbols["free"], returnAddress, stackTop, []uint64{largeAllocation}, nil); err != nil {
+		t.Fatalf("Bionic free(1 MiB pointer %#x): %v; pc=%s callers=%s",
+			largeAllocation, err, linkedProcessAddress(linked, cpu.PC-4), linkedProcessBacktrace(linked, cpu))
 	}
-	if address := linkedProcessAddress(linked, cpu.PC-4); address != "libc.so+0x88654" || cpu.X[10] != 0 {
-		t.Fatalf("Bionic large-free boundary pc=%s x10=%#x; want arena_run_heap_remove+0x24 with null heap parent",
-			address, cpu.X[10])
-	}
-	t.Logf("Bionic small malloc/free sizes 1..65536 pass; freeing 1 MiB reaches arena_run_heap_remove with x10=0 (pc=%s callers=%s)",
-		linkedProcessAddress(linked, cpu.PC-4), linkedProcessBacktrace(linked, cpu))
+	t.Log("Bionic malloc/free sizes 1..65536 and 1 MiB pass after libc initialization")
 }
 
 func TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker(t *testing.T) {

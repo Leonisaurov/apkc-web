@@ -2818,9 +2818,11 @@ construye el `KernelArgumentBlock` desde argv/envp/auxv y ejecuta las tres entra
 `libnetd_client.so`, ausente del perfil; en producción `dlopen` sigue sin implementación. El syscall
 guest ahora responde a `FUTEX_WAKE_PRIVATE` en el modelo de un hilo (cero waiters); `FUTEX_WAIT` con
 valor distinto da `EAGAIN` y una espera real aún devuelve `ENOSYS`. Tras esos inicializadores, libera
-bloques hasta 65.536 bytes; `free` de 1 MiB sigue fallando en `arena_run_heap_remove`
-(`libc.so+0x88654`, `x10=0`). `RunLinkedProcess` aún entra al ELF sin arranque de hilo Bionic ni
-constructores de dependencias. Evidencia: [§613](evidencia/214-termux-bionic-allocator-startup.md).
+bloques hasta 65.536 bytes; la medición histórica de `free` de 1 MiB fallaba en
+`arena_run_heap_remove` (`libc.so+0x88654`, `x10=0`). La suite actualizada inicializa libc y libera
+1 MiB en Go nativo y WASM/Node (§633). `RunLinkedProcess` aún entra al ELF sin arranque de hilo
+Bionic completo. Evidencia histórica: [§613](evidencia/214-termux-bionic-allocator-startup.md);
+estado actual: [§633](evidencia/234-guest-jni-dlopen-apk.md).
 
 ## §614 — TLS stack guard Bionic
 
@@ -2858,7 +2860,8 @@ Evidencia: [§615](evidencia/216-bionic-pthread-internal-main-thread.md).
 El linker recoge `DT_PREINIT_ARRAY`, `DT_INIT` y `DT_INIT_ARRAY` desde `PT_DYNAMIC`, incluidos ELF
 sin section headers; el runner ejecuta preinit primero y después las dependencias antes del objeto
 principal. El `libdl` Go resuelve handles del grafo precargado, `RTLD_DEFAULT`/`RTLD_NEXT` y errores
-de `dlerror`; `dlclose` conserva los objetos cargados y `dlopen` no incorpora DSOs nuevos. La libc
+de `dlerror`; `dlclose` conserva los objetos cargados. En el corte de §616 `dlopen` no incorporaba
+DSOs nuevas; §632 añade esa ruta a `LinkedProcess` y §633 a la carga DEX/JNI desde APK. La libc
 Bionic API 26 sectionless entrega sus tres constructores. `update-alternatives --help` termina con
 0 en 41.276 instrucciones; `--install` termina con 0 en 145.866, escribe estado/log y crea dos
 enlaces. Ambas pruebas y la suite completa `nativearm64` pasan en Go nativo y WASM/Node. WASM de
@@ -2867,9 +2870,10 @@ gzip `-9 -n`: 5.882.101 bytes.
 
 La APK Termux de Activity no pasa hoy `TestTermuxAPKIniciaYEnlazaSuServicio`: falla antes de crear
 `TerminalSession`; el diagnóstico puntual muestra `error=""`, advertencias de ExtraKeys/ViewPager y
-cero ejecuciones de procesos invitados. Bash sigue abortando con 134 en el `free` de §612. Faltan
-`dlopen` de bibliotecas nuevas, linker64, inicialización Bionic completa, `DT_FINI`, TLS general y
-el recorrido de Activity/PTY. Evidencia: [§616](evidencia/217-termux-bionic-process-init-libdl.md).
+cero ejecuciones de procesos invitados. Bash abortaba con 134 en el corte histórico de §612.
+`dlopen` de APKs ya pasa en el linker de proceso (§632) y en el guest JNI (§633); faltan
+`linker64`, inicialización Bionic completa, `DT_FINI`, TLS general y el recorrido de Activity/PTY.
+Evidencia histórica: [§616](evidencia/217-termux-bionic-process-init-libdl.md).
 
 ## §617 — El CRT Bionic recibe el `DT_INIT_ARRAY` del ejecutable
 

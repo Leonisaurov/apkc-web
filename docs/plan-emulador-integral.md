@@ -555,8 +555,15 @@ comportamiento; fallos con stack y método de DEX identificables.
    versionados, APS2, TLS general y selección de ABI. §581 obtiene `.dynsym` y relocaciones de
    `PT_DYNAMIC`, usa `DT_HASH` o `DT_GNU_HASH` y carga la DSO AndroidX real aun sin section headers;
    §592 suma RELR. El formato RELR se validó con fixture sintética, mientras que la AndroidX real
-   sigue usando RELA; APS2 y formatos no cubiertos siguen pendientes. La ruta sigue siendo un
-   subconjunto ARM64 con límites explícitos.
+   sigue usando RELA; APS2 y formatos no cubiertos siguen pendientes. §633 incorpora `dlopen`,
+   `dlsym`, `dlclose` y `dlerror` al guest JNI Go: una APK fixture ejecuta
+   DEX→`System.loadLibrary`→método JNI→`dlopen` y obtiene el handle del plugin incluido en esa APK,
+   en Go nativo y WASM/Node. La misma medición corrige `DT_NEEDED` y constructores en ELF sin
+   section headers. El plugin y el consumidor son sintéticos; ninguna APK externa de las probadas
+   importa `dlopen`. El guest JNI aún usa stubs Go para imports Bionic, rechaza abrir bibliotecas
+   del sistema, reubica `RTLD_LAZY` eager, solo expone a `RTLD_DEFAULT` el grupo global y mantiene
+   los mapeos tras `dlclose`; no implementa `DT_FINI`, versionado/namespace completo, TLS general
+   ni concurrencia. La ruta sigue siendo un subconjunto ARM64 con límites explícitos.
 9. Resolver shell, filesystem, señales, syscalls, memoria y concurrencia por hitos explícitos. §586
    mantiene una sesión Go y mueve entrada/salida por PTY; §587 conecta el transporte al protocolo
    persistente WASM con FD/PID y transcripción limitada; §589 llega desde la APK real a
@@ -586,15 +593,18 @@ comportamiento; fallos con stack y método de DEX identificables.
    134). §613 pone `AT_RANDOM` en la pila inicial, modela `FUTEX_WAKE_PRIVATE` sin waiters y ejecuta
    las tres entradas `DT_INIT_ARRAY` de libc en una prueba aislada con KAB y SP Linux. `dlopen` de
    `libnetd_client.so` ausente se hace retornar `NULL` solo en esa prueba. Después, `malloc/free` de
-   hasta 65.536 bytes pasa; `free` de 1 MiB cae en `arena_run_heap_remove` con `x10=0`. §614 corrige
+   hasta 65.536 bytes pasa; la medición histórica de `free` de 1 MiB cae en `arena_run_heap_remove`
+   con `x10=0`, pero el test actualizado de §633 libera 1 MiB tras inicializar libc. §614 corrige
    TLS slot 5: Bionic API 26 reserva `TLS+40` para stack guard y `TLS+8` para el hilo; el canario
    ahora procede de `AT_RANDOM`. §615 fija la tabla dentro de `pthread_internal_t`, construye el KAB
    y modela la identidad inicial/`set_tid_address`. §616 lleva preinit y constructores del grafo
    precargado a `RunLinkedProcess`, y `libdl` resuelve handles/símbolos de esos objetos. §617 deja
    el `DT_INIT_ARRAY` principal al `__libc_init` que invoca el entrypoint Bionic y evita una doble
-   llamada desde el runner. El linker todavía no ejecuta `linker64`, no llama
-   `__libc_init_main_thread`, no carga DSOs nuevas ni ejecuta `DT_FINI`; TLS sigue limitado a un
-   hilo. §618 añade `statfs`/`fstatfs` sobre la VFS y `getsockname`/`getpeername` para AF_UNIX. §619
+   llamada desde el runner. El linker todavía no ejecuta `linker64` ni llama
+   `__libc_init_main_thread`; §632 permite `dlopen` de DSOs nuevas en `LinkedProcess`, y §633 lo
+   conecta con el guest JNI Go mediante el resolver de la APK. Ambos mantienen los mapeos y no
+   ejecutan `DT_FINI`; TLS sigue limitado a un hilo. §618 añade `statfs`/`fstatfs` sobre la VFS y
+   `getsockname`/`getpeername` para AF_UNIX. §619
    inicializa el puntero Bionic `alternate_signal_stack` y modela `sigaltstack(132)` con guardia sin
    mapear, tamaño mínimo AArch64, estado heredable al clonar y limpieza del TID principal al salir; la
 entrega de señales no existe.
@@ -663,34 +673,15 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-§612 probó input PTY; el estado actual vuelve a fallar antes de inyectar bytes, al procesar
-`free(0x72c27870)` y abortar con 134.
-§613 valida `AT_RANDOM`, `FUTEX_WAKE_PRIVATE` de un hilo y los tres constructores reales de libc en
-una prueba aislada; liberar 1 MiB falla en `arena_run_heap_remove`. §614 coloca el stack guard desde
-`AT_RANDOM`. §615 sitúa TLS dentro de `pthread_internal_t`, inicializa PID/TID, prueba
-`pthread_self()` real y modela `set_tid_address`/`clone(SIGCHLD)`. §616 lleva preinit y constructores
-de DSO a `RunLinkedProcess`, lee `PT_DYNAMIC` sin section headers y resuelve `libdl` sobre objetos
-precargados. §617 deja el `DT_INIT_ARRAY` principal al `__libc_init` llamado por el entrypoint Bionic;
-una prueba sintética confirma que el runner no lo duplica. Los PIE Termux reales
-`update-alternatives --help`/`--install` y las suites completas `nativearm64` pasan en Go nativo y
-WASM/Node. §618 implementa `statfs`/`fstatfs`, `getsockname` y `getpeername`; §619 inicializa el
-`stack_t` alternativo API 26 y el syscall `sigaltstack` en Go. La APK real supera el bootstrap y
-crea `TerminalSession` FD 64/PID 1000 en ambos targets. El build §619 mide 24.190.993 bytes,
-SHA-256 `ed321facf8e1b56edb3fa28713938c71a198a9f3842d33cecf026e88c483faa6`, gzip `-9 -n`
-5.884.426 bytes.
+§632 añade `dlopen` de objetos nuevos al linker del proceso; §633 conecta la misma capacidad con el
+guest JNI y una APK fixture DEX/JNI/plugin. `nativearm64` pasa completo en Go nativo y WASM/Node con
+fixtures reales AndroidX, Termux y Bionic API 26; `go vet` pasa, el recorrido DEX/JNI/dlopen pasa en
+ambos targets y el build de producción WASM mide 24.033.956 bytes (`30968069…`). El test de
+`malloc/free(1 MiB)` también pasa tras inicializar libc. No se ejecutó Chromium en esta entrega.
 
-TestTermuxAPKIniciaYEnlazaSuServicio pasa en Go nativo y Go/WASM/Node: Bash recibe un comando
-por PTY, publica el resultado y permanece vivo. §625 corrige el `ASR` de 64 bits que hacía que
-Bionic entregara `argv` como `envp`; el probe real `coreutils --coreutils-prog=true` termina ahora
-con código 0. §622 localizó el puntero en el tcache y el refill.
-§623 demostró que MNEG devolvía el producto positivo cuando debía restarlo, desplazando el run de
-la página 13 a la 39; la semántica está corregida y free(0x72c27870) ya no falla. §624 añade carga
-guest de `LD_PRELOAD`, precedencia de símbolos y constructores; la APK carga su DSO real y un ELF
-sintético confirma la interposición. §626 conecta el panel Terminal de Chromium con la instancia
-Go/WASM persistente de Termux y ejecuta un comando por PTY desde el DOM. Siguen pendientes terminal
-VT/ANSI, entrada por tecla, resize, señales y `termios` completo.
-También faltan
-`__libc_init_main_thread`, TLS Bionic completo, `DT_FINI`, `dlopen` de objetos nuevos, `linker64`,
-`mmap` file-backed, señales, `termios` y sockets. F0/F4/F7 siguen abiertos;
-F-Droid, ApkShare, el explorador, Compose, AAB, Godot y juegos necesitan sus propios artefactos y
-recorridos, sin transferir compatibilidad por nombre.
+El próximo límite nativo es enlazar el guest JNI con bibliotecas reales del perfil Bionic para que
+los imports y `dlopen("libc.so")` puedan ejecutarse con exports de plataforma, no solo stubs Go.
+Después quedan unload con refcounts/`DT_FINI`, símbolos versionados y namespaces, TLS/concurrencia y
+un recorrido de una APK externa que importe `dlopen`. En paralelo siguen abiertos AAB multi-módulo,
+Compose completo y la matriz con F-Droid, ApkShare, explorador, Termux, Godot y juegos; cada uno
+requiere su APK fijada y su prueba propia. F0/F4/F7 siguen abiertos.
