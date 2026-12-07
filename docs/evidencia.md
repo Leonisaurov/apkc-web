@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** La tabla contiene 602 entradas indexadas, de `§1` a `§631`, con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** La tabla contiene 603 entradas indexadas, de `§1` a `§632`, con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -646,6 +646,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §629 | El resize también actualiza la copia de dimensiones de un proceso ARM64 suspendido; su siguiente `TIOCGWINSZ` y sus `exec` ven 31×97; Chromium Termux 279/0 | [230-termux-live-process-winsize.md](evidencia/230-termux-live-process-winsize.md) |
 | §630 | `TIOCSWINSZ` entrega `SIGWINCH` a la ejecución ARM64 suspendida; el manejador invitado ARM64 y `rt_sigreturn` restauran GPR, SIMD, máscara y pila alternativa; APK Termux y Chromium 279/0 | [231-termux-pty-sigwinch.md](evidencia/231-termux-pty-sigwinch.md) |
 | §631 | `dlsym(RTLD_DEFAULT)` busca primero `LD_PRELOAD`, `RTLD_NEXT` continúa después del preload y los handles incluyen exports de todos los builtins Go | [232-libdl-global-symbol-scope.md](evidencia/232-libdl-global-symbol-scope.md) |
+| §632 | `dlopen` carga un grafo nuevo AArch64, aplica relocaciones y corre `DT_INIT`; synthetic y `.so` AndroidX real pasan en Go nativo/WASM, `dlsym` sigue dependencias | [233-libdl-dlopen-guest-dso.md](evidencia/233-libdl-dlopen-guest-dso.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

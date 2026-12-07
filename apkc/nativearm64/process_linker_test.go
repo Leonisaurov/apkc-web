@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -347,6 +348,7 @@ func TestGuestProcessLibdlResolvesPreloadedObjectsAndTracksErrors(t *testing.T) 
 		linkOptions: ProcessLinkOptions{TargetSDKVersion: 34},
 	}
 	cpu := NewCPU(memory)
+	cpu.linkedProcess = process
 	if err := initializeProcessLibdl(process, cpu); err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +449,7 @@ func TestGuestProcessLibdlUsesPreloadScopeAndAllBuiltinLibraries(t *testing.T) {
 		BuiltinLibraries: []ProcessBuiltinLibrary{testBionicLibdlProvider(), builtin},
 		Memory:           memory,
 	}
-	runtime := &processLibdlRuntime{process: process, memory: memory}
+	runtime := &processLibdlRuntime{process: process}
 	cpu := NewCPU(memory)
 	call := func(handle, caller, symbolAddress uint64) uint64 {
 		t.Helper()
@@ -470,6 +472,381 @@ func TestGuestProcessLibdlUsesPreloadScopeAndAllBuiltinLibraries(t *testing.T) {
 	if got := call(processBuiltinLibraryHandle(&builtin), 0, 0x1100); got != builtinAnswer {
 		t.Fatalf("dlsym(libandroid handle, native_answer)=%#x; want %#x", got, builtinAnswer)
 	}
+}
+
+func TestGuestProcessLibdlLoadsNewDSOAndRunsConstructors(t *testing.T) {
+	const (
+		libraryNameAddress = uint64(0x1000)
+		symbolNameAddress  = uint64(0x1100)
+		brokenNameAddress  = uint64(0x1200)
+		cycleNameAddress   = uint64(0x1300)
+		depSymbolNameAddr  = uint64(0x1400)
+		markerAddress      = uint64(0x5f0)
+	)
+	memory := NewMemory()
+	if err := memory.Map(0x1000, make([]byte, 0x1000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := memory.Map(processImageBase, make([]byte, 0x1000)); err != nil {
+		t.Fatal(err)
+	}
+	for address, value := range map[uint64]string{
+		libraryNameAddress: "libdynamic.so",
+		symbolNameAddress:  "dso_answer",
+		brokenNameAddress:  "libbroken.so",
+		cycleNameAddress:   "libcycle-a.so",
+		depSymbolNameAddr:  "dependency_answer",
+	} {
+		if err := writeCString(memory, address, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dso := minimalDlopenSharedObject("libdynamic.so", "libdependency.so", 42, 99)
+	dependency := minimalDlopenSharedObject("libdependency.so", "", 7, 77)
+	broken := minimalDlopenSharedObject("libbroken.so", "libmissing.so", 1, 2)
+	cycleA := minimalDlopenSharedObject("libcycle-a.so", "libcycle-b.so", 3, 4)
+	cycleB := minimalDlopenSharedObject("libcycle-b.so", "libcycle-a.so", 5, 6)
+	var openCalls int
+	process := &LinkedProcess{
+		Main:   &Image{Base: processImageBase, MinVAddr: 0, MaxVAddr: 0x1000, SONAME: "<main>"},
+		Memory: memory, BuiltinLibraries: []ProcessBuiltinLibrary{testBionicLibdlProvider()},
+		scopeSONAMEs: []string{"libdl.so"}, scopeSONAMEsInitialized: true,
+		linkOptions: ProcessLinkOptions{OpenLibrary: func(request ProcessLibraryRequest) ([]byte, error) {
+			openCalls++
+			switch request.Needed {
+			case "libdynamic.so":
+				return dso, nil
+			case "libdependency.so":
+				return dependency, nil
+			case "libbroken.so":
+				return broken, nil
+			case "libcycle-a.so":
+				return cycleA, nil
+			case "libcycle-b.so":
+				return cycleB, nil
+			case "libmissing.so":
+				return nil, fmt.Errorf("fixture has no guest library %s", request.Needed)
+			default:
+				return nil, fmt.Errorf("unexpected guest library request %+v", request)
+			}
+		}},
+	}
+	cpu := NewCPU(memory)
+	if err := initializeProcessLibdl(process, cpu); err != nil {
+		t.Fatal(err)
+	}
+	callLibdl := func(name string, args ...uint64) uint64 {
+		t.Helper()
+		for symbol, definition := range process.BuiltinLibraries[0].Exports {
+			if symbol.Name != name {
+				continue
+			}
+			result, err := cpu.Call(definition.Address, 0xdeadbeef, 0x8000, args, nil)
+			if err != nil {
+				t.Fatalf("libdl.%s%v: %v", name, args, err)
+			}
+			return result
+		}
+		t.Fatalf("libdl export %q missing", name)
+		return 0
+	}
+
+	handle := callLibdl("dlopen", libraryNameAddress, 2) // RTLD_NOW, which defaults to RTLD_LOCAL.
+	if handle == 0 || openCalls != 2 || len(process.Libraries) != 2 || process.Libraries[0].SONAME != "libdynamic.so" ||
+		process.Libraries[1].SONAME != "libdependency.so" {
+		errorPointer := callLibdl("dlerror")
+		message, _ := readGuestCString(memory, errorPointer, processLibdlErrorLimit)
+		t.Fatalf("dlopen handle=%#x opener calls=%d libraries=%v dlerror=%q", handle, openCalls,
+			imageSONames(process.Libraries), message)
+	}
+	marker, err := memory.ReadUint(handle+markerAddress, 8)
+	if err != nil || marker != 99 {
+		t.Fatalf("DT_INIT marker=%d err=%v; constructor should have written %d", marker, err, 99)
+	}
+	dependencyMarker, err := memory.ReadUint(process.Libraries[1].Base+markerAddress, 8)
+	if err != nil || dependencyMarker != 77 {
+		t.Fatalf("dependency DT_INIT marker=%d err=%v; dependency constructor should have run", dependencyMarker, err)
+	}
+	if got := callLibdl("dlsym", handle, symbolNameAddress); got != handle+0x100 {
+		t.Fatalf("dlsym(handle, dso_answer)=%#x; want %#x", got, handle+0x100)
+	}
+	dependencySymbol := process.Libraries[1].Base + 0x140
+	if got := callLibdl("dlsym", handle, depSymbolNameAddr); got != dependencySymbol {
+		t.Fatalf("dlsym(handle, dependency_answer)=%#x; want dependency export %#x", got, dependencySymbol)
+	}
+	if got, err := cpu.Call(dependencySymbol, 0xdeadbeef, 0x8000, nil, nil); err != nil || got != 7 {
+		t.Fatalf("execute loaded dependency symbol=%d err=%v; want 7", got, err)
+	}
+	if got := callLibdl("dlsym", processRTLDDefault, symbolNameAddress); got != 0 {
+		t.Fatalf("RTLD_LOCAL DSO appeared in RTLD_DEFAULT at %#x", got)
+	}
+	if callLibdl("dlerror") == 0 {
+		t.Fatal("RTLD_DEFAULT lookup failure did not leave dlerror state")
+	}
+	if got := callLibdl("dlopen", brokenNameAddress, 2); got != 0 || openCalls != 4 || len(process.Libraries) != 2 {
+		t.Fatalf("failed dependency graph returned %#x, made %d opener calls, retained libraries=%v",
+			got, openCalls, imageSONames(process.Libraries))
+	}
+	dlopenError, err := readGuestCString(memory, callLibdl("dlerror"), processLibdlErrorLimit)
+	if err != nil || !strings.Contains(dlopenError, "libmissing.so") {
+		t.Fatalf("missing dependency dlerror=%q err=%v", dlopenError, err)
+	}
+	if got := callLibdl("dlopen", libraryNameAddress, 2|processRTLDNoLoad|processRTLDGlobal); got != handle || openCalls != 4 {
+		t.Fatalf("promoting RTLD_NOLOAD returned %#x opener calls=%d; want %#x and no reopen", got, openCalls, handle)
+	}
+	if !equalStrings(process.scopeSONAMEs, []string{"libdl.so", "libdynamic.so", "libdependency.so"}) {
+		t.Fatalf("RTLD_GLOBAL did not promote the whole dependency group in load order: %v", process.scopeSONAMEs)
+	}
+	if got := callLibdl("dlsym", processRTLDDefault, symbolNameAddress); got != handle+0x100 {
+		t.Fatalf("promoted DSO is absent from RTLD_DEFAULT: %#x", got)
+	}
+	if got := callLibdl("dlclose", handle); got != 0 || !memory.Covers(handle, 0x400) {
+		t.Fatalf("dlclose=%#x and loaded mapping=%v; this runtime pins mapped objects", got, memory.Covers(handle, 0x400))
+	}
+	if cycleHandle := callLibdl("dlopen", cycleNameAddress, 2); cycleHandle == 0 || openCalls != 6 || len(process.Libraries) != 4 {
+		t.Fatalf("cyclic dependency graph handle=%#x opener calls=%d libraries=%v",
+			cycleHandle, openCalls, imageSONames(process.Libraries))
+	}
+}
+
+func minimalDlopenSharedObject(soname, needed string, answer, initMarker uint16) []byte {
+	const (
+		fileSize    = 0x600
+		programOff  = 64
+		programSize = 56
+		dynamicOff  = 0x300
+		hashOff     = 0x200
+		symtabOff   = 0x220
+		strtabOff   = 0x280
+		relaOff     = 0x400
+		markerOff   = 0x5f0
+	)
+	data := make([]byte, fileSize)
+	copy(data, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1})
+	binary.LittleEndian.PutUint16(data[16:], uint16(elf.ET_DYN))
+	binary.LittleEndian.PutUint16(data[18:], uint16(elf.EM_AARCH64))
+	binary.LittleEndian.PutUint32(data[20:], 1)
+	binary.LittleEndian.PutUint64(data[24:], 0x100)
+	binary.LittleEndian.PutUint64(data[32:], programOff)
+	binary.LittleEndian.PutUint16(data[52:], 64)
+	binary.LittleEndian.PutUint16(data[54:], programSize)
+	binary.LittleEndian.PutUint16(data[56:], 2)
+	putProgram := func(index int, kind elf.ProgType, flags elf.ProgFlag, offset, address, size, align uint64) {
+		row := data[programOff+index*programSize : programOff+(index+1)*programSize]
+		binary.LittleEndian.PutUint32(row, uint32(kind))
+		binary.LittleEndian.PutUint32(row[4:], uint32(flags))
+		binary.LittleEndian.PutUint64(row[8:], offset)
+		binary.LittleEndian.PutUint64(row[16:], address)
+		binary.LittleEndian.PutUint64(row[24:], address)
+		binary.LittleEndian.PutUint64(row[32:], size)
+		binary.LittleEndian.PutUint64(row[40:], size)
+		binary.LittleEndian.PutUint64(row[48:], align)
+	}
+	putProgram(0, elf.PT_LOAD, elf.PF_R|elf.PF_W|elf.PF_X, 0, 0, fileSize, 0x1000)
+	stringTable := []byte{0}
+	sonameOffset := uint64(len(stringTable))
+	stringTable = append(stringTable, soname...)
+	stringTable = append(stringTable, 0)
+	var neededOffset uint64
+	if needed != "" {
+		neededOffset = uint64(len(stringTable))
+		stringTable = append(stringTable, needed...)
+		stringTable = append(stringTable, 0)
+	}
+	symbolNameOffset := uint32(len(stringTable))
+	stringTable = append(stringTable, "dso_answer"...)
+	stringTable = append(stringTable, 0)
+	var dependencySymbolNameOffset uint32
+	if soname == "libdependency.so" {
+		dependencySymbolNameOffset = uint32(len(stringTable))
+		stringTable = append(stringTable, "dependency_answer"...)
+		stringTable = append(stringTable, 0)
+	}
+	strings := stringTable
+	copy(data[strtabOff:], strings)
+	binary.LittleEndian.PutUint32(data[hashOff:], 1)
+	symbolCount := uint32(1)
+	if dependencySymbolNameOffset != 0 {
+		symbolCount++
+	}
+	binary.LittleEndian.PutUint32(data[hashOff+4:], symbolCount+1)
+	binary.LittleEndian.PutUint32(data[hashOff+8:], 1)
+	if symbolCount > 1 {
+		binary.LittleEndian.PutUint32(data[hashOff+16:], 2)
+	}
+	symbol := data[symtabOff+24 : symtabOff+48]
+	binary.LittleEndian.PutUint32(symbol, symbolNameOffset)
+	symbol[4] = 0x12 // STB_GLOBAL | STT_FUNC
+	binary.LittleEndian.PutUint16(symbol[6:], 1)
+	binary.LittleEndian.PutUint64(symbol[8:], 0x100)
+	binary.LittleEndian.PutUint64(symbol[16:], 8)
+	if symbolCount > 1 {
+		dependencySymbol := data[symtabOff+48 : symtabOff+72]
+		binary.LittleEndian.PutUint32(dependencySymbol, dependencySymbolNameOffset)
+		dependencySymbol[4] = 0x12 // STB_GLOBAL | STT_FUNC
+		binary.LittleEndian.PutUint16(dependencySymbol[6:], 1)
+		binary.LittleEndian.PutUint64(dependencySymbol[8:], 0x140)
+		binary.LittleEndian.PutUint64(dependencySymbol[16:], 8)
+	}
+	for index, word := range []uint32{
+		0xd2800000 | uint32(answer)<<5,     // dso_answer: movz x0, #answer
+		0xd65f03c0,                         // ret
+		0xd2800000 | uint32(initMarker)<<5, // DT_INIT: movz x0, #initMarker
+		0x58000061,                         // ldr x1, literal at 0x118
+		0xf9000020,                         // str x0, [x1]
+		0xd65f03c0,                         // ret
+	} {
+		binary.LittleEndian.PutUint32(data[0x100+index*4:], word)
+	}
+	if symbolCount > 1 {
+		binary.LittleEndian.PutUint32(data[0x140:], 0xd2800000|uint32(answer)<<5)
+		binary.LittleEndian.PutUint32(data[0x144:], 0xd65f03c0)
+	}
+	entries := [][2]uint64{
+		{uint64(elf.DT_HASH), hashOff},
+		{uint64(elf.DT_SYMTAB), symtabOff},
+		{uint64(elf.DT_SYMENT), 24},
+		{uint64(elf.DT_STRTAB), strtabOff},
+		{uint64(elf.DT_STRSZ), uint64(len(strings))},
+		{uint64(elf.DT_SONAME), sonameOffset},
+		{uint64(elf.DT_INIT), 0x108},
+		{uint64(elf.DT_RELA), relaOff},
+		{uint64(elf.DT_RELASZ), 24},
+		{uint64(elf.DT_RELAENT), 24},
+	}
+	if needed != "" {
+		entries = append(entries, [2]uint64{uint64(elf.DT_NEEDED), neededOffset})
+	}
+	entries = append(entries, [2]uint64{uint64(elf.DT_NULL), 0})
+	putProgram(1, elf.PT_DYNAMIC, elf.PF_R|elf.PF_W, dynamicOff, dynamicOff, uint64(len(entries)*16), 8)
+	for index, entry := range entries {
+		binary.LittleEndian.PutUint64(data[dynamicOff+index*16:], entry[0])
+		binary.LittleEndian.PutUint64(data[dynamicOff+index*16+8:], entry[1])
+	}
+	binary.LittleEndian.PutUint64(data[relaOff:], 0x118)
+	binary.LittleEndian.PutUint64(data[relaOff+8:], 1027) // R_AARCH64_RELATIVE
+	binary.LittleEndian.PutUint64(data[relaOff+16:], markerOff)
+	return data
+}
+
+func TestGuestProcessLibdlLoadsRealAndroidXDSO(t *testing.T) {
+	dsoPath := os.Getenv("APKC_LIBDL_REAL_DSO_FIXTURE")
+	termuxPath := os.Getenv("APKC_LIBDL_TERMUX_PROCESS_FIXTURE")
+	libcPath := os.Getenv("APKC_LIBDL_BIONIC_LIBC_FIXTURE")
+	if dsoPath == "" || termuxPath == "" || libcPath == "" {
+		t.Skip("set APKC_LIBDL_REAL_DSO_FIXTURE, APKC_LIBDL_TERMUX_PROCESS_FIXTURE and APKC_LIBDL_BIONIC_LIBC_FIXTURE to load a real Android ARM64 DSO")
+	}
+	libmPath := filepath.Join(filepath.Dir(libcPath), "libm.so")
+	dso, err := os.ReadFile(dsoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	termux, err := os.ReadFile(termuxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libc, err := os.ReadFile(libcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	libm, err := os.ReadFile(libmPath)
+	if err != nil {
+		t.Fatalf("read matching Android Bionic libm fixture at %s: %v", libmPath, err)
+	}
+	const (
+		libraryNameAddress = uint64(0x20000000)
+		symbolNameAddress  = uint64(0x20000100)
+	)
+	linked, err := LinkDynamicProcess(withoutELFSectionHeaders(termux), []string{"update-alternatives", "--help"}, nil,
+		ProcessLinkOptions{
+			OpenLibrary: func(request ProcessLibraryRequest) ([]byte, error) {
+				if request.Needed == "libc.so" {
+					return libc, nil
+				}
+				return nil, fmt.Errorf("unexpected startup library request %+v", request)
+			},
+			Builtins: []ProcessBuiltinLibrary{testBionicLibdlProvider()},
+		})
+	if err != nil {
+		t.Fatalf("link Termux process to provide initialized Bionic process state: %v", err)
+	}
+	var requests []ProcessLibraryRequest
+	linked.linkOptions.OpenLibrary = func(request ProcessLibraryRequest) ([]byte, error) {
+		requests = append(requests, request)
+		switch request.Needed {
+		case "libandroidx.graphics.path.so":
+			return dso, nil
+		case "libm.so":
+			return libm, nil
+		case "libc.so":
+			return libc, nil
+		default:
+			return nil, fmt.Errorf("fixture has no guest library %s", request.Needed)
+		}
+	}
+	if err := linked.Memory.Map(libraryNameAddress, make([]byte, 0x1000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCString(linked.Memory, libraryNameAddress, "libandroidx.graphics.path.so"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCString(linked.Memory, symbolNameAddress, "JNI_OnLoad"); err != nil {
+		t.Fatal(err)
+	}
+	cpu := NewCPU(linked.Memory)
+	cpu.Imports = linked.Imports
+	cpu.TLS = linked.TLS
+	cpu.linkedProcess = linked
+	if err := initializeProcessLibdl(linked, cpu); err != nil {
+		t.Fatal(err)
+	}
+	callLibdl := func(name string, args ...uint64) uint64 {
+		t.Helper()
+		for index := range linked.BuiltinLibraries {
+			builtin := &linked.BuiltinLibraries[index]
+			if builtin.SONAME != "libdl.so" {
+				continue
+			}
+			for symbol, definition := range builtin.Exports {
+				if symbol.Name != name {
+					continue
+				}
+				result, err := cpu.Call(definition.Address, 0xdeadbeef, 0x8000, args, nil)
+				if err != nil {
+					t.Fatalf("libdl.%s%v: %v", name, args, err)
+				}
+				return result
+			}
+		}
+		t.Fatalf("Go libdl export %q missing", name)
+		return 0
+	}
+	handle := callLibdl("dlopen", libraryNameAddress, 2)
+	if handle == 0 {
+		message, _ := readGuestCString(linked.Memory, callLibdl("dlerror"), processLibdlErrorLimit)
+		t.Fatalf("dlopen real AndroidX DSO failed: %s", message)
+	}
+	var androidX, loadedLibm *Image
+	for _, image := range linked.Libraries {
+		switch image.SONAME {
+		case "libandroidx.graphics.path.so":
+			androidX = image
+		case "libm.so":
+			loadedLibm = image
+		}
+	}
+	if androidX == nil || loadedLibm == nil || androidX.Relocations.Relative != 48 ||
+		androidX.Relocations.JumpSlot != 7 || len(androidX.ImportRequirements) != 7 {
+		t.Fatalf("loaded AndroidX DSO=%+v libm=%+v request graph=%+v", androidX, loadedLibm, requests)
+	}
+	if len(requests) != 2 || requests[0].Needed != "libandroidx.graphics.path.so" || requests[1].Needed != "libm.so" {
+		t.Fatalf("real DSO dependency requests=%+v; want AndroidX and its newly loaded Bionic libm", requests)
+	}
+	if got := callLibdl("dlsym", handle, symbolNameAddress); got != handle+0x16c8 {
+		t.Fatalf("dlsym(handle, JNI_OnLoad)=%#x; want real AndroidX export %#x", got, handle+0x16c8)
+	}
+	t.Logf("loaded real AndroidX ARM64 DSO with Bionic libm/libc and Go libdl: %d RELATIVE, %d JUMP_SLOT relocations; resolved JNI_OnLoad at %#x",
+		androidX.Relocations.Relative, androidX.Relocations.JumpSlot, handle+0x16c8)
 }
 
 func TestLinkRealTermuxPIEThroughBionicDependencyGraph(t *testing.T) {

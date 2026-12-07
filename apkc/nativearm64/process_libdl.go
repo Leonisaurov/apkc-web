@@ -2,6 +2,7 @@ package nativearm64
 
 import (
 	"debug/elf"
+	"errors"
 	"fmt"
 	"math"
 	"path"
@@ -12,12 +13,12 @@ const (
 	processLibdlErrorLimit = 2048
 	processRTLDDefault     = uint64(0)
 	processRTLDNext        = math.MaxUint64
+	processRTLDNoLoad      = uint64(4)
+	processRTLDGlobal      = uint64(0x100)
 )
 
 type processLibdlRuntime struct {
 	process *LinkedProcess
-	memory  *Memory
-	error   string
 }
 
 type processLibdlObject struct {
@@ -25,6 +26,7 @@ type processLibdlObject struct {
 	soname  string
 	image   *Image
 	builtin *ProcessBuiltinLibrary
+	global  bool
 }
 
 func initializeProcessLibdl(process *LinkedProcess, cpu *CPU) error {
@@ -41,10 +43,11 @@ func initializeProcessLibdl(process *LinkedProcess, cpu *CPU) error {
 	if builtin == nil {
 		return nil
 	}
+	process.Imports = cpu.Imports
 	if err := process.Memory.Map(processLibdlStateBase, make([]byte, processLibdlStateSize)); err != nil {
 		return fmt.Errorf("map bounded dlerror storage: %w", err)
 	}
-	runtime := &processLibdlRuntime{process: process, memory: process.Memory}
+	runtime := &processLibdlRuntime{process: process}
 	for symbol, definition := range builtin.Exports {
 		if definition.Address == 0 {
 			continue
@@ -70,47 +73,66 @@ func initializeProcessLibdl(process *LinkedProcess, cpu *CPU) error {
 }
 
 func (r *processLibdlRuntime) dlopen(cpu *CPU) error {
+	process := r.processForCPU(cpu)
 	flags := cpu.X[1]
 	if cpu.X[0] == 0 {
-		cpu.X[0] = r.process.Main.Base
+		cpu.X[0] = process.Main.Base
 		return nil
 	}
-	name, err := readGuestCString(r.memory, cpu.X[0], processMaxPathBytes)
+	name, err := readGuestCString(cpu.Memory, cpu.X[0], processMaxPathBytes)
 	if err != nil || name == "" {
 		if err == nil {
 			err = fmt.Errorf("empty library name")
 		}
-		r.setError("dlopen: " + err.Error())
+		r.setError(process, "dlopen: "+err.Error())
 		cpu.X[0] = 0
 		return nil
 	}
-	object := r.findObject(name)
+	object := r.findObject(process, name)
 	if object == nil {
-		message := fmt.Sprintf("dlopen(%q): object is not in the prelinked ELF graph", name)
-		if flags&4 != 0 {
-			message = fmt.Sprintf("dlopen(%q, RTLD_NOLOAD): object is not loaded", name)
+		if flags&processRTLDNoLoad != 0 {
+			r.setError(process, fmt.Sprintf("dlopen(%q, RTLD_NOLOAD): object is not loaded", name))
+			cpu.X[0] = 0
+			return nil
 		}
-		r.setError(message)
-		cpu.X[0] = 0
+		handle, loadErr := r.load(process, cpu, name, flags)
+		if loadErr != nil {
+			var initializerErr *processDlopenInitializerError
+			if errors.As(loadErr, &initializerErr) {
+				return loadErr
+			}
+			r.setError(process, "dlopen: "+loadErr.Error())
+			cpu.X[0] = 0
+			return nil
+		}
+		cpu.X[0] = handle
 		return nil
+	}
+	if flags&processRTLDGlobal != 0 {
+		r.promote(process, object.soname)
 	}
 	cpu.X[0] = object.handle
 	return nil
 }
 
 func (r *processLibdlRuntime) dlsym(cpu *CPU) error {
-	name, err := readGuestCString(r.memory, cpu.X[1], processMaxStringBytes)
+	process := r.processForCPU(cpu)
+	name, err := readGuestCString(cpu.Memory, cpu.X[1], processMaxStringBytes)
 	if err != nil || name == "" {
 		if err == nil {
 			err = fmt.Errorf("empty symbol name")
 		}
-		r.setError("dlsym: " + err.Error())
+		r.setError(process, "dlsym: "+err.Error())
 		cpu.X[0] = 0
 		return nil
 	}
 	handle := cpu.X[0]
-	objects := r.objects()
+	objects := r.objects(process)
 	start := 0
+	if handle == processRTLDNext || handle == processRTLDDefault {
+		globalObjects := processLibdlGlobalObjects(objects)
+		objects = globalObjects
+	}
 	if handle == processRTLDNext {
 		caller := cpu.X[30]
 		found := -1
@@ -121,7 +143,7 @@ func (r *processLibdlRuntime) dlsym(cpu *CPU) error {
 			}
 		}
 		if found < 0 {
-			r.setError("dlsym(RTLD_NEXT): caller is outside the loaded ELF graph")
+			r.setError(process, "dlsym(RTLD_NEXT): caller is outside the global ELF scope")
 			cpu.X[0] = 0
 			return nil
 		}
@@ -135,15 +157,18 @@ func (r *processLibdlRuntime) dlsym(cpu *CPU) error {
 			}
 		}
 		if found < 0 {
-			r.setError(fmt.Sprintf("dlsym: invalid handle %#x", handle))
+			r.setError(process, fmt.Sprintf("dlsym: invalid handle %#x", handle))
 			cpu.X[0] = 0
 			return nil
 		}
-		address := processLibdlObjectSymbol(objects[found], name)
-		if address == 0 {
-			r.setError(fmt.Sprintf("dlsym: symbol %q is not defined by %q", name, objects[found].soname))
+		for _, object := range processLibdlHandleScope(objects, objects[found]) {
+			if address := processLibdlObjectSymbol(object, name); address != 0 {
+				cpu.X[0] = address
+				return nil
+			}
 		}
-		cpu.X[0] = address
+		r.setError(process, fmt.Sprintf("dlsym: symbol %q is not defined by %q or its dependencies", name, objects[found].soname))
+		cpu.X[0] = 0
 		return nil
 	}
 	for _, object := range objects[start:] {
@@ -152,48 +177,50 @@ func (r *processLibdlRuntime) dlsym(cpu *CPU) error {
 			return nil
 		}
 	}
-	r.setError(fmt.Sprintf("dlsym: symbol %q is not in the lookup scope", name))
+	r.setError(process, fmt.Sprintf("dlsym: symbol %q is not in the lookup scope", name))
 	cpu.X[0] = 0
 	return nil
 }
 
 func (r *processLibdlRuntime) dlclose(cpu *CPU) error {
+	process := r.processForCPU(cpu)
 	handle := cpu.X[0]
-	for _, object := range r.objects() {
+	for _, object := range r.objects(process) {
 		if object.handle == handle {
 			// Objects in the process's DT_NEEDED graph are pinned for the process lifetime.
 			cpu.X[0] = 0
 			return nil
 		}
 	}
-	r.setError(fmt.Sprintf("dlclose: invalid handle %#x", handle))
+	r.setError(process, fmt.Sprintf("dlclose: invalid handle %#x", handle))
 	cpu.X[0] = math.MaxUint64
 	return nil
 }
 
 func (r *processLibdlRuntime) dlerror(cpu *CPU) error {
-	if r.error == "" {
+	process := r.processForCPU(cpu)
+	if process.dlopenError == "" {
 		cpu.X[0] = 0
 		return nil
 	}
-	if err := writeCString(r.memory, processLibdlStateBase, r.error); err != nil {
+	if err := writeCString(cpu.Memory, processLibdlStateBase, process.dlopenError); err != nil {
 		return err
 	}
 	cpu.X[0] = processLibdlStateBase
-	r.error = ""
+	process.dlopenError = ""
 	return nil
 }
 
-func (r *processLibdlRuntime) setError(message string) {
+func (r *processLibdlRuntime) setError(process *LinkedProcess, message string) {
 	if len(message) > processLibdlErrorLimit {
 		message = message[:processLibdlErrorLimit]
 	}
-	r.error = message
+	process.dlopenError = message
 }
 
-func (r *processLibdlRuntime) findObject(name string) *processLibdlObject {
+func (r *processLibdlRuntime) findObject(process *LinkedProcess, name string) *processLibdlObject {
 	name = path.Base(name)
-	for _, object := range r.objects() {
+	for _, object := range r.objects(process) {
 		if object.soname == name {
 			return &object
 		}
@@ -201,14 +228,31 @@ func (r *processLibdlRuntime) findObject(name string) *processLibdlObject {
 	return nil
 }
 
-func (r *processLibdlRuntime) objects() []processLibdlObject {
-	objects := make([]processLibdlObject, 0, len(r.process.Libraries)+len(r.process.BuiltinLibraries)+1)
-	seen := make(map[string]bool, len(r.process.Libraries)+len(r.process.BuiltinLibraries))
+func (r *processLibdlRuntime) processForCPU(cpu *CPU) *LinkedProcess {
+	if cpu != nil && cpu.linkedProcess != nil {
+		return cpu.linkedProcess
+	}
+	return r.process
+}
+
+func (r *processLibdlRuntime) objects(process *LinkedProcess) []processLibdlObject {
+	objects := make([]processLibdlObject, 0, len(process.Libraries)+len(process.BuiltinLibraries)+1)
+	seen := make(map[string]bool, len(process.Libraries)+len(process.BuiltinLibraries))
+	global := make(map[string]bool, len(process.scopeSONAMEs)+len(process.preloadSONAMEs)+1)
+	for _, soname := range process.scopeSONAMEs {
+		global[soname] = true
+	}
+	for _, soname := range process.preloadSONAMEs {
+		global[soname] = true
+	}
+	global["<main>"] = true
+	allLibrariesGlobal := !process.scopeSONAMEsInitialized
 	appendImage := func(image *Image) {
 		if image == nil || seen[image.SONAME] {
 			return
 		}
-		objects = append(objects, processLibdlObject{handle: image.Base, image: image, soname: image.SONAME})
+		objects = append(objects, processLibdlObject{handle: image.Base, image: image, soname: image.SONAME,
+			global: allLibrariesGlobal || global[image.SONAME]})
 		seen[image.SONAME] = true
 	}
 	appendBuiltin := func(builtin *ProcessBuiltinLibrary) {
@@ -219,34 +263,35 @@ func (r *processLibdlRuntime) objects() []processLibdlObject {
 		if handle == 0 {
 			return
 		}
-		objects = append(objects, processLibdlObject{handle: handle, builtin: builtin, soname: builtin.SONAME})
+		objects = append(objects, processLibdlObject{handle: handle, builtin: builtin, soname: builtin.SONAME,
+			global: allLibrariesGlobal || global[builtin.SONAME]})
 		seen[builtin.SONAME] = true
 	}
-	for _, soname := range r.process.preloadSONAMEs {
-		for _, image := range r.process.Libraries {
+	for _, soname := range process.preloadSONAMEs {
+		for _, image := range process.Libraries {
 			if image != nil && image.SONAME == soname {
 				appendImage(image)
 				break
 			}
 		}
 	}
-	if r.process.Main != nil {
-		objects = append(objects, processLibdlObject{handle: r.process.Main.Base, image: r.process.Main, soname: "<main>"})
+	if process.Main != nil {
+		objects = append(objects, processLibdlObject{handle: process.Main.Base, image: process.Main, soname: "<main>", global: true})
 		seen["<main>"] = true
 	}
-	if len(r.process.scopeSONAMEs) != 0 {
-		for _, soname := range r.process.scopeSONAMEs {
+	if len(process.scopeSONAMEs) != 0 {
+		for _, soname := range process.scopeSONAMEs {
 			if seen[soname] {
 				continue
 			}
-			for _, image := range r.process.Libraries {
+			for _, image := range process.Libraries {
 				if image != nil && image.SONAME == soname {
 					appendImage(image)
 					break
 				}
 			}
-			for index := range r.process.BuiltinLibraries {
-				builtin := &r.process.BuiltinLibraries[index]
+			for index := range process.BuiltinLibraries {
+				builtin := &process.BuiltinLibraries[index]
 				if builtin.SONAME == soname {
 					appendBuiltin(builtin)
 					break
@@ -254,13 +299,50 @@ func (r *processLibdlRuntime) objects() []processLibdlObject {
 			}
 		}
 	}
-	for _, image := range r.process.Libraries {
+	for _, image := range process.Libraries {
 		appendImage(image)
 	}
-	for index := range r.process.BuiltinLibraries {
-		appendBuiltin(&r.process.BuiltinLibraries[index])
+	for index := range process.BuiltinLibraries {
+		appendBuiltin(&process.BuiltinLibraries[index])
 	}
 	return objects
+}
+
+func processLibdlGlobalObjects(objects []processLibdlObject) []processLibdlObject {
+	global := make([]processLibdlObject, 0, len(objects))
+	for _, object := range objects {
+		if object.global {
+			global = append(global, object)
+		}
+	}
+	return global
+}
+
+func processLibdlHandleScope(objects []processLibdlObject, root processLibdlObject) []processLibdlObject {
+	bySONAME := make(map[string]processLibdlObject, len(objects))
+	for _, object := range objects {
+		bySONAME[object.soname] = object
+	}
+	ordered := make([]processLibdlObject, 0, len(objects))
+	seen := make(map[string]bool, len(objects))
+	var visit func(processLibdlObject)
+	visit = func(object processLibdlObject) {
+		if seen[object.soname] {
+			return
+		}
+		seen[object.soname] = true
+		ordered = append(ordered, object)
+		if object.image == nil {
+			return
+		}
+		for _, dependency := range object.image.Needed {
+			if child, exists := bySONAME[dependency]; exists {
+				visit(child)
+			}
+		}
+	}
+	visit(root)
+	return ordered
 }
 
 func processBuiltinLibraryHandle(builtin *ProcessBuiltinLibrary) uint64 {

@@ -187,29 +187,31 @@ func processPreloadRequests(environment []string, workingDirectory, executable s
 // initializer metadata, and the initial stack. LinkDynamicProcess prepares and relocates the
 // process; RunLinkedProcess executes the bounded initializer set and main entry point.
 type LinkedProcess struct {
-	Info             *ExecutableInfo
-	Interpreter      string
-	Main             *Image
-	Libraries        []*Image
-	BuiltinLibraries []ProcessBuiltinLibrary
-	Memory           *Memory
-	Entry            uint64
-	StackPointer     uint64
-	TLS              uint64
-	Imports          map[uint64]ImportFunc
-	preloadSONAMEs   []string
-	scopeSONAMEs     []string
-	preinit          processELFInitializers
-	initOrder        []processELFInitializers
-	Filesystem       VirtualFileSystem
-	WorkingDirectory string
-	GuestUID         int32
-	GuestGID         int32
-	GuestPID         int32
-	GuestPPID        int32
-	clearTIDAddress  uint64
-	signalStack      processSignalStack
-	linkOptions      ProcessLinkOptions
+	Info                    *ExecutableInfo
+	Interpreter             string
+	Main                    *Image
+	Libraries               []*Image
+	BuiltinLibraries        []ProcessBuiltinLibrary
+	Memory                  *Memory
+	Entry                   uint64
+	StackPointer            uint64
+	TLS                     uint64
+	Imports                 map[uint64]ImportFunc
+	preloadSONAMEs          []string
+	scopeSONAMEs            []string
+	scopeSONAMEsInitialized bool
+	dlopenError             string
+	preinit                 processELFInitializers
+	initOrder               []processELFInitializers
+	Filesystem              VirtualFileSystem
+	WorkingDirectory        string
+	GuestUID                int32
+	GuestGID                int32
+	GuestPID                int32
+	GuestPPID               int32
+	clearTIDAddress         uint64
+	signalStack             processSignalStack
+	linkOptions             ProcessLinkOptions
 }
 
 type processELFInitializers struct {
@@ -589,7 +591,8 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		Info: info, Interpreter: info.Interpreter, Main: mainImage, Libraries: libraries,
 		BuiltinLibraries: builtinList, Memory: memory, Entry: entry, StackPointer: stackPointer,
 		TLS: processTLSBase, Imports: imports, preloadSONAMEs: preloadSONAMEs, scopeSONAMEs: scopeSONAMEs,
-		preinit: preinit, initOrder: initOrder, Filesystem: options.Filesystem,
+		scopeSONAMEsInitialized: true,
+		preinit:                 preinit, initOrder: initOrder, Filesystem: options.Filesystem,
 		WorkingDirectory: options.WorkingDirectory, GuestUID: guestUID, GuestGID: guestGID,
 		GuestPID: guestPID, GuestPPID: guestPPID,
 		clearTIDAddress: processThreadBase + processThreadTIDOffset,
@@ -750,7 +753,7 @@ func initializeProcessKernelArgumentBlock(memory *Memory, tlsBase, stackPointer 
 
 // RunLinkedProcess initializes the prelinked ELF graph, then starts the main image using the Go
 // linker state, a single-thread Bionic TLS block, and explicitly dispatched Go import handlers.
-// It does not execute the guest linker ELF or dynamically load new ELF objects.
+// It does not execute the guest linker ELF; dlopen can add bounded ELF objects through Go.
 func RunLinkedProcess(process *LinkedProcess) (*ProcessResult, error) {
 	if process == nil || process.Memory == nil || process.Entry == 0 || process.StackPointer == 0 || process.TLS == 0 {
 		return nil, fmt.Errorf("linked process has incomplete guest state")
@@ -758,6 +761,7 @@ func RunLinkedProcess(process *LinkedProcess) (*ProcessResult, error) {
 	cpu := NewCPU(process.Memory)
 	cpu.Imports = process.Imports
 	cpu.TLS = process.TLS
+	cpu.linkedProcess = process
 	result := &ProcessResult{WorkingDirectory: process.WorkingDirectory,
 		GuestUID: process.GuestUID, GuestGID: process.GuestGID,
 		GuestPID: process.GuestPID, GuestPPID: process.GuestPPID,

@@ -461,6 +461,7 @@ type CPU struct {
 	TLS            uint64
 	N, Z, C, VFlag bool
 	Imports        map[uint64]ImportFunc
+	linkedProcess  *LinkedProcess
 	Steps          uint64
 	MaxSteps       uint64
 	decoded        map[uint64]decodedInstruction

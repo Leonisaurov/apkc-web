@@ -3105,6 +3105,32 @@ La suite `nativearm64`, esas pruebas bajo WASM/Node y la integración de la APK 
 WASM de producción: 23.907.118 bytes, SHA-256
 `4d8b222cadc8bcd5b3d6aa650626f91e3d1b75b595fa71476bc2c809dca69f0c`.
 
-La verificación de `dlsym` es sintética; Termux no invoca esta ruta en su prueba integrada. No se
-cargan todavía DSOs nuevos por `dlopen`, ni se descargan objetos con `dlclose`. Evidencia y
-comandos: [§631](evidencia/232-libdl-global-symbol-scope.md).
+La verificación de `dlsym` es sintética; Termux no invoca esta ruta en su prueba integrada. En
+§631 todavía no se cargaban DSOs nuevos por `dlopen`, ni se descargaban objetos con `dlclose`.
+Evidencia y comandos: [§631](evidencia/232-libdl-global-symbol-scope.md).
+
+## §632 — `dlopen` carga grafos de bibliotecas ARM64 en el proceso Go
+
+Se añadió carga dinámica acotada al runtime de proceso: abre DSOs desde el proveedor invitado,
+recorre `DT_NEEDED` con deduplicación y ciclos, valida SONAME/ELF ARM64 `ET_DYN`, asigna direcciones,
+reloca y ejecuta `DT_INIT`/`DT_INIT_ARRAY`. El scope de `dlsym(handle, ...)` sigue dependencias;
+`RTLD_LOCAL`, `RTLD_GLOBAL`, `RTLD_NOLOAD` y `dlerror` tienen estado por proceso. El constructor
+ejecuta sobre la misma memoria invitada y el CPU restaura los registros del caller. `dlclose` acepta
+handles válidos pero conserva mapeadas las bibliotecas.
+
+`TestGuestProcessLibdlLoadsNewDSOAndRunsConstructors` pasa en Go nativo y WASM/Node: construye dos
+ELF sectionless, aplica `R_AARCH64_RELATIVE`, comprueba ambos constructores, ejecuta una función
+exportada de la dependencia y verifica carga fallida y ciclo. `TestGuestProcessLibdlLoadsRealAndroidXDSO`
+carga la `.so` AndroidX real con `libm.so` y `libc.so` Bionic, aplica 48 `RELATIVE` y 7 `JUMP_SLOT`,
+y resuelve `JNI_OnLoad` tanto nativo como WASM/Node; no ejecuta el cuerpo de JNI_OnLoad. Toda la suite
+`nativearm64` pasa. El PIE ARM64 real de Termux `update-alternatives --help` también termina con código 0 y 36.161 pasos;
+es una comprobación de no regresión y no invoca `dlopen`. La suite general `apkc` termina `ok` en
+94,433 s con SDK y JDK 17, con `-skip` para tres pruebas que dependen del artefacto ausente
+`android-stub-34-full.jar`. El WASM de producción mide 24.001.549 bytes, SHA-256
+`e88763ed9776bfba7c0e456e83d1b35eb895818683d58c06de961de88816fb9a`.
+
+La prueba de carga de la `.so` AndroidX usa un harness de proceso y no demuestra que una APK real
+invoque `dlopen` ni ejecuta `JNI_OnLoad`. Siguen pendientes un perfil Bionic completo y linker64,
+todas las variantes de relocación y namespace,
+refcounts/`DT_FINI`, TLS y concurrencia, ejecución desde Studio/Chromium y carga de DSOs reales en
+una app. Evidencia y comandos: [§632](evidencia/233-libdl-dlopen-guest-dso.md).

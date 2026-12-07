@@ -72,6 +72,7 @@ func runLinkedProcessFork(process *LinkedProcess, parentCPU *CPU, parentResult *
 	}
 	childCPU := *parentCPU
 	childCPU.Memory = childMemory
+	childCPU.Imports = cloneProcessImports(parentCPU.Imports)
 	childCPU.X[0] = 0
 	childCPU.Steps = 0
 	childCPU.syscallHandler = nil
@@ -79,10 +80,16 @@ func runLinkedProcessFork(process *LinkedProcess, parentCPU *CPU, parentResult *
 	childCPU.exclusiveValid = false
 	childProcess := *process
 	childProcess.Memory = childMemory
+	childProcess.Libraries = append([]*Image(nil), process.Libraries...)
+	childProcess.BuiltinLibraries = append([]ProcessBuiltinLibrary(nil), process.BuiltinLibraries...)
+	childProcess.scopeSONAMEs = append([]string(nil), process.scopeSONAMEs...)
+	childProcess.preloadSONAMEs = append([]string(nil), process.preloadSONAMEs...)
+	childProcess.Imports = childCPU.Imports
 	childProcess.GuestPID = childPID
 	childProcess.GuestPPID = parentResult.GuestPID
 	childProcess.linkOptions.GuestPID = childPID
 	childProcess.linkOptions.GuestPPID = parentResult.GuestPID
+	childCPU.linkedProcess = &childProcess
 	if childProcess.TLS != 0 {
 		threadBase, err := childMemory.ReadUint(childProcess.TLS+8, 8)
 		if err != nil || threadBase == 0 {
@@ -125,6 +132,14 @@ func runLinkedProcessFork(process *LinkedProcess, parentCPU *CPU, parentResult *
 	parentResult.Steps += childResult.Steps + childCPU.Steps
 	parentCPU.X[0] = uint64(uint32(childPID))
 	return parentCPU.X[0], nil
+}
+
+func cloneProcessImports(imports map[uint64]ImportFunc) map[uint64]ImportFunc {
+	clone := make(map[uint64]ImportFunc, len(imports))
+	for address, function := range imports {
+		clone[address] = function
+	}
+	return clone
 }
 
 func cloneProcessResultForFork(parent *ProcessResult, pid, ppid int32) *ProcessResult {
