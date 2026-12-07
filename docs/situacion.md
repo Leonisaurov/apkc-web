@@ -3153,3 +3153,16 @@ El alcance sigue limitado a API 26/arm64 y libc.so. Los imports cubiertos por st
 esos stubs; no se probó Chromium, una APK externa ni la carga JNI de otras bibliotecas del sistema.
 El siguiente paso es probar dlopen/dlsym de libc Bionic desde JNI y ampliar la matriz de funciones
 reales que una APK requiere. Evidencia: [§634](evidencia/235-jni-guest-bionic-system-profile.md).
+
+## §635 — JNI hace dlopen/dlsym de libc Bionic desde el perfil
+
+Una APK fixture ejecuta dos métodos nativos: el primero abre libc.so del perfil con la operación
+dlopen del guest; el segundo obtiene strnlen con dlsym y llama el código ARM64 Bionic real. La DEX
+recibe 9 para bionic-ok en Go nativo y WASM/Node. Toda la suite nativearm64 y go vet pasan en ambos
+targets; el WASM de producción conserva 24.056.653 bytes y SHA-256
+e52d61839403d510125f675b849831eb53ce36206882f167f4c2510887ed83f4.
+
+El DEX y las dos DSOs son sintéticos y dlopen/dlsym se resuelven a stubs Go. Esto prueba la carga
+de libc.so real desde el perfil y la llamada de su símbolo, no el libdl.so Android ni una APK
+externa. API 26/arm64 y libc.so siguen siendo el único perfil conectado al guest JNI. Evidencia:
+[§635](evidencia/236-jni-libdl-bionic-profile.md).

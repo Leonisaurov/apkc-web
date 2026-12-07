@@ -563,7 +563,7 @@ comportamiento; fallos con stack y método de DEX identificables.
    importa `dlopen`. §634 conecta el guest JNI a libc Bionic API 26/arm64 desde el perfil del
    sistema y ejecuta el símbolo real `strnlen` desde una DSO cargada por una APK fixture. Los
    imports ya modelados por stubs Go conservan ese camino; el resto puede resolver contra los
-   exports del perfil. El perfil JNI actual solo contiene `libc.so`; bibliotecas ausentes se
+   exports del perfil. §635 abre `libc.so` del perfil con `dlopen`, busca `strnlen` con `dlsym` y ejecuta el símbolo Bionic real desde DEX/JNI en Go nativo y WASM/Node. Las DSOs llamadoras y los stubs libdl son fixtures/Go. El perfil JNI actual solo contiene `libc.so`; bibliotecas ausentes se
    rechazan. El loader reubica `RTLD_LAZY` eager, solo expone a `RTLD_DEFAULT` el grupo global y mantiene
    los mapeos tras `dlclose`; no implementa `DT_FINI`, versionado/namespace completo, TLS general
    ni concurrencia. La ruta sigue siendo un subconjunto ARM64 con límites explícitos.
@@ -676,15 +676,15 @@ sin compilación de código duplicado y con una mejora medida en tamaño, memori
 
 ## Siguiente entrega
 
-§632 añade `dlopen` de objetos nuevos al linker del proceso; §633 conecta esa capacidad con una APK
-fixture DEX/JNI/plugin. §634 carga libc Bionic real API 26/arm64 desde un perfil separado de la APK:
-una DSO JNI ejecuta `strnlen` y devuelve el resultado a DEX en Go nativo y WASM/Node. `nativearm64`
-pasa completa en ambos targets, `go vet` pasa y el WASM de producción mide 24.056.653 bytes
-(`e52d6183…`). No se ejecutó Chromium ni una APK externa.
+§632 añade dlopen de objetos nuevos al linker del proceso; §633 conecta esa capacidad con una APK
+fixture DEX/JNI/plugin. §634 ejecuta strnlen Bionic real desde el perfil API 26/arm64; §635 carga
+libc.so del perfil desde JNI con dlopen, obtiene strnlen por dlsym y lo ejecuta. Las pruebas focales,
+la suite nativearm64 y go vet pasan en Go nativo y WASM/Node. El WASM de producción mide 24.056.653
+bytes (e52d6183…). No se ejecutaron Chromium ni APKs externas.
 
-El siguiente paso nativo es llamar desde JNI a `dlopen`/`dlsym` sobre la libc del perfil y ampliar
-las funciones Bionic ejercitadas por una APK real. Después quedan ampliar el perfil a otras API,
-ABI y bibliotecas, unload con refcounts/`DT_FINI`, símbolos versionados y namespaces,
-TLS/concurrencia y un recorrido de una APK externa. En paralelo siguen abiertos AAB multi-módulo,
-Compose completo y la matriz con F-Droid, ApkShare, explorador, Termux, Godot y juegos; cada uno
-requiere su APK fijada y su prueba propia. F0/F4/F7 siguen abiertos.
+El siguiente paso es enlazar una APK real cuyo DT_NEEDED e imports usen libdl.so Bionic, y medir
+una aplicación externa que llame dlopen/dlsym desde JNI. Después quedan ampliar el perfil a otras
+API, ABI y bibliotecas, unload con refcounts/DT_FINI, símbolos versionados y namespaces,
+TLS/concurrencia y más recorridos reales. En paralelo siguen abiertos AAB multi-módulo, Compose
+completo y la matriz con F-Droid, ApkShare, explorador, Termux, Godot y juegos; cada uno requiere
+su APK fijada y su prueba propia. F0/F4/F7 siguen abiertos.
