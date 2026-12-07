@@ -1,31 +1,70 @@
-# ESTADO-SESION — traspaso para una sesión limpia (2026-12-06)
+# ESTADO-SESION — traspaso para una sesión limpia (2026-12-07)
 
-Este fichero no es una medición nueva: es el índice operativo de lo que ya está en disco y de lo que
- quedaba en marcha al cortar la sesión. Las cifras y los comandos de cada línea están en el `§` que se
- cita, en `docs/evidencia.md` y en `docs/evidencia/NN-*.md`; la tabla de fases vigente es `docs/plan.md`
- y el recap histórico, `docs/situacion.md`. Nada de aquí se da por verde por analogía (regla 11).
+Este fichero resume el estado publicado para continuar en otro chat. La evidencia reproducible está
+en docs/evidencia.md y docs/evidencia/242-dlclose-dso-fini-unload.md; el plan activo está en
+docs/plan-emulador-integral.md, y la matriz parcial en docs/matriz-compatibilidad-emulador.md.
+No se afirma compatibilidad universal ni fidelidad total.
 
-## Actualización al 2026-12-06
+## Actualización al 2026-12-07
 
-### Avance actual: §628 — resize de PTY Termux Go desde Chromium
+### Avance actual: §641 — ciclo de vida de dlclose en el guest Go
 
-§628 conecta el tamaño del campo Terminal con el `winsize` de la PTY invitada. `ResizeObserver`
-calcula filas/columnas con las métricas tipográficas visibles; `preview --sesion --pty-redimensionar`
-valida FD/PID y cambia el estado que `ioctl(TIOCGWINSZ)` devuelve. Studio agrupa cambios 100 ms y
-los serializa con el teclado. Chromium verificó **59 columnas × 11 filas (432×202 px)** en la APK
-real de Termux y cerró el gate con **279 comprobaciones, cero fallos**.
+El loader Go conserva DT_FINI y DT_FINI_ARRAY, cuenta referencias de cada grafo cargado por dlopen
+y RTLD_NOLOAD, ejecuta los finalizadores al último cierre y retira las DSO dinámicas de memoria y
+del ámbito global. RTLD_NODELETE, las bibliotecas de sistema y el grafo cargado desde JNI permanecen
+fijados. Un cierre duplicado devuelve error. Hay fixtures ARM64 que comprueban dependencias,
+refcounts, orden inverso de DT_FINI_ARRAY, DT_FINI y visibilidad de símbolos.
 
-Pasaron `TestBionicPTYWindowSizeIoctlsUseGuestMemory`, `TestExtraeOrdenesPTYParsesResizeAndRejectsInvalidDimensions`,
-`TestTermuxRealAPKLoadsItsNativeLibraryThroughDex`, `node prueba.js` y el build Go/WASM (**24.223.100
-bytes**, SHA-256 `64a461a46887d5e4193c2f123e92c850f9742c5964a8b01f5bf04f669f310785`). Bash siguió activo
-en fd 64/pid 1000, recibió entrada después del resize y devolvió el marcador. La corrección de §627
-mantiene `solicitudesPermisos=[]` para los archivos privados de Termux.
+La APK fixture DEX/JNI de la cadena Bionic API 26 vuelve a pasar en Go nativo y WASM/Node: ejecuta
+los wrappers reales dlopen/dlsym/dlerror/dlclose de libdl.so y confirma que el plugin ya no está
+mapeado tras el cierre final. La suite nativearm64 pasa en nativo y WASM/Node, go vet pasa, y la
+suite Go amplia pasa con tres exclusiones por android-stub-34-full.jar ausente. El build de
+producción Go/WASM mide 24.094.497 bytes, SHA-256
+ccb172f547110b0d8067083c13c8bddcf6b7229f25c38177e984e86376eb526c. Comandos, límites y detalle:
+[§641](evidencia/242-dlclose-dso-fini-unload.md).
 
-Siguiente: propagar `SIGWINCH`, parser VT/ANSI, edición/cursor y señales; el `winsize` ya cambia,
-pero eso no despierta todavía al proceso. `termios`, linker Bionic general, ART, otras ABI, juegos
-Godot y `.so` arbitrarias siguen parciales. Evidencia: [§628](evidencia/229-termux-pty-resize-chromium.md),
-con el corte de teclado en [§627](evidencia/228-termux-studio-pty-keyboard.md) y la sesión inicial en
-[§626](evidencia/227-termux-studio-pty-chromium.md).
+### Estado Git publicado
+
+Se publicaron los repositorios anidados en la rama codex/emulador-audit:
+
+- apkc-emulador: b3456a93d93017c60fc581d5456fe18ab90e57a6 — la prueba de integración comprueba que
+  dlclose del wrapper Bionic descarga el plugin.
+- apkc-studio: 7333393a6403f2f892d7e98b2c530a37aef1ddbe — gitlink actualizado al commit anterior.
+- El repo raíz es Leonisaurov/apkc-web, rama codex/termux-final; contiene el loader Go, fixtures,
+  documentación y evidencia de este hito.
+
+## Qué falta para continuar
+
+El siguiente bloqueo comprobable es fchownat (syscall 54): la segunda línea Bash enviada por la PTY
+de Termux llega a esa syscall y se detiene. Reproducir el mismo input, capturar los argumentos
+invitados y el resultado esperado, implementar la semántica mínima correcta sobre la ROM/VFS y
+añadir tests nativos/WASM más la regresión de la APK Termux. No responder a la syscall con éxito
+artificial si la ruta, flags o permisos no son válidos.
+
+Después de esa falla:
+
+1. Completar linker/libdl por contratos observables: imports __loader_* restantes, búsqueda fallida
+   de dlsym, texto de dlerror, namespaces y símbolos versionados; validar la descarga segura frente
+   a hilos activos y el TLS de DSO descargables.
+2. Ampliar perfiles Bionic, Android API y ABI y ejecutar más DSO de apps reales. Solo están medidos
+   API 26/arm64 y varios fixtures; el linker64 real no se ejecuta.
+3. Continuar el terminal: termios, señales y grupos de procesos, parser VT/ANSI, edición de línea,
+   manejo de procesos concurrentes y syscall/file mapping según lo que pida Termux.
+4. AAB externo: cerrar módulos dinámicos, asset packs y condiciones de dispositivo; convertir a APK
+   no equivale a instalarlo o ejecutarlo bajo ART.
+5. Kotlin/Compose, apps F-Droid/ApkShare/file explorer y Godot/juegos necesitan fixtures fijadas,
+   recorridos repetibles, diagnósticos y comparación con un Android real. La compilación general
+   Kotlin/Compose y la ejecución general de Godot siguen abiertas.
+
+El motor, las APIs modeladas, DEX, JNI, ELF y CPU invitada deben seguir en Go y correr como WASM en
+el navegador. JavaScript se limita a la UI y al puente con APIs del navegador. El objetivo de
+compatibilidad amplia sigue abierto: el preview es un intérprete parcial, no ART, y una pantalla
+inicial no demuestra fidelidad de navegación, persistencia ni ejecución nativa.
+
+Comandos base para el siguiente turno: desde apkc/, go test -count=1 ./nativearm64; para WASM,
+GOOS=js GOARCH=wasm CGO_ENABLED=0 go test con go_js_wasm_exec; suite amplia con las tres
+exclusiones descritas en §641; y go vet . ./nativearm64. La integración JNI necesita el perfil
+Bionic/API 26 cuyas variables se documentan en §§638-640.
 
 ### Contexto previo: §609 — Termux real carga su DSO en Chromium Go/WASM
 

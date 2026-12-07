@@ -1,6 +1,7 @@
 package nativearm64
 
 import (
+	"encoding/binary"
 	"math"
 	"os"
 	"strings"
@@ -113,11 +114,138 @@ func TestGuestLibdlLoadsAPKGraphRunsConstructorsAndResolvesHandles(t *testing.T)
 	if got, err := guest.Call(guest.stub("dlopen"), []uint64{pluginString, guestRTLDNow | guestRTLDNoLoad}, nil); err != nil || got != handle {
 		t.Fatalf("repeated RTLD_NOLOAD=%#x err=%v; want same handle %#x", got, err, handle)
 	}
-	if got, err := guest.Call(guest.stub("dlclose"), []uint64{handle}, nil); err != nil || got != 0 {
-		t.Fatalf("dlclose=%#x err=%v; want 0", got, err)
+	for index := 0; index < 3; index++ {
+		if got, err := guest.Call(guest.stub("dlclose"), []uint64{handle}, nil); err != nil || got != 0 {
+			t.Fatalf("dlclose reference %d=%#x err=%v; want 0", index+1, got, err)
+		}
+		if index < 2 && !guest.memory.Covers(handle, uint64(len(pluginImage.Memory))) {
+			t.Fatalf("dlclose unmapped DSO with %d references remaining", 2-index)
+		}
 	}
-	if !guest.memory.Covers(handle, uint64(len(pluginImage.Memory))) {
-		t.Fatal("dlclose unmapped a library with potentially retained JNI pointers")
+	if guest.memory.Covers(handle, uint64(len(pluginImage.Memory))) {
+		t.Fatal("dlclose kept a dynamically loaded DSO mapped after its last reference")
+	}
+	if _, ok := guest.LoadedImage(pluginName); ok {
+		t.Fatal("dlclose kept the dynamically loaded plugin in the guest image registry")
+	}
+	if _, ok := guest.LoadedImage(dependency); ok {
+		t.Fatal("dlclose kept the unreferenced dependency in the guest image registry")
+	}
+	rootImage, rootLoaded := guest.LoadedImage(rootName)
+	if !rootLoaded || !guest.memory.Covers(rootImage.Base+rootImage.MinVAddr, uint64(len(rootImage.Memory))) {
+		t.Fatal("dlclose removed the JNI-loaded root library, which must stay pinned")
+	}
+	if got, err := guest.Call(guest.stub("dlsym"), []uint64{0, symbolString}, nil); err != nil || got != 0 {
+		t.Fatalf("RTLD_DEFAULT found an unloaded plugin symbol at %#x err=%v", got, err)
+	}
+}
+
+func TestGuestDlcloseRunsDTFiniAndReleasesLastDynamicReference(t *testing.T) {
+	const libraryName = "libfini.so"
+	data := minimalDlopenSharedObjectWithFini(libraryName, "", 42, 77)
+	guest, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest.libraryResolver = func(name string) ([]byte, error) {
+		if name != libraryName {
+			t.Fatalf("unexpected APK library request %q", name)
+		}
+		return data, nil
+	}
+	nameAddress, err := guest.allocate(64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCString(guest.memory, nameAddress, libraryName); err != nil {
+		t.Fatal(err)
+	}
+	var handle uint64
+	for index := 0; index < 2; index++ {
+		got, callErr := guest.Call(guest.stub("dlopen"), []uint64{nameAddress, guestRTLDNow}, nil)
+		if callErr != nil || got == 0 {
+			t.Fatalf("dlopen reference %d handle=%#x err=%v", index+1, got, callErr)
+		}
+		if index == 0 {
+			handle = got
+		} else if got != handle {
+			t.Fatalf("repeated dlopen handle=%#x; want %#x", got, handle)
+		}
+	}
+	image, ok := guest.LoadedImage(libraryName)
+	if !ok {
+		t.Fatal("dlopen did not retain the mapped DSO")
+	}
+	if got, err := guest.memory.ReadUint(handle+0x5f0, 8); err != nil || got != 77 {
+		t.Fatalf("DT_INIT marker=%d err=%v; want 77", got, err)
+	}
+	if got, err := guest.memory.ReadUint(handle+0x5e8, 8); err != nil || got != 0 {
+		t.Fatalf("DT_FINI marker before dlclose=%d err=%v; want 0", got, err)
+	}
+	if got, err := guest.memory.ReadUint(handle+0x5d8, 8); err != nil || got != 0 {
+		t.Fatalf("DT_FINI_ARRAY marker before dlclose=%d err=%v; want 0", got, err)
+	}
+	if got, err := guest.Call(guest.stub("dlclose"), []uint64{handle}, nil); err != nil || got != 0 {
+		t.Fatalf("first dlclose=%#x err=%v; want 0", got, err)
+	}
+	if !guest.memory.Covers(handle, uint64(len(image.Memory))) {
+		t.Fatal("first dlclose unmapped a DSO that still has one reference")
+	}
+	if got, err := guest.memory.ReadUint(handle+0x5e8, 8); err != nil || got != 0 {
+		t.Fatalf("DT_FINI ran before the last reference closed: marker=%d err=%v", got, err)
+	}
+	if got, err := guest.memory.ReadUint(handle+0x5d8, 8); err != nil || got != 0 {
+		t.Fatalf("DT_FINI_ARRAY ran before the last reference closed: marker=%d err=%v", got, err)
+	}
+	if got, err := guest.Call(guest.stub("dlclose"), []uint64{handle}, nil); err != nil || got != 0 {
+		message := ""
+		if err == nil && got == math.MaxUint64 {
+			message = readGuestDlerror(t, guest)
+		}
+		t.Fatalf("last dlclose=%#x err=%v dlerror=%q; want 0", got, err, message)
+	}
+	var finiMarker [8]byte
+	if err := image.Read(handle+0x5e8, finiMarker[:]); err != nil {
+		t.Fatalf("read image after unload: %v", err)
+	}
+	if got := binary.LittleEndian.Uint64(finiMarker[:]); got != 22 {
+		t.Fatalf("DT_FINI marker=%d; want 22", got)
+	}
+	var finiArrayMarker [8]byte
+	if err := image.Read(handle+0x5d8, finiArrayMarker[:]); err != nil {
+		t.Fatalf("read DT_FINI_ARRAY marker after unload: %v", err)
+	}
+	if got := binary.LittleEndian.Uint64(finiArrayMarker[:]); got != 1 {
+		t.Fatalf("DT_FINI_ARRAY marker=%d; want reverse order result 1", got)
+	}
+	if guest.memory.Covers(handle, uint64(len(image.Memory))) {
+		t.Fatal("last dlclose did not unmap the DSO")
+	}
+	if _, ok := guest.LoadedImage(libraryName); ok {
+		t.Fatal("last dlclose did not remove the DSO from the loader registry")
+	}
+	if got, err := guest.Call(guest.stub("dlclose"), []uint64{handle}, nil); err != nil || got != math.MaxUint64 {
+		t.Fatalf("double dlclose=%#x err=%v; want -1", got, err)
+	}
+	if message := readGuestDlerror(t, guest); !strings.Contains(message, "invalid handle") {
+		t.Fatalf("double dlclose error=%q; want a closed-handle diagnostic", message)
+	}
+	nodeleteHandle, err := guest.Call(guest.stub("dlopen"), []uint64{nameAddress, guestRTLDNow | guestRTLDNoDelete}, nil)
+	if err != nil || nodeleteHandle == 0 {
+		t.Fatalf("RTLD_NODELETE dlopen handle=%#x err=%v", nodeleteHandle, err)
+	}
+	nodeleteImage, ok := guest.LoadedImage(libraryName)
+	if !ok {
+		t.Fatal("RTLD_NODELETE DSO was not mapped")
+	}
+	if got, err := guest.Call(guest.stub("dlclose"), []uint64{nodeleteHandle}, nil); err != nil || got != 0 {
+		t.Fatalf("RTLD_NODELETE dlclose=%#x err=%v; want 0", got, err)
+	}
+	if !guest.memory.Covers(nodeleteHandle, uint64(len(nodeleteImage.Memory))) {
+		t.Fatal("RTLD_NODELETE DSO was unmapped after dlclose")
+	}
+	if got, err := guest.memory.ReadUint(nodeleteHandle+0x5e8, 8); err != nil || got != 0 {
+		t.Fatalf("RTLD_NODELETE ran DT_FINI: marker=%d err=%v", got, err)
 	}
 }
 

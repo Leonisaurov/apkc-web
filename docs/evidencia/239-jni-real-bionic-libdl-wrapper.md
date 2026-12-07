@@ -83,6 +83,5 @@ El consumidor y el plugin son ELFs fixture; la DEX también es fixture. La `libd
 es la ELF Bionic exacta extraída de la imagen de sistema. `ld-android.so` no se ejecuta: el guest
 conecta `__loader_dlopen` al loader Go, ignora `extinfo` en el alias
 `__loader_android_dlopen_ext` y deja los demás imports internos `__loader_*` como stubs explícitos
-que fallan si se ejecutan. No se implementan linker64, namespaces, `dlvsym`, `dladdr`, refcounts,
-descarga con `dlclose`, otras API/ABI ni una APK externa que importe `dlopen`. Al enviar una segunda
+que fallan si se ejecutan. No se implementan linker64, namespaces, dlvsym, dladdr, otras API/ABI ni una APK externa que importe dlopen. §641 posterior mide refcounts, finalizadores y descarga con ELF fixtures; no prueba semántica completa de linker64. Al enviar una segunda
 línea a Bash por la PTY, el siguiente corte observado es `fchownat` (syscall 54) aún no soportado.

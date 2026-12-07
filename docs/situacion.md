@@ -3232,14 +3232,34 @@ prueba compara el `JUMP_SLOT` de `dlsym` con la exportación de `libdl.so` y rec
 fixture; no ejecuta linker64 ni verifica búsquedas fallidas por `dlsym`. §640 amplía el mismo flujo
 con `dlerror` y `dlclose`. Evidencia: [§639](evidencia/240-jni-real-bionic-dlsym-wrapper.md).
 
-## §640 — DEX/JNI ejecuta `dlerror` y `dlclose` reales de Bionic
+## §640 — DEX/JNI ejecuta dlerror y dlclose reales de Bionic
 
-La APK fixture usa la `libdl.so` Bionic API 26 real para abrir un plugin, resolver un símbolo,
+La APK fixture usa la libdl.so Bionic API 26 real para abrir un plugin, resolver un símbolo,
 consultar el error tras pedir una biblioteca ausente y cerrar el handle. La DEX confirma que
-`dlerror` devuelve un puntero no nulo una vez y luego `NULL`; `dlclose` devuelve 0. Las cuatro
-ranuras `JUMP_SLOT` comparan con las exportaciones reales de `libdl.so`. Pasa en Go nativo y
-WASM/Node: 0,018 s y 4,781 s respectivamente.
+dlerror devuelve un puntero no nulo una vez y luego NULL; dlclose devuelve 0. Las cuatro ranuras
+JUMP_SLOT comparan con las exportaciones reales de libdl.so. Pasa en Go nativo y WASM/Node:
+0,018 s y 4,781 s respectivamente.
 
-`__loader_dlerror` y `__loader_dlclose` siguen conectados a los puentes Go. Este pase no demuestra
-la liberación del mapeo: los DSOs quedan fijados, no se ejecuta `DT_FINI`, no se compara el texto
-del error y el plugin/consumidores son fixtures. Evidencia: [§640](evidencia/241-jni-real-bionic-dlerror-dlclose-wrappers.md).
+__loader_dlerror y __loader_dlclose siguen conectados a los puentes Go. §640 no comprobó la
+liberación del mapeo ni DT_FINI; esas propiedades se miden con fixtures en §641. El texto del
+error tampoco se compara. Evidencia: [§640](evidencia/241-jni-real-bionic-dlerror-dlclose-wrappers.md).
+
+## §641 — dlclose libera grafos DSO y ejecuta finalizadores
+
+El linker Go cuenta referencias por grafo. RTLD_NOLOAD también retiene el grafo; solo el último
+dlclose ejecuta DT_FINI_ARRAY en orden inverso, después DT_FINI, retira símbolos globales y
+desmapea DSOs dinámicas. Cerrar un handle dos veces informa error. RTLD_NODELETE, bibliotecas del
+sistema y el grafo cargado mediante System.loadLibrary se conservan. Fixtures ARM64 validan los
+contadores, el orden de los marcadores, las dependencias y la retirada de símbolos.
+
+La APK fixture de §§638-640 vuelve a pasar en nativo y WASM/Node y ahora registra que su plugin se
+descargó tras el wrapper Bionic dlclose. nativearm64 pasa en nativo (0,128 s) y WASM/Node
+(0,615 s); la suite Go amplia termina en 101,895 s con tres exclusiones por el jar de stubs ausente;
+go vet . ./nativearm64 pasa. WASM de producción: 24.094.497 bytes, SHA-256
+ccb172f547110b0d8067083c13c8bddcf6b7229f25c38177e984e86376eb526c.
+
+Los finalizadores se prueban con ELF sintéticos; el perfil Bionic es API 26/arm64 y linker64 no se
+ejecuta. JNI mantiene fijadas las bibliotecas para la vida del guest. TLS de DSO descargables,
+concurrencia, otras ABI, cierre durante ejecución y una APK externa siguen pendientes. La segunda
+línea Bash de Termux aún se detiene en fchownat (syscall 54). Evidencia y comandos:
+[§641](evidencia/242-dlclose-dso-fini-unload.md).

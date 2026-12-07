@@ -7,7 +7,7 @@ herramienta es un fork en `apkc/` de este repo (rama `web`), así que los `cd ..
 abajo son el recordatorio de cómo se obtuvo cada número, no la ruta de hoy.
 Cada bloque lleva el comando que lo produce. Fecha de las mediciones originales: **2026-10-26**; las posteriores llevan su fecha en cada §.
 
-**Numeración de este registro.** La tabla contiene 611 entradas indexadas, de `§1` a `§640`, con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
+**Numeración de este registro.** La tabla contiene 612 entradas indexadas, de `§1` a `§641`, con los bloques `§334-339` y `§346-347` incorporados fuera de orden; la secuencia tiene un
 hueco y un desorden históricos: **no existe un `§78`** y, en la zona del 77 al 81, el `§80` se escribió
 después del `§81`; junto a los 212-215, el `§213` se escribió después del `§215`. Las cabeceras se
 dejan como se publicaron para no romper las citas cruzadas; el número del encabezado es la etiqueta de
@@ -655,6 +655,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §638 | DEX/JNI ejecuta el wrapper `dlopen` de `libdl.so` Bionic API 26; el `JUMP_SLOT` enlaza a la exportación real y el plugin se carga por el puente Go | [239-jni-real-bionic-libdl-wrapper.md](evidencia/239-jni-real-bionic-libdl-wrapper.md) |
 | §639 | DEX/JNI ejecuta también el wrapper Bionic `dlsym`, compara su `JUMP_SLOT` con la exportación real y resuelve `plugin_answer` desde el plugin cargado | [240-jni-real-bionic-dlsym-wrapper.md](evidencia/240-jni-real-bionic-dlsym-wrapper.md) |
 | §640 | La DEX fixture ejecuta los wrappers Bionic reales `dlerror` y `dlclose`; consume una vez el error del plugin ausente y recibe retorno 0 al cerrar el handle | [241-jni-real-bionic-dlerror-dlclose-wrappers.md](evidencia/241-jni-real-bionic-dlerror-dlclose-wrappers.md) |
+| §641 | dlclose reduce referencias del grafo, ejecuta DT_FINI_ARRAY/DT_FINI y descarga DSO dinámicas al último cierre; JNI y RTLD_NODELETE permanecen fijados | [242-dlclose-dso-fini-unload.md](evidencia/242-dlclose-dso-fini-unload.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran

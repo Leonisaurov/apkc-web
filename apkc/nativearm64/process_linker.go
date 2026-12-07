@@ -220,6 +220,9 @@ type processELFInitializers struct {
 	Init             uint64
 	InitArray        uint64
 	InitArraySize    uint64
+	Fini             uint64
+	FiniArray        uint64
+	FiniArraySize    uint64
 	PreinitArray     uint64
 	PreinitArraySize uint64
 }

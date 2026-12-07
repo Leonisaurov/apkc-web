@@ -6,7 +6,7 @@ es ART. El objetivo es cerrar brechas con cambios pequeños, medidos y visibles 
 declara compatibilidad por el nombre de una app: cada recorrido debe probarse con su APK/AAB y
 quedar clasificado como completo, parcial o no soportado.
 
-Fecha de revisión: 2026-12-06.
+Fecha de revisión: 2026-12-07.
 
 ## Objetivo y contrato
 
@@ -563,9 +563,8 @@ comportamiento; fallos con stack y método de DEX identificables.
    importa `dlopen`. §634 conecta el guest JNI a libc Bionic API 26/arm64 desde el perfil del
    sistema y ejecuta el símbolo real `strnlen` desde una DSO cargada por una APK fixture. Los
    imports ya modelados por stubs Go conservan ese camino; el resto puede resolver contra los
-   exports del perfil. §635 abre `libc.so` del perfil con `dlopen`, busca `strnlen` con `dlsym` y ejecuta el símbolo Bionic real desde DEX/JNI en Go nativo y WASM/Node. Las DSOs llamadoras y los stubs libdl son fixtures/Go. §636 carga el DEX `classes14.dex` y `libtermux.so` oficiales en el guest JNI con ese perfil; ejecuta PTY y comandos Termux en Go nativo y WASM/Node. §638 añade la `libdl.so` Bionic API 26/arm64 real: el `JUMP_SLOT` de la DSO JNI apunta a su `dlopen` exportado y el wrapper carga un plugin APK por el puente `__loader_dlopen`→Go. El test es DEX/DSO fixture, no ejecuta linker64 y deja otros `__loader_*` como traps explícitos. §639 ejecuta el wrapper real `dlsym` y resuelve `plugin_answer` por `__loader_dlsym`→Go en nativo/WASM; §640 ejecuta también los wrappers reales `dlerror`/`dlclose` y confirma consumo único del puntero de error y retorno `0`. No demuestra descarga ni `DT_FINI`. El perfil medido contiene `libc.so`, `libm.so` y `libdl.so`; bibliotecas ausentes se
-   rechazan. El loader reubica `RTLD_LAZY` eager, solo expone a `RTLD_DEFAULT` el grupo global y mantiene
-   los mapeos tras `dlclose`; no implementa `DT_FINI`, versionado/namespace completo, TLS general
+   exports del perfil. §635 abre `libc.so` del perfil con `dlopen`, busca `strnlen` con `dlsym` y ejecuta el símbolo Bionic real desde DEX/JNI en Go nativo y WASM/Node. Las DSOs llamadoras y los stubs libdl son fixtures/Go. §636 carga el DEX `classes14.dex` y `libtermux.so` oficiales en el guest JNI con ese perfil; ejecuta PTY y comandos Termux en Go nativo y WASM/Node. §638 añade la `libdl.so` Bionic API 26/arm64 real: el `JUMP_SLOT` de la DSO JNI apunta a su `dlopen` exportado y el wrapper carga un plugin APK por el puente `__loader_dlopen`→Go. El test es DEX/DSO fixture, no ejecuta linker64 y deja otros `__loader_*` como traps explícitos. §639 ejecuta el wrapper real `dlsym` y resuelve `plugin_answer` por `__loader_dlsym`→Go en nativo/WASM; §640 ejecuta también los wrappers reales `dlerror`/`dlclose` y confirma consumo único del puntero de error y retorno `0`. §641 demuestra descarga y DT_FINI con ELF fixtures. El perfil medido contiene `libc.so`, `libm.so` y `libdl.so`; bibliotecas ausentes se
+   rechazan. El loader reubica RTLD_LAZY eager y solo expone a RTLD_DEFAULT el grupo global; §641 retira del ámbito dinámico los objetos descargados. No implementa versionado/namespace completo, TLS general
    ni concurrencia. La ruta sigue siendo un subconjunto ARM64 con límites explícitos.
 9. Resolver shell, filesystem, señales, syscalls, memoria y concurrencia por hitos explícitos. §586
    mantiene una sesión Go y mueve entrada/salida por PTY; §587 conecta el transporte al protocolo
@@ -686,11 +685,6 @@ nativearm64, go vet y el build de producción pasan. §638 ejecuta desde DEX/JNI
 el plugin se carga por el puente Go. El test de Activity también confirma que `printf` sale por la
 PTY y Bash sigue vivo. §639 añade la ejecución del wrapper Bionic real `dlsym`: compara su `JUMP_SLOT` y resuelve `plugin_answer` del plugin por el puente `__loader_dlsym`→Go, en nativo y WASM/Node. No se arrancó TermuxActivity en Chromium para estas mediciones.
 
-§640 cierra la ejecución JNI de los cuatro wrappers Bionic `dlopen`/`dlsym`/`dlerror`/`dlclose`. El
-siguiente paso es hacer medible la vida útil de DSOs —refcounts, `DT_FINI` y descarga segura— y
-modelar `fchownat` (syscall 54) para que la segunda línea Bash pueda volver a la PTY, manteniendo
-explícitos los imports del linker que aún no se soportan. Después siguen
-refcounts y `DT_FINI`, símbolos versionados/namespaces, TLS/concurrencia, otras bibliotecas/API/ABI
-y validación visual en Chromium. AAB multi-módulo, Compose completo y la matriz con F-Droid,
+§640 cerró la ejecución JNI de los cuatro wrappers Bionic dlopen/dlsym/dlerror/dlclose; §641 ya mide conteos del grafo, ejecución de DT_FINI_ARRAY/DT_FINI y descarga al último cierre con ELF fixtures. El próximo bloqueo observable es modelar fchownat (syscall 54) para que la segunda línea Bash pueda volver a la PTY, manteniendo explícitos los imports del linker que aún no se soportan. Después siguen símbolos versionados/namespaces, TLS/concurrencia, otras bibliotecas/API/ABI y validación visual en Chromium. AAB multi-módulo, Compose completo y la matriz con F-Droid,
 ApkShare, explorador, Termux, Godot y juegos siguen abiertos; cada app requiere APK fijada y prueba
-propia. F0/F4/F7 siguen abiertos.
+propia. F0/F4/F7 siguen abiertos. Evidencia §641: [242-dlclose-dso-fini-unload.md](evidencia/242-dlclose-dso-fini-unload.md).

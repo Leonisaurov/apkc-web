@@ -78,8 +78,16 @@ func (r *Guest) guestDlopen(cpu *CPU) error {
 			}
 		}
 	}
-	if r.dlopenReferences[name] != math.MaxUint32 {
-		r.dlopenReferences[name]++
+	scope := r.libraryScope(name)
+	for _, library := range scope {
+		if r.dlopenReferences[library] != math.MaxUint32 {
+			r.dlopenReferences[library]++
+		}
+	}
+	if flags&guestRTLDNoDelete != 0 {
+		for _, library := range scope {
+			r.pinnedLibraries[library] = true
+		}
 	}
 	cpu.X[0] = image.Base
 	return nil
@@ -133,15 +141,136 @@ func (r *Guest) guestDlsym(cpu *CPU) error {
 func (r *Guest) guestDlclose(cpu *CPU) error {
 	name := r.libraryNameForHandle(cpu.X[0])
 	if name == "" {
-		return r.dlopenFailure(cpu, fmt.Errorf("dlclose: invalid handle %#x", cpu.X[0]))
+		return r.dlcloseFailure(cpu, fmt.Errorf("dlclose: invalid handle %#x", cpu.X[0]))
 	}
-	if references := r.dlopenReferences[name]; references > 1 {
-		r.dlopenReferences[name] = references - 1
-	} else {
-		delete(r.dlopenReferences, name)
+	if r.dlopenReferences[name] == 0 {
+		return r.dlcloseFailure(cpu, fmt.Errorf("dlclose: handle %#x has no open references", cpu.X[0]))
 	}
-	// Mappings stay pinned because JNI may retain function pointers after dlclose.
+	scope := r.libraryScope(name)
+	for _, library := range scope {
+		if references := r.dlopenReferences[library]; references > 1 {
+			r.dlopenReferences[library] = references - 1
+		} else {
+			delete(r.dlopenReferences, library)
+		}
+	}
+	for _, library := range scope {
+		if r.dlopenReferences[library] != 0 || r.pinnedLibraries[library] || isGuestSystemLibrary(library) {
+			continue
+		}
+		if !r.finiDone[library] {
+			if err := r.runFiniArrayNested(library); err != nil {
+				for _, restore := range scope {
+					if r.dlopenReferences[restore] != math.MaxUint32 {
+						r.dlopenReferences[restore]++
+					}
+				}
+				return r.dlcloseFailure(cpu, err)
+			}
+			r.finiDone[library] = true
+		}
+	}
+	for _, library := range scope {
+		if r.dlopenReferences[library] != 0 || r.pinnedLibraries[library] || isGuestSystemLibrary(library) {
+			continue
+		}
+		if err := r.unloadLibrary(library); err != nil {
+			for _, restore := range scope {
+				if r.loaded[restore] != nil && r.dlopenReferences[restore] != math.MaxUint32 {
+					r.dlopenReferences[restore]++
+				}
+			}
+			return r.dlcloseFailure(cpu, err)
+		}
+	}
 	cpu.X[0] = 0
+	return nil
+}
+
+func (r *Guest) runFiniArrayNested(name string) error {
+	metadata, ok := r.libraryInitializers[name]
+	if !ok {
+		return fmt.Errorf("finalizer metadata for %q is missing", name)
+	}
+	progress, ok := r.finiProgress[name]
+	if !ok {
+		progress.arrayRemaining = metadata.FiniArraySize
+		r.finiProgress[name] = progress
+	}
+	for progress.arrayRemaining > 0 {
+		offset := progress.arrayRemaining
+		entry, err := r.memory.ReadUint(metadata.FiniArray+offset-8, 8)
+		if err != nil {
+			return fmt.Errorf("read %q DT_FINI_ARRAY[%d]: %w", name, (offset-8)/8, err)
+		}
+		if entry != 0 && entry != math.MaxUint64 {
+			if err := r.callNestedInitializer(entry, name, fmt.Sprintf("DT_FINI_ARRAY[%d]", (offset-8)/8)); err != nil {
+				return err
+			}
+		}
+		progress.arrayRemaining -= 8
+		r.finiProgress[name] = progress
+	}
+	if metadata.Fini != 0 && !progress.dtFiniDone {
+		if err := r.callNestedInitializer(metadata.Fini, name, "DT_FINI"); err != nil {
+			return err
+		}
+		progress.dtFiniDone = true
+		r.finiProgress[name] = progress
+	}
+	delete(r.finiProgress, name)
+	return nil
+}
+
+func (r *Guest) unloadLibrary(name string) error {
+	image := r.loaded[name]
+	if image == nil {
+		return nil
+	}
+	if err := r.memory.Unmap(image.Base+image.MinVAddr, uint64(len(image.Memory))); err != nil {
+		return fmt.Errorf("unmap %q after dlclose: %w", name, err)
+	}
+	delete(r.loaded, name)
+	delete(r.libraryNeeded, name)
+	delete(r.libraryInitializers, name)
+	delete(r.loadVersions, name)
+	delete(r.jniLoaded, name)
+	delete(r.initDone, name)
+	delete(r.dlopenReferences, name)
+	delete(r.finiDone, name)
+	delete(r.finiProgress, name)
+	delete(r.pinnedLibraries, name)
+	r.imageBytes -= uint64(len(image.Memory))
+	r.globalLibraries = filterGuestLibrary(r.globalLibraries, name)
+	r.libraryOrder = filterGuestLibrary(r.libraryOrder, name)
+	r.unindexNativeSymbols(name)
+	r.nativeMethodCache = map[nativeMethodKey]NativeMethod{}
+	if r.image == image {
+		r.image = nil
+		if len(r.libraryOrder) > 0 {
+			r.image = r.loaded[r.libraryOrder[len(r.libraryOrder)-1]]
+		}
+	}
+	return nil
+}
+
+func filterGuestLibrary(libraries []string, removed string) []string {
+	filtered := libraries[:0]
+	for _, library := range libraries {
+		if library != removed {
+			filtered = append(filtered, library)
+		}
+	}
+	return filtered
+}
+
+func (r *Guest) dlcloseFailure(cpu *CPU, err error) error {
+	message := err.Error()
+	if len(message) > guestDLerrorLimit {
+		message = message[:guestDLerrorLimit]
+	}
+	r.dlopenError = message
+	cpu.X[0] = math.MaxUint64
 	return nil
 }
 
@@ -201,6 +330,12 @@ func (r *Guest) libraryScope(root string) []string {
 	}
 	visit(root)
 	return scope
+}
+
+func (r *Guest) pinLibraryScope(root string) {
+	for _, library := range r.libraryScope(root) {
+		r.pinnedLibraries[library] = true
+	}
 }
 
 func containsGuestLibrary(libraries []string, name string) bool {

@@ -39,6 +39,5 @@ GOOS=js GOARCH=wasm CGO_ENABLED=0 GOMAXPROCS=1 go test \
 
 La `libdl.so` es la ELF Bionic exacta de la imagen API 26; DEX, consumidor y plugin son fixtures.
 `__loader_dlsym` se conecta al resolver Go y la prueba de §639 cubre una búsqueda exitosa por handle.
-§640 ejecuta los wrappers Bionic reales `dlerror` y `dlclose`. La búsqueda fallida de `dlsym`,
-refcounts efectivos, descarga de mapeos y `DT_FINI` siguen pendientes. No se ejecuta linker64 ni sus
+§640 ejecuta los wrappers Bionic reales dlerror y dlclose; §641 mide refcounts, descarga y DT_FINI con ELF fixtures. La búsqueda fallida de dlsym sigue pendiente. No se ejecuta linker64 ni sus
 namespaces.

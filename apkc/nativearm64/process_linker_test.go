@@ -729,6 +729,83 @@ func minimalDlopenSharedObject(soname, needed string, answer, initMarker uint16)
 	return data
 }
 
+func minimalDlopenSharedObjectWithFini(soname, needed string, answer, initMarker uint16) []byte {
+	data := minimalDlopenSharedObject(soname, needed, answer, initMarker)
+	const (
+		programOff  = 64
+		programSize = 56
+		dynamicOff  = 0x300
+		finiAddress = 0x180
+		finiMarker  = 0x5e8
+		arrayAddr   = 0x560
+		arrayMarker = 0x5d8
+	)
+	dynamicHeader := data[programOff+programSize : programOff+2*programSize]
+	entryCount := int(binary.LittleEndian.Uint64(dynamicHeader[32:]) / 16)
+	for index := 0; index < entryCount; index++ {
+		entry := data[dynamicOff+index*16 : dynamicOff+(index+1)*16]
+		if elf.DynTag(binary.LittleEndian.Uint64(entry)) != elf.DT_NULL {
+			continue
+		}
+		binary.LittleEndian.PutUint64(entry, uint64(elf.DT_FINI))
+		binary.LittleEndian.PutUint64(entry[8:], finiAddress)
+		finiArrayEntry := data[dynamicOff+(index+1)*16 : dynamicOff+(index+2)*16]
+		binary.LittleEndian.PutUint64(finiArrayEntry, uint64(elf.DT_FINI_ARRAY))
+		binary.LittleEndian.PutUint64(finiArrayEntry[8:], arrayAddr)
+		finiArraySizeEntry := data[dynamicOff+(index+2)*16 : dynamicOff+(index+3)*16]
+		binary.LittleEndian.PutUint64(finiArraySizeEntry, uint64(elf.DT_FINI_ARRAYSZ))
+		binary.LittleEndian.PutUint64(finiArraySizeEntry[8:], 16)
+		nullEntry := data[dynamicOff+(index+3)*16 : dynamicOff+(index+4)*16]
+		binary.LittleEndian.PutUint64(nullEntry, uint64(elf.DT_NULL))
+		binary.LittleEndian.PutUint64(dynamicHeader[32:], uint64((index+4)*16))
+		binary.LittleEndian.PutUint64(dynamicHeader[40:], uint64((index+4)*16))
+		binary.LittleEndian.PutUint64(data[arrayAddr:], 0x1a0)
+		binary.LittleEndian.PutUint64(data[arrayAddr+8:], 0x1c0)
+		for _, relocation := range []struct {
+			target uint64
+			addend uint64
+		}{{arrayAddr, 0x1a0}, {arrayAddr + 8, 0x1c0}} {
+			rela := data[0x418+((relocation.target-arrayAddr)/8)*24:]
+			binary.LittleEndian.PutUint64(rela, relocation.target)
+			binary.LittleEndian.PutUint64(rela[8:], 1027) // R_AARCH64_RELATIVE
+			binary.LittleEndian.PutUint64(rela[16:], relocation.addend)
+		}
+		for dynamicIndex := 0; dynamicIndex < (index + 4); dynamicIndex++ {
+			dynamicEntry := data[dynamicOff+dynamicIndex*16 : dynamicOff+(dynamicIndex+1)*16]
+			if elf.DynTag(binary.LittleEndian.Uint64(dynamicEntry)) == elf.DT_RELASZ {
+				binary.LittleEndian.PutUint64(dynamicEntry[8:], 72)
+				break
+			}
+		}
+		writeMarkerFunction := func(functionAddress uint64, value uint32) {
+			adrDelta := uint32(arrayMarker - functionAddress)
+			adr := uint32(0x10000001) | (adrDelta&3)<<29 | ((adrDelta>>2)&0x7ffff)<<5
+			for instruction, word := range []uint32{
+				adr,                   // adr x1, shared fini-array marker
+				0xd2800000 | value<<5, // movz x0, #value
+				0xf9000020,            // str x0, [x1]
+				0xd65f03c0,            // ret
+			} {
+				binary.LittleEndian.PutUint32(data[functionAddress+uint64(instruction*4):], word)
+			}
+		}
+		writeMarkerFunction(0x1a0, 1)
+		writeMarkerFunction(0x1c0, 2)
+		adrDelta := uint32(finiMarker - finiAddress)
+		adr := uint32(0x10000001) | (adrDelta&3)<<29 | ((adrDelta>>2)&0x7ffff)<<5
+		for index, word := range []uint32{
+			adr,                        // adr x1, DT_FINI marker
+			0xd2800000 | uint32(22)<<5, // movz x0, #22
+			0xf9000020,                 // str x0, [x1]
+			0xd65f03c0,                 // ret
+		} {
+			binary.LittleEndian.PutUint32(data[finiAddress+uint64(index*4):], word)
+		}
+		return data
+	}
+	panic("minimal DSO has no DT_NULL terminator")
+}
+
 func TestGuestProcessLibdlLoadsRealAndroidXDSO(t *testing.T) {
 	dsoPath := os.Getenv("APKC_LIBDL_REAL_DSO_FIXTURE")
 	termuxPath := os.Getenv("APKC_LIBDL_TERMUX_PROCESS_FIXTURE")

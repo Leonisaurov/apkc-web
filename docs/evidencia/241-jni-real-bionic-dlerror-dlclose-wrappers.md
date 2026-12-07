@@ -39,6 +39,5 @@ GOOS=js GOARCH=wasm CGO_ENABLED=0 GOMAXPROCS=1 go test \
 La ELF Bionic `libdl.so` es real; DEX, las DSOs consumidoras y el plugin son fixtures. Las
 importaciones `__loader_dlerror` y `__loader_dlclose` se conectan a los puentes del guest Go. La
 comprobación de error valida solo el puntero y su consumo; no compara el texto del mensaje. El
-retorno de `dlclose` es `0`, pero los mapeos siguen fijados: no demuestra descarga, `DT_FINI`, ni
-conteo completo de referencias. `dlsym` fallido, linker64, namespaces y APK externa siguen fuera de
+retorno de dlclose es 0; esta medición por sí sola no demuestra descarga, DT_FINI ni conteo completo de referencias. §641 posterior cubre esas propiedades con ELF fixtures. `dlsym` fallido, linker64, namespaces y APK externa siguen fuera de
 esta medición.

@@ -107,8 +107,26 @@ func readProcessELFInitializers(data []byte, image *Image, allowPreinit bool) (p
 			return processELFInitializers{}, fmt.Errorf("DT_INIT address %#x is outside mapped image %q", metadata.Init, image.SONAME)
 		}
 	}
+	fini, hasFini, err := processDynamicValue(f, dynamic, elf.DT_FINI)
+	if err != nil {
+		return processELFInitializers{}, err
+	}
+	if hasFini && fini != 0 {
+		if fini > math.MaxUint64-image.Base {
+			return processELFInitializers{}, fmt.Errorf("DT_FINI address overflows")
+		}
+		metadata.Fini = image.Base + fini
+		if !imageAddressCovers(image, metadata.Fini, 4) {
+			return processELFInitializers{}, fmt.Errorf("DT_FINI address %#x is outside mapped image %q", metadata.Fini, image.SONAME)
+		}
+	}
 	metadata.InitArray, metadata.InitArraySize, err = processDynamicArray(f, dynamic, image, elf.DT_INIT_ARRAY,
 		elf.DT_INIT_ARRAYSZ, ".init_array")
+	if err != nil {
+		return processELFInitializers{}, err
+	}
+	metadata.FiniArray, metadata.FiniArraySize, err = processDynamicArray(f, dynamic, image, elf.DT_FINI_ARRAY,
+		elf.DT_FINI_ARRAYSZ, ".fini_array")
 	if err != nil {
 		return processELFInitializers{}, err
 	}

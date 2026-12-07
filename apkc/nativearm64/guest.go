@@ -571,6 +571,10 @@ type Guest struct {
 	jniLoaded             map[string]bool
 	initDone              map[string]bool
 	libraryNeeded         map[string][]string
+	libraryInitializers   map[string]processELFInitializers
+	pinnedLibraries       map[string]bool
+	finiDone              map[string]bool
+	finiProgress          map[string]guestFiniProgress
 	libraryResolver       GuestLibraryResolver
 	systemProfile         *AndroidGuestSystemProfile
 	targetSDK             uint32
@@ -659,6 +663,8 @@ func NewGuest(api int) (*Guest, error) {
 		nextFileDescriptor: 64, ptys: map[uint32]*guestPTY{}, processes: map[int]guestProcess{}, nextProcessID: 1000,
 		loaded: map[string]*Image{}, loadErrors: map[string]error{}, loadVersions: map[string]uint32{},
 		jniLoaded: map[string]bool{}, initDone: map[string]bool{}, libraryNeeded: map[string][]string{},
+		libraryInitializers: map[string]processELFInitializers{}, pinnedLibraries: map[string]bool{},
+		finiDone: map[string]bool{}, finiProgress: map[string]guestFiniProgress{},
 		dlopenReferences: map[string]uint32{},
 		pthreadKeys:      map[uint32]uint64{}, pthreadValues: map[uint32]uint64{}, nextPthreadKey: 1,
 		pthreadMutexes: map[uint64]bool{},
@@ -849,10 +855,16 @@ func (r *Guest) LoadLibraryWithResolver(name string, data []byte, resolveLibrary
 }
 
 type pendingGuestLibrary struct {
-	name   string
-	data   []byte
-	needed []string
-	image  *Image
+	name         string
+	data         []byte
+	needed       []string
+	image        *Image
+	initializers processELFInitializers
+}
+
+type guestFiniProgress struct {
+	arrayRemaining uint64
+	dtFiniDone     bool
 }
 
 func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary GuestLibraryResolver, invokeJNI, nested bool) (*Image, uint32, error) {
@@ -868,6 +880,7 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 			if err != nil {
 				return nil, 0, err
 			}
+			r.pinLibraryScope(name)
 			return image, version, nil
 		}
 		return image, r.loadVersions[name], nil
@@ -961,7 +974,12 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 			uint64(len(image.Memory)) > maxGuestImageMemory-r.imageBytes-stagedBytes {
 			return failed(fmt.Errorf("guest ELF memory budget exceeded while staging %s", library.name))
 		}
+		initializers, err := readProcessELFInitializers(library.data, image, false)
+		if err != nil {
+			return failed(fmt.Errorf("read %s initializer/finalizer metadata: %w", library.name, err))
+		}
 		library.image = image
+		library.initializers = initializers
 		stagedBytes += uint64(len(image.Memory))
 		base = alignUp(image.Base+image.MaxVAddr+0x10000, pageSize)
 	}
@@ -983,6 +1001,7 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 			library.image.SONAME = library.name
 		}
 		r.libraryNeeded[library.name] = append([]string(nil), library.needed...)
+		r.libraryInitializers[library.name] = library.initializers
 		r.loadVersions[library.name] = 0
 		r.jniLoaded[library.name] = false
 		r.image = library.image
@@ -1017,6 +1036,7 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 		if err != nil {
 			return nil, 0, err
 		}
+		r.pinLibraryScope(name)
 		return r.loaded[name], version, nil
 	}
 	return r.loaded[name], r.loadVersions[name], nil
@@ -1237,6 +1257,22 @@ func (r *Guest) indexNativeSymbols(library string, image *Image) {
 		owners := append(r.nativeSymbols[symbol], loadedNativeSymbol{Entry: entry, Library: library})
 		sort.Slice(owners, func(i, j int) bool { return owners[i].Library < owners[j].Library })
 		r.nativeSymbols[symbol] = owners
+	}
+}
+
+func (r *Guest) unindexNativeSymbols(library string) {
+	for symbol, owners := range r.nativeSymbols {
+		retained := owners[:0]
+		for _, owner := range owners {
+			if owner.Library != library {
+				retained = append(retained, owner)
+			}
+		}
+		if len(retained) == 0 {
+			delete(r.nativeSymbols, symbol)
+		} else {
+			r.nativeSymbols[symbol] = retained
+		}
 	}
 }
 
