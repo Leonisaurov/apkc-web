@@ -3070,3 +3070,21 @@ bytes; SHA-256 `64a461a46887d5e4193c2f123e92c850f9742c5964a8b01f5bf04f669f310785
 El cambio todavía no envía `SIGWINCH`, así que un programa que espera esa señal no se repinta aún.
 Faltan parser VT/ANSI, cursor/selección, señales generales y `termios` completo. Evidencia:
 [`docs/evidencia/229-termux-pty-resize-chromium.md`](evidencia/229-termux-pty-resize-chromium.md).
+
+## §629 — El proceso ARM64 suspendido observa el nuevo winsize
+
+El setter de resize actualizaba la PTY virtual, pero una ejecución enlazada ya suspendida mantenía
+su copia inicial de filas y columnas. Ahora `Guest.SetVirtualPTYWindowSize` también actualiza el
+`ProcessResult` vivo y las opciones del proceso enlazado. El siguiente `ioctl(TIOCGWINSZ)` devuelve
+la nueva medida y los `exec` futuros la heredan.
+
+`TestHostPTYResizeUpdatesSuspendedLinkedProcessWinsize`, `TestBionicPTYWindowSizeIoctlsUseGuestMemory`
+y toda la suite `nativearm64` pasan. La integración con la APK Termux oficial, su DSO, el bootstrap y
+la libc API 26 también pasa. El WASM de producción de 23.865.572 bytes ejecutó la suite de
+Chromium: **279 comprobaciones, cero fallos**. El panel dejó la PTY en 59×11 (`432×202 px`) y el
+teclado conservó la sesión activa.
+
+La lectura del proceso ARM64 suspendido se verifica con la prueba Go focal de `TIOCGWINSZ`; la
+corrida Chromium prueba el resize y la entrada en la sesión Termux, no una llamada de `ioctl` hecha
+por Bash. Aún no se entrega `SIGWINCH`; señales POSIX, VT/ANSI y `termios` completo siguen pendientes.
+Detalle: [`docs/evidencia/230-termux-live-process-winsize.md`](evidencia/230-termux-live-process-winsize.md).

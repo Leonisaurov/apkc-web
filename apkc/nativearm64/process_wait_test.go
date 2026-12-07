@@ -57,6 +57,58 @@ func TestLinkedProcessExecutionResumesPselect6AfterPTYInput(t *testing.T) {
 	}
 }
 
+func TestHostPTYResizeUpdatesSuspendedLinkedProcessWinsize(t *testing.T) {
+	guest, err := NewGuest(34)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd, err := guest.OpenVirtualPTY()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := guest.fileDescriptors[fd]
+	result := &ProcessResult{terminal: true, terminalRows: 37, terminalColumns: 113}
+	process := &LinkedProcess{linkOptions: ProcessLinkOptions{Terminal: true, TerminalRows: 37, TerminalColumns: 113}}
+	execution := &LinkedProcessExecution{process: process, result: result}
+	file.pty.shell = &virtualShellSession{terminal: true, terminalRows: 37, terminalColumns: 113,
+		linkedExecution: execution}
+
+	memory := NewMemory()
+	if err := memory.Map(0x1000, make([]byte, 8)); err != nil {
+		t.Fatal(err)
+	}
+	cpu := NewCPU(memory)
+	if got := processIoctl(cpu, result, 0, guestTIOCGWINSZ, 0x1000); got != 0 {
+		t.Fatalf("initial TIOCGWINSZ=%#x; want success", got)
+	}
+	var winsize [8]byte
+	if err := memory.Read(0x1000, winsize[:]); err != nil {
+		t.Fatal(err)
+	}
+	if rows, columns := binary.LittleEndian.Uint16(winsize[0:2]), binary.LittleEndian.Uint16(winsize[2:4]); rows != 37 || columns != 113 {
+		t.Fatalf("initial linked process winsize=%dx%d; want 113x37", columns, rows)
+	}
+
+	if err := guest.SetVirtualPTYWindowSize(fd, 31, 97, 776, 496); err != nil {
+		t.Fatalf("resize active PTY: %v", err)
+	}
+	if got := processIoctl(cpu, result, 0, guestTIOCGWINSZ, 0x1000); got != 0 {
+		t.Fatalf("TIOCGWINSZ after resize=%#x; want success", got)
+	}
+	if err := memory.Read(0x1000, winsize[:]); err != nil {
+		t.Fatal(err)
+	}
+	if rows, columns := binary.LittleEndian.Uint16(winsize[0:2]), binary.LittleEndian.Uint16(winsize[2:4]); rows != 31 || columns != 97 {
+		t.Fatalf("resized linked process winsize=%dx%d; want 97x31", columns, rows)
+	}
+	if file.pty.shell.terminalRows != 31 || file.pty.shell.terminalColumns != 97 ||
+		process.linkOptions.TerminalRows != 31 || process.linkOptions.TerminalColumns != 97 {
+		t.Fatalf("resize did not reach shell/future exec state: shell=%dx%d options=%dx%d",
+			file.pty.shell.terminalColumns, file.pty.shell.terminalRows,
+			process.linkOptions.TerminalColumns, process.linkOptions.TerminalRows)
+	}
+}
+
 func TestProcessPselect6ZeroTimeoutPollDoesNotSuspendPTY(t *testing.T) {
 	memory := NewMemory()
 	if err := memory.Map(0x2000, make([]byte, 8)); err != nil {

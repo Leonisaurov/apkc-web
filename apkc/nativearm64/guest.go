@@ -5136,6 +5136,20 @@ func (r *Guest) SetVirtualPTYWindowSize(fd int, rows, columns, xPixels, yPixels 
 	file.pty.columns = columns
 	file.pty.xPixels = xPixels
 	file.pty.yPixels = yPixels
+	if session := file.pty.shell; session != nil {
+		session.terminalRows = rows
+		session.terminalColumns = columns
+		if execution := session.linkedExecution; execution != nil {
+			if execution.result != nil {
+				execution.result.terminalRows = rows
+				execution.result.terminalColumns = columns
+			}
+			if execution.process != nil {
+				execution.process.linkOptions.TerminalRows = rows
+				execution.process.linkOptions.TerminalColumns = columns
+			}
+		}
+	}
 	return nil
 }
 
