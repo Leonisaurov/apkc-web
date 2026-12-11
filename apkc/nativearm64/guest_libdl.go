@@ -254,6 +254,7 @@ func (r *Guest) unloadLibrary(name string) error {
 		return fmt.Errorf("unmap %q after dlclose: %w", name, err)
 	}
 	r.releaseEmutlsImage(image)
+	r.releaseNativeTLSImage(image)
 	delete(r.loaded, name)
 	delete(r.libraryNeeded, name)
 	delete(r.libraryInitializers, name)
