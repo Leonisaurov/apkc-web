@@ -753,7 +753,7 @@ func (r *Guest) LoadELF(data []byte) (*Image, error) {
 		return nil, fmt.Errorf("guest ELF memory budget exceeded: requested %d bytes, %d remain",
 			len(img.Memory), r.remainingImageMemory())
 	}
-	if err := r.memory.Map(img.Base+img.MinVAddr, img.Memory); err != nil {
+	if err := r.memory.MapImage(img); err != nil {
 		return nil, err
 	}
 	r.image = img
@@ -1046,7 +1046,7 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 		}
 	}
 	for _, library := range order {
-		if err := r.memory.Map(library.image.Base+library.image.MinVAddr, library.image.Memory); err != nil {
+		if err := r.memory.MapImage(library.image); err != nil {
 			return failed(fmt.Errorf("map %s: %w", library.name, err))
 		}
 	}
@@ -1198,6 +1198,42 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 		r.systemProfile.HasLibrary(requirement.Library) && resolvableGuestImport(symbol) &&
 		!profileLibdl {
 		return r.stub(symbol), true, nil
+	}
+	// Android API 23+ searches the local group breadth-first in DT_NEEDED order.
+	// Apply this to a verified platform graph, not an arbitrary APK claiming to be
+	// a platform DSO. Exact version/provider restrictions remain in effect.
+	if r.systemProfile.strict() && r.systemProfile.HasLibrary(current.name) {
+		queue := append([]string(nil), current.needed...)
+		seen := map[string]bool{}
+		for len(queue) != 0 {
+			name := queue[0]
+			queue = queue[1:]
+			if seen[name] || !r.systemProfile.HasLibrary(name) {
+				continue
+			}
+			seen[name] = true
+			image, deps := r.loaded[name], r.libraryNeeded[name]
+			if node := pending[name]; node != nil {
+				image, deps = node.image, node.needed
+			}
+			queue = append(queue, deps...)
+			if image == nil {
+				continue
+			}
+			if requirement.Library != "" && image.SONAME != requirement.Library {
+				continue
+			}
+			if definition, ok := ResolveDynamicImport(requirement, image); ok && definition.Address != 0 {
+				return definition.Address, true, nil
+			}
+		}
+		if resolvableGuestImport(symbol) && !profileLibdl {
+			return r.stub(symbol), true, nil
+		}
+		if requirement.Binding == elf.STB_WEAK {
+			return 0, true, nil
+		}
+		return 0, false, nil
 	}
 	var matches []uint64
 	seenLibraries := map[string]bool{}
