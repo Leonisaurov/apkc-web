@@ -504,13 +504,33 @@ func dynamicRelocationTables(img *Image, dynamic dynamicInfo) ([]relaTable, []by
 		return nil, nil, fmt.Errorf("unsupported ELF REL relocation table")
 	}
 	const (
-		dtRelrSz  elf.DynTag = 35
-		dtRelr    elf.DynTag = 36
-		dtRelrEnt elf.DynTag = 37
+		dtRelrSz         elf.DynTag = 35
+		dtRelr           elf.DynTag = 36
+		dtRelrEnt        elf.DynTag = 37
+		dtAndroidRelr    elf.DynTag = 0x6fffe000
+		dtAndroidRelrSz  elf.DynTag = 0x6fffe001
+		dtAndroidRelrEnt elf.DynTag = 0x6fffe003
 	)
 	relrAddress, hasRELR := dynamic[dtRelr]
 	relrSize, hasRELRSize := dynamic[dtRelrSz]
 	relrEntrySize, hasRELREntrySize := dynamic[dtRelrEnt]
+	// Android's original RELR tags describe the same encoding. Do not silently
+	// ignore them or apply both streams (which would add the load bias twice).
+	androidAddress, hasAndroidAddress := dynamic[dtAndroidRelr]
+	androidSize, hasAndroidSize := dynamic[dtAndroidRelrSz]
+	androidEntry, hasAndroidEntry := dynamic[dtAndroidRelrEnt]
+	if hasAndroidAddress || hasAndroidSize || hasAndroidEntry {
+		if !hasAndroidAddress || !hasAndroidSize || !hasAndroidEntry {
+			return nil, nil, fmt.Errorf("incomplete Android RELR dynamic table")
+		}
+		if hasRELR || hasRELRSize || hasRELREntrySize {
+			if !hasRELR || !hasRELRSize || !hasRELREntrySize || relrAddress != androidAddress || relrSize != androidSize || relrEntrySize != androidEntry {
+				return nil, nil, fmt.Errorf("conflicting ELF and Android RELR dynamic tables")
+			}
+		}
+		relrAddress, relrSize, relrEntrySize = androidAddress, androidSize, androidEntry
+		hasRELR, hasRELRSize, hasRELREntrySize = true, true, true
+	}
 	var relrData []byte
 	if hasRELR || hasRELRSize || hasRELREntrySize {
 		if !hasRELR || !hasRELRSize || !hasRELREntrySize {
