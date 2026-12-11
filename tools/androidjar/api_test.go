@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -99,5 +102,58 @@ func TestArscMinimo(t *testing.T) {
 	// el paquete declara tres tipos con entradas
 	if len(b) < 300 {
 		t.Errorf("tabla de %d bytes: no parece tener paquete", len(b))
+	}
+}
+
+func TestD18GeneratedJarJavac(t *testing.T) {
+	javac, e := exec.LookPath("javac")
+	if e != nil {
+		t.Skip("javac unavailable")
+	}
+	signature := `package demo {
+  public class First {
+    method public demo.Outer.Inner nested();
+  }
+  public class Outer {
+    ctor public Outer();
+    method public <T extends demo.Outer> T find(int);
+    method public static void spread(float...);
+  }
+  public static class Outer.Inner extends demo.Outer {
+    ctor public Outer.Inner();
+  }
+  public class Generic<T extends demo.Outer> {
+    method public T[] array();
+    field public T element;
+  }
+}`
+	a, e := leeAPI(strings.NewReader(signature))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if a.clases["demo.First"].metodos[0].desc != "()Ldemo/Outer$Inner;" {
+		t.Fatal(a.clases["demo.First"].metodos[0].desc)
+	}
+	g := a.clases["demo.Generic"]
+	if g.metodos[0].desc != "()[Ldemo/Outer;" || g.campos[0].desc != "Ldemo/Outer;" {
+		t.Fatalf("generic erasure: %v %v", g.metodos[0].desc, g.campos[0].desc)
+	}
+	dir := t.TempDir()
+	jar := filepath.Join(dir, "test.jar")
+	var classes []*apiClase
+	for _, name := range a.orden {
+		classes = append(classes, a.clases[name])
+	}
+	if e = escribeJar(jar, classes, a.clases, nil, "", ""); e != nil {
+		t.Fatal(e)
+	}
+	java := `import demo.*; class Probe { Outer.Inner f(First x,Outer y) { Outer.spread(1f,2f); Outer.Inner n=x.nested(); return y.find(1); } }`
+	file := filepath.Join(dir, "Probe.java")
+	if e = os.WriteFile(file, []byte(java), 0600); e != nil {
+		t.Fatal(e)
+	}
+	cmd := exec.Command(javac, "--release", "8", "-classpath", jar, "-d", dir, file)
+	if out, e := cmd.CombinedOutput(); e != nil {
+		t.Fatalf("javac %v: %s", e, out)
 	}
 }

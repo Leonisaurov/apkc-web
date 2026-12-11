@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 )
 
 type poolBuilder struct {
@@ -206,10 +207,37 @@ func claseDeStub(c *apiClase, todas map[string]*apiClase) ([]byte, error) {
 		cuerpos = append(cuerpos, u2be(uint16(acc))...)
 		cuerpos = append(cuerpos, u2be(uint16(p.utf8(m.nombre)))...)
 		cuerpos = append(cuerpos, u2be(uint16(p.utf8(m.desc)))...)
-		cuerpos = append(cuerpos, u2be(0)...)
+		if m.signature != "" {
+			cuerpos = append(cuerpos, u2be(1)...)
+			cuerpos = append(cuerpos, attr(p, "Signature", u2be(uint16(p.utf8(m.signature))))...)
+		} else {
+			cuerpos = append(cuerpos, u2be(0)...)
+		}
 		nMetodos++
 	}
 
+	// InnerClasses is required for javac to resolve Outer.Inner syntax and static nesting.
+	var nested []*apiClase
+	for _, x := range todas {
+		if j := strings.LastIndex(x.interno, "$"); j >= 0 && (x == c || x.interno[:j] == c.interno) {
+			nested = append(nested, x)
+		}
+	}
+	sort.Slice(nested, func(i, j int) bool { return nested[i].interno < nested[j].interno })
+	var attrs []byte
+	numAttrs := uint16(0)
+	if len(nested) > 0 {
+		body := u2be(uint16(len(nested)))
+		for _, x := range nested {
+			j := strings.LastIndex(x.interno, "$")
+			body = append(body, u2be(uint16(p.clase(x.interno)))...)
+			body = append(body, u2be(uint16(p.clase(x.interno[:j])))...)
+			body = append(body, u2be(uint16(p.utf8(x.interno[j+1:])))...)
+			body = append(body, u2be(x.innerAccess)...)
+		}
+		attrs = attr(p, "InnerClasses", body)
+		numAttrs = 1
+	}
 	out := []byte{0xca, 0xfe, 0xba, 0xbe}
 	out = append(out, u2be(0)...)
 	out = append(out, u2be(52)...)
@@ -225,7 +253,8 @@ func claseDeStub(c *apiClase, todas map[string]*apiClase) ([]byte, error) {
 	out = append(out, campos...)
 	out = append(out, u2be(uint16(nMetodos))...)
 	out = append(out, cuerpos...)
-	out = append(out, u2be(0)...) // atributos de clase
+	out = append(out, u2be(numAttrs)...)
+	out = append(out, attrs...)
 	return out, nil
 }
 
