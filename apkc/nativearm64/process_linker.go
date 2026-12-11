@@ -309,6 +309,8 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 				return fmt.Errorf("resolve Android system dependency %s from %s using %s: %w",
 					needed, requester.SONAME, options.SystemProfile.Identity(), err)
 			}
+		} else if isGuestSystemLibrary(needed) && !legacyGuestPlatformLibrary(needed) {
+			return fmt.Errorf("%s requires Android system library %s; no system profile is configured", requester.SONAME, needed)
 		} else if options.OpenLibrary == nil {
 			return fmt.Errorf("%s needs %s, but no guest library opener is configured", requester.SONAME, needed)
 		} else {
