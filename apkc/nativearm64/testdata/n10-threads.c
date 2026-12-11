@@ -75,3 +75,4 @@ __attribute__((visibility("default"))) u64 n10_probe(void) {
 __attribute__((visibility("default"))) u64 n10_child(void *p) { (void)p; return 42; }
 __attribute__((visibility("default"))) u64 n10_infinite(void *p) { (void)p;for(;;) __asm__ volatile("nop"); }
 __attribute__((visibility("default"))) u64 n10_futex_waiter(void *p) {return (u64)futex(p,128,0);}
+__attribute__((visibility("default"))) u64 n10_mutex_worker(void *p) {if(pthread_mutex_lock(p)||pthread_mutex_unlock(p))return 99;return 42;}

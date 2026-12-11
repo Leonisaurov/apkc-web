@@ -22,6 +22,13 @@ const (
 	guestThreadExited
 )
 
+// Bionic API26 pthread_mutexattr_t uses the low four bits for the type.
+// The scheduler owns each mutex and tracks recursive acquisitions.
+type guestMutex struct {
+	owner       uint64
+	kind, depth uint32
+}
+
 type guestThreadWait struct {
 	kind                   string
 	address, result, mutex uint64
@@ -256,8 +263,9 @@ func (r *Guest) refreshThreads() error {
 			r.unblockThread(c)
 			c.X[0] = 0 // defer reaping until iteration ends
 		case "mutex", "cond-relock":
-			if r.pthreadMutexes[w.address] == 0 {
-				r.pthreadMutexes[w.address] = r.threadID(c)
+			if m := r.pthreadMutexes[w.address]; m.owner == 0 {
+				m.owner, m.depth = r.threadID(c), 1
+				r.pthreadMutexes[w.address] = m
 				r.unblockThread(c)
 				c.X[0] = 0
 			}
@@ -434,47 +442,87 @@ func (r *Guest) threadImport(c *CPU, name string) (bool, error) {
 		if _, err := r.memory.ReadUint(x0, 1); err != nil {
 			return true, err
 		}
-		owner := r.pthreadMutexes[x0]
+		m, exists := r.pthreadMutexes[x0]
 		switch name {
 		case "pthread_mutex_init":
+			var kind uint32
 			if x1 != 0 {
-				return true, fmt.Errorf("non-default pthread mutex attributes not supported")
+				v, err := r.memory.ReadUint(x1, 4)
+				if err != nil {
+					return true, err
+				}
+				// Reject shared/robust/unsupported flags rather than silently erase them.
+				if v > 2 {
+					c.X[0] = 22
+					break
+				}
+				kind = uint32(v)
 			}
-			if owner != 0 {
+			if m.owner != 0 {
 				c.X[0] = 16
 				break
 			}
-			if _, exists := r.pthreadMutexes[x0]; !exists && len(r.pthreadMutexes) >= 4096 {
+			if !exists && len(r.pthreadMutexes) >= 4096 {
 				return true, fmt.Errorf("guest mutex limit")
 			}
-			r.pthreadMutexes[x0] = 0
+			r.pthreadMutexes[x0] = guestMutex{kind: kind}
 			c.X[0] = 0
 		case "pthread_mutex_destroy":
-			if owner != 0 {
+			if m.owner != 0 {
 				c.X[0] = 16
 				break
 			}
 			delete(r.pthreadMutexes, x0)
 			c.X[0] = 0
 		case "pthread_mutex_unlock":
-			if owner != id {
+			if m.owner != id || m.depth == 0 {
 				c.X[0] = 1
 				break
 			}
-			r.pthreadMutexes[x0] = 0
+			m.depth--
+			if m.depth == 0 {
+				m.owner = 0
+			}
+			r.pthreadMutexes[x0] = m
 			c.X[0] = 0
 		default:
-			if owner != 0 {
-				if owner == id || name == "pthread_mutex_trylock" {
+			if m.owner != 0 {
+				if m.owner == id && m.kind == 1 {
+					if m.depth == 65535 {
+						c.X[0] = 11
+						break
+					}
+					m.depth++
+					r.pthreadMutexes[x0] = m
+					c.X[0] = 0
+					break
+				}
+				if name == "pthread_mutex_trylock" || m.owner == id {
 					c.X[0] = 16
+					if name != "pthread_mutex_trylock" && m.kind == 2 {
+						c.X[0] = 35
+					}
 					break
 				}
 				return true, r.blockThread(c, guestThreadWait{kind: "mutex", address: x0})
 			}
-			if _, exists := r.pthreadMutexes[x0]; !exists && len(r.pthreadMutexes) >= 4096 {
+			if !exists && len(r.pthreadMutexes) >= 4096 {
 				return true, fmt.Errorf("guest mutex limit")
 			}
-			r.pthreadMutexes[x0] = id
+			// Recognize Bionic's static recursive/error-check initializers.
+			if !exists && r.bionicStackPointer != 0 {
+				v, err := r.memory.ReadUint(x0, 2)
+				if err != nil {
+					return true, err
+				}
+				if v == 0x4000 {
+					m.kind = 1
+				} else if v == 0x8000 {
+					m.kind = 2
+				}
+			}
+			m.owner, m.depth = id, 1
+			r.pthreadMutexes[x0] = m
 			c.X[0] = 0
 		}
 	case "pthread_cond_init", "pthread_cond_destroy", "pthread_cond_signal", "pthread_cond_broadcast":
@@ -526,7 +574,7 @@ func (r *Guest) threadImport(c *CPU, name string) (bool, error) {
 		}
 		c.X[0] = 0
 	case "pthread_cond_wait":
-		if x0 == 0 || x1 == 0 || r.pthreadMutexes[x1] != id {
+		if x0 == 0 || x1 == 0 || r.pthreadMutexes[x1].owner != id || r.pthreadMutexes[x1].depth != 1 {
 			c.X[0] = 22
 			break
 		}
@@ -536,7 +584,9 @@ func (r *Guest) threadImport(c *CPU, name string) (bool, error) {
 			c.X[0] = 22
 			break
 		}
-		r.pthreadMutexes[x1] = 0
+		m := r.pthreadMutexes[x1]
+		m.owner, m.depth = 0, 0
+		r.pthreadMutexes[x1] = m
 		return true, r.blockThread(c, guestThreadWait{kind: "cond", address: x0, mutex: x1})
 	default:
 		return false, nil

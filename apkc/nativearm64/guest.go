@@ -598,7 +598,7 @@ type Guest struct {
 	pthreadValues         map[uint32]uint64
 	nextPthreadKey        uint32
 	freePthreadKeys       []uint32
-	pthreadMutexes        map[uint64]uint64
+	pthreadMutexes        map[uint64]guestMutex
 	threads               guestThreadScheduler
 	emulatedTLS           map[emutlsKey]emutlsAllocation
 	emulatedTLSBytes      uint64
@@ -681,7 +681,7 @@ func NewGuest(api int) (*Guest, error) {
 		finiDone: map[string]bool{}, finiProgress: map[string]guestFiniProgress{},
 		dlopenReferences: map[string]uint32{},
 		pthreadKeys:      map[uint32]uint64{}, pthreadValues: map[uint32]uint64{}, nextPthreadKey: 1,
-		pthreadMutexes: map[uint64]uint64{},
+		pthreadMutexes: map[uint64]guestMutex{},
 		nativeSymbols:  map[string][]loadedNativeSymbol{}, nativeMethodCache: map[nativeMethodKey]NativeMethod{},
 		jniMethodIDs: map[uint64]jniMethodID{}, jniMethodByKey: map[jniMethodKey]uint64{},
 		jniFieldIDs: map[uint64]jniFieldID{}, jniFieldByKey: map[jniFieldKey]uint64{},

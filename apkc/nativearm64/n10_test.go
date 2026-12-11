@@ -188,3 +188,64 @@ func TestN10RealBionicWake(t *testing.T) {
 	}
 	t.Logf("actual Bionic cond_signal -> SVC futex -> guest wake: %+v", g.threads)
 }
+
+// Reproduce the original Godot constructor: real Bionic attribute bytes
+// (type 1), then acquire twice and ensure another guest thread cannot enter
+// until both acquisitions are released.
+func TestN10RecursiveMutex(t *testing.T) {
+	g, img := n10Guest(t, true)
+	p, e := g.allocate(64)
+	if e != nil {
+		t.Fatal(e)
+	}
+	call := func(name string, args ...uint64) uint64 {
+		t.Helper()
+		v, e := g.Call(g.stub(name), args, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return v
+	}
+	if e = g.memory.WriteUint(p+16, 8, 1); e != nil {
+		t.Fatal(e)
+	}
+	if call("pthread_mutex_init", p, p+16) != 0 || call("pthread_mutex_lock", p) != 0 || call("pthread_mutex_trylock", p) != 0 {
+		t.Fatal("recursive acquisition")
+	}
+	if m := g.pthreadMutexes[p]; m.depth != 2 || m.kind != 1 {
+		t.Fatal(m)
+	}
+	if call("pthread_create", p+24, 0, img.ExportedSymbols["n10_mutex_worker"], p) != 0 {
+		t.Fatal("create")
+	}
+	id, e := g.memory.ReadUint(p+24, 8)
+	if e != nil {
+		t.Fatal(e)
+	}
+	call("sched_yield")
+	if g.threadByID(id).state != guestThreadBlocked {
+		t.Fatal("worker must block")
+	}
+	if call("pthread_mutex_unlock", p) != 0 {
+		t.Fatal("unlock 1")
+	}
+	call("sched_yield")
+	if g.threadByID(id).state != guestThreadBlocked {
+		t.Fatal("partial unlock released owner")
+	}
+	if call("pthread_mutex_unlock", p) != 0 || call("pthread_join", id, p+32) != 0 {
+		t.Fatal("unlock 2/join")
+	}
+	if v, e := g.memory.ReadUint(p+32, 8); v != 42 || e != nil {
+		t.Fatal(v, e)
+	}
+	if call("pthread_mutex_destroy", p) != 0 {
+		t.Fatal("destroy")
+	}
+	if e = g.memory.WriteUint(p+16, 8, 2); e != nil {
+		t.Fatal(e)
+	}
+	if call("pthread_mutex_init", p, p+16) != 0 || call("pthread_mutex_lock", p) != 0 || call("pthread_mutex_lock", p) != 35 || call("pthread_mutex_unlock", p) != 0 {
+		t.Fatal("error-check mutex")
+	}
+}
