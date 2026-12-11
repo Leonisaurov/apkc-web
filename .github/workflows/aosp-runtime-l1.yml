@@ -23,6 +23,7 @@ jobs:
           S="$RUNNER_TEMP/zlib"
           git clone --depth 1 --branch "$TAG" "$URL" "$S"
           git -C "$S" rev-parse HEAD | tee "$E/source-commit.txt"
+          grep -qx 92127dd26b3d617becd49d8a5789d9228a061275 "$E/source-commit.txt"
           printf '%s\n%s\n' "$URL" "$TAG" > "$E/source-ref.txt"
           git -C "$S" ls-files -z | (cd "$S"; xargs -0 sha256sum) > "$E/source.sha256"
           for f in NOTICE LICENSE README Android.bp Android.mk zlib.h; do
@@ -30,7 +31,13 @@ jobs:
           done
           test -s "$E/NOTICE" || test -s "$E/LICENSE"
           NDK="$ANDROID_HOME/ndk/27.2.12479018"
-          if ! test -d "$NDK"; then sdkmanager 'ndk;27.2.12479018'; fi
+          if ! test -d "$NDK"; then
+            curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$RUNNER_TEMP/ndk.zip"
+            sha256sum "$RUNNER_TEMP/ndk.zip" > "$E/ndk-download.sha256"
+            unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP"
+            NDK="$RUNNER_TEMP/android-ndk-r27c"
+          fi
+          grep -q "Pkg.Revision = 27.2.12479018" "$NDK/source.properties"
           CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           "$CC" --version | tee "$E/compiler.txt"
           cp "$NDK/source.properties" "$E/ndk.properties"
