@@ -326,11 +326,11 @@ func (profile *AndroidGuestSystemProfile) LibraryNames() []string {
 
 // validProfileSONAME permits only a single portable library basename.
 func validProfileSONAME(name string) bool {
-	if len(name) < 7 || len(name) > 255 || !strings.HasPrefix(name, "lib") || !strings.HasSuffix(name, ".so") {
+	if len(name) < 7 || len(name) > 255 || !(strings.HasPrefix(name, "lib") || strings.HasPrefix(name, "android.") || name == "ld-android.so") || !strings.HasSuffix(name, ".so") {
 		return false
 	}
 	for _, c := range name {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.' || c == '+') {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.' || c == '+' || c == '@') {
 			return false
 		}
 	}
