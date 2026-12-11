@@ -42,7 +42,9 @@ def parse(path):
         k=get();op=tokens[i]
         if op=="{":
             v=val()
-            if "name" in v:mods[v["name"]]=v
+            if "name" in v and (k.startswith("cc_") or k=="genrule"):
+                assert v["name"] not in mods,(k,v["name"])
+                mods[v["name"]]=v
         elif op=="=":get();env[k]=expr()
         elif op=="+":get();assert get()=="=";env[k]+=expr()
         else:raise ValueError((k,op))
@@ -81,7 +83,7 @@ def flags_for(cfg,root):
         else:continue
         flags+=["-I"+str(q)]
     return flags
-BASE=["-O2","-g0","-fPIC","-ffunction-sections","-fdata-sections","-fno-vectorize","-fno-slp-vectorize","-Wno-error","-I"+str(L),"-I"+str(L/"include"),"-I"+str(L/"arch-arm64/include"),"-I"+str(L/"kernel/uapi"),"-I"+str(L/"kernel/uapi/asm-arm64"),"-I"+str(L/"kernel/android/uapi"),"-I"+str(B/"libstdc++/include"),"-I"+str(J/"include"),"-I"+str(T/"generated"),"-I"+str(S/"include"),"-D_LIBC=1","-D__ANDROID_API__=26","-DPLATFORM_SDK_VERSION=26"]
+BASE=["-O2","-g0","-fPIC","-ffunction-sections","-fdata-sections","-fno-vectorize","-fno-slp-vectorize","-Wno-error","-I"+str(L),"-I"+str(L/"include"),"-I"+str(L/"arch-arm64/include"),"-I"+str(L/"kernel/uapi"),"-I"+str(L/"kernel/uapi/asm-arm64"),"-I"+str(L/"kernel/android/uapi"),"-I"+str(B/"libstdc++/include"),"-I"+str(J/"include"),"-I"+str(T/"generated"),"-I"+str(S/"include"),"-I"+str(S/"libcutils/include"),"-D_LIBC=1","-D__ANDROID_API__=26","-DPLATFORM_SDK_VERSION=26"]
 def compile_module(name,root,files,flags,config=None):
     d=E/"modules"/name;d.mkdir(parents=True,exist_ok=True);o=T/"obj"/name;o.mkdir(parents=True,exist_ok=True)
     def one(item):
@@ -108,21 +110,21 @@ def compile_module(name,root,files,flags,config=None):
     print(name,len(good),len(r),flush=True)
     return {"name":name,"compiled":len(good),"total":len(r),"archive":str(archive) if good else None,"objects":r}
 env,mods=parse(L/"Android.bp")
-names=["libc_stack_protector","libc_init_static","libc_tzcode","libc_dns","libc_freebsd","libc_freebsd_large_stack","libc_netbsd","libc_openbsd_ndk","libc_openbsd_large_stack","libc_openbsd","libc_gdtoa","libc_bionic","libc_bionic_ndk","libc_pthread","libc_syscalls","libc_malloc","libstdc++","libc"]
+names=["libc_stack_protector","libc_init_static","libc_tzcode","libc_dns","libc_freebsd","libc_freebsd_large_stack","libc_netbsd","libc_openbsd_ndk","libc_openbsd_large_stack","libc_openbsd","libc_gdtoa","libc_bionic","libc_bionic_ndk","libc_pthread","libc_syscalls","libc_malloc","libstdc++","libc_common","libc"]
 results=[]
 for n in names:
     m=mods[n];cfg=select(m,n=="libc");files=expand(L,cfg.get("srcs",[]));exclude=set(expand(L,cfg.get("exclude_srcs",[])));files=[x for x in files if x not in exclude]
-    if n=="libc":files=list(dict.fromkeys(files+env["libc_common_src_files"]))
     assert files,n
     flags=["-fstack-protector-strong","-U_FORTIFY_SOURCE"]+flags_for(cfg,L)
     results.append(compile_module(n,L,files,flags,cfg))
 # Jemalloc platform module uses actual Android.bp lists and Android defaults, not libc from NDK.
 je,jmods=parse(J/"Android.bp")
 cfg=select(jmods["jemalloc_defaults"]);m=select(jmods["libjemalloc"])
-flags=flags_for(cfg,J)+flags_for(m,J)
+pv=jmods["jemalloc_defaults"]["product_variables"]["malloc_not_svelte"]
+flags=flags_for(cfg,J)+flags_for(m,J)+flags_for(pv,J)
 flags=[str(B/"libc/private/libc_logging.h") if x=="bionic/libc/private/libc_logging.h" else x for x in flags]
-flags+=["-DJEMALLOC_TCACHE","-I"+str(J/"src"),"-I"+str(J/"include"),"-U_LIBC","-U_FORTIFY_SOURCE"]
-results.append(compile_module("libjemalloc",J,expand(J,m["srcs"]),flags,{"defaults":cfg,"module":m}))
+flags+=["-I"+str(J/"src"),"-I"+str(J/"include"),"-U_LIBC","-U_FORTIFY_SOURCE"]
+results.append(compile_module("libjemalloc",J,expand(J,m["srcs"]),flags,{"defaults":cfg,"module":m,"malloc_not_svelte":pv}))
 (E/"module-results.json").write_text(json.dumps(results,indent=2))
 # Only a complete set is eligible for final link. Build shared libc without SDK CRT or libc.
 needed=[r for r in results if r["name"]!="libc_init_static"]
