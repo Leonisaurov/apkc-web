@@ -95,6 +95,12 @@ func decodeAndroidAPS2(data []byte) ([]byte, error) {
 			if e != nil {
 				return nil, e
 			}
+			// Bionic applies a grouped addend delta once per group, not once
+			// per relocation. All entries in this group share the new addend.
+			addend, e = add(addend, addDelta)
+			if e != nil {
+				return nil, e
+			}
 		}
 		for i := int64(0); i < size; i++ {
 			if flags&2 == 0 {
@@ -119,12 +125,10 @@ func decodeAndroidAPS2(data []byte) ([]byte, error) {
 			if info < 0 {
 				return nil, fmt.Errorf("negative APS2 relocation info")
 			}
-			if flags&8 != 0 {
-				if flags&4 == 0 {
-					addDelta, e = read()
-					if e != nil {
-						return nil, e
-					}
+			if flags&8 != 0 && flags&4 == 0 {
+				addDelta, e = read()
+				if e != nil {
+					return nil, e
 				}
 				addend, e = add(addend, addDelta)
 				if e != nil {
