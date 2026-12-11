@@ -1,4 +1,4 @@
-name: Native ARM64 N4
+name: Native ARM64 N5
 on:
   push:
     branches: [chatgpt/native-development]
@@ -14,13 +14,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: d542ccbedb7ecc5d56d984f52548c7480ea1066d
+          ref: 284d42548bf44d356229444a9a1995acc9dc956d
           path: emulator-n1
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: a919057b5a77ba8eea20848e234e0267171ed380
+          ref: 173eea23c1f8fcd63cb7e4c029493189b108fe02
           path: emulator-native-n1
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -42,7 +42,15 @@ jobs:
           node-version: '22'
       - name: Materialize exact companion branch (no gitlink changes)
         run: |
-          cp emulator-native-n1/preview.go emulator-n1/preview.go
+          mkdir -p evidence
+          git -C emulator-native-n1 fetch --depth=1 origin c49a99e08766376a3670bec0cbc231a8d8e80cbe
+          git -C emulator-native-n1 diff --no-ext-diff c49a99e08766376a3670bec0cbc231a8d8e80cbe HEAD -- preview.go previewvirtualfs.go > evidence/native-bridge.patch
+          test -s evidence/native-bridge.patch
+          git -C emulator-n1 apply --check "$PWD/evidence/native-bridge.patch"
+          git -C emulator-n1 apply "$PWD/evidence/native-bridge.patch"
+          grep -q aplicaColoresVistaD17 emulator-n1/preview.go
+          grep -q 'func (f filesystemVirtualDalvik) Readlink' emulator-n1/previewvirtualfs.go
+          git -C emulator-n1 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
           sh tools/materializar-emulador.sh . emulator-n1
           mkdir -p studio/apkc-emulador evidence
           cp emulator-n1/rom.json studio/apkc-emulador/
@@ -57,14 +65,14 @@ jobs:
           set -euo pipefail
           sh apkc/nativearm64/testdata/n3-build.sh "$RUNNER_TEMP/n3-fixtures" | tee evidence/n3-fixture.log
           echo "APKC_N3_FIXTURES=$RUNNER_TEMP/n3-fixtures" >> "$GITHUB_ENV"
-          curl -fsSL --retry 2 https://dl.google.com/android/repository/build-tools_r34-linux.zip -o "$RUNNER_TEMP/bt34.zip"
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/build-tools_r34-linux.zip -o "$RUNNER_TEMP/bt34.zip"
           unzip -q "$RUNNER_TEMP/bt34.zip" 'android-14/renderscript/lib/intermediates/arm64-v8a/*' -d "$RUNNER_TEMP/bt34"
           B="$RUNNER_TEMP/bt34/android-14/renderscript/lib/intermediates/arm64-v8a"
           echo "dba9e91341c1ac3213f939e8ea796c2ef08e8ceb8c46a2c33919902b7bdf66f6  $B/libc.so" | sha256sum -c -
           echo "06058af55fc85804d8a5f9b7b38ef726e22953e0a79b3b59cbcfad490872da85  $B/libm.so" | sha256sum -c -
           echo "APKC_ANDROID_BIONIC_LIBC_FIXTURE=$B/libc.so" >> "$GITHUB_ENV"
           echo "APKC_N3_LIBM_FIXTURE=$B/libm.so" >> "$GITHUB_ENV"
-          curl -fsSL --retry 2 'https://github.com/termux/termux-app/releases/download/v0.118.3/termux-app_v0.118.3+github-debug_arm64-v8a.apk' -o "$RUNNER_TEMP/termux.apk"
+          curl -fsSL --retry 3 'https://github.com/termux/termux-app/releases/download/v0.118.3/termux-app_v0.118.3+github-debug_arm64-v8a.apk' -o "$RUNNER_TEMP/termux.apk"
           echo "72fdb596045116bf5ba1b5bdf5b26fddb9acc0bd074ad9f2da9eb0ae85e83a4e  $RUNNER_TEMP/termux.apk" | sha256sum -c -
           python3 tools/nativeprofile/extract-termux.py "$RUNNER_TEMP/termux.apk" "$RUNNER_TEMP/termux" | tee evidence/termux-corpus.log
           echo "APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE=$RUNNER_TEMP/termux/update-alternatives" >> "$GITHUB_ENV"
@@ -74,13 +82,18 @@ jobs:
           set -o pipefail
           sh apkc/nativearm64/testdata/n4-build.sh "$RUNNER_TEMP/n4-fixtures" | tee evidence/n4-fixture.log
           echo "APKC_N4_FIXTURES=$RUNNER_TEMP/n4-fixtures" >> "$GITHUB_ENV"
+      - name: Compile modern and legacy APS2 fixtures
+        run: |
+          set -o pipefail
+          sh apkc/nativearm64/testdata/n5-build.sh "$RUNNER_TEMP/n5-fixtures" | tee evidence/n5-fixture.log
+          echo "APKC_N5_FIXTURES=$RUNNER_TEMP/n5-fixtures" >> "$GITHUB_ENV"
       - name: ARM64 ELF and JNI, Go and WASM
         run: |
           set -o pipefail
           cd apkc
           go test -count=1 -v ./nativearm64 | tee ../evidence/native.log
-          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
-          go test -count=1 -v -run '^TestN1NativeAPK' . | tee ../evidence/extraction.log
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestN5|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
+          go test -count=1 -v -run '^(TestN1NativeAPK|TestN5ROMReadlink)' . | tee ../evidence/extraction.log
       - name: Compile native and WASM
         run: |
           cd apkc
@@ -92,19 +105,19 @@ jobs:
           set -euo pipefail
           SDK="$RUNNER_TEMP/apkc-sdk34"
           mkdir -p "$SDK/platforms" "$RUNNER_TEMP/aosp" "$RUNNER_TEMP/stub"
-          curl -fsSL --retry 2 https://dl.google.com/android/repository/platform-34-ext7_r03.zip -o "$RUNNER_TEMP/platform34.zip"
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/platform-34-ext7_r03.zip -o "$RUNNER_TEMP/platform34.zip"
           unzip -q "$RUNNER_TEMP/platform34.zip" -d "$SDK/platforms"
           echo "APKC_ANDROID_JAR=$SDK/platforms/android-34/android.jar" >> "$GITHUB_ENV"
           echo "JAVAC17=$JAVA_HOME/bin/javac" >> "$GITHUB_ENV"
           base="https://android.googlesource.com/platform"
           tag=android-14.0.0_r75
-          curl -fsSL "$base/frameworks/base/+/refs/tags/$tag/core/api/current.txt?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/current.txt"
-          curl -fsSL "$base/libcore/+/refs/tags/$tag/api/current.txt?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/libcore-current.txt"
+          curl -fsSL --retry 3 "$base/frameworks/base/+/refs/tags/$tag/core/api/current.txt?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/current.txt"
+          curl -fsSL --retry 3 "$base/libcore/+/refs/tags/$tag/api/current.txt?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/libcore-current.txt"
           for f in public-final.xml attrs.xml attrs_manifest.xml; do
-            curl -fsSL "$base/frameworks/base/+/refs/tags/$tag/core/res/res/values/$f?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/$f"
+            curl -fsSL --retry 3 "$base/frameworks/base/+/refs/tags/$tag/core/res/res/values/$f?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/$f"
           done
-          curl -fsSL "$base/frameworks/base/+/refs/tags/$tag/NOTICE?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/NOTICE-frameworks-base"
-          curl -fsSL https://www.apache.org/licenses/LICENSE-2.0.txt -o "$RUNNER_TEMP/aosp/LICENSE"
+          curl -fsSL --retry 3 "$base/frameworks/base/+/refs/tags/$tag/NOTICE?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/NOTICE-frameworks-base"
+          curl -fsSL --retry 3 https://www.apache.org/licenses/LICENSE-2.0.txt -o "$RUNNER_TEMP/aosp/LICENSE"
           go -C tools/androidjar run . -in "$RUNNER_TEMP/aosp" -out "$RUNNER_TEMP/stub" -api 34 -tag "$tag" -notice "$RUNNER_TEMP/aosp/NOTICE-frameworks-base" -license "$RUNNER_TEMP/aosp/LICENSE"
           test -s "$RUNNER_TEMP/stub/android-stub-34.jar"
           sha256sum "$RUNNER_TEMP/stub/android-stub-34.jar" | tee evidence/reference-stub.sha256
@@ -120,7 +133,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n4-evidence
+          name: native-n5-evidence
           path: evidence/
   browser:
     runs-on: ubuntu-latest
@@ -130,13 +143,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: d542ccbedb7ecc5d56d984f52548c7480ea1066d
+          ref: 284d42548bf44d356229444a9a1995acc9dc956d
           path: emulator-n1
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: a919057b5a77ba8eea20848e234e0267171ed380
+          ref: 173eea23c1f8fcd63cb7e4c029493189b108fe02
           path: emulator-native-n1
           persist-credentials: false
       - uses: actions/setup-go@v5
@@ -149,18 +162,26 @@ jobs:
           java-version: '17'
       - name: Build laboratory and DEX fixture using SDK 34
         run: |
-          cp emulator-native-n1/preview.go emulator-n1/preview.go
+          mkdir -p evidence
+          git -C emulator-native-n1 fetch --depth=1 origin c49a99e08766376a3670bec0cbc231a8d8e80cbe
+          git -C emulator-native-n1 diff --no-ext-diff c49a99e08766376a3670bec0cbc231a8d8e80cbe HEAD -- preview.go previewvirtualfs.go > evidence/native-bridge.patch
+          test -s evidence/native-bridge.patch
+          git -C emulator-n1 apply --check "$PWD/evidence/native-bridge.patch"
+          git -C emulator-n1 apply "$PWD/evidence/native-bridge.patch"
+          grep -q aplicaColoresVistaD17 emulator-n1/preview.go
+          grep -q 'func (f filesystemVirtualDalvik) Readlink' emulator-n1/previewvirtualfs.go
+          git -C emulator-n1 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
           sh emulator-n1/laboratorio/preparar.sh "$PWD" "$PWD/dist"
           export ANDROID_HOME="$RUNNER_TEMP/apkc-sdk34"
           mkdir -p "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$RUNNER_TEMP/apkc-bt" evidence
-          curl -fsSL --retry 2 https://dl.google.com/android/repository/platform-34-ext7_r03.zip -o "$RUNNER_TEMP/platform34.zip"
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/platform-34-ext7_r03.zip -o "$RUNNER_TEMP/platform34.zip"
           unzip -q "$RUNNER_TEMP/platform34.zip" -d "$ANDROID_HOME/platforms"
-          curl -fsSL --retry 2 https://dl.google.com/android/repository/build-tools_r34-linux.zip -o "$RUNNER_TEMP/bt34.zip"
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/build-tools_r34-linux.zip -o "$RUNNER_TEMP/bt34.zip"
           unzip -q "$RUNNER_TEMP/bt34.zip" -d "$RUNNER_TEMP/apkc-bt"
           mv "$RUNNER_TEMP/apkc-bt/android-14" "$ANDROID_HOME/build-tools/34.0.0"
           chmod +x "$ANDROID_HOME/build-tools/34.0.0/"{aapt2,d8,apksigner}
           bash emulator-n1/laboratorio/fixtures/contador/build.sh "$PWD/evidence/contador.apk"
-          bash emulator-n1/laboratorio/fixtures/d16/build.sh "$PWD/evidence/d16.apk"
+          bash emulator-n1/laboratorio/fixtures/d17/build.sh "$PWD/evidence/d17.apk"
       - name: Existing Chromium and OPFS integration harness
         run: |
           python3 -m pip install playwright
@@ -173,12 +194,12 @@ jobs:
           for i in {1..20}; do curl -fsS http://127.0.0.1:8765/ >/dev/null && break; sleep 1; done
           set -o pipefail
           python3 emulator-n1/laboratorio/fixtures/prueba-integrada.py dist evidence/contador.apk evidence/opfs contador --url http://127.0.0.1:8765/ | tee evidence/opfs.log
-          python3 emulator-n1/laboratorio/fixtures/prueba-integrada.py dist evidence/d16.apk evidence/d16 d16 --url http://127.0.0.1:8765/ | tee evidence/d16.log
+          python3 emulator-n1/laboratorio/fixtures/prueba-integrada.py dist evidence/d17.apk evidence/d17 d17 --url http://127.0.0.1:8765/ | tee evidence/d17.log
           python3 emulator-n1/laboratorio/fixtures/prueba-opfs.py dist evidence/contador.apk evidence/perfil http://127.0.0.1:8765/ | tee evidence/opfs-restart.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n4-browser
+          name: native-n5-browser
           path: evidence/
   system-image:
     runs-on: ubuntu-latest
@@ -192,13 +213,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: d542ccbedb7ecc5d56d984f52548c7480ea1066d
+          ref: 284d42548bf44d356229444a9a1995acc9dc956d
           path: emulator-d16
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: a919057b5a77ba8eea20848e234e0267171ed380
+          ref: 173eea23c1f8fcd63cb7e4c029493189b108fe02
           path: emulator-native-n2
           persist-credentials: false
       - name: Recover official API 26 ARM64 system image and inventory closure
@@ -215,13 +236,22 @@ jobs:
         run: |
           set -o pipefail
           cd apkc
-          go test -count=1 -v -run '^(TestN3ProfileFromSystemImage|TestN4RealCXXDiagnostic)$' ./nativearm64 | tee ../evidence/real-services.log
-      - name: Original Godot APK with full profile and D16
+          export APKC_ANDROID_BIONIC_LIBC_FIXTURE="$RUNNER_TEMP/api26/extracted/lib64/libc.so"
+          go test -count=1 -v -run '^(TestN3ProfileFromSystemImage|TestN4RealCXXDiagnostic|TestN5RealBionic.*)$' ./nativearm64 | tee ../evidence/real-services.log
+      - name: Original Godot APK with full profile and D17
         run: |
           set -euo pipefail
-          cp emulator-native-n2/preview.go emulator-d16/preview.go
+          mkdir -p evidence
+          git -C emulator-native-n2 fetch --depth=1 origin c49a99e08766376a3670bec0cbc231a8d8e80cbe
+          git -C emulator-native-n2 diff --no-ext-diff c49a99e08766376a3670bec0cbc231a8d8e80cbe HEAD -- preview.go previewvirtualfs.go > evidence/native-bridge.patch
+          test -s evidence/native-bridge.patch
+          git -C emulator-d16 apply --check "$PWD/evidence/native-bridge.patch"
+          git -C emulator-d16 apply "$PWD/evidence/native-bridge.patch"
+          grep -q aplicaColoresVistaD17 emulator-d16/preview.go
+          grep -q 'func (f filesystemVirtualDalvik) Readlink' emulator-d16/previewvirtualfs.go
+          git -C emulator-d16 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
           sh tools/materializar-emulador.sh . emulator-d16
-          curl -fsSL --retry 2 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
+          curl -fsSL --retry 3 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
           echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -
           go -C apkc build -o "$RUNNER_TEMP/apkc" .
           set +e
@@ -233,5 +263,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n4-system-image
+          name: native-n5-system-image
           path: evidence/
