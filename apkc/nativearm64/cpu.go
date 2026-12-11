@@ -700,6 +700,9 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	if handled, err := c.execSIMDLogic(w, rd, rn, rm); handled {
 		return true, err
 	}
+	if handled, err := c.execSIMDExtendedFP(w, op, rd, rn, rm); handled {
+		return true, err
+	}
 	if handled, err := c.execSIMDFP(w, op, rd, rn, rm); handled {
 		return true, err
 	}
@@ -2039,7 +2042,8 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 	if op == "FCVTZU" || op == "FCVTZS" || op == "FCVTPU" || op == "FCVTPS" ||
 		op == "FCVTMU" || op == "FCVTMS" || op == "FCVTNU" || op == "FCVTNS" ||
 		op == "FCVTAU" || op == "FCVTAS" {
-		if w&0x7f200000 != 0x1e200000 || (w>>22)&3 > 1 {
+		fixed := w&0x7f200000 == 0x1e000000 && (op == "FCVTZU" || op == "FCVTZS")
+		if (!fixed && w&0x7f200000 != 0x1e200000) || (w>>22)&3 > 1 {
 			return true, fmt.Errorf("unsupported %s non-GPR scalar encoding %#08x", op, w)
 		}
 		integerWidth := 4
@@ -2056,58 +2060,23 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 		} else {
 			value = math.Float64frombits(readV(rn, 8))
 		}
-		switch op[4] {
-		case 'Z':
-			value = math.Trunc(value)
-		case 'P':
-			value = math.Ceil(value)
-		case 'M':
-			value = math.Floor(value)
-		case 'N':
-			value = math.RoundToEven(value)
-		case 'A':
-			value = math.Round(value)
-		}
-		var result uint64
-		if op[5] == 'U' {
-			limit := math.Ldexp(1, integerWidth*8)
-			if math.IsNaN(value) || value <= 0 {
-				result = 0
-			} else if value >= limit {
-				if integerWidth == 4 {
-					result = math.MaxUint32
-				} else {
-					result = math.MaxUint64
-				}
-			} else {
-				result = uint64(math.Trunc(value))
+		if fixed {
+			fbits := 64 - int((w>>10)&63)
+			if fbits > integerWidth*8 {
+				return true, fmt.Errorf("reserved fixed conversion scale")
 			}
-		} else {
-			limit := math.Ldexp(1, integerWidth*8-1)
-			if math.IsNaN(value) {
-				result = 0
-			} else if value >= limit {
-				if integerWidth == 4 {
-					result = math.MaxInt32
-				} else {
-					result = math.MaxInt64
-				}
-			} else if value <= -limit {
-				if integerWidth == 4 {
-					result = uint64(uint32(1 << 31))
-				} else {
-					result = uint64(1 << 63)
-				}
-			} else if integerWidth == 4 {
-				result = uint64(uint32(int32(math.Trunc(value))))
-			} else {
-				result = uint64(int64(math.Trunc(value)))
-			}
+			value = math.Ldexp(value, fbits)
 		}
+		result := floatToInteger(value, integerWidth, op)
+
 		write(rd, result, integerWidth*8)
 		return true, nil
 	}
 	if op == "UCVTF" || op == "SCVTF" {
+		fixed := w&0x7f200000 == 0x1e000000
+		if (!fixed && w&0x7f200000 != 0x1e200000) || (w>>22)&3 > 1 {
+			return true, fmt.Errorf("unsupported %s scalar encoding %#08x", op, w)
+		}
 		integerWidth := 4
 		if w&(1<<31) != 0 {
 			integerWidth = 8
@@ -2116,26 +2085,17 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 		if w&(1<<22) != 0 {
 			floatWidth = 8
 		}
-		integer := readX(rn)
-		var value float64
-		if op == "SCVTF" {
-			if integerWidth == 4 {
-				value = float64(int32(integer))
-			} else {
-				value = float64(int64(integer))
+		fbits := 0
+		if fixed {
+			fbits = 64 - int((w>>10)&63)
+			if fbits > integerWidth*8 {
+				return true, fmt.Errorf("reserved fixed conversion scale")
 			}
-		} else if integerWidth == 4 {
-			value = float64(uint32(integer))
-		} else {
-			value = float64(integer)
 		}
-		if floatWidth == 4 {
-			writeV(rd, 4, uint64(math.Float32bits(float32(value))))
-		} else {
-			writeV(rd, 8, math.Float64bits(value))
-		}
+		writeV(rd, floatWidth, integerToFloat(readX(rn), integerWidth, floatWidth, op == "SCVTF", fbits))
 		return true, nil
 	}
+
 	if op == "FCVT" {
 		switch w & 0xfffffc00 {
 		case 0x1e22c000: // FCVT Dd, Sn
