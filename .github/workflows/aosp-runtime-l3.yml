@@ -1,0 +1,247 @@
+name: AOSP runtime L3 (Expat PNG LZMA)
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l3]
+    paths: ['.github/workflows/aosp-runtime-l3.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  libraries:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Acquire pinned toolchain and original oracle (not uploaded)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          E="$PWD/l3-evidence"; mkdir -p "$E"
+          echo "E=$E" >> "$GITHUB_ENV"
+          T="$RUNNER_TEMP/l3"; mkdir -p "$T"
+          echo "T=$T" >> "$GITHUB_ENV"
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          N="$T/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "CC=$N/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
+          "$N/aarch64-linux-android26-clang" --version > "$E/compiler.txt"
+          cp "$T/android-ndk-r27c/source.properties" "$E/"
+          sha256sum "$T/ndk.zip" > "$E/ndk.sha256"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > "$E/acquire.log" 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/"{source.sha256,source-url.txt,build.prop} "$E/"
+          mkdir -p "$T/root/system/bin" "$T/root/system/lib64" "$T/candidate" "$T/repeat" "$T/src"
+          debugfs -R "dump /bin/linker64 $T/root/system/bin/linker64" "$T/api26/system.raw.img"
+          if ! test -s "$T/root/system/bin/linker64"; then debugfs -R "dump /system/bin/linker64 $T/root/system/bin/linker64" "$T/api26/system.raw.img"; fi
+          test -s "$T/root/system/bin/linker64"
+          chmod +x "$T/root/system/bin/linker64"
+          python3 - <<'PY'
+          import os, pathlib, re, subprocess, shutil
+          t=pathlib.Path(os.environ["RUNNER_TEMP"])/"l3"
+          src=t/"api26/extracted/lib64"; dst=t/"root/system/lib64"
+          queue=["libexpat.so","libpng.so","liblzma.so","libz.so"]; seen=set()
+          while queue:
+              n=queue.pop()
+              if n in seen: continue
+              assert "/" not in n and len(seen)<128
+              seen.add(n)
+              f=src/n; assert f.is_file(),n
+              shutil.copyfile(f,dst/n)
+              queue += re.findall(r'\(NEEDED\).*?\[(.*?)\]',subprocess.check_output(["readelf","-dW",f],text=True))
+          print("oracle closure",sorted(seen))
+          PY
+      - name: Acquire AOSP source, licenses and module definitions
+        shell: bash
+        run: |
+          set -euxo pipefail
+          for n in expat libpng lzma zlib; do
+            s="$T/src/$n"; d="$E/$n"; mkdir -p "$d"
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/external/$n" "$s"
+            git -C "$s" rev-parse HEAD > "$d/commit.txt"
+            printf '%s\n%s\n' "https://android.googlesource.com/platform/external/$n" android-8.0.0_r1 > "$d/source.txt"
+            git -C "$s" ls-files -z | (cd "$s"; xargs -0 sha256sum) > "$d/source.sha256"
+            git -C "$s" ls-files > "$d/files.txt"
+            (cd "$s"; find . -maxdepth 3 -type f \( -iname 'notice*' -o -iname 'license*' -o -iname 'copying*' -o -name 'MODULE_LICENSE*' -o -name Android.bp -o -name Android.mk -o -name README.android -o -name 7zVersion.h \) -not -path './.git/*' -exec cp --parents '{}' "$d/" \;)
+            du -sh "$s" > "$d/checkout-size.txt"
+            cat "$d/commit.txt"
+            find "$d" -name Android.bp -o -name Android.mk | while read -r f; do echo "MODULE $f"; cat "$f"; done
+          done
+          grep -qx 92127dd26b3d617becd49d8a5789d9228a061275 "$E/zlib/commit.txt"
+      - name: Build and run differential probes independently
+        shell: bash
+        run: |
+          set -eu
+          cat > "$T/build.sh" <<'SH'
+          #!/bin/bash
+          set -euxo pipefail
+          n="$1"; s="$T/src/$n"; d="$E/$n"
+          flags=(-O3 -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fno-vectorize -fno-slp-vectorize)
+          link=(-shared -Wl,--no-undefined,-z,relro,-z,now,-z,noexecstack -nodefaultlibs -lc -lm)
+          case "$n" in
+            zlib)
+              cd "$s/src"
+              files=(adler32.c compress.c crc32.c deflate.c gzclose.c gzlib.c gzread.c gzwrite.c infback.c inffast.c inflate.c inftrees.c trees.c uncompr.c zutil.c)
+              flags+=(-DUSE_MMAP -DZLIB_CONST -D_LARGEFILE64_SOURCE -DHAVE_UNISTD_H)
+              so=libz.so;;
+            expat)
+              p=$(find "$s" -name xmlparse.c -print -quit); test -n "$p"; cd "$(dirname "$p")"
+              files=(xmlparse.c xmltok.c xmlrole.c)
+              flags+=(-DXML_DTD -DXML_NS -DXML_CONTEXT_BYTES=1024 -DBYTEORDER=1234 -DXML_POOR_ENTROPY -DHAVE_MEMMOVE)
+              cfg=$(find "$s" -name expat_config.h -print -quit)
+              if test -n "$cfg"; then flags+=(-DHAVE_EXPAT_CONFIG_H -I"$(dirname "$cfg")"); fi
+              so=libexpat.so;;
+            libpng)
+              cd "$s"
+              files=(png.c pngerror.c pngget.c pngmem.c pngpread.c pngread.c pngrio.c pngrtran.c pngrutil.c pngset.c pngtrans.c pngwio.c pngwrite.c pngwtran.c pngwutil.c)
+              flags+=(-DPNG_ARM_NEON_OPT=0 -I"$T/src/zlib/src")
+              link+=(-L"$T/candidate" -l:libz.so)
+              so=libpng.so;;
+            lzma)
+              cd "$s/C"
+              # The Oreo module is 7-Zip SDK, not XZ Utils. Take source names from its Android module.
+              mapfile -t files < <(python3 - <<'PY'
+          import pathlib,re
+          p=pathlib.Path("Android.bp")
+          if p.exists():
+              text=p.read_text()
+              for n in dict.fromkeys(re.findall(r'"([A-Za-z0-9_]+\.c)"',text)):
+                  if pathlib.Path(n).is_file(): print(n)
+          else:
+              text=pathlib.Path("Android.mk").read_text()
+              for n in dict.fromkeys(re.findall(r'\b([A-Za-z0-9_]+\.c)\b',text)):
+                  if pathlib.Path(n).is_file(): print(n)
+          PY
+              )
+              test "${#files[@]}" -ge 3
+              flags+=(-D_7ZIP_ST)
+              so=liblzma.so;;
+          esac
+          printf '%s\n' "${files[@]}" > "$d/compiled-sources.txt"
+          printf '%q ' "$CC" "${flags[@]}" "${files[@]}" "${link[@]}" > "$d/build-command.txt"
+          for out in candidate repeat; do
+            /usr/bin/time -v -o "$d/time-$out.txt" "$CC" "${flags[@]}" "${files[@]}" "${link[@]}" -Wl,-soname,"$so" -o "$T/$out/$so"
+          done
+          cmp "$T/candidate/$so" "$T/repeat/$so"
+          cp "$T/candidate/$so" "$d/$so"
+          (cd "$d"; sha256sum "$so" > binary.sha256)
+          sha256sum "$T/root/system/lib64/$so" > "$d/original.sha256"
+          readelf -h -lW -dW -rW --dyn-syms --version-info "$d/$so" > "$d/candidate.elf.txt"
+          readelf -h -lW -dW -rW --dyn-syms --version-info "$T/root/system/lib64/$so" > "$d/original.elf.txt"
+          grep -q AArch64 "$d/candidate.elf.txt"
+          grep -Fq "Library soname: [$so]" "$d/candidate.elf.txt"
+          grep -Eq '^ +LOAD .* R E[[:space:]]' "$d/candidate.elf.txt"
+          SH
+          # Build each separately: a failure in one must not hide others.
+          for n in zlib expat libpng lzma; do
+            set +e; bash "$T/build.sh" "$n" > "$E/$n/build.log" 2>&1; rc=$?; set -e
+            echo "$rc" > "$E/$n/build.status"
+            tail -15 "$E/$n/build.log"
+          done
+          cp "$T/build.sh" "$E/"
+          cat > "$T/expat.c" <<'C'
+          #include <expat.h>
+          #include <stdio.h>
+          #include <string.h>
+          static int starts,ends,chars,attrs;
+          static void start(void *u,const XML_Char *n,const XML_Char **a){(void)u;starts++; if(!strcmp(n,"child")&&a[0]&&!strcmp(a[0],"x")&&!strcmp(a[1],"7"))attrs++;}
+          static void end(void *u,const XML_Char *n){(void)u;(void)n;ends++;}
+          static void data(void *u,const XML_Char *s,int n){(void)u;(void)s;chars+=n;}
+          int main(void){
+            const char *x="<root><child x='7'>a&amp;b</child></root>";
+            XML_Parser p=XML_ParserCreate(NULL); if(!p)return 1;
+            XML_SetElementHandler(p,start,end);XML_SetCharacterDataHandler(p,data);
+            for(unsigned i=0;i<strlen(x);i++)if(XML_Parse(p,x+i,1,i+1==strlen(x))!=XML_STATUS_OK)return 2;
+            printf("starts=%d ends=%d chars=%d attrs=%d\n",starts,ends,chars,attrs);
+            if(starts!=2||ends!=2||chars!=3||attrs!=1)return 3;
+            XML_ParserFree(p);p=XML_ParserCreate(NULL);
+            int r=XML_Parse(p,"<a></b>",7,1);printf("malformed=%d error=%d\n",r,XML_GetErrorCode(p));
+            XML_ParserFree(p);return r!=XML_STATUS_ERROR;
+          }
+          C
+          cat > "$T/libpng.c" <<'C'
+          #include <png.h>
+          #include <stdio.h>
+          #include <string.h>
+          int main(int argc,char **argv){
+            if(argc!=2)return 1;
+            FILE *f=fopen(argv[1],"rb");if(!f)return 2;
+            png_structp p=png_create_read_struct(PNG_LIBPNG_VER_STRING,NULL,NULL,NULL);if(!p)return 3;
+            png_infop i=png_create_info_struct(p);if(!i)return 4;
+            if(setjmp(png_jmpbuf(p)))return 5;
+            png_init_io(p,f);png_read_info(p,i);
+            unsigned w=png_get_image_width(p,i),h=png_get_image_height(p,i);
+            if(w!=2||h!=2||png_get_rowbytes(p,i)!=8)return 6;
+            unsigned char a[16];png_bytep rows[2]={a,a+8};
+            png_read_image(p,rows);png_read_end(p,i);
+            for(int j=0;j<16;j++)printf("%02x",a[j]);puts("");
+            const unsigned char want[]={255,0,0,255,0,255,0,128,0,0,255,255,255,255,255,0};
+            int ok=!memcmp(a,want,16);
+            png_destroy_read_struct(&p,&i,NULL);fclose(f);return !ok;
+          }
+          C
+          cat > "$T/lzma.c" <<'C'
+          #include "LzmaDec.h"
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+          static void *a(void *p,size_t n){(void)p;return malloc(n);}
+          static void f(void *p,void *q){(void)p;free(q);}
+          int main(int argc,char **argv){
+            if(argc!=2)return 1;FILE *in=fopen(argv[1],"rb");if(!in)return 2;
+            unsigned char src[4096],out[4096],want[1024];SizeT n=fread(src,1,sizeof(src),in),m=sizeof(want);
+            fclose(in);for(unsigned i=0;i<sizeof(want);i++)want[i]=(i*17+i/11)%251;
+            unsigned char props[]={0x5d,0x00,0x10,0x00,0x00};
+            ISzAlloc al={(__typeof__(al.Alloc))a,(__typeof__(al.Free))f};ELzmaStatus st;
+            SRes r=LzmaDecode(out,&m,src,&n,props,5,LZMA_FINISH_END,&st,&al);
+            printf("ret=%d out=%zu consumed=%zu status=%d\n",r,(size_t)m,(size_t)n,st);
+            if(r!=SZ_OK||m!=sizeof(want)||memcmp(out,want,m))return 3;
+            return 0;
+          }
+          C
+          python3 - <<'PY'
+          import os,struct,zlib,lzma,pathlib
+          t=pathlib.Path(os.environ["T"])
+          def chunk(k,b): return struct.pack(">I",len(b))+k+b+struct.pack(">I",zlib.crc32(k+b))
+          raw=bytes([0,255,0,0,255,0,255,0,128,0,0,0,255,255,255,255,255,0])
+          (t/"fixture.png").write_bytes(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",2,2,8,6,0,0,0))+chunk(b"IDAT",zlib.compress(raw))+chunk(b"IEND",b""))
+          data=bytes((i*17+i//11)%251 for i in range(1024))
+          (t/"fixture.lzma").write_bytes(lzma.compress(data,format=lzma.FORMAT_RAW,filters=[{"id":lzma.FILTER_LZMA1,"dict_size":4096,"lc":3,"lp":0,"pb":2}]))
+          PY
+          cat > "$T/test.sh" <<'SH'
+          #!/bin/bash
+          set -euxo pipefail
+          n="$1"; d="$E/$n"; s="$T/src/$n"; so="lib$n.so"; args=()
+          case "$n" in
+            expat) inc=$(dirname "$(find "$s" -name expat.h -print -quit)");;
+            libpng) so=libpng.so; inc="$s"; args=("$T/fixture.png");;
+            lzma) inc="$s/C"; args=("$T/fixture.lzma");;
+          esac
+          "$CC" -I"$inc" "$T/$n.c" -L"$T/candidate" -l:"$so" -Wl,--allow-shlib-undefined -o "$T/$n-probe"
+          orig="$T/root/system/lib64"
+          run() { timeout 30 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$1" "$T/$n-probe" "${args[@]}"; }
+          run "$orig" > "$d/original.stdout"
+          # Only candidate under test is substituted. PNG also checks candidate zlib as a second test.
+          mkdir -p "$T/only-$n"; cp "$T/candidate/$so" "$T/only-$n/"
+          run "$T/only-$n:$orig" > "$d/candidate.stdout"
+          diff -u "$d/original.stdout" "$d/candidate.stdout" > "$d/differential.diff"
+          if test "$n" = libpng; then
+            cp "$T/candidate/libz.so" "$T/only-$n/"
+            run "$T/only-$n:$orig" > "$d/candidate-with-source-zlib.stdout"
+            diff -u "$d/original.stdout" "$d/candidate-with-source-zlib.stdout"
+          fi
+          SH
+          cp "$T/"{expat.c,libpng.c,lzma.c,fixture.png,fixture.lzma,test.sh} "$E/"
+          for n in expat libpng lzma; do
+            set +e; bash "$T/test.sh" "$n" > "$E/$n/test.log" 2>&1; rc=$?; set -e
+            echo "$rc" > "$E/$n/test.status"; tail -20 "$E/$n/test.log"
+          done
+          for n in zlib expat libpng lzma; do test "$(cat "$E/$n/build.status")" = 0 || exit 1; done
+          for n in expat libpng lzma; do test "$(cat "$E/$n/test.status")" = 0 || exit 1; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l3-diagnostic-evidence
+          path: l3-evidence/
