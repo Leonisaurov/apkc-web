@@ -1,4 +1,4 @@
-name: AOSP L4.2 regression (zlib on N7)
+name: AOSP L4.2 regression (split corpus on N7)
 on:
   push:
     branches: [chatgpt/aosp-runtime-l4-2]
@@ -82,9 +82,9 @@ jobs:
           EOF
           "$CC" -I"$S" "$RUNNER_TEMP/probe.c" -L"$RUNNER_TEMP/candidate" -Wl,-rpath,/system/lib64 -lz -o "$RUNNER_TEMP/probe"
           cp "$RUNNER_TEMP/probe.c" "$E/"
-          "$CC" -I"$S/src" -DSTANDALONE "$GITHUB_WORKSPACE/tools/aosp-runtime-l2/probe.c" -L"$RUNNER_TEMP/candidate" -lz -o "$RUNNER_TEMP/corpus"
-          "$CC" -I"$S/src" -fPIC -shared -nostdlib -fno-builtin -fno-stack-protector -Wl,-soname,libl2probe.so -Wl,--no-undefined "$GITHUB_WORKSPACE/tools/aosp-runtime-l2/probe.c" -L"$RUNNER_TEMP/candidate" -lz -lc -o "$RUNNER_TEMP/libl2probe.so"
-          cp "$GITHUB_WORKSPACE/tools/aosp-runtime-l2/probe.c" "$E/corpus.c"
+          "$CC" -I"$S/src" -DSTANDALONE "$GITHUB_WORKSPACE/tools/aosp-runtime-l4-2/zlib-probe.c" -L"$RUNNER_TEMP/candidate" -lz -o "$RUNNER_TEMP/corpus"
+          "$CC" -I"$S/src" -fPIC -shared -nostdlib -fno-builtin -fno-stack-protector -Wl,-soname,libl2probe.so -Wl,--no-undefined "$GITHUB_WORKSPACE/tools/aosp-runtime-l4-2/zlib-probe.c" -L"$RUNNER_TEMP/candidate" -lz -lc -o "$RUNNER_TEMP/libl2probe.so"
+          cp "$GITHUB_WORKSPACE/tools/aosp-runtime-l4-2/zlib-probe.c" "$E/corpus.c"
           du -sh "$S" > "$E/source-size.txt"
       - name: Differential execution against original API 26 (no SDK binaries uploaded)
         shell: bash
@@ -136,7 +136,7 @@ jobs:
         run: |
           set -u
           E="$PWD/n7-zlib-evidence"
-          cp tools/aosp-runtime-l2/engine_test.go engine-l2/apkc/nativearm64/l2_aosp_test.go
+          cp tools/aosp-runtime-l4-2/zlib-engine-test.go engine-l2/apkc/nativearm64/l2_aosp_test.go
           export APKC_L2_PROFILES="$RUNNER_TEMP/profiles"
           cd engine-l2/apkc
           git rev-parse HEAD > "$E/engine-commit.txt"
