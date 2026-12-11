@@ -126,6 +126,10 @@ func LoadAt(data []byte, base uint64, resolve ResolveImport) (*Image, error) {
 // Process loaders should use this entry point so a same-named symbol from the wrong version or
 // shared library cannot be bound accidentally. LoadAt remains the name-only compatibility API.
 func LoadAtVersioned(data []byte, base uint64, resolve ResolveVersionedImport) (*Image, error) {
+	return loadAtVersionedWithLimit(data, base, maxImageSpan, resolve)
+}
+
+func loadAtVersionedWithLimit(data []byte, base, limit uint64, resolve ResolveVersionedImport) (*Image, error) {
 	if base == 0 {
 		return nil, fmt.Errorf("ELF guest base cannot be zero")
 	}
@@ -140,32 +144,9 @@ func LoadAtVersioned(data []byte, base uint64, resolve ResolveVersionedImport) (
 		return nil, fmt.Errorf("ELF type %v is not ET_DYN", f.Type)
 	}
 
-	var low, high uint64 = math.MaxUint64, 0
-	for _, p := range f.Progs {
-		if p.Type != elf.PT_LOAD {
-			continue
-		}
-		if p.Memsz > math.MaxUint64-p.Vaddr {
-			return nil, fmt.Errorf("PT_LOAD range at %#x overflows guest address space", p.Vaddr)
-		}
-		start := alignDown(p.Vaddr, pageSize)
-		endRaw := p.Vaddr + p.Memsz
-		if endRaw > math.MaxUint64-(pageSize-1) {
-			return nil, fmt.Errorf("PT_LOAD range at %#x cannot be page-aligned", p.Vaddr)
-		}
-		end := alignUp(endRaw, pageSize)
-		if start < low {
-			low = start
-		}
-		if end > high {
-			high = end
-		}
-	}
-	if low == math.MaxUint64 || high <= low || high-low > maxImageSpan {
-		return nil, fmt.Errorf("invalid PT_LOAD image span [%#x,%#x)", low, high)
-	}
-	if base > math.MaxUint64-high {
-		return nil, fmt.Errorf("ELF guest base %#x plus image span overflows", base)
+	low, high, err := imageBounds(f, uint64(len(data)), base, limit)
+	if err != nil {
+		return nil, err
 	}
 	img := &Image{
 		Base: base, MinVAddr: low, MaxVAddr: high,
@@ -173,17 +154,12 @@ func LoadAtVersioned(data []byte, base uint64, resolve ResolveVersionedImport) (
 		DynamicSymbols: map[SymbolVersion]DynamicSymbol{},
 	}
 	for _, p := range f.Progs {
-		if p.Type != elf.PT_LOAD {
+		if p.Type != elf.PT_LOAD || p.Filesz == 0 {
 			continue
 		}
-		b, err := io.ReadAll(p.Open())
-		if err != nil {
-			return nil, fmt.Errorf("read PT_LOAD at %#x: %w", p.Vaddr, err)
-		}
-		if uint64(len(b)) != p.Filesz || p.Filesz > p.Memsz {
-			return nil, fmt.Errorf("invalid PT_LOAD sizes at %#x", p.Vaddr)
-		}
-		if err := img.write(img.Base+p.Vaddr, b); err != nil {
+		// The source was already bounds-checked; copy directly into the final backing.
+		// The zero-initialized allocation supplies BSS without a second buffer.
+		if err := img.write(img.Base+p.Vaddr, data[p.Off:p.Off+p.Filesz]); err != nil {
 			return nil, err
 		}
 	}
@@ -323,6 +299,50 @@ type dynamicInfo map[elf.DynTag]uint64
 type relaTable struct {
 	name string
 	data []byte
+}
+
+// imageBounds validates the complete load layout before allocating any image bytes.
+func imageBounds(f *elf.File, fileSize, base, limit uint64) (uint64, uint64, error) {
+	var low, high uint64 = math.MaxUint64, 0
+	for _, p := range f.Progs {
+		if p.Type != elf.PT_LOAD {
+			continue
+		}
+		if p.Filesz > p.Memsz || p.Off > fileSize || p.Filesz > fileSize-p.Off {
+			return 0, 0, fmt.Errorf("invalid PT_LOAD file range at %#x", p.Vaddr)
+		}
+		if p.Align > 1 && (p.Align&(p.Align-1) != 0 || p.Vaddr%p.Align != p.Off%p.Align) {
+			return 0, 0, fmt.Errorf("invalid PT_LOAD alignment at %#x", p.Vaddr)
+		}
+		if p.Memsz == 0 {
+			continue
+		}
+		if p.Memsz > math.MaxUint64-p.Vaddr {
+			return 0, 0, fmt.Errorf("PT_LOAD range at %#x overflows guest address space", p.Vaddr)
+		}
+		start := alignDown(p.Vaddr, pageSize)
+		endRaw := p.Vaddr + p.Memsz
+		if endRaw > math.MaxUint64-(pageSize-1) {
+			return 0, 0, fmt.Errorf("PT_LOAD range at %#x cannot be page-aligned", p.Vaddr)
+		}
+		end := alignUp(endRaw, pageSize)
+		if start < low {
+			low = start
+		}
+		if end > high {
+			high = end
+		}
+	}
+	if low == math.MaxUint64 || high <= low {
+		return 0, 0, fmt.Errorf("invalid PT_LOAD image span [%#x,%#x)", low, high)
+	}
+	if high-low > limit {
+		return 0, 0, fmt.Errorf("guest ELF memory budget exceeded: requested %d bytes, %d remain", high-low, limit)
+	}
+	if base > math.MaxUint64-high {
+		return 0, 0, fmt.Errorf("ELF guest base %#x plus image span overflows", base)
+	}
+	return low, high, nil
 }
 
 // readDynamicInfo reads PT_DYNAMIC instead of relying on section headers, which Android's linker
