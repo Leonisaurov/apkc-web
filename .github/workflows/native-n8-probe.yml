@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: 173eea23c1f8fcd63cb7e4c029493189b108fe02
+          ref: f52af36ce9a2551ee788a6a49e57f8aaf731ccb6
           path: emulator-native-n2
           persist-credentials: false
       - name: Recover official API 26 ARM64 system image and inventory closure
@@ -79,6 +79,7 @@ jobs:
           curl -fsSL --retry 3 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
           echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -
           APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^TestN8OriginalGodotNativeLoad$' ./nativearm64 | tee evidence/godot-native-gate.log
+          go -C apkc test -count=1 -v -run '^TestN8DEXClassLoaderBridge$' . | tee evidence/classbridge.log
           go -C apkc build -o "$RUNNER_TEMP/apkc" .
           set +e
           /usr/bin/time -v -o evidence/godot.time timeout 180 "$RUNNER_TEMP/apkc" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/godot.json 2> evidence/godot.stderr
