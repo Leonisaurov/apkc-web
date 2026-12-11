@@ -22,3 +22,50 @@ func (r *Guest) jniCallBudget() (uint64, error) {
 	}
 	return limit, nil
 }
+
+// JNIExecutionObserver reports actual return/exception/failure of a resolved
+// Java native method, only when the host explicitly enables diagnostics.
+// It does not inspect or expose the caller's argument data.
+type JNIExecutionObserver interface {
+	JNIExecutionDiagnosticsEnabled() bool
+	ObserveJNIExecution(method NativeMethod, steps uint64, status string, booleanResult *bool)
+}
+
+func (r *Guest) observeJNIExecution(entry uint64, value uint64, err error) {
+	observer, ok := r.staticFields.(JNIExecutionObserver)
+	if !ok || !observer.JNIExecutionDiagnosticsEnabled() {
+		return
+	}
+	var method NativeMethod
+	for _, m := range r.nativeMethodCache {
+		if m.Entry == entry {
+			if method.Name != "" && method != m {
+				return
+			}
+			method = m
+		}
+	}
+	for _, m := range r.registered {
+		if m.Entry == entry {
+			if method.Name != "" && method != m {
+				return
+			}
+			method = m
+		}
+	}
+	if method.Name == "" {
+		return
+	}
+	status := "returned"
+	if err != nil {
+		status = "failed"
+	} else if r.pendingException != nil {
+		status = "exception"
+	}
+	var boolean *bool
+	if status == "returned" && len(method.Signature) > 0 && method.Signature[len(method.Signature)-1] == 'Z' {
+		b := value != 0
+		boolean = &b
+	}
+	observer.ObserveJNIExecution(method, r.cpu.Steps, status, boolean)
+}
