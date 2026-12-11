@@ -550,9 +550,27 @@ func dynamicRelocationTables(img *Image, dynamic dynamicInfo) ([]relaTable, []by
 			relrData = append([]byte(nil), data...)
 		}
 	}
-	for _, tag := range []elf.DynTag{0x6000000f, 0x60000010, 0x60000011, 0x60000012} {
-		if value, ok := dynamic[tag]; ok && value != 0 {
-			return nil, nil, fmt.Errorf("unsupported Android APS2 packed relocations (dynamic tag %#x)", uint64(tag))
+	// AArch64 uses packed RELA; packed REL has implicit addends and is not supported.
+	if _, ok := dynamic[0x6000000f]; ok {
+		return nil, nil, fmt.Errorf("unsupported Android APS2 REL table")
+	}
+	if _, ok := dynamic[0x60000010]; ok {
+		return nil, nil, fmt.Errorf("unsupported Android APS2 REL size")
+	}
+	packedAddr, hasPacked := dynamic[0x60000011]
+	packedSize, hasPackedSize := dynamic[0x60000012]
+	var packed []byte
+	if hasPacked || hasPackedSize {
+		if !hasPacked || !hasPackedSize || packedSize < 4 || packedSize > maxImageSpan {
+			return nil, nil, fmt.Errorf("invalid Android APS2 RELA metadata")
+		}
+		data, err := img.readVirtual(packedAddr, packedSize)
+		if err != nil {
+			return nil, nil, fmt.Errorf("read Android APS2: %w", err)
+		}
+		packed, err = decodeAndroidAPS2(data)
+		if err != nil {
+			return nil, nil, err
 		}
 	}
 	type tableSpec struct {
@@ -571,7 +589,10 @@ func dynamicRelocationTables(img *Image, dynamic dynamicInfo) ([]relaTable, []by
 			return nil, nil, fmt.Errorf("unsupported DT_PLTREL format %d", pltRel)
 		}
 	}
-	tables := make([]relaTable, 0, len(specs))
+	tables := make([]relaTable, 0, len(specs)+1)
+	if len(packed) != 0 {
+		tables = append(tables, relaTable{name: "DT_ANDROID_RELA", data: packed})
+	}
 	for _, spec := range specs {
 		address, hasAddress := dynamic[spec.addressTag]
 		size, hasSize := dynamic[spec.sizeTag]
