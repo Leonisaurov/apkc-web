@@ -2,7 +2,7 @@ name: AOSP runtime L4.2 (libc modules)
 on:
   push:
     branches: [chatgpt/aosp-runtime-l4-2]
-    paths: ['.github/workflows/aosp-runtime-l4-2.yml']
+    paths: ['.github/workflows/aosp-runtime-l4-2.yml', 'tools/aosp-runtime-l4-2/build_libc.py', 'tools/aosp-runtime-l4-2/runtime-probe.c']
   workflow_dispatch:
 permissions:
   contents: read
