@@ -272,10 +272,14 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		return nil, err
 	}
 	probeResolver := func(ImportRequirement) (uint64, bool) { return processProbeBase + maxImageSpan, true }
-	mainProbe, err := LoadAtVersioned(data, processProbeBase, probeResolver)
+	mainProbe, err := loadAtVersionedWithLimit(data, processProbeBase, processMaxMappedBytes, probeResolver)
 	if err != nil {
 		return nil, fmt.Errorf("inspect main process dynamic image: %w", err)
 	}
+	if options.SystemProfile.HasLibrary(mainProbe.SONAME) {
+		return nil, fmt.Errorf("main process cannot impersonate system library %s", mainProbe.SONAME)
+	}
+	mainProbe.Memory = nil // probe keeps symbols and metadata, not relocated backing
 	main := &processLinkNode{data: data, probe: mainProbe}
 	mappedBytes := mainProbe.MaxVAddr - mainProbe.MinVAddr
 	if mappedBytes > processMaxMappedBytes {
@@ -289,10 +293,13 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		if needed == "" || containsNUL(needed) || needed == "." || needed == ".." {
 			return fmt.Errorf("invalid DT_NEEDED entry %q from %q", needed, requester.SONAME)
 		}
+		if err := options.SystemProfile.checkAccess(requester.SONAME, needed); err != nil {
+			return err
+		}
 		if _, exists := bySONAME[needed]; exists {
 			return nil
 		}
-		if builtin, exists := builtins[needed]; exists {
+		if builtin, exists := builtins[needed]; exists && !options.SystemProfile.HasLibrary(needed) && !(options.SystemProfile.strict() && (options.SystemProfile.HasLibrary(requester.SONAME) || isGuestSystemLibrary(needed))) {
 			if len(ordered)+1 > processMaxLibraries {
 				return fmt.Errorf("ELF dependency graph exceeds %d libraries", processMaxLibraries)
 			}
@@ -303,8 +310,8 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		}
 		var libraryData []byte
 		var err error
-		if options.SystemProfile != nil && isGuestSystemLibrary(needed) {
-			libraryData, err = options.SystemProfile.OpenLibrary(needed)
+		if resolved, handled, resolveErr := options.SystemProfile.resolveDependency(requester.SONAME, needed); handled {
+			libraryData, err = resolved, resolveErr
 			if err != nil {
 				return fmt.Errorf("resolve Android system dependency %s from %s using %s: %w",
 					needed, requester.SONAME, options.SystemProfile.Identity(), err)
@@ -333,7 +340,7 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 			return fmt.Errorf("resolve DT_NEEDED %s from %s: guest ELF is %d bytes; limit is %d",
 				needed, requester.SONAME, len(libraryData), MaxProcessFileBytes)
 		}
-		probe, err := LoadAtVersioned(libraryData, processProbeBase, probeResolver)
+		probe, err := loadAtVersionedWithLimit(libraryData, processProbeBase, processMaxMappedBytes-mappedBytes, probeResolver)
 		if err != nil {
 			return fmt.Errorf("inspect dependency %s: %w", needed, err)
 		}
@@ -350,6 +357,7 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		if len(ordered)+1 > processMaxLibraries {
 			return fmt.Errorf("ELF dependency graph exceeds %d libraries", processMaxLibraries)
 		}
+		probe.Memory = nil
 		node := &processLinkNode{soname: needed, data: libraryData, probe: probe}
 		// Insert before recursing so a valid SONAME cycle cannot recurse without bound.
 		bySONAME[needed] = node
@@ -370,9 +378,8 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 	for _, request := range preloadRequests {
 		request.RequesterSONAME = mainProbe.SONAME
 		var preloadData []byte
-		if request.Needed != "" && request.RunPath == nil && options.SystemProfile != nil &&
-			isGuestSystemLibrary(request.Needed) && options.SystemProfile.HasLibrary(request.Needed) {
-			preloadData, err = options.SystemProfile.OpenLibrary(request.Needed)
+		if resolved, handled, resolveErr := options.SystemProfile.resolveDependency("<app>", request.Needed); handled {
+			preloadData, err = resolved, resolveErr
 		} else if options.OpenLibrary == nil {
 			return nil, fmt.Errorf("LD_PRELOAD %s has no guest library opener", request.Needed)
 		} else {
@@ -398,13 +405,16 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		if preloadFile.Type != elf.ET_DYN || !hasDynamicTable {
 			return nil, fmt.Errorf("LD_PRELOAD %s must be a dynamic shared object", request.Needed)
 		}
-		probe, err := LoadAtVersioned(preloadData, processProbeBase, probeResolver)
+		probe, err := loadAtVersionedWithLimit(preloadData, processProbeBase, processMaxMappedBytes-mappedBytes, probeResolver)
 		if err != nil {
 			return nil, fmt.Errorf("relocate LD_PRELOAD %s: %w", request.Needed, err)
 		}
 		soname := probe.SONAME
 		if soname == "" {
 			soname = request.Needed
+		}
+		if options.SystemProfile.HasLibrary(soname) && soname != request.Needed {
+			return nil, fmt.Errorf("LD_PRELOAD cannot impersonate system library %s", soname)
 		}
 		if bySONAME[soname] != nil {
 			continue
@@ -416,6 +426,7 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		if len(ordered)+1 > processMaxLibraries {
 			return nil, fmt.Errorf("ELF process graph including LD_PRELOAD exceeds %d libraries", processMaxLibraries)
 		}
+		probe.Memory = nil
 		node := &processLinkNode{soname: soname, data: preloadData, probe: probe}
 		bySONAME[soname] = node
 		ordered = append(ordered, node)
@@ -492,7 +503,7 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		return 0, false
 	}
 
-	mainImage, err := LoadAtVersioned(data, main.base, resolve)
+	mainImage, err := loadAtVersionedWithLimit(data, main.base, main.probe.MaxVAddr-main.probe.MinVAddr, resolve)
 	if err != nil {
 		return nil, fmt.Errorf("relocate main process image: %w", err)
 	}
@@ -506,7 +517,7 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		if node.builtin != nil {
 			continue
 		}
-		image, err := LoadAtVersioned(node.data, node.base, resolve)
+		image, err := loadAtVersionedWithLimit(node.data, node.base, node.probe.MaxVAddr-node.probe.MinVAddr, resolve)
 		if err != nil {
 			return nil, fmt.Errorf("relocate dependency %s: %w", node.soname, err)
 		}
