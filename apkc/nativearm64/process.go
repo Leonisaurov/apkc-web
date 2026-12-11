@@ -502,7 +502,7 @@ func RunStaticPIE(data []byte, argv, envp []string) (*ProcessResult, error) {
 		return nil, fmt.Errorf("load standalone PIE: %w", err)
 	}
 	memory := NewMemory()
-	if err := memory.Map(image.Base+image.MinVAddr, image.Memory); err != nil {
+	if err := memory.MapImage(image); err != nil {
 		return nil, fmt.Errorf("map standalone PIE: %w", err)
 	}
 	stack := make([]byte, processStackSize)
@@ -882,8 +882,10 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 			cpu.X[0] = ^uint64(12) // -ENOMEM
 			return false, nil
 		}
-		// Memory mappings are not permission-enforced by the current guest CPU, so this validates
-		// Android's page range and protection bits while preserving the bounded mapping unchanged.
+		if err := cpu.Memory.Protect(address, mappedSize, uint8(protection)); err != nil {
+			cpu.X[0] = ^uint64(12) // -ENOMEM
+			return false, nil
+		}
 		cpu.X[0] = 0
 		return false, nil
 	case linuxSysClockGetTime:
@@ -1015,7 +1017,7 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 		fixed := flags&linuxMAPFixed != 0
 		noReplace := flags&linuxMAPFixedNoReplace != 0
 		allowedFlags := linuxMAPPrivate | linuxMAPAnonymous | linuxMAPNoReserve | linuxMAPFixed | linuxMAPFixedNoReplace
-		if length == 0 || flags&(linuxMAPPrivate|linuxMAPAnonymous) != (linuxMAPPrivate|linuxMAPAnonymous) ||
+		if cpu.X[2]&^uint64(guestAll) != 0 || length == 0 || flags&(linuxMAPPrivate|linuxMAPAnonymous) != (linuxMAPPrivate|linuxMAPAnonymous) ||
 			flags&^allowedFlags != 0 || fixed && noReplace {
 			cpu.X[0] = ^uint64(21) // -EINVAL
 			return false, nil
@@ -1063,6 +1065,8 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 			}
 			return false, nil
 		}
+		// A newly reserved region has uniform permissions, including PROT_NONE.
+		cpu.Memory.regions[len(cpu.Memory.regions)-1].protection = uint8(cpu.X[2])
 		if !fixed && !noReplace {
 			result.mmapNext = alignUp(base+mappedSize+pageSize, pageSize)
 		}
