@@ -5228,6 +5228,7 @@ func (r *Guest) CallWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgu
 	r.cpu.MaxSteps = limit
 	defer func() { r.cpu.MaxSteps = oldLimit }()
 	integer, fp, err := r.callWithFP(entry, args, fpArgs)
+	r.observeJNIExecution(entry, integer, err)
 	if err != nil {
 		return 0, 0, fmt.Errorf("%w (pc=%#x x0=%#x sp=%#x)", err, r.cpu.PC, r.cpu.X[0], r.cpu.SP)
 	}
