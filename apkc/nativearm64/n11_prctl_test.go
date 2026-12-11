@@ -87,6 +87,15 @@ func TestN11ThreadPrctl(t *testing.T) {
 	}
 	call(a, 15, 0x78001000, 0)
 	get(a, "x")
+	// Existing PR_SET_VMA support must remain reachable on the main CPU.
+	// A worker uses the same advisory metadata path without host syscalls.
+	for _, c := range []*CPU{g.cpu, a} {
+		c.X[4] = 0x78001000
+		call(c, 0x53564d41, 0, 0)
+		c.X[4] = 0
+		call(c, 0x53564d41, 0, ^uint64(13))
+	}
+	call(g.cpu, 99, p, ^uint64(21))
 	if _, err = syscall(a, 99, p); err == nil || !strings.Contains(err.Error(), "option 99") {
 		t.Fatalf("unsupported option: %v", err)
 	}

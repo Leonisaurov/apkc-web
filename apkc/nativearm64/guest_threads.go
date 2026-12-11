@@ -600,8 +600,18 @@ func (r *Guest) threadSyscall(c *CPU, immediate uint16) (bool, error) {
 		return false, nil
 	}
 	switch c.X[8] {
-	case 167: // prctl (per-thread name operations only)
-		return true, r.threadPrctl(c)
+	case 167: // prctl: preserve the existing main process handler for other options.
+		if c.X[0] == 15 || c.X[0] == 16 {
+			return true, r.threadPrctl(c)
+		}
+		if c == r.cpu {
+			return false, nil
+		}
+		if c.X[0] == 0x53564d41 { // Reuse existing PR_SET_VMA advisory metadata behavior.
+			_, err := handleProcessSyscall(c, nil)
+			return true, err
+		}
+		return true, fmt.Errorf("guest prctl option %d not implemented", c.X[0])
 	case 178: // gettid
 		if c == r.cpu {
 			return false, nil
