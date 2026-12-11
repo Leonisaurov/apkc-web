@@ -6,7 +6,7 @@ manifest digests bind bytes, not authenticity. Missing dependencies fail unless 
 import argparse, hashlib, json, pathlib, re, subprocess, zipfile, sys
 PUBLIC=set('libc.so libm.so libdl.so ld-android.so liblog.so libandroid.so libz.so libstdc++.so libEGL.so libGLESv1_CM.so libGLESv2.so libGLESv3.so libOpenSLES.so libjnigraphics.so libvulkan.so libmediandk.so libnativewindow.so libcamera2ndk.so libaaudio.so libamidi.so libbinder_ndk.so libneuralnetworks.so'.split())
 DEFAULT='libOpenSLES.so libEGL.so libGLESv3.so libcamera2ndk.so libmediandk.so libc.so libm.so libdl.so liblog.so libandroid.so libz.so'.split()
-NAME=re.compile(r'^lib[a-zA-Z0-9_.+-]+\.so$')
+NAME=re.compile(r'^(?:lib[a-zA-Z0-9_.+@-]+|android\.[a-zA-Z0-9_.+@-]+|ld-android)\.so$')
 MAX_LIBS=128; MAX_TOTAL=256<<20; MAX_FILE=128<<20
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('libdir',type=pathlib.Path);p.add_argument('output',type=pathlib.Path);p.add_argument('--source',required=True);p.add_argument('--root',action='append');p.add_argument('--inventory',type=pathlib.Path,required=True);p.add_argument('--allow-incomplete',action='store_true');a=p.parse_args();root=a.libdir.resolve();roots=a.root or DEFAULT
 if not root.is_dir():p.error('libdir not found')
