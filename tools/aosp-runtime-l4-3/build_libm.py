@@ -1,7 +1,7 @@
 import os,pathlib,re,subprocess,concurrent.futures,json,shlex,hashlib,time
 B=pathlib.Path(os.environ["B"]);T=pathlib.Path(os.environ["T"]);E=pathlib.Path(os.environ["E"]);N=pathlib.Path(os.environ["N"])
 cc=str(N/"aarch64-linux-android26-clang"); cxx=cc+"++"; ar=str(N/"llvm-ar")
-common=["-march=armv8-a","-mno-outline-atomics","-O2","-fPIC","-fno-vectorize","-fno-slp-vectorize","-fstack-protector-strong","-D_FORTIFY_SOURCE=2","-Wno-error","-I"+str(B/"libc")]
+common=["-ffile-prefix-map="+str(T)+"=/apkc/aosp","-march=armv8-a","-mno-outline-atomics","-O2","-fPIC","-fno-vectorize","-fno-slp-vectorize","-fstack-protector-strong","-D_FORTIFY_SOURCE=2","-Wno-error","-I"+str(B/"libc")]
 # Old AOSP headers are used for private definitions; the NDK supplies API26 public sysroot/link ABI.
 def run(args,log):
     p=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)

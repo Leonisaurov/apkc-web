@@ -259,6 +259,58 @@ jobs:
           for pair in "libcxx d2ee63bf5067ac6deb314d0de69fa63d38796161" "libcxxabi 90e377618604643527257be33da65469282b19ed" "libunwind f4c419ec4240247ae75aa222293b2dbd2876849b" "libunwind_llvm 532752d2969febb959ebe77b00f78960bebfaf97" "zlib 92127dd26b3d617becd49d8a5789d9228a061275" "lzma 4e3bd2dd1745d1600a2975d9aca525bf1a564220" "safe-iop cd76f998688d145235de78ecd5b340d0eac9239d"; do read -r name commit <<< "$pair"; grep -qx "$commit" "$E/deps/$name/commit.txt"; done
           cp "$B/linker/Android.bp" "$E/linker.Android.bp"
           python3 tools/aosp-runtime-l4-3/build_linker.py | tee "$E/linker-build-summary.txt"
+      - name: Execute source C++ candidate with source Bionic
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          if ! test -s "$E/libc++.so"; then echo "libc++ not linked" > "$E/cxx-runtime.status"; exit 1; fi
+          CC="$N/aarch64-linux-android26-clang++"
+          cat > "$E/cxx-probe.cpp" <<'C'
+          #include <vector>
+          #include <string>
+          #include <algorithm>
+          #include <stdexcept>
+          #include <sstream>
+          #include <iostream>
+          #include <thread>
+          #include <atomic>
+          #include <dlfcn.h>
+          #include <cstring>
+          static std::atomic<int> cleaned(0);
+          struct Guard { ~Guard(){++cleaned;} };
+          static void f(){ Guard g; throw std::runtime_error("apkc"); }
+          int main(int argc,char **argv){
+            std::vector<int> v={9,2,7,1,5};std::sort(v.begin(),v.end());
+            std::stringstream ss;for(auto i:v)ss<<i<<",";
+            if(ss.str()!="1,2,5,7,9,")return 1;
+            try { f();return 2; } catch(const std::runtime_error& e){if(std::string(e.what())!="apkc")return 3;}
+            if(cleaned!=1)return 4;
+            std::atomic<int> n(0);std::thread a([&]{n+=3;}),b([&]{n+=4;});a.join();b.join();if(n!=7)return 5;
+            Dl_info di;if(!dladdr((void*)&std::cout,&di)||!di.dli_fname)return 6;
+            std::cerr<<"cout provider="<<di.dli_fname<<"\n";
+            if(argc==2&&!strstr(di.dli_fname,argv[1]))return 7;
+            std::cout<<ss.str()<<" exception=apkc cleanup="<<cleaned<<" threads="<<n<<"\n";
+            return 0;
+          }
+          C
+          "$CC" -O0 -std=c++14 -fexceptions -frtti -nostdinc++ -I"$T/libcxx/include" -I"$B/libc/include" -U__ANDROID_API__ -D__ANDROID_API__=10000 "$E/cxx-probe.cpp" -nostdlib++ -L"$T/out" -l:libc++.so -lc -lm -ldl -o "$T/cxx-probe"
+          O="$T/root/system/lib64"; A="$T/api26/extracted/lib64"
+          cp "$A/libc++.so" "$O/"
+          readelf -h -lW -dW -rW --dyn-syms --version-info "$O/libc++.so" > "$E/original/libc++.so.elf.txt"
+          sha256sum "$O/libc++.so" > "$E/original/libc++.so.sha256"
+          mkdir -p "$T/cxx-combined"
+          cp "$T/out/"{libc.so,libm.so,libdl.so,libc++.so} "$T/cxx-combined/"
+          set +e
+          timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$O" "$T/cxx-probe" > "$E/cxx-original.stdout" 2>"$E/cxx-original.stderr"
+          o=$?
+          timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$T/cxx-combined:$O" "$T/cxx-probe" cxx-combined > "$E/cxx-candidate.stdout" 2>"$E/cxx-candidate.stderr"
+          c=$?
+          diff -u "$E/cxx-original.stdout" "$E/cxx-candidate.stdout" > "$E/cxx.diff"
+          d=$?
+          set -e
+          printf 'original=%s\ncandidate=%s\ndiff=%s\n' "$o" "$c" "$d" > "$E/cxx-runtime.status"
+          test "$o" = 0 && test "$c" = 0 && test "$d" = 0
       - name: Execute actual linker candidate with source-built core
         if: always()
         shell: bash

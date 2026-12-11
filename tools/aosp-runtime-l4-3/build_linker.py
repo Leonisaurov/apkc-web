@@ -26,7 +26,7 @@ def bp(root,name,add=()):
     fs=expand(root,list(dict.fromkeys(files+list(add))));excluded=set(expand(root,ex))
     return [f for f in fs if f not in excluded],flags
 INCS=[B/"libc",B/"libc/include",B/"libc/arch-arm64/include",B/"libc/kernel/uapi",B/"libc/kernel/uapi/asm-arm64",B/"libc/kernel/android/uapi",S/"include",S/"base/include",S/"libutils/include",S/"libcutils/include",S/"liblog/include",S/"libbacktrace/include",S/"libziparchive/include",S/"debuggerd/include",S/"debuggerd/libdebuggerd/include",S/"libsystem/include",S/"libnativebridge/include",S/"libvndksupport/include",T/"zlib/src",T/"lzma/C",T/"safe-iop/include",T/"libunwind/include",T/"libunwind/include/tdep",T/"libcxxabi/include"]
-BASE=["-O2","-g0","-fPIC","-march=armv8-a","-mno-outline-atomics","-fcommon","-ffunction-sections","-fdata-sections","-Wno-error","-D__ANDROID_API__=26","-DPLATFORM_SDK_VERSION=26","-D_GNU_SOURCE","-D__STDC_CONSTANT_MACROS","-D__STDC_FORMAT_MACROS","-D__STDC_LIMIT_MACROS"]+["-I"+str(p) for p in INCS]
+BASE=["-ffile-prefix-map="+str(T)+"=/apkc/aosp","-O2","-g0","-fPIC","-march=armv8-a","-mno-outline-atomics","-fcommon","-ffunction-sections","-fdata-sections","-Wno-error","-D__ANDROID_API__=26","-DPLATFORM_SDK_VERSION=26","-D_GNU_SOURCE","-D__STDC_CONSTANT_MACROS","-D__STDC_FORMAT_MACROS","-D__STDC_LIMIT_MACROS"]+["-I"+str(p) for p in INCS]
 results=[]
 def build(name,root,files,flags=(),exception=False,oldcpp=True):
     d=D/name;d.mkdir(exist_ok=True);o=T/"linker-obj"/name;o.mkdir(parents=True,exist_ok=True)
@@ -109,12 +109,13 @@ status={"link":"not-run","missing_modules":missing}
 if not missing:
     cr=json.loads((E/"module-results.json").read_text())
     # libc_nomalloc = libc_common (whole module graph) + libc_init_static, no shared libc/allocator.
-    core=[r["archive"] for r in cr if r["name"] not in ("libc","libjemalloc")]
+    core=[r["archive"] for r in cr if r["name"] not in ("libc","libjemalloc","libstdc++")]
+    stdcpp=next(r["archive"] for r in cr if r["name"]=="libstdc++")
     assert all(pathlib.Path(a).is_file() for a in core)
     libs=[str(O/"libm.a")]+[names[n]["archive"] for n in required if n!="linker"]
     builtins=subprocess.check_output([CC,"-print-libgcc-file-name"],text=True).strip()
     dest=O/"linker64-unprefixed"
-    args=[CXX,"-nostdlib","-shared","-Wl,-Bsymbolic,--exclude-libs,ALL,--no-undefined,--error-limit=0,--gc-sections,-e,_start,-z,relro,-z,now,-z,noexecstack","-Wl,--hash-style=gnu",*[x["object"] for x in names["linker"]["objects"]],"-Wl,--start-group",*core,*libs,builtins,"-Wl,--end-group","-o",str(dest)]
+    args=[CXX,"-nostdlib","-shared","-Wl,-Bsymbolic,--exclude-libs,ALL,--no-undefined,--error-limit=0,--gc-sections,-e,_start,-z,relro,-z,now,-z,noexecstack","-Wl,--hash-style=gnu",*[x["object"] for x in names["linker"]["objects"]],"-Wl,--start-group",*libs,*core,stdcpp,builtins,"-Wl,--end-group","-o",str(dest)]
     rc=run(args,E/"linker-link.log");status["link"]=rc
     if rc==0:
         candidate=O/"linker64"
@@ -127,3 +128,19 @@ if not missing:
             assert "(NEEDED)" not in elf and "AArch64" in elf
             (E/"linker.sha256").write_text(hashlib.sha256(candidate.read_bytes()).hexdigest()+"  linker64\n")
 (E/"linker-link-status.json").write_text(json.dumps(status,indent=2))
+
+# Shared source-built platform libc++: independently tested from the same complete static modules.
+# Use Oreo source GCC-compatible unwinder wrappers rather than an opaque runtime library.
+cpprequired=["libcxx","libcxxabi","libunwindbacktrace","libunwind","liblzma"]
+cppstatus={"link":"not-run"}
+if all(n in names and names[n]["compiled"]==names[n]["total"] and names[n].get("archive") for n in cpprequired):
+    builtins=subprocess.check_output([CC,"-print-libgcc-file-name"],text=True).strip()
+    dest=O/"libc++.so"
+    args=[CXX,"-shared","-nostdlib","-Wl,-soname,libc++.so,--no-undefined,--error-limit=0,-z,relro,-z,now,-z,noexecstack","-Wl,--whole-archive",names["libcxx"]["archive"],names["libcxxabi"]["archive"],"-Wl,--no-whole-archive","-Wl,--start-group",*[names[n]["archive"] for n in cpprequired[2:]],builtins,"-Wl,--end-group","-Wl,--exclude-libs,libunwindbacktrace.a:libunwind.a:liblzma.a:libclang_rt.builtins-aarch64-android.a","-L"+str(O),"-Wl,--no-as-needed","-l:libc.so","-l:libm.so","-l:libdl.so","-Wl,-rpath-link,"+str(O),"-o",str(dest)]
+    rc=run(args,E/"libcxx-link.log");cppstatus["link"]=rc
+    if rc==0:
+        import shutil
+        shutil.copyfile(dest,E/"libc++.so")
+        (E/"libcxx-candidate.elf.txt").write_text(subprocess.check_output(["readelf","-h","-lW","-dW","-rW","--dyn-syms","--version-info",dest],text=True))
+        (E/"libcxx.sha256").write_text(hashlib.sha256(dest.read_bytes()).hexdigest()+"  libc++.so\n")
+(E/"libcxx-link-status.json").write_text(json.dumps(cppstatus,indent=2))

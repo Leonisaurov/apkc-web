@@ -83,7 +83,7 @@ def flags_for(cfg,root):
         else:continue
         flags+=["-I"+str(q)]
     return flags
-BASE=["-O2","-g0","-march=armv8-a","-mno-outline-atomics","-fPIC","-ffunction-sections","-fdata-sections","-fno-vectorize","-fno-slp-vectorize","-Wno-error","-I"+str(L),"-I"+str(L/"include"),"-I"+str(L/"arch-arm64/include"),"-I"+str(L/"kernel/uapi"),"-I"+str(L/"kernel/uapi/asm-arm64"),"-I"+str(L/"kernel/android/uapi"),"-I"+str(B/"libstdc++/include"),"-I"+str(J/"include"),"-I"+str(T/"generated"),"-I"+str(S/"include"),"-I"+str(S/"libcutils/include"),"-D_LIBC=1","-D__ANDROID_API__=26","-DPLATFORM_SDK_VERSION=26"]
+BASE=["-ffile-prefix-map="+str(T)+"=/apkc/aosp","-O2","-g0","-march=armv8-a","-mno-outline-atomics","-fPIC","-ffunction-sections","-fdata-sections","-fno-vectorize","-fno-slp-vectorize","-Wno-error","-I"+str(L),"-I"+str(L/"include"),"-I"+str(L/"arch-arm64/include"),"-I"+str(L/"kernel/uapi"),"-I"+str(L/"kernel/uapi/asm-arm64"),"-I"+str(L/"kernel/android/uapi"),"-I"+str(B/"libstdc++/include"),"-I"+str(J/"include"),"-I"+str(T/"generated"),"-I"+str(S/"include"),"-I"+str(S/"libcutils/include"),"-D_LIBC=1","-D__ANDROID_API__=26","-DPLATFORM_SDK_VERSION=26"]
 def compile_module(name,root,files,flags,config=None):
     d=E/"modules"/name;d.mkdir(parents=True,exist_ok=True);o=T/"obj"/name;o.mkdir(parents=True,exist_ok=True)
     def one(item):
