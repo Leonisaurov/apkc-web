@@ -9,7 +9,7 @@ func TestL2AOSPZlib(t *testing.T){
  for l:=uint64(0);l<10;l++{cases=append(cases,tc{fmt.Sprintf("level-%d",l),"l42_roundtrip",[]uint64{l,4096},0})}
  for i:=uint64(0);i<32;i++{cases=append(cases,tc{fmt.Sprintf("size-%d",i),"l42_roundtrip",[]uint64{i%10,(i*137)%4096},0})}
  cases=append(cases,tc{"dictionary","l42_dictionary",nil,0},tc{"gzip","l42_gzip",nil,0},tc{"invalid","l42_bad",nil,0})
- for _,name:=range []string{"original","candidate","source-core","source-core-placeholder"}{t.Run(name,func(t *testing.T){
+ for _,name:=range []string{"original","candidate","source-core"}{t.Run(name,func(t *testing.T){
   raw,e:=os.ReadFile(filepath.Join(dir,name+".zip"));if e!=nil{t.Fatal(e)}
   p,e:=NewAndroidGuestSystemProfileFromArchive(raw);if e!=nil{t.Fatal(e)}
   passed:=0

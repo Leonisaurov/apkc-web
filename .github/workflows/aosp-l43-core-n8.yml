@@ -239,7 +239,7 @@ jobs:
           diff -u "$E/original-math.stdout" "$E/combined-math.stdout"
           sha256sum "$T/combined/"*.so > "$E/combined.sha256"
           echo 0 > "$E/combined.status"
-      - name: Four isolated diagnostic profiles
+      - name: Three isolated diagnostic profiles and rejected empty placeholder
         shell: bash
         run: |
           set -euxo pipefail
@@ -259,7 +259,12 @@ jobs:
           cp "$T/out/"{libc.so,libm.so,libdl.so} "$A/"
           python3 tools/nativeprofile/pack.py "$A" "$P/source-core.zip" --source "DIAGNOSTIC AOSP Bionic and zlib with original placeholder" --root libz.so --inventory "$E/n8-source-core-inventory.json"
           cp "$T/out/ld-android.so" "$A/"
-          python3 tools/nativeprofile/pack.py "$A" "$P/source-core-placeholder.zip" --source "DIAGNOSTIC source-built core, placeholder is not a linker" --root libz.so --inventory "$E/n8-source-core-placeholder-inventory.json"
+          set +e
+          python3 tools/nativeprofile/pack.py "$A" "$P/source-core-placeholder.zip" --source "DIAGNOSTIC source-built core, placeholder is not a linker" --root libz.so --inventory "$E/n8-source-core-placeholder-inventory.json" > "$E/placeholder-gate.log" 2>&1
+          rc=$?
+          set -e
+          echo "$rc" > "$E/placeholder-gate.status"
+          test "$rc" != 0
           sha256sum "$P/"*.zip > "$E/n8-profiles.sha256"
           cp "$T/out/libz.so" "$E/"
       - uses: actions/checkout@v4
