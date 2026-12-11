@@ -47,12 +47,22 @@ jobs:
           sha256sum evidence/qemu-simd.bin | tee evidence/qemu-simd.sha256
           echo "APKC_N7_QEMU_ORACLE=$PWD/evidence/qemu-simd.bin" >> "$GITHUB_ENV"
           echo "APKC_N7_FIXTURES=$RUNNER_TEMP/n7" >> "$GITHUB_ENV"
+      - name: Compile N8 SIMD corpus and independent QEMU oracle
+        run: |
+          set -euo pipefail
+          sh apkc/nativearm64/testdata/n8-build.sh "$RUNNER_TEMP/n8"
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n8-oracle" apkc/nativearm64/testdata/n8-oracle.S apkc/nativearm64/testdata/n8-vectors.S
+          qemu-aarch64 "$RUNNER_TEMP/n8-oracle" > evidence/qemu-n8.bin
+          test "$(wc -c < evidence/qemu-n8.bin)" = 512
+          sha256sum evidence/qemu-n8.bin | tee evidence/qemu-n8.sha256
+          echo "APKC_N8_QEMU_ORACLE=$PWD/evidence/qemu-n8.bin" >> "$GITHUB_ENV"
+          echo "APKC_N8_FIXTURES=$RUNNER_TEMP/n8" >> "$GITHUB_ENV"
       - name: Diagnostic real service linkage (does not assert service functions)
         run: |
           set -o pipefail
           cd apkc
           export APKC_ANDROID_BIONIC_LIBC_FIXTURE="$RUNNER_TEMP/api26/extracted/lib64/libc.so"
-          go test -count=1 -v -run '^(TestN7.*|TestN3ProfileFromSystemImage)$' ./nativearm64 | tee ../evidence/real-services.log
+          go test -count=1 -v -run '^(TestN7.*|TestN8.*|TestN3ProfileFromSystemImage)$' ./nativearm64 | tee ../evidence/real-services.log
       - name: Original Godot APK with full profile and D20
         run: |
           set -euo pipefail
