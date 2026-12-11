@@ -157,3 +157,29 @@ func TestD18GeneratedJarJavac(t *testing.T) {
 		t.Fatalf("javac %v: %s", e, out)
 	}
 }
+
+func TestD19DependencyClosure(t *testing.T) {
+	a := &api{clases: map[string]*apiClase{}}
+	for _, n := range []string{"Root", "Base", "Iface", "Outer", "Outer$Child", "Outer$Sibling", "Result", "Leaf", "Bound", "Unrelated"} {
+		a.clases[n] = &apiClase{nombre: n, interno: "demo/" + n}
+	}
+	a.clases["Root"].super = "demo/Base"
+	a.clases["Root"].interfaces = []string{"demo/Iface"}
+	a.clases["Root"].metodos = []*apiMetodo{{desc: "([Ldemo/Outer$Child;)Ldemo/Result;", signature: "<T:Ldemo/Bound;>(TT;)TT;"}}
+	a.clases["Result"].campos = []*apiCampo{{desc: "[Ldemo/Leaf;"}}
+	got, e := cierreClasesD19(a, map[string]bool{"Root": true})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(got) != 9 {
+		t.Fatalf("closure %d: %v", len(got), got)
+	}
+	for _, c := range got {
+		if c.nombre == "Unrelated" {
+			t.Fatal("unrelated class")
+		}
+	}
+	if _, e = cierreClasesD19(a, map[string]bool{"missing": true}); e == nil {
+		t.Fatal("unknown seed accepted")
+	}
+}
