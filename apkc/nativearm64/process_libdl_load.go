@@ -306,7 +306,7 @@ func (r *processLibdlRuntime) load(process *LinkedProcess, cpu *CPU, name string
 	mapped := make([]*Image, 0, len(ordered))
 	for _, node := range ordered {
 		image := newImages[node.soname]
-		if err := cpu.Memory.Map(image.Base+image.MinVAddr, image.Memory); err != nil {
+		if err := cpu.Memory.MapImage(image); err != nil {
 			for _, previous := range mapped {
 				_ = cpu.Memory.Unmap(previous.Base+previous.MinVAddr, uint64(len(previous.Memory)))
 			}
