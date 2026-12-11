@@ -1,7 +1,7 @@
 name: Native ARM64 N11
 on:
   push:
-    branches: [chatgpt/native-n11-godot]
+    branches: [chatgpt/native-n10-godot]
   workflow_dispatch:
 permissions:
   contents: read
