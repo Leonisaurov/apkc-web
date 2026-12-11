@@ -2,7 +2,7 @@ name: AOSP L5.1 cross-DSO and L6 acquisition
 on:
   push:
     branches: [chatgpt/aosp-runtime-l5-1]
-    paths: ['.github/workflows/aosp-runtime-l51.yml', 'tools/aosp-runtime-l4-3/**']
+    paths: ['.github/workflows/aosp-runtime-l51.yml', 'tools/aosp-runtime-l4-3/**', 'tools/aosp-runtime-l5-1/**']
   workflow_dispatch:
 permissions:
   contents: read
