@@ -29,8 +29,8 @@ jobs:
             (cd "$T/$n"; find . -type f \( -name Android.bp -o -name NOTICE -o -name LICENSE -o -name '*.hal' \) -not -path './.git/*' -exec cp --parents '{}' "$E/$n/" \;)
           done
           sudo apt-get update -qq
-          sudo apt-get install -y -qq bison flex libssl-dev android-libbase-dev android-liblog-dev
-          dpkg-query -W bison flex libssl-dev android-libbase-dev android-liblog-dev g++ > "$E/host-packages.txt"
+          sudo apt-get install -y -qq bison flex libssl-dev android-libbase-dev android-liblog-dev android-libutils-dev
+          dpkg-query -W bison flex libssl-dev android-libbase-dev android-liblog-dev android-libutils-dev g++ > "$E/host-packages.txt"
           g++ --version > "$E/compiler.txt"
           # Host-only dependencies, not Android runtime implementations. Record exact installed versions and ELF dependencies.
           cd "$T/gen"
@@ -45,7 +45,7 @@ jobs:
           flex --header-file="$T/generated/hidl-gen_l.h" -o "$T/generated/hidl-gen_l.cpp" hidl-gen_l.ll > "$E/flex.log" 2>&1
           files=(Annotation.cpp ArrayType.cpp CompoundType.cpp ConstantExpression.cpp DeathRecipientType.cpp EnumType.cpp HandleType.cpp HidlTypeAssertion.cpp Interface.cpp MemoryType.cpp Method.cpp NamedType.cpp PointerType.cpp FmqType.cpp RefType.cpp ScalarType.cpp Scope.cpp StringType.cpp Type.cpp TypeDef.cpp VectorType.cpp Coordinator.cpp generateCpp.cpp generateCppImpl.cpp generateJava.cpp generateVts.cpp AST.cpp Hash.cpp main.cpp utils/FQName.cpp utils/Formatter.cpp utils/StringHelper.cpp "$T/generated/hidl-gen_y.cpp" "$T/generated/hidl-gen_l.cpp")
           printf '%s\n' "${files[@]}" > "$E/sources.txt"
-          /usr/bin/time -v -o "$E/build.time" g++ -std=gnu++14 -O2 -g0 -I. -I"$T/generated" -Iinclude_hash -Iinclude_hash/hidl-hash -Iutils/include -Iutils/include/hidl-util -I/usr/include/android "${files[@]}" -L/usr/lib/x86_64-linux-gnu/android -Wl,-rpath,/usr/lib/x86_64-linux-gnu/android -Wl,--no-undefined -lbase -llog -lcrypto -lssl -pthread -o "$T/hidl-gen" > "$E/build.log" 2>&1
+          /usr/bin/time -v -o "$E/build.time" g++ -std=gnu++17 -include algorithm -include cstdint -O2 -g0 -I. -I"$T/generated" -Iinclude_hash -Iinclude_hash/hidl-hash -Iutils/include -Iutils/include/hidl-util -I/usr/include/android "${files[@]}" -L/usr/lib/x86_64-linux-gnu/android -Wl,-rpath,/usr/lib/x86_64-linux-gnu/android -Wl,--no-undefined -lbase -llog -lutils -lcrypto -lssl -pthread -o "$T/hidl-gen" > "$E/build.log" 2>&1
           sha256sum "$T/hidl-gen" > "$E/hidl-gen.sha256"
           ldd "$T/hidl-gen" > "$E/host-ldd.txt"
           "$T/hidl-gen" -h > "$E/help.txt" 2>&1 || true
