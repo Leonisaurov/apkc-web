@@ -64,6 +64,7 @@ type Relocations struct {
 	GlobDat  uint32
 	JumpSlot uint32
 	Abs64    uint32
+	TLSDesc  uint32
 }
 
 // Image is a relocated ELF image in guest address space.
@@ -83,6 +84,7 @@ type Image struct {
 	Imports            []string
 	ImportRequirements []ImportRequirement
 	Relocations        Relocations
+	nativeTLS          *nativeTLSSegment
 }
 
 type dynSymbol struct {
@@ -131,6 +133,10 @@ func LoadAtVersioned(data []byte, base uint64, resolve ResolveVersionedImport) (
 }
 
 func loadAtVersionedWithLimit(data []byte, base, limit uint64, resolve ResolveVersionedImport) (*Image, error) {
+	return loadAtVersionedWithTLS(data, base, limit, resolve, nil)
+}
+
+func loadAtVersionedWithTLS(data []byte, base, limit uint64, resolve ResolveVersionedImport, tlsResolver func() uint64) (*Image, error) {
 	if base == 0 {
 		return nil, fmt.Errorf("ELF guest base cannot be zero")
 	}
@@ -145,6 +151,10 @@ func loadAtVersionedWithLimit(data []byte, base, limit uint64, resolve ResolveVe
 		return nil, fmt.Errorf("ELF type %v is not ET_DYN", f.Type)
 	}
 
+	tls, err := readNativeTLSSegment(f, uint64(len(data)), tlsResolver != nil)
+	if err != nil {
+		return nil, err
+	}
 	low, high, err := imageBounds(f, uint64(len(data)), base, limit)
 	if err != nil {
 		return nil, err
@@ -154,7 +164,7 @@ func loadAtVersionedWithLimit(data []byte, base, limit uint64, resolve ResolveVe
 		return nil, err
 	}
 	img := &Image{
-		Base: base, MinVAddr: low, MaxVAddr: high,
+		Base: base, MinVAddr: low, MaxVAddr: high, nativeTLS: tls,
 		Memory: make([]byte, high-low), pageProtections: protections, Symbols: map[string]uint64{}, ExportedSymbols: map[string]uint64{},
 		DynamicSymbols: map[SymbolVersion]DynamicSymbol{},
 	}
@@ -221,6 +231,12 @@ func loadAtVersionedWithLimit(data []byte, base, limit uint64, resolve ResolveVe
 			target := img.Base + rOffset
 			var value uint64
 			switch kind {
+			case 1031: // R_AARCH64_TLSDESC
+				if err := applyNativeTLSDescriptor(img, f, target, rOffset, symIndex, symbols, rAddend, tlsResolver); err != nil {
+					return nil, err
+				}
+				img.Relocations.TLSDesc++
+				continue
 			case 1027: // R_AARCH64_RELATIVE
 				value = uint64(int64(img.Base) + rAddend)
 				img.Relocations.Relative++
@@ -229,6 +245,9 @@ func loadAtVersionedWithLimit(data []byte, base, limit uint64, resolve ResolveVe
 					return nil, fmt.Errorf("relocation %s refers to dynsym %d of %d", table.name, symIndex, len(symbols))
 				}
 				sym := symbols[symIndex]
+				if elf.SymType(sym.info&15) == elf.STT_TLS {
+					return nil, fmt.Errorf("ordinary relocation references TLS symbol %q", sym.name)
+				}
 				address := uint64(0)
 				if sym.shndx == 0 {
 					if resolve == nil {
@@ -283,6 +302,9 @@ func loadAtVersionedWithLimit(data []byte, base, limit uint64, resolve ResolveVe
 		}
 		img.Relocations.RELR = count
 		img.Relocations.Relative += count
+	}
+	if err := img.finishNativeTLSTemplate(); err != nil {
+		return nil, err
 	}
 	for name := range imports {
 		img.Imports = append(img.Imports, name)
@@ -839,7 +861,7 @@ func symbolAddress(base uint64, sym dynSymbol) uint64 {
 
 func recordDynamicSymbols(img *Image, symbols []dynSymbol) {
 	for _, sym := range symbols {
-		if sym.name == "" || sym.shndx == 0 {
+		if sym.name == "" || sym.shndx == 0 || elf.SymType(sym.info&15) == elf.STT_TLS {
 			continue
 		}
 		address := symbolAddress(img.Base, sym)
