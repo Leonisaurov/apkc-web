@@ -256,8 +256,32 @@ jobs:
               (cd "$T/$n"; find . -maxdepth 3 -type f \( -name NOTICE -o -name LICENSE -o -name LICENSE.TXT -o -name COPYING -o -name Android.bp -o -name Android.mk \) -not -path './.git/*' -exec cp --parents '{}' "$d/" \;)
             fi
           done
+          for pair in "libcxx d2ee63bf5067ac6deb314d0de69fa63d38796161" "libcxxabi 90e377618604643527257be33da65469282b19ed" "libunwind f4c419ec4240247ae75aa222293b2dbd2876849b" "libunwind_llvm 532752d2969febb959ebe77b00f78960bebfaf97" "zlib 92127dd26b3d617becd49d8a5789d9228a061275" "lzma 4e3bd2dd1745d1600a2975d9aca525bf1a564220" "safe-iop cd76f998688d145235de78ecd5b340d0eac9239d"; do read -r name commit <<< "$pair"; grep -qx "$commit" "$E/deps/$name/commit.txt"; done
           cp "$B/linker/Android.bp" "$E/linker.Android.bp"
           python3 tools/aosp-runtime-l4-3/build_linker.py | tee "$E/linker-build-summary.txt"
+      - name: Execute actual linker candidate with source-built core
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          if ! test -s "$E/linker64"; then echo "linker not linked" > "$E/full-core.status"; exit 1; fi
+          mkdir -p "$T/free-root/system/bin" "$T/free-root/system/lib64"
+          cp "$T/out/linker64" "$T/free-root/system/bin/"
+          cp "$T/out/"{libc.so,libm.so,libdl.so,ld-android.so} "$T/free-root/system/lib64/"
+          chmod +x "$T/free-root/system/bin/linker64"
+          R="$T/free-root"
+          # QEMU's -L handles PT_INTERP; absolute Android filesystem paths use its prefix.
+          set +e
+          timeout 60 qemu-aarch64 -strace -L "$R" -E LD_LIBRARY_PATH="$R/system/lib64" "$T/core-probe" free-root > "$E/full-core.stdout" 2>"$E/full-core.strace"
+          rc=$?
+          echo "$rc" > "$E/full-core.status"
+          timeout 60 qemu-aarch64 -L "$R" -E LD_LIBRARY_PATH="$R/system/lib64" "$T/core-math" free-root > "$E/full-math.stdout" 2>"$E/full-math.stderr"
+          mr=$?
+          echo "$mr" > "$E/full-math.status"
+          diff -u "$E/libc-original.stdout" "$E/full-core.stdout" > "$E/full-core.diff"; df=$?
+          diff -u "$E/original-math.stdout" "$E/full-math.stdout" > "$E/full-math.diff"; mf=$?
+          set -e
+          test "$rc" = 0 && test "$mr" = 0 && test "$df" = 0 && test "$mf" = 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:

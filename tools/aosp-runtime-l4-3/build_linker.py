@@ -6,7 +6,8 @@ D=E/"linker-modules"; D.mkdir(exist_ok=True); CXX=str(N/"aarch64-linux-android26
 # Reuse restricted Blueprint parser from L4.2; it does not execute its build.
 src=pathlib.Path("tools/aosp-runtime-l4-2/build_libc.py").read_text()
 scope={"re":re,"json":json}
-exec(src[src.index("def parse("):src.index("def flags_for(")],scope)
+parser_src=src[src.index("def parse("):src.index("def flags_for(")].replace('assert get()==":";','assert get() in (":","=");')
+exec(parser_src,scope)
 parse=scope["parse"]; select=scope["select"]; expand=scope["expand"]
 def run(cmd,log):
     p=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
@@ -24,7 +25,7 @@ def bp(root,name,add=()):
     flags=[f for f in flags if not f.startswith(("-W","-std=")) and f not in ("-nostdinc++","-fexceptions","-fno-exceptions")]
     fs=expand(root,list(dict.fromkeys(files+list(add))));excluded=set(expand(root,ex))
     return [f for f in fs if f not in excluded],flags
-INCS=[B/"libc",B/"libc/include",B/"libc/arch-arm64/include",B/"libc/kernel/uapi",B/"libc/kernel/uapi/asm-arm64",B/"libc/kernel/android/uapi",S/"include",S/"base/include",S/"libutils/include",S/"libcutils/include",S/"liblog/include",S/"libbacktrace/include",S/"libziparchive/include",S/"debuggerd/include",S/"debuggerd/libdebuggerd/include",S/"libsystem/include",S/"libnativebridge/include",T/"zlib/src",T/"lzma/C",T/"safe-iop/include",T/"libunwind/include",T/"libunwind/include/tdep",T/"libcxxabi/include"]
+INCS=[B/"libc",B/"libc/include",B/"libc/arch-arm64/include",B/"libc/kernel/uapi",B/"libc/kernel/uapi/asm-arm64",B/"libc/kernel/android/uapi",S/"include",S/"base/include",S/"libutils/include",S/"libcutils/include",S/"liblog/include",S/"libbacktrace/include",S/"libziparchive/include",S/"debuggerd/include",S/"debuggerd/libdebuggerd/include",S/"libsystem/include",S/"libnativebridge/include",S/"libvndksupport/include",T/"zlib/src",T/"lzma/C",T/"safe-iop/include",T/"libunwind/include",T/"libunwind/include/tdep",T/"libcxxabi/include"]
 BASE=["-O2","-g0","-fPIC","-march=armv8-a","-mno-outline-atomics","-fcommon","-ffunction-sections","-fdata-sections","-Wno-error","-D__ANDROID_API__=26","-DPLATFORM_SDK_VERSION=26","-D_GNU_SOURCE","-D__STDC_CONSTANT_MACROS","-D__STDC_FORMAT_MACROS","-D__STDC_LIMIT_MACROS"]+["-I"+str(p) for p in INCS]
 results=[]
 def build(name,root,files,flags=(),exception=False,oldcpp=True):
@@ -36,10 +37,12 @@ def build(name,root,files,flags=(),exception=False,oldcpp=True):
         ff=[*BASE,*flags]
         if cpp:
             ff+=["-std=gnu++14","-fexceptions" if exception else "-fno-exceptions","-frtti" if exception else "-fno-rtti"]
-            if oldcpp:ff+=["-nostdinc++","-I"+str(T/"libcxx/include")]
+            if oldcpp:ff+=["-nostdinc++"]
+            # Oreo libcxx wraps the C headers; put those wrappers ahead of Bionic public headers.
+            if oldcpp:ff+=["-U__ANDROID_API__","-D__ANDROID_API__=10000"]
         elif p.suffix==".S":ff+=["-D__ASSEMBLY__"]
         else:ff+=["-std=gnu99","-Wno-implicit-function-declaration","-Wno-incompatible-pointer-types"]
-        rc=run([CXX if cpp else CC,*ff,"-c",str(p),"-o",str(out)],d/(str(i)+".log"))
+        rc=run([CXX if cpp else CC,*(["-I"+str(T/"libcxx/include")] if cpp and oldcpp else []),*ff,"-c",str(p),"-o",str(out)],d/(str(i)+".log"))
         return {"source":f,"object":str(out),"status":rc}
     start=time.monotonic()
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:r=list(pool.map(one,enumerate(files)))
@@ -61,7 +64,7 @@ def attempt(name,root,selector,exception=False,oldcpp=True,extra=()):
         r={"name":name,"error":repr(ex),"compiled":0,"total":None};results.append(r);save();print(name,repr(ex),flush=True)
 def direct(root,name,add=()):return lambda:bp(root,name,add)
 # Modules declared by linker/Android.bp, not generic replacements.
-for name,sub in [("libbase","base"),("libutils","libutils"),("libziparchive","libziparchive"),("liblog","liblog"),("libcutils","libcutils"),("libbacktrace","libbacktrace")]:
+for name,sub in [("libbase","base"),("libutils","libutils"),("libziparchive","libziparchive"),("liblog","liblog"),("libcutils","libcutils"),("libbacktrace","libbacktrace"),("libvndksupport","libvndksupport")]:
     root=S/sub
     extra=[]
     if name=="libcutils":extra=["arch-arm64/android_memset.S"]
@@ -92,10 +95,35 @@ def unwind():
     if (root/"Android.bp").exists():return bp(root,"libunwind")
     raise ValueError("libunwind Android.bp absent; architecture-specific Android.mk needs review")
 attempt("libunwind",root,unwind)
+attempt("libunwindbacktrace",root,direct(root,"libunwindbacktrace"))
 root=B/"linker"
 attempt("liblinker_malloc",root,direct(root,"liblinker_malloc"),extra=["-fno-stack-protector","-fvisibility=hidden","-DTARGET_IS_64_BIT"])
 attempt("linker",root,direct(root,"linker"),extra=["-fno-stack-protector","-fvisibility=hidden","-DTARGET_IS_64_BIT"])
-status={"link":"not-run","reason":"incomplete or not yet verified static dependency closure"}
-# A libc_nomalloc archive requires preserving actual libc_common + libc_init_static module semantics;
-# linker cannot use shared libc or a stub, and LLVM exception runtime needs independently verified build.
+# Diagnostic linker: exact static modules plus source-built GCC-compatible unwind wrappers
+# (the historical platform uses libgcc's unwinder on arm64).
+# Avoid embedding any SDK or NDK libc, libc++ or ld-android placeholder.
+names={r["name"]:r for r in results}
+required=["libbase","libutils","libziparchive","liblog","libcutils","libbacktrace","libvndksupport","libdebuggerd_handler_core","libdebuggerd_handler_fallback","libdebuggerd","libdebuggerd_client","libtombstoned_client","libz","liblzma","libcxx","libcxxabi","libunwind","libunwindbacktrace","liblinker_malloc","linker"]
+missing=[n for n in required if n not in names or names[n]["compiled"]!=names[n]["total"] or not names[n].get("archive")]
+status={"link":"not-run","missing_modules":missing}
+if not missing:
+    cr=json.loads((E/"module-results.json").read_text())
+    # libc_nomalloc = libc_common (whole module graph) + libc_init_static, no shared libc/allocator.
+    core=[r["archive"] for r in cr if r["name"] not in ("libc","libjemalloc")]
+    assert all(pathlib.Path(a).is_file() for a in core)
+    libs=[str(O/"libm.a")]+[names[n]["archive"] for n in required if n!="linker"]
+    builtins=subprocess.check_output([CC,"-print-libgcc-file-name"],text=True).strip()
+    dest=O/"linker64-unprefixed"
+    args=[CXX,"-nostdlib","-shared","-Wl,-Bsymbolic,--exclude-libs,ALL,--no-undefined,--error-limit=0,--gc-sections,-e,_start,-z,relro,-z,now,-z,noexecstack","-Wl,--hash-style=gnu",*[x["object"] for x in names["linker"]["objects"]],"-Wl,--start-group",*core,*libs,builtins,"-Wl,--end-group","-o",str(dest)]
+    rc=run(args,E/"linker-link.log");status["link"]=rc
+    if rc==0:
+        candidate=O/"linker64"
+        rc=run([str(N/"llvm-objcopy"),"--prefix-symbols=__dl_",str(dest),str(candidate)],E/"linker-objcopy.log");status["objcopy"]=rc
+        if rc==0:
+            import shutil
+            shutil.copyfile(candidate,E/"linker64")
+            elf=subprocess.check_output(["readelf","-h","-lW","-dW","-rW","--dyn-syms","--version-info",candidate],text=True)
+            (E/"linker-candidate.elf.txt").write_text(elf)
+            assert "(NEEDED)" not in elf and "AArch64" in elf
+            (E/"linker.sha256").write_text(hashlib.sha256(candidate.read_bytes()).hexdigest()+"  linker64\n")
 (E/"linker-link-status.json").write_text(json.dumps(status,indent=2))
