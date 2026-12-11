@@ -686,8 +686,9 @@ func (tr *tablaRecursos) leeBloque(b []byte, paquete paqueteRecursos, off, hs, s
 			for k := 0; k < len(en.crudo); k += 12 {
 				// El nombre de un registro es el id del atributo: puede ser del framework (0x01…) o
 				// un `<attr>` del propio paquete (0x7f…), como los de un `style` de una app real.
-				// Lo que no cabe es un nombre sin paquete (cero).
-				if nombre := u32re(en.crudo, k); nombre>>24 == 0 {
+				// Los arrays posicionales también pueden llevar nombre cero (medido con aapt2
+				// dump resources sobre Solitaire 3.13); en los mapas de atributos sigue siendo inválido.
+				if nombre := u32re(en.crudo, k); nombre>>24 == 0 && !(bl.nombre == "array" && nombre == 0 && en.padre == 0) {
 					return bl, fmt.Errorf("entry #%d record at +%d names %#08x, which is not a resource id", i, k, nombre)
 				}
 				if u16re(en.crudo, k+4) != 8 {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"testing"
 )
 
@@ -240,5 +241,42 @@ func TestLectoresRechazanFicheroCorto(t *testing.T) {
 		if _, err := leePool(corto, 0); err == nil {
 			t.Errorf("leePool acepto un pool de %d bytes", n)
 		}
+	}
+}
+
+// Reproduce la entrada array/help_menu de Solitaire: mapa posicional con nombre cero.
+func TestD4ArrayPosicionalSinNombre(t *testing.T) {
+	b := make([]byte, 20+4+16+2*12)
+	put16 := func(i int, v uint16) { binary.LittleEndian.PutUint16(b[i:], v) }
+	put32 := func(i int, v uint32) { binary.LittleEndian.PutUint32(b[i:], v) }
+	b[8] = 1
+	put32(12, 1)
+	put32(16, 24)
+	put32(20, 0)
+	put16(24, 16)
+	put16(26, 1)
+	put32(28, 0)
+	put32(36, 2)
+	for i := 0; i < 2; i++ {
+		p := 40 + 12*i
+		put32(p, 0)
+		put16(p+4, 8)
+		b[p+7] = 3
+		put32(p+8, uint32(i))
+	}
+	tr := &tablaRecursos{claves: []string{"help_menu"}}
+	p := paqueteRecursos{id: 127, nombre: "sonda", nombresTipo: []string{"array"}, claves: []string{"help_menu"}}
+	r, err := tr.leeBloque(b, p, 0, 20, len(b))
+	if err != nil || len(r.entradas) != 1 || r.entradas[0].recuentos != 2 {
+		t.Fatalf("array: %v %v", r, err)
+	}
+	p.nombresTipo[0] = "style"
+	if _, err = tr.leeBloque(b, p, 0, 20, len(b)); err == nil {
+		t.Fatal("estilo con atributo cero aceptado")
+	}
+	p.nombresTipo[0] = "array"
+	put16(44, 7)
+	if _, err = tr.leeBloque(b, p, 0, 20, len(b)); err == nil {
+		t.Fatal("Res_value truncado aceptado")
 	}
 }
