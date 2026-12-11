@@ -593,6 +593,7 @@ type Guest struct {
 	pthreadMutexes        map[uint64]bool
 	emulatedTLS           map[emutlsKey]emutlsAllocation
 	emulatedTLSBytes      uint64
+	nativeTLSBlocks       map[uint64]nativeTLSAllocation
 	nativeSymbols         map[string][]loadedNativeSymbol
 	nativeMethodCache     map[nativeMethodKey]NativeMethod
 	jniMethodIDs          map[uint64]jniMethodID
@@ -1015,14 +1016,14 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 	var stagedBytes uint64
 	for _, library := range order {
 		var resolveErr error
-		image, err := loadAtVersionedWithLimit(library.data, base, r.remainingImageMemory()-stagedBytes, func(requirement ImportRequirement) (uint64, bool) {
+		image, err := loadAtVersionedWithTLS(library.data, base, r.remainingImageMemory()-stagedBytes, func(requirement ImportRequirement) (uint64, bool) {
 			address, ok, linkErr := r.resolveLibraryImport(library, requirement, pending)
 			if linkErr != nil {
 				resolveErr = linkErr
 				return 0, false
 			}
 			return address, ok
-		})
+		}, r.nativeTLSResolver())
 		if err != nil {
 			if resolveErr != nil {
 				err = resolveErr
@@ -1599,6 +1600,8 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		return writeJNIStaticMethodResult(c, name, result, r.jniMethodIDs[x2].signature)
 	}
 	switch name {
+	case guestTLSDescName:
+		return r.guestNativeTLSDescriptor(c)
 	case "dlopen":
 		return r.guestDlopen(c)
 	case "__loader_dlopen", "__loader_android_dlopen_ext":
