@@ -30,7 +30,7 @@ jobs:
           done
           sudo apt-get update -qq
           sudo apt-get install -y -qq bison flex libssl-dev android-libbase-dev android-liblog-dev
-          dpkg-query -W bison flex libssl-dev android-libbase-dev android-liblog-dev clang g++ > "$E/host-packages.txt"
+          dpkg-query -W bison flex libssl-dev android-libbase-dev android-liblog-dev g++ > "$E/host-packages.txt"
           g++ --version > "$E/compiler.txt"
           # Host-only dependencies, not Android runtime implementations. Record exact installed versions and ELF dependencies.
           cd "$T/gen"
