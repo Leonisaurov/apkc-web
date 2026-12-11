@@ -72,6 +72,7 @@ type Image struct {
 	MinVAddr           uint64
 	MaxVAddr           uint64
 	Memory             []byte
+	pageProtections    []uint8
 	Symbols            map[string]uint64
 	ExportedSymbols    map[string]uint64
 	DynamicSymbols     map[SymbolVersion]DynamicSymbol
@@ -148,9 +149,13 @@ func loadAtVersionedWithLimit(data []byte, base, limit uint64, resolve ResolveVe
 	if err != nil {
 		return nil, err
 	}
+	protections, err := imagePageProtections(f, low, high)
+	if err != nil {
+		return nil, err
+	}
 	img := &Image{
 		Base: base, MinVAddr: low, MaxVAddr: high,
-		Memory: make([]byte, high-low), Symbols: map[string]uint64{}, ExportedSymbols: map[string]uint64{},
+		Memory: make([]byte, high-low), pageProtections: protections, Symbols: map[string]uint64{}, ExportedSymbols: map[string]uint64{},
 		DynamicSymbols: map[SymbolVersion]DynamicSymbol{},
 	}
 	for _, p := range f.Progs {
