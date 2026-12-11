@@ -1,6 +1,6 @@
 #!/bin/bash
 # Official SDK system image used transiently for integration tests; do not redistribute its DSOs.
-set -euo pipefail
+set -euxo pipefail
 OUT=$(realpath -m "${1:?output directory}"); mkdir -p "$OUT"; cd "$OUT"
 BASE=https://dl.google.com/android/repository/sys-img
 # Prefer the historical default AOSP image. The SDK metadata may have retired it.
@@ -25,11 +25,21 @@ else
   mv system.img system.raw.img
 fi
 # Read ext4 without mounting the image or executing code from it.
+file system.raw.img
+debugfs -R 'ls -l /' system.raw.img | tee root-list.txt
 debugfs -R 'cat /build.prop' system.raw.img > build.prop 2>debugfs.log || true
+grep -E 'ro.build.version|ro.product.cpu.abi' build.prop || true
 if ! grep -qx 'ro.build.version.sdk=26' build.prop; then
  debugfs -R 'cat /system/build.prop' system.raw.img > build.prop 2>>debugfs.log
 fi
-grep -qx 'ro.build.version.sdk=26' build.prop
+grep -E 'ro.build.version|ro.product.cpu.abi' build.prop || true
+grep -qE '^ro\.build\.version\.sdk=26[[:space:]]* -p extracted
+debugfs -R 'rdump /lib64 extracted' system.raw.img >>debugfs.log 2>&1 || true
+if [[ ! -f extracted/lib64/libc.so ]]; then debugfs -R 'rdump /system/lib64 extracted' system.raw.img >>debugfs.log 2>&1; fi
+find extracted -maxdepth 3 -name 'libc.so' -o -name 'libOpenSLES.so'
+test -f extracted/lib64/libc.so || { tail -60 debugfs.log; exit 1; }
+printf 'SDK %s, image %s\n' "$URL" "$(cut -d' ' -f1 source.sha256)"
+ build.prop || { cat debugfs.log; exit 1; }
 mkdir -p extracted
 debugfs -R 'rdump /lib64 extracted' system.raw.img >>debugfs.log 2>&1 || true
 if [[ ! -f extracted/lib64/libc.so ]]; then debugfs -R 'rdump /system/lib64 extracted' system.raw.img >>debugfs.log 2>&1; fi
