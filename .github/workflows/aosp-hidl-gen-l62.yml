@@ -42,10 +42,26 @@ jobs:
           sed -i '/^%pure-parser[[:space:]]*$/d' hidl-gen_y.yy
           git diff -- hidl-gen_y.yy > "$E/bison-compat.patch"
           bison --defines="$T/generated/hidl-gen_y.h" -o "$T/generated/hidl-gen_y.cpp" hidl-gen_y.yy > "$E/bison.log" 2>&1
+          # The historical libc++ accepted const keys; std::set<FQName> also exposes immutable keys.
+          python3 - <<'PY'
+          import pathlib, re
+          changed=0
+          for p in pathlib.Path('.').rglob('*'):
+              if p.suffix not in ('.h','.cpp'): continue
+              s=p.read_text(); t,n=re.subn(r'\bstd::set<\s*const\s+FQName\s*>','std::set<FQName>',s)
+              if n:p.write_text(t);changed+=n
+          assert changed>0
+          p=pathlib.Path('hidl-gen_l.ll');s=p.read_text()
+          anchor='#include "hidl-gen_y.h"'
+          assert s.count(anchor)==1
+          # Flex's reentrant Bison bridge requires these names; they refer to the actual generated C++ parser types.
+          p.write_text(s.replace(anchor,anchor+'\n#ifndef YYSTYPE\n#define YYSTYPE yy::parser::semantic_type\n#endif\n#ifndef YYLTYPE\n#define YYLTYPE yy::parser::location_type\n#endif'))
+          PY
+          git diff > "$E/host-compat.patch"
           flex --header-file="$T/generated/hidl-gen_l.h" -o "$T/generated/hidl-gen_l.cpp" hidl-gen_l.ll > "$E/flex.log" 2>&1
           files=(Annotation.cpp ArrayType.cpp CompoundType.cpp ConstantExpression.cpp DeathRecipientType.cpp EnumType.cpp HandleType.cpp HidlTypeAssertion.cpp Interface.cpp MemoryType.cpp Method.cpp NamedType.cpp PointerType.cpp FmqType.cpp RefType.cpp ScalarType.cpp Scope.cpp StringType.cpp Type.cpp TypeDef.cpp VectorType.cpp Coordinator.cpp generateCpp.cpp generateCppImpl.cpp generateJava.cpp generateVts.cpp AST.cpp Hash.cpp main.cpp utils/FQName.cpp utils/Formatter.cpp utils/StringHelper.cpp "$T/generated/hidl-gen_y.cpp" "$T/generated/hidl-gen_l.cpp")
           printf '%s\n' "${files[@]}" > "$E/sources.txt"
-          /usr/bin/time -v -o "$E/build.time" g++ -std=gnu++17 -include algorithm -include cstdint -O2 -g0 -I. -I"$T/generated" -Iinclude_hash -Iinclude_hash/hidl-hash -Iutils/include -Iutils/include/hidl-util -I/usr/include/android "${files[@]}" -L/usr/lib/x86_64-linux-gnu/android -Wl,-rpath,/usr/lib/x86_64-linux-gnu/android -Wl,--no-undefined -lbase -llog -lutils -lcrypto -lssl -pthread -o "$T/hidl-gen" > "$E/build.log" 2>&1
+          /usr/bin/time -v -o "$E/build.time" g++ -std=gnu++17 -include algorithm -include cstdint -include functional -include cstring -O2 -g0 -I. -I"$T/generated" -Iinclude_hash -Iinclude_hash/hidl-hash -Iutils/include -Iutils/include/hidl-util -I/usr/include/android "${files[@]}" -L/usr/lib/x86_64-linux-gnu/android -Wl,-rpath,/usr/lib/x86_64-linux-gnu/android -Wl,--no-undefined -lbase -llog -lutils -lcrypto -lssl -pthread -o "$T/hidl-gen" > "$E/build.log" 2>&1
           sha256sum "$T/hidl-gen" > "$E/hidl-gen.sha256"
           ldd "$T/hidl-gen" > "$E/host-ldd.txt"
           "$T/hidl-gen" -h > "$E/help.txt" 2>&1 || true
