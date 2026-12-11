@@ -1,7 +1,7 @@
-name: Native ARM64 N10
+name: Native ARM64 N11
 on:
   push:
-    branches: [chatgpt/native-n10-godot]
+    branches: [chatgpt/native-n11-godot]
   workflow_dispatch:
 permissions:
   contents: read
@@ -116,7 +116,7 @@ jobs:
           set -o pipefail
           cd apkc
           go test -count=1 -v ./nativearm64 | tee ../evidence/native.log
-          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestN5|TestN6|TestN7|TestN8|TestN9|TestN10|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestN5|TestN6|TestN7|TestN8|TestN9|TestN10|TestN11|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
           go test -count=1 -v -run '^(TestN1NativeAPK|TestN5ROMReadlink)' . | tee ../evidence/extraction.log
       - name: Compile native and WASM
         run: |
@@ -157,7 +157,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n10-evidence
+          name: native-n11-evidence
           path: evidence/
   browser:
     runs-on: ubuntu-latest
@@ -226,7 +226,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n10-browser
+          name: native-n11-browser
           path: evidence/
   system-image:
     runs-on: ubuntu-latest
@@ -288,7 +288,7 @@ jobs:
           set -o pipefail
           cd apkc
           export APKC_ANDROID_BIONIC_LIBC_FIXTURE="$RUNNER_TEMP/api26/extracted/lib64/libc.so"
-          go test -count=1 -v -run '^(TestN7.*|TestN8.*|TestN9.*|TestN10.*|TestN3ProfileFromSystemImage)$' ./nativearm64 | tee ../evidence/real-services.log
+          go test -count=1 -v -run '^(TestN7.*|TestN8.*|TestN9.*|TestN10.*|TestN11.*|TestN3ProfileFromSystemImage)$' ./nativearm64 | tee ../evidence/real-services.log
       - name: Original Godot APK with full profile and D20
         run: |
           set -euo pipefail
@@ -324,5 +324,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n10-system-image
+          name: native-n11-system-image
           path: evidence/

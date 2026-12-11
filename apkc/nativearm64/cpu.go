@@ -2048,6 +2048,23 @@ func vectorElementSize(w uint32) int {
 	}
 }
 func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int) uint64, readV func(int, int) uint64, write func(int, uint64, int), writeV func(int, int, uint64)) (bool, error) {
+	// FCSEL selects the raw scalar bits using NZCV, without FP arithmetic.
+	// Preserve NaN payloads and signed zero; scalar writes clear upper lanes.
+	if op == "FCSEL" {
+		if w&0xff200c00 != 0x1e200c00 || (w>>22)&3 > 1 {
+			return true, fmt.Errorf("unsupported FCSEL scalar encoding %#08x", w)
+		}
+		n := 4
+		if w&(1<<22) != 0 {
+			n = 8
+		}
+		src := rm
+		if c.condition(uint8((w >> 12) & 15)) {
+			src = rn
+		}
+		writeV(rd, n, readV(src, n))
+		return true, nil
+	}
 	// AArch64 scalar FP -> W/X conversions: round first, then saturate to
 	// the destination width. Fixed-point and SIMD encodings are distinct
 	// forms and must not accidentally write a general-purpose register.
