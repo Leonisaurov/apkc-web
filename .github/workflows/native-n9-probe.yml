@@ -1,0 +1,98 @@
+name: Native ARM64 N9 Godot probe
+on:
+  push:
+    branches: [chatgpt/native-n9-staging]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  system-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache-dependency-path: apkc/go.sum
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: a10322045d188e8d5ea4b0cdbf7a0cd253e9a00f
+          path: emulator-d16
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: f52af36ce9a2551ee788a6a49e57f8aaf731ccb6
+          path: emulator-native-n2
+          persist-credentials: false
+      - name: Recover official API 26 ARM64 system image and inventory closure
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user
+          bash tools/nativeprofile/acquire-api26.sh "$RUNNER_TEMP/api26" 2>&1 | tee evidence/acquire.log
+          cp "$RUNNER_TEMP/api26/"{source-url.txt,source.sha256,build.prop,debugfs.log} evidence/
+          python3 tools/nativeprofile/pack.py "$RUNNER_TEMP/api26/extracted/lib64" "$RUNNER_TEMP/profile.zip" --source "$(cat evidence/source-url.txt)" --inventory evidence/profile-inventory.json
+          echo "APKC_N3_REAL_PROFILE=$RUNNER_TEMP/profile.zip" >> "$GITHUB_ENV"
+      - name: Compile SIMD corpus and compare with independent QEMU
+        run: |
+          set -euo pipefail
+          sh apkc/nativearm64/testdata/n7-build.sh "$RUNNER_TEMP/n7"
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n7-oracle" apkc/nativearm64/testdata/n7-oracle.S apkc/nativearm64/testdata/n7-vectors.S
+          qemu-aarch64 "$RUNNER_TEMP/n7-oracle" > evidence/qemu-simd.bin
+          test "$(wc -c < evidence/qemu-simd.bin)" = 432
+          sha256sum evidence/qemu-simd.bin | tee evidence/qemu-simd.sha256
+          echo "APKC_N7_QEMU_ORACLE=$PWD/evidence/qemu-simd.bin" >> "$GITHUB_ENV"
+          echo "APKC_N7_FIXTURES=$RUNNER_TEMP/n7" >> "$GITHUB_ENV"
+      - name: Compile N8 SIMD corpus and independent QEMU oracle
+        run: |
+          set -euo pipefail
+          sh apkc/nativearm64/testdata/n8-build.sh "$RUNNER_TEMP/n8"
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n8-oracle" apkc/nativearm64/testdata/n8-oracle.S apkc/nativearm64/testdata/n8-vectors.S
+          qemu-aarch64 "$RUNNER_TEMP/n8-oracle" > evidence/qemu-n8.bin
+          test "$(wc -c < evidence/qemu-n8.bin)" = 512
+          sha256sum evidence/qemu-n8.bin | tee evidence/qemu-n8.sha256
+          echo "APKC_N8_QEMU_ORACLE=$PWD/evidence/qemu-n8.bin" >> "$GITHUB_ENV"
+          echo "APKC_N8_FIXTURES=$RUNNER_TEMP/n8" >> "$GITHUB_ENV"
+      - name: Diagnostic real service linkage (does not assert service functions)
+        run: |
+          set -o pipefail
+          cd apkc
+          export APKC_ANDROID_BIONIC_LIBC_FIXTURE="$RUNNER_TEMP/api26/extracted/lib64/libc.so"
+          go test -count=1 -v -run '^(TestN7.*|TestN8.*|TestN9.*|TestN3ProfileFromSystemImage)$' ./nativearm64 | tee ../evidence/real-services.log
+      - name: Original Godot APK with full profile and D20
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          git -C emulator-native-n2 fetch --depth=1 origin c49a99e08766376a3670bec0cbc231a8d8e80cbe
+          git -C emulator-native-n2 fetch --depth=1 origin 173eea23c1f8fcd63cb7e4c029493189b108fe02
+          git -C emulator-native-n2 diff --no-ext-diff c49a99e08766376a3670bec0cbc231a8d8e80cbe 173eea23c1f8fcd63cb7e4c029493189b108fe02 -- preview.go previewvirtualfs.go > evidence/native-bridge.patch
+          test -s evidence/native-bridge.patch
+          git -C emulator-d16 apply --check "$PWD/evidence/native-bridge.patch"
+          git -C emulator-d16 apply "$PWD/evidence/native-bridge.patch"
+          git -C emulator-native-n2 show 173eea23c1f8fcd63cb7e4c029493189b108fe02:preview.go > "$RUNNER_TEMP/preview-native-before.go"
+          python3 -c 'import pathlib,sys; old=pathlib.Path(sys.argv[1]).read_bytes().rstrip(); new=pathlib.Path(sys.argv[2]).read_bytes(); assert new.startswith(old+b"\n\n// InvokeJNIClassLoaderMethod bridges"); extra=new[len(old):]; dst=pathlib.Path(sys.argv[3]); assert b"func (m *maquinaDalvik) InvokeJNIClassLoaderMethod" not in dst.read_bytes(); dst.write_bytes(dst.read_bytes().rstrip()+extra)' "$RUNNER_TEMP/preview-native-before.go" "emulator-native-n2/preview.go" "emulator-d16/preview.go"
+          grep -q aplicaColoresVistaD17 emulator-d16/preview.go
+          grep -q 'func (f filesystemVirtualDalvik) Readlink' emulator-d16/previewvirtualfs.go
+          git -C emulator-d16 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
+          sh tools/materializar-emulador.sh . emulator-d16
+          curl -fsSL --retry 3 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
+          echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -
+          APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^TestN8OriginalGodotNativeLoad$' ./nativearm64 | tee evidence/godot-native-gate.log
+          go -C apkc test -count=1 -v -run '^TestN8DEXClassLoaderBridge$' . | tee evidence/classbridge.log
+          go -C apkc build -o "$RUNNER_TEMP/apkc" .
+          set +e
+          /usr/bin/time -v -o evidence/godot.time timeout 180 "$RUNNER_TEMP/apkc" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/godot.json 2> evidence/godot.stderr
+          rc=$?
+          set -e
+          echo "$rc" > evidence/godot.exit
+          python3 -c 'import json; d=json.load(open("evidence/godot.json")); e=d.get("ejecucion",{}); print("GODOT STEPS",e.get("pasos"),"NATIVE",e.get("intentosNativos"),"ERROR",e.get("error"))' | tee evidence/godot-summary.log
+          python3 -c 'import json; e=json.load(open("evidence/godot.json"))["ejecucion"]; assert any(x.get("biblioteca")=="libgodot_android.so" and x.get("estado")=="cargada" for x in e.get("intentosNativos",[])), "Godot native load regression"'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-n9-probe
+          path: evidence/
