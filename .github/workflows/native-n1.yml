@@ -1,0 +1,120 @@
+name: Native ARM64 N1
+on:
+  push:
+    branches: [chatgpt/native-development]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: 021505f53136e130e0da929dba253ae4db7009b0
+          path: emulator-n1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-studio
+          ref: 7333393a6403f2f892d7e98b2c530a37aef1ddbe
+          path: studio
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache-dependency-path: apkc/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Materialize exact companion branch (no gitlink changes)
+        run: |
+          sh tools/materializar-emulador.sh . emulator-n1
+          mkdir -p studio/apkc-emulador evidence
+          cp emulator-n1/rom.json studio/apkc-emulador/
+          clang --target=aarch64-linux-android34 -fuse-ld=lld -nostdlib -shared -fPIC -O2 -Wl,-soname,liblarge.so -Wl,-z,max-page-size=16384 -o "$RUNNER_TEMP/liblarge.so" apkc/nativearm64/testdata/large.c
+          readelf -lW "$RUNNER_TEMP/liblarge.so" > evidence/large-elf.txt
+          sha256sum "$RUNNER_TEMP/liblarge.so" > evidence/fixture.sha256
+          echo "APKC_LARGE_ELF_FIXTURE=$RUNNER_TEMP/liblarge.so" >> "$GITHUB_ENV"
+      - name: ARM64 ELF and JNI, Go and WASM
+        run: |
+          set -o pipefail
+          cd apkc
+          go test -count=1 -v ./nativearm64 | tee ../evidence/native.log
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestLargeELF' ./nativearm64 | tee ../evidence/native-wasm.log
+          go test -count=1 -v -run '^TestN1NativeAPK' . | tee ../evidence/extraction.log
+      - name: Compile native and WASM
+        run: |
+          cd apkc
+          go build -o "$RUNNER_TEMP/apkc-native" .
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o "$RUNNER_TEMP/apkc.wasm" .
+          sha256sum "$RUNNER_TEMP/apkc-native" "$RUNNER_TEMP/apkc.wasm" | tee ../evidence/build.sha256
+      - name: Full Go suite (missing external fixture failures remain visible)
+        env:
+          LC_ALL: C.UTF-8
+          JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF-8
+        run: |
+          set -o pipefail
+          cd apkc
+          go test -count=1 -json ./... | tee ../evidence/full-suite.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-n1-evidence
+          path: evidence/
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: 021505f53136e130e0da929dba253ae4db7009b0
+          path: emulator-n1
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache-dependency-path: apkc/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build laboratory and DEX fixture using SDK 34
+        run: |
+          sh emulator-n1/laboratorio/preparar.sh "$PWD" "$PWD/dist"
+          export ANDROID_HOME="$RUNNER_TEMP/apkc-sdk34"
+          mkdir -p "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$RUNNER_TEMP/apkc-bt" evidence
+          curl -fsSL --retry 2 https://dl.google.com/android/repository/platform-34-ext7_r03.zip -o "$RUNNER_TEMP/platform34.zip"
+          unzip -q "$RUNNER_TEMP/platform34.zip" -d "$ANDROID_HOME/platforms"
+          curl -fsSL --retry 2 https://dl.google.com/android/repository/build-tools_r34-linux.zip -o "$RUNNER_TEMP/bt34.zip"
+          unzip -q "$RUNNER_TEMP/bt34.zip" -d "$RUNNER_TEMP/apkc-bt"
+          mv "$RUNNER_TEMP/apkc-bt/android-14" "$ANDROID_HOME/build-tools/34.0.0"
+          chmod +x "$ANDROID_HOME/build-tools/34.0.0/"{aapt2,d8,apksigner}
+          bash emulator-n1/laboratorio/fixtures/contador/build.sh "$PWD/evidence/contador.apk"
+      - name: Existing Chromium and OPFS integration harness
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+          BROWSER=$(python3 -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          sudo ln -sf "$BROWSER" /usr/bin/chromium
+          python3 emulator-n1/laboratorio/servir.py dist --port 8765 >evidence/server.log 2>&1 &
+          SERVER=$!
+          trap 'kill "$SERVER" 2>/dev/null || true' EXIT
+          for i in {1..20}; do curl -fsS http://127.0.0.1:8765/ >/dev/null && break; sleep 1; done
+          set -o pipefail
+          python3 emulator-n1/laboratorio/fixtures/prueba-integrada.py dist evidence/contador.apk evidence/opfs contador --url http://127.0.0.1:8765/ | tee evidence/opfs.log
+          python3 emulator-n1/laboratorio/fixtures/prueba-opfs.py dist evidence/contador.apk evidence/perfil http://127.0.0.1:8765/ | tee evidence/opfs-restart.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-n1-browser
+          path: evidence/
