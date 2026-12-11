@@ -1,4 +1,4 @@
-name: AOSP runtime L2 (ABI and engine)
+name: AOSP runtime L2 (scalar compatibility experiment)
 on:
   push:
     branches: [chatgpt/aosp-runtime-l2]
@@ -47,9 +47,9 @@ jobs:
           cp zlib.h "$E/zlib-implementation.h"
           sources=(adler32.c compress.c crc32.c deflate.c gzclose.c gzlib.c gzread.c gzwrite.c infback.c inffast.c inflate.c inftrees.c trees.c uncompr.c zutil.c)
           build() {
-            "$CC" -O3 -fPIC -shared -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wl,-z,relro,-z,now,-z,noexecstack -DUSE_MMAP -DZLIB_CONST -D_LARGEFILE64_SOURCE -DHAVE_UNISTD_H -Wl,-soname,libz.so -Wl,--no-undefined -Wl,--build-id=sha1 -o "$1/libz.so" "${sources[@]}" -nodefaultlibs -lc -lm
+            "$CC" -O3 -fno-vectorize -fno-slp-vectorize -fPIC -shared -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wl,-z,relro,-z,now,-z,noexecstack -DUSE_MMAP -DZLIB_CONST -D_LARGEFILE64_SOURCE -DHAVE_UNISTD_H -Wl,-soname,libz.so -Wl,--no-undefined -Wl,--build-id=sha1 -o "$1/libz.so" "${sources[@]}" -nodefaultlibs -lc -lm
           }
-          /usr/bin/time -v -o "$E/build-time.txt" bash -c '"$@"' bash "$CC" -O3 -fPIC -shared -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wl,-z,relro,-z,now,-z,noexecstack -DUSE_MMAP -DZLIB_CONST -D_LARGEFILE64_SOURCE -DHAVE_UNISTD_H -Wl,-soname,libz.so -Wl,--no-undefined -Wl,--build-id=sha1 -o "$RUNNER_TEMP/candidate/libz.so" "${sources[@]}" -nodefaultlibs -lc -lm
+          /usr/bin/time -v -o "$E/build-time.txt" bash -c '"$@"' bash "$CC" -O3 -fno-vectorize -fno-slp-vectorize -fPIC -shared -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wl,-z,relro,-z,now,-z,noexecstack -DUSE_MMAP -DZLIB_CONST -D_LARGEFILE64_SOURCE -DHAVE_UNISTD_H -Wl,-soname,libz.so -Wl,--no-undefined -Wl,--build-id=sha1 -o "$RUNNER_TEMP/candidate/libz.so" "${sources[@]}" -nodefaultlibs -lc -lm
           build "$RUNNER_TEMP/repeat"
           cmp "$RUNNER_TEMP/candidate/libz.so" "$RUNNER_TEMP/repeat/libz.so"
           F="$RUNNER_TEMP/candidate/libz.so"
