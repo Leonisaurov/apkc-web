@@ -71,6 +71,17 @@ jobs:
           assert n==9
           p.write_text(s)
           PY
+          # Calling a non-static member on nullptr is C++ UB even when its body tests this.
+          # The root interface has an empty supertype chain, not a synthetic parent.
+          python3 - <<'PY'
+          import pathlib,re
+          p=pathlib.Path("Interface.cpp")
+          s=p.read_text()
+          s,n=re.subn(r'return superType\(\)->typeChain\(\);[^\n]*', 'const Interface* parent = superType();\n    return parent == nullptr ? std::vector<const Interface*>() : parent->typeChain();',s)
+          assert n==1
+          p.write_text(s)
+          PY
+          git diff -- Interface.cpp > "$E/interface-null.patch"
           git diff -- utils/FQName.cpp > "$E/fqname-init.patch"
           git diff > "$E/host-compat.patch"
           flex --header-file="$T/generated/hidl-gen_l.h" -o "$T/generated/hidl-gen_l.cpp" hidl-gen_l.ll > "$E/flex.log" 2>&1
@@ -81,7 +92,7 @@ jobs:
           ldd "$T/hidl-gen" > "$E/host-ldd.txt"
           "$T/hidl-gen" -h > "$E/help.txt" 2>&1 || true
           # Retain exact implementation for diagnosing old parser assumptions.
-          cp utils/FQName.cpp main.cpp Coordinator.cpp "$E/"
+          cp utils/FQName.cpp Interface.cpp main.cpp Coordinator.cpp "$E/"
           find utils -name FQName.h -exec cp {} "$E/" \;
           nl -ba utils/FQName.cpp | sed -n '230,285p'
           git diff > "$E/host-compat.patch"
