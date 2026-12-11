@@ -1,4 +1,4 @@
-name: Native ARM64 N8
+name: Native ARM64 N9
 on:
   push:
     branches: [chatgpt/native-development]
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: f52af36ce9a2551ee788a6a49e57f8aaf731ccb6
+          ref: 2f3805d431689a3250dc24df0c2c75377ce294d2
           path: emulator-native-n1
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -110,7 +110,7 @@ jobs:
           set -o pipefail
           cd apkc
           go test -count=1 -v ./nativearm64 | tee ../evidence/native.log
-          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestN5|TestN6|TestN7|TestN8|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestN5|TestN6|TestN7|TestN8|TestN9|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
           go test -count=1 -v -run '^(TestN1NativeAPK|TestN5ROMReadlink)' . | tee ../evidence/extraction.log
       - name: Compile native and WASM
         run: |
@@ -151,7 +151,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n8-evidence
+          name: native-n9-evidence
           path: evidence/
   browser:
     runs-on: ubuntu-latest
@@ -167,7 +167,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: f52af36ce9a2551ee788a6a49e57f8aaf731ccb6
+          ref: 2f3805d431689a3250dc24df0c2c75377ce294d2
           path: emulator-native-n1
           persist-credentials: false
       - uses: actions/setup-go@v5
@@ -220,7 +220,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n8-browser
+          name: native-n9-browser
           path: evidence/
   system-image:
     runs-on: ubuntu-latest
@@ -240,7 +240,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: f52af36ce9a2551ee788a6a49e57f8aaf731ccb6
+          ref: 2f3805d431689a3250dc24df0c2c75377ce294d2
           path: emulator-native-n2
           persist-credentials: false
       - name: Recover official API 26 ARM64 system image and inventory closure
@@ -278,7 +278,7 @@ jobs:
           set -o pipefail
           cd apkc
           export APKC_ANDROID_BIONIC_LIBC_FIXTURE="$RUNNER_TEMP/api26/extracted/lib64/libc.so"
-          go test -count=1 -v -run '^(TestN7.*|TestN8.*|TestN3ProfileFromSystemImage)$' ./nativearm64 | tee ../evidence/real-services.log
+          go test -count=1 -v -run '^(TestN7.*|TestN8.*|TestN9.*|TestN3ProfileFromSystemImage)$' ./nativearm64 | tee ../evidence/real-services.log
       - name: Original Godot APK with full profile and D20
         run: |
           set -euo pipefail
@@ -298,17 +298,18 @@ jobs:
           curl -fsSL --retry 3 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
           echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -
           APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^TestN8OriginalGodotNativeLoad$' ./nativearm64 | tee evidence/godot-native-gate.log
-          go -C apkc test -count=1 -v -run '^TestN8DEXClassLoaderBridge$' . | tee evidence/classbridge.log
+          APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^(TestN8DEXClassLoaderBridge|TestN9JNIInternalClassNames|TestN9APKAssetProvider|TestN9OriginalGodotAssets)$' . | tee evidence/classbridge.log
           go -C apkc build -o "$RUNNER_TEMP/apkc" .
           set +e
-          /usr/bin/time -v -o evidence/godot.time timeout 180 "$RUNNER_TEMP/apkc" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/godot.json 2> evidence/godot.stderr
+          APKC_JNI_DIAGNOSTICS=1 APKC_JNI_INSTRUCTION_BUDGET=20000000 /usr/bin/time -v -o evidence/godot.time timeout 300 "$RUNNER_TEMP/apkc" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/godot.json 2> evidence/godot.stderr
           rc=$?
           set -e
           echo "$rc" > evidence/godot.exit
           python3 -c 'import json; d=json.load(open("evidence/godot.json")); e=d.get("ejecucion",{}); print("GODOT STEPS",e.get("pasos"),"NATIVE",e.get("intentosNativos"),"ERROR",e.get("error"))' | tee evidence/godot-summary.log
           python3 -c 'import json; e=json.load(open("evidence/godot.json"))["ejecucion"]; assert any(x.get("biblioteca")=="libgodot_android.so" and x.get("estado")=="cargada" for x in e.get("intentosNativos",[])), "Godot native load regression"'
+          python3 -c 'import json; e=json.load(open("evidence/godot.json"))["ejecucion"]; ds=e.get("diagnosticos",[]); assert any(x.get("codigo")=="jni-call-returned" and "GodotLib.initialize(" in x.get("mensaje","") and "boolean=true" in x.get("mensaje","") for x in ds), "Godot initialize regression"; print(*[x["mensaje"] for x in ds if x.get("codigo","").startswith("jni-call-")],sep="\n")' | tee evidence/godot-jni-calls.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n8-system-image
+          name: native-n9-system-image
           path: evidence/
