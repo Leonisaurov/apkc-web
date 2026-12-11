@@ -44,10 +44,13 @@ jobs:
         run: |
           mkdir -p evidence
           git -C emulator-native-n1 fetch --depth=1 origin c49a99e08766376a3670bec0cbc231a8d8e80cbe
-          git -C emulator-native-n1 diff --no-ext-diff c49a99e08766376a3670bec0cbc231a8d8e80cbe HEAD -- preview.go previewvirtualfs.go > evidence/native-bridge.patch
+          git -C emulator-native-n1 fetch --depth=1 origin 173eea23c1f8fcd63cb7e4c029493189b108fe02
+          git -C emulator-native-n1 diff --no-ext-diff c49a99e08766376a3670bec0cbc231a8d8e80cbe 173eea23c1f8fcd63cb7e4c029493189b108fe02 -- preview.go previewvirtualfs.go > evidence/native-bridge.patch
           test -s evidence/native-bridge.patch
           git -C emulator-n1 apply --check "$PWD/evidence/native-bridge.patch"
           git -C emulator-n1 apply "$PWD/evidence/native-bridge.patch"
+          git -C emulator-native-n1 show 173eea23c1f8fcd63cb7e4c029493189b108fe02:preview.go > "$RUNNER_TEMP/preview-native-before.go"
+          python3 -c 'import pathlib,sys; old=pathlib.Path(sys.argv[1]).read_bytes().rstrip(); new=pathlib.Path(sys.argv[2]).read_bytes(); assert new.startswith(old+b"\n\n// InvokeJNIClassLoaderMethod bridges"); extra=new[len(old):]; dst=pathlib.Path(sys.argv[3]); assert b"func (m *maquinaDalvik) InvokeJNIClassLoaderMethod" not in dst.read_bytes(); dst.write_bytes(dst.read_bytes().rstrip()+extra)' "$RUNNER_TEMP/preview-native-before.go" "emulator-native-n1/preview.go" "emulator-n1/preview.go"
           grep -q aplicaColoresVistaD17 emulator-n1/preview.go
           grep -q 'func (f filesystemVirtualDalvik) Readlink' emulator-n1/previewvirtualfs.go
           git -C emulator-n1 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
@@ -179,10 +182,13 @@ jobs:
         run: |
           mkdir -p evidence
           git -C emulator-native-n1 fetch --depth=1 origin c49a99e08766376a3670bec0cbc231a8d8e80cbe
-          git -C emulator-native-n1 diff --no-ext-diff c49a99e08766376a3670bec0cbc231a8d8e80cbe HEAD -- preview.go previewvirtualfs.go > evidence/native-bridge.patch
+          git -C emulator-native-n1 fetch --depth=1 origin 173eea23c1f8fcd63cb7e4c029493189b108fe02
+          git -C emulator-native-n1 diff --no-ext-diff c49a99e08766376a3670bec0cbc231a8d8e80cbe 173eea23c1f8fcd63cb7e4c029493189b108fe02 -- preview.go previewvirtualfs.go > evidence/native-bridge.patch
           test -s evidence/native-bridge.patch
           git -C emulator-n1 apply --check "$PWD/evidence/native-bridge.patch"
           git -C emulator-n1 apply "$PWD/evidence/native-bridge.patch"
+          git -C emulator-native-n1 show 173eea23c1f8fcd63cb7e4c029493189b108fe02:preview.go > "$RUNNER_TEMP/preview-native-before.go"
+          python3 -c 'import pathlib,sys; old=pathlib.Path(sys.argv[1]).read_bytes().rstrip(); new=pathlib.Path(sys.argv[2]).read_bytes(); assert new.startswith(old+b"\n\n// InvokeJNIClassLoaderMethod bridges"); extra=new[len(old):]; dst=pathlib.Path(sys.argv[3]); assert b"func (m *maquinaDalvik) InvokeJNIClassLoaderMethod" not in dst.read_bytes(); dst.write_bytes(dst.read_bytes().rstrip()+extra)' "$RUNNER_TEMP/preview-native-before.go" "emulator-native-n1/preview.go" "emulator-n1/preview.go"
           grep -q aplicaColoresVistaD17 emulator-n1/preview.go
           grep -q 'func (f filesystemVirtualDalvik) Readlink' emulator-n1/previewvirtualfs.go
           git -C emulator-n1 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
@@ -278,10 +284,13 @@ jobs:
           set -euo pipefail
           mkdir -p evidence
           git -C emulator-native-n2 fetch --depth=1 origin c49a99e08766376a3670bec0cbc231a8d8e80cbe
-          git -C emulator-native-n2 diff --no-ext-diff c49a99e08766376a3670bec0cbc231a8d8e80cbe HEAD -- preview.go previewvirtualfs.go > evidence/native-bridge.patch
+          git -C emulator-native-n2 fetch --depth=1 origin 173eea23c1f8fcd63cb7e4c029493189b108fe02
+          git -C emulator-native-n2 diff --no-ext-diff c49a99e08766376a3670bec0cbc231a8d8e80cbe 173eea23c1f8fcd63cb7e4c029493189b108fe02 -- preview.go previewvirtualfs.go > evidence/native-bridge.patch
           test -s evidence/native-bridge.patch
           git -C emulator-d16 apply --check "$PWD/evidence/native-bridge.patch"
           git -C emulator-d16 apply "$PWD/evidence/native-bridge.patch"
+          git -C emulator-native-n2 show 173eea23c1f8fcd63cb7e4c029493189b108fe02:preview.go > "$RUNNER_TEMP/preview-native-before.go"
+          python3 -c 'import pathlib,sys; old=pathlib.Path(sys.argv[1]).read_bytes().rstrip(); new=pathlib.Path(sys.argv[2]).read_bytes(); assert new.startswith(old+b"\n\n// InvokeJNIClassLoaderMethod bridges"); extra=new[len(old):]; dst=pathlib.Path(sys.argv[3]); assert b"func (m *maquinaDalvik) InvokeJNIClassLoaderMethod" not in dst.read_bytes(); dst.write_bytes(dst.read_bytes().rstrip()+extra)' "$RUNNER_TEMP/preview-native-before.go" "emulator-native-n2/preview.go" "emulator-d16/preview.go"
           grep -q aplicaColoresVistaD17 emulator-d16/preview.go
           grep -q 'func (f filesystemVirtualDalvik) Readlink' emulator-d16/previewvirtualfs.go
           git -C emulator-d16 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
