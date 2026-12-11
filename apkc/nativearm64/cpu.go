@@ -685,6 +685,15 @@ func (c *CPU) step() error {
 
 func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	rd, rn, rm := int(w&31), int((w>>5)&31), int((w>>16)&31)
+	if handled, err := c.execSIMDCopy(w, rd, rn); handled {
+		return true, err
+	}
+	if handled, err := c.execSIMDPermute(w, op, rd, rn, rm); handled {
+		return true, err
+	}
+	if handled, err := c.execSIMDLogic(w, rd, rn, rm); handled {
+		return true, err
+	}
 	if op == "LD1" {
 		return c.execSIMDStructureLoad(w, rn, rm, rd)
 	}
@@ -2306,6 +2315,17 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 	if op == "FMOV" {
 		if w&0x9f00fc00 == 0x0f00f400 { // AdvSIMD FMOV immediate, repeated float32 lane.
 			imm := (((w >> 16) & 7) << 5) | ((w >> 5) & 31)
+			if w&(1<<29) != 0 {
+				if w&(1<<30) == 0 {
+					return true, fmt.Errorf("reserved vector FMOV double arrangement")
+				}
+				value := expandFPImmediate64(imm)
+				var out Vector
+				writeVectorLane(&out, 0, 8, value)
+				writeVectorLane(&out, 8, 8, value)
+				c.V[rd] = out
+				return true, nil
+			}
 			bits := expandFPImmediate(imm)
 			c.V[rd] = Vector{}
 			lanes := 2
@@ -2341,25 +2361,6 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 		}
 		return true, fmt.Errorf("unsupported FMOV encoding")
 	}
-	umovEncoding := w & 0xffe0fc00
-	if (op == "MOV" || op == "UMOV") && (umovEncoding == 0x0e003c00 || umovEncoding == 0x4e003c00) { // UMOV aliases to MOV in some disassemblers.
-		imm5 := int((w >> 16) & 31)
-		if imm5 == 0 {
-			return true, fmt.Errorf("invalid UMOV element encoding")
-		}
-		elementBytes := 1 << bits.TrailingZeros(uint(imm5))
-		if elementBytes > 8 {
-			return true, fmt.Errorf("unsupported UMOV element width %d", elementBytes)
-		}
-		lane := imm5 >> (bits.TrailingZeros(uint(imm5)) + 1)
-		value := readVectorLane(c.V[rn], lane*elementBytes, elementBytes)
-		gprWidth := 32
-		if elementBytes == 8 {
-			gprWidth = 64
-		}
-		write(rd, value, gprWidth)
-		return true, nil
-	}
 	if op == "SHL" && w&0x1f800000 == 0x0f000000 { // AdvSIMD SHL by an immediate lane count.
 		immh := (w >> 19) & 15
 		if immh == 0 {
@@ -2392,65 +2393,7 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 		c.V[rd] = out
 		return true, nil
 	}
-	if op == "MOV" && w&0x9fe0fc00 == 0x0e001c00 { // INS alias: MOV Vd.D[0/1], Xn
-		imm5 := int((w >> 16) & 31)
-		lane := -1
-		switch imm5 {
-		case 8:
-			lane = 0
-		case 24:
-			lane = 1
-		default:
-			return true, fmt.Errorf("unsupported SIMD GPR-to-vector lane encoding %#x", w)
-		}
-		binary.LittleEndian.PutUint64(c.V[rd][lane*8:], readX(rn))
-		return true, nil
-	}
-	vectorLogicBase := uint32(0)
-	switch op {
-	case "AND":
-		vectorLogicBase = 0x0e201c00
-	case "ORR":
-		vectorLogicBase = 0x0ea01c00
-	case "EOR":
-		vectorLogicBase = 0x2e201c00
-	}
-	if vectorLogicBase != 0 && w&0xbfe0fc00 == vectorLogicBase { // AdvSIMD bitwise logic by byte.
-		vectorBytes := 8
-		if w&(1<<30) != 0 {
-			vectorBytes = 16
-		}
-		var out Vector
-		for i := 0; i < vectorBytes; i++ {
-			switch op {
-			case "AND":
-				out[i] = c.V[rn][i] & c.V[rm][i]
-			case "ORR":
-				out[i] = c.V[rn][i] | c.V[rm][i]
-			case "EOR":
-				out[i] = c.V[rn][i] ^ c.V[rm][i]
-			}
-		}
-		c.V[rd] = out
-		return true, nil
-	}
-	if op == "MOV" && w&0x9fa0fc00 == 0x0ea01c00 { // AdvSIMD ORR alias: MOV Vd.8B/16B, Vn.8B/16B
-		if rn != rm {
-			return true, fmt.Errorf("invalid AdvSIMD MOV alias with Rn=%d and Rm=%d", rn, rm)
-		}
-		c.V[rd] = Vector{}
-		width := 16
-		if w&(1<<30) == 0 {
-			width = 8
-		}
-		copy(c.V[rd][:width], c.V[rn][:width])
-		return true, nil
-	}
-	if op == "MOVI" { // zero/vector constants, including the all-zero vector used by this library
-		if w&0x00ffffff == 0x0000e400 {
-			c.V[rd] = Vector{}
-			return true, nil
-		}
+	if op == "MOVI" || op == "MVNI" { // AdvSIMD modified immediates.
 		imm8 := uint64((((w >> 16) & 7) << 5) | ((w >> 5) & 31))
 		cmode := int((w >> 12) & 15)
 		laneBytes := 0
@@ -2459,18 +2402,30 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 		case 0, 2, 4, 6: // 32-bit lane, LSL #0/#8/#16/#24
 			laneBytes = 4
 			laneValue = (imm8 << uint((cmode/2)*8)) & math.MaxUint32
-		case 8, 9: // 16-bit lane, LSL #0/#8
+		case 8, 10: // 16-bit lane, LSL #0/#8
 			laneBytes = 2
-			laneValue = (imm8 << uint((cmode&1)*8)) & math.MaxUint16
+			laneValue = (imm8 << uint(((cmode-8)/2)*8)) & math.MaxUint16
 		case 12, 13: // 32-bit lane with MSL #8/#16
 			laneBytes = 4
 			shift := uint((cmode - 11) * 8)
 			laneValue = (imm8 << shift) | ((uint64(1) << shift) - 1)
-		case 14: // byte lane
-			laneBytes = 1
-			laneValue = imm8
+		case 14: // replicated byte or 64-bit byte mask
+			if w&(1<<29) != 0 {
+				laneBytes = 8
+				for i := 0; i < 8; i++ {
+					if imm8&(1<<i) != 0 {
+						laneValue |= uint64(0xff) << uint(8*i)
+					}
+				}
+			} else {
+				laneBytes = 1
+				laneValue = imm8
+			}
 		default:
 			return true, fmt.Errorf("unsupported MOVI cmode %d", cmode)
+		}
+		if op == "MVNI" {
+			laneValue = ^laneValue
 		}
 		vectorBytes := 8
 		if w&(1<<30) != 0 {
@@ -2482,41 +2437,6 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 				c.V[rd][offset+i] = byte(laneValue >> (8 * i))
 			}
 		}
-		return true, nil
-	}
-	if op == "DUP" && w&0xbfe0fc00 == 0x0e000c00 { // AdvSIMD DUP Vd.<T>, Rn
-		imm5 := int((w >> 16) & 31)
-		if imm5 == 0 {
-			return true, fmt.Errorf("invalid AdvSIMD DUP element size")
-		}
-		elementBytes := 1 << bits.TrailingZeros(uint(imm5))
-		if elementBytes > 8 {
-			return true, fmt.Errorf("unsupported AdvSIMD DUP element size %d", elementBytes)
-		}
-		vectorBytes := 8
-		if w&(1<<30) != 0 {
-			vectorBytes = 16
-		}
-		value := readX(rn)
-		if elementBytes < 8 {
-			value &= (uint64(1) << (elementBytes * 8)) - 1
-		}
-		c.V[rd] = Vector{}
-		for offset := 0; offset < vectorBytes; offset += elementBytes {
-			for i := 0; i < elementBytes; i++ {
-				c.V[rd][offset+i] = byte(value >> (8 * i))
-			}
-		}
-		return true, nil
-	}
-	if op == "EXT" {
-		imm := int((w >> 11) & 15)
-		var out Vector
-		src := [32]byte{}
-		copy(src[:16], c.V[rn][:])
-		copy(src[16:], c.V[rm][:])
-		copy(out[:], src[imm:imm+16])
-		c.V[rd] = out
 		return true, nil
 	}
 	if op == "MRS" {
