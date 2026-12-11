@@ -6,10 +6,11 @@ B=pathlib.Path(os.environ["B"]); N=pathlib.Path(os.environ["N"]); S=T/"system-co
 F=T/"free-root/system/lib64"; O=T/"root/system/lib64"; A=T/"api26/extracted/lib64"
 def rev(p):return subprocess.check_output(["git","-C",str(p),"rev-parse","HEAD"],text=True).strip()
 assert rev(S)=="f6a78079a81a177a3edebc9980829cbf39bf6655"
+assert rev(H)=="5e5df0f349441e6357f50327c939ef3e0650caf1"
 pins={"system/core":rev(S),"libnativehelper":rev(H)}
 (E/"source-lock-discovery.json").write_text(json.dumps(pins,indent=2))
 CC=str(N/"aarch64-linux-android26-clang");CXX=CC+"++"
-inc=[B/"libc",B/"libc/include",B/"libc/arch-arm64/include",B/"libc/kernel/uapi",B/"libc/kernel/uapi/asm-arm64",B/"libc/kernel/android/uapi",S/"include",S/"base/include",S/"libutils/include",S/"libcutils/include",S/"liblog/include",S/"libbacktrace/include",S/"libsystem/include",S/"libvndksupport/include",S/"debuggerd/include",H/"include",H/"include/nativehelper",H/"include_jni",H/"include_jni/jni",H]
+inc=[B/"libc",B/"libc/include",B/"libc/arch-arm64/include",B/"libc/kernel/uapi",B/"libc/kernel/uapi/asm-arm64",B/"libc/kernel/android/uapi",S/"include",S/"base/include",S/"libutils/include",S/"libcutils/include",S/"liblog/include",S/"libbacktrace/include",S/"libsystem/include",S/"libvndksupport/include",S/"debuggerd/include",H/"include",H/"include/nativehelper",H/"include_jni",H/"include_jni/jni",H/"platform_include",H]
 flags=["-O2","-g0","-fPIC","-march=armv8-a","-mno-outline-atomics","-fcommon","-ffunction-sections","-fdata-sections","-D_GNU_SOURCE","-DPLATFORM_SDK_VERSION=26","-D__STDC_CONSTANT_MACROS","-D__STDC_FORMAT_MACROS","-D__STDC_LIMIT_MACROS","-ffile-prefix-map="+str(T)+"=/apkc/aosp","-Wno-error"]+["-I"+str(p) for p in inc]
 def run(cmd,log):
     p=subprocess.run(list(map(str,cmd)),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
@@ -33,6 +34,12 @@ def mk_literal(root,name,expected):
             m=re.search(r'LOCAL_SRC_FILES\s*:?=\s*([^\n]+)',block)
             if m and m.group(1).split()==expected and all((root/n).is_file() for n in expected):return expected
     raise ValueError("unsupported shared make module "+name)
+def nativehelper_sources():
+    names=bp_literal(H,"libnativehelper",["JNIHelp.cpp","JniConstants.cpp","toStringArray.cpp","JniInvocation.cpp"])
+    bp=(H/"Android.bp").read_text()
+    assert re.search(r'android:\s*\{\s*srcs:\s*\["AsynchronousCloseMonitor.cpp"\]',bp)
+    assert (H/"AsynchronousCloseMonitor.cpp").is_file()
+    return names+["AsynchronousCloseMonitor.cpp"]
 # Historical sources and dependency selections from exact system/core build definitions.
 core=["libc","libdl","libm"]
 cxx=["libc++",*core]
@@ -42,7 +49,7 @@ specs=[
  ("libappfuse",S/"libappfuse",lambda:bp_literal(S/"libappfuse","libappfuse",["FuseAppLoop.cc","FuseBuffer.cc","FuseBridgeLoop.cc","EpollController.cc"]),cxx+["libbase"],["-I"+str(S/"libappfuse/include")]),
  ("libusbhost",S/"libusbhost",lambda:mk_literal(S/"libusbhost","libusbhost",["usbhost.c"]),cxx+["libcutils","liblog"],["-DUSE_LIBLOG","-I"+str(S/"libusbhost/include")]),
  ("libdebuggerd_client",S/"debuggerd",lambda:bp_literal(S/"debuggerd","libdebuggerd_client",["client/debuggerd_client.cpp","util.cpp"]),cxx+["libbase","libcutils"],["-I"+str(S/"debuggerd"),"-I"+str(S/"debuggerd/include")]),
- ("libnativehelper",H,lambda:bp_literal(H,"libnativehelper"),cxx+["liblog"],["-I"+str(H/"include"),"-I"+str(H/"include/nativehelper")]),
+ ("libnativehelper",H,lambda:nativehelper_sources(),cxx+["liblog"],["-fvisibility=protected","-I"+str(H/"include"),"-I"+str(H/"include/nativehelper"),"-I"+str(H/"platform_include")]),
 ]
 results=[]
 for name,root,select,deps,extra in specs:
@@ -78,12 +85,15 @@ probe=E/"load.c";probe.write_text(r'''#define _GNU_SOURCE
 #include <stdio.h>
 #include <string.h>
 int main(int argc,char **argv){
- if(argc!=4)return 1;
+ if(argc!=5)return 1;
  void*h=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);if(!h){fprintf(stderr,"%s\n",dlerror());return 2;}
  void*f=dlsym(h,argv[2]);if(!f)return 3;
  Dl_info i;if(!dladdr(f,&i)||!i.dli_fname||!strstr(i.dli_fname,argv[3]))return 4;
  fprintf(stderr,"provider=%s\n",i.dli_fname);
- puts("RTLD_NOW and dlsym provider PASS");return dlclose(h)!=0;
+ puts("RTLD_NOW and dlsym provider PASS");fflush(stdout);
+ if(!strcmp(argv[4],"close")){int rc=dlclose(h);if(rc)return 5;puts("dlclose PASS");}
+ else if(strcmp(argv[4],"retain"))return 6;
+ return 0;
 }''')
 assert run([CC,probe,"-ldl","-o",E/"load"],E/"load.link.log")==0
 def funcs(p):
@@ -99,11 +109,19 @@ for r in results:
     if not common:r["load"]="FAIL_NO_COMMON_EXPORT";continue
     preferred=[x for x in common if not x.startswith("_Z")]
     symbol=(preferred or common)[0];r["load_symbol"]=symbol
-    for root,lib,label in [(T/"root",O,"original"),(T/"free-root",F,"candidate")]:
-        with (d/(label+".load.stdout")).open("w") as stdout,(d/(label+".load.stderr")).open("w") as stderr:
-            r[label+"_load"]=subprocess.run(["timeout","30","qemu-aarch64","-strace","-L",str(root),"-E","LD_LIBRARY_PATH="+str(lib),str(E/"load"),n+".so",symbol,str(lib)],stdout=stdout,stderr=stderr).returncode
-    trace=(d/"candidate.load.stderr").read_text()
-    r["load"]="PASS" if r["original_load"]==r["candidate_load"]==0 and "provider="+str(F) in trace and str(O)+"/" not in trace and not r["missing_dependencies"] else "FAIL"
-    # Avoid claiming actual kernel/device operations from a load test.
+    for mode in ["retain","close"]:
+        trial={}
+        for root,lib,label in [(T/"root",O,"original"),(T/"free-root",F,"candidate")]:
+            with (d/(label+"."+mode+".stdout")).open("w") as stdout,(d/(label+"."+mode+".stderr")).open("w") as stderr:
+                trial[label]=subprocess.run(["timeout","30","qemu-aarch64","-strace","-L",str(root),"-E","LD_LIBRARY_PATH="+str(lib),str(E/"load"),n+".so",symbol,str(lib),mode],stdout=stdout,stderr=stderr).returncode
+        trace=(d/("candidate."+mode+".stderr")).read_text()
+        output=(d/("candidate."+mode+".stdout")).read_text()
+        same=(d/("original."+mode+".stdout")).read_bytes()==(d/("candidate."+mode+".stdout")).read_bytes()
+        trial["provider_checked"]="provider="+str(F) in trace and str(O)+"/" not in trace
+        trial["load_observed"]="RTLD_NOW and dlsym provider PASS" in output and trial["provider_checked"]
+        trial["status"]="PASS" if trial["original"]==trial["candidate"]==0 and same and trial["provider_checked"] and not r["missing_dependencies"] else "FAIL"
+        r[mode]=trial
+    r["load"]=r["retain"]["status"];r["unload"]=r["close"]["status"]
+    # No pass assigned to a crashing unload. Retained-handle and unload paths are independent.
     (E/"results.json").write_text(json.dumps(results,indent=2))
-if any(r["link"]!=0 or r["load"]!="PASS" for r in results):raise SystemExit(1)
+if any(r["link"]!=0 or r["load"]!="PASS" or r.get("unload")!="PASS" for r in results):raise SystemExit(1)
