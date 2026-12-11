@@ -88,6 +88,15 @@ func (r *processLibdlRuntime) dlopen(cpu *CPU) error {
 		cpu.X[0] = 0
 		return nil
 	}
+	request, err := processDlopenRootRequest(process, r.objects(process), cpu.X[30], name)
+	if err == nil {
+		err = process.linkOptions.SystemProfile.checkAccess(request.RequesterSONAME, request.Needed)
+	}
+	if err != nil {
+		r.setError(process, "dlopen: "+err.Error())
+		cpu.X[0] = 0
+		return nil
+	}
 	object := r.findObject(process, name)
 	if object == nil {
 		if flags&processRTLDNoLoad != 0 {
@@ -128,6 +137,13 @@ func (r *processLibdlRuntime) dlsym(cpu *CPU) error {
 	}
 	handle := cpu.X[0]
 	objects := r.objects(process)
+	requester := "<app>"
+	for _, object := range objects {
+		if processLibdlObjectContains(object, cpu.X[30]) {
+			requester = object.soname
+			break
+		}
+	}
 	start := 0
 	if handle == processRTLDNext || handle == processRTLDDefault {
 		globalObjects := processLibdlGlobalObjects(objects)
@@ -162,6 +178,9 @@ func (r *processLibdlRuntime) dlsym(cpu *CPU) error {
 			return nil
 		}
 		for _, object := range processLibdlHandleScope(objects, objects[found]) {
+			if process.linkOptions.SystemProfile.checkAccess(requester, object.soname) != nil {
+				continue
+			}
 			if address := processLibdlObjectSymbol(object, name); address != 0 {
 				cpu.X[0] = address
 				return nil
@@ -172,6 +191,9 @@ func (r *processLibdlRuntime) dlsym(cpu *CPU) error {
 		return nil
 	}
 	for _, object := range objects[start:] {
+		if process.linkOptions.SystemProfile.checkAccess(requester, object.soname) != nil {
+			continue
+		}
 		if address := processLibdlObjectSymbol(object, name); address != 0 {
 			cpu.X[0] = address
 			return nil
