@@ -115,7 +115,7 @@ if not missing:
     libs=[str(O/"libm.a")]+[names[n]["archive"] for n in required if n!="linker"]
     builtins=subprocess.check_output([CC,"-print-libgcc-file-name"],text=True).strip()
     dest=O/"linker64-unprefixed"
-    args=[CXX,"-nostdlib","-shared","-Wl,-Bsymbolic,--exclude-libs,ALL,--no-undefined,--error-limit=0,--gc-sections,-e,_start,-z,relro,-z,now,-z,noexecstack","-Wl,--hash-style=gnu",*[x["object"] for x in names["linker"]["objects"]],"-Wl,--start-group",*libs,*core,stdcpp,builtins,"-Wl,--end-group","-o",str(dest)]
+    args=[CXX,"-nostdlib","-shared","-Wl,-Bsymbolic,--exclude-libs,ALL,--no-undefined,--error-limit=0,--gc-sections,-e,_start,-z,relro,-z,now,-z,noexecstack","-Wl,--hash-style=gnu,--apply-dynamic-relocs",*[x["object"] for x in names["linker"]["objects"]],"-Wl,--start-group",*libs,*core,stdcpp,builtins,"-Wl,--end-group","-o",str(dest)]
     rc=run(args,E/"linker-link.log");status["link"]=rc
     if rc==0:
         candidate=O/"linker64"

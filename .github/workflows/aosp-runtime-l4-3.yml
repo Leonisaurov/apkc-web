@@ -294,11 +294,13 @@ jobs:
             return 0;
           }
           C
-          "$CC" -O0 -std=c++14 -fexceptions -frtti -nostdinc++ -I"$T/libcxx/include" -I"$B/libc/include" -U__ANDROID_API__ -D__ANDROID_API__=10000 "$E/cxx-probe.cpp" -nostdlib++ -L"$T/out" -l:libc++.so -lc -lm -ldl -o "$T/cxx-probe"
           O="$T/root/system/lib64"; A="$T/api26/extracted/lib64"
           cp "$A/libc++.so" "$O/"
           readelf -h -lW -dW -rW --dyn-syms --version-info "$O/libc++.so" > "$E/original/libc++.so.elf.txt"
           sha256sum "$O/libc++.so" > "$E/original/libc++.so.sha256"
+          # Probe exception landing pads use the same real source unwinder archive, never an NDK implementation.
+          "$CC" -O0 -std=c++14 -fexceptions -frtti -nostdinc++ -I"$T/libcxx/include" -I"$B/libc/include" -U__ANDROID_API__ -D__ANDROID_API__=10000 "$E/cxx-probe.cpp" -nostdlib++ -L"$T/out" -l:libc++.so -Wl,--start-group "$T/out/"{libunwindbacktrace.a,libunwind.a,liblzma.a} -Wl,--end-group -Wl,--exclude-libs,ALL -lc -lm -ldl -o "$T/cxx-probe"
+          readelf -Ws "$T/cxx-probe" > "$E/cxx-probe.symbols"
           mkdir -p "$T/cxx-combined"
           cp "$T/out/"{libc.so,libm.so,libdl.so,libc++.so} "$T/cxx-combined/"
           set +e
@@ -327,6 +329,10 @@ jobs:
           timeout 60 qemu-aarch64 -strace -L "$R" -E LD_LIBRARY_PATH="$R/system/lib64" "$T/core-probe" free-root > "$E/full-core.stdout" 2>"$E/full-core.strace"
           rc=$?
           echo "$rc" > "$E/full-core.status"
+          if test "$rc" != 0; then
+            timeout 10 qemu-aarch64 -d in_asm,cpu -D "$T/failed-startup.trace" -L "$R" -E LD_LIBRARY_PATH="$R/system/lib64" "$T/core-probe" free-root >/dev/null 2>&1
+            tail -180 "$T/failed-startup.trace" > "$E/failed-startup-tail.trace"
+          fi
           timeout 60 qemu-aarch64 -L "$R" -E LD_LIBRARY_PATH="$R/system/lib64" "$T/core-math" free-root > "$E/full-math.stdout" 2>"$E/full-math.stderr"
           mr=$?
           echo "$mr" > "$E/full-math.status"
