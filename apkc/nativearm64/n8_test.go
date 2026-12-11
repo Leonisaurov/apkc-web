@@ -173,3 +173,39 @@ func TestN8JNIVMIdentity(t *testing.T) {
 		t.Fatal("invalid JNIEnv accepted")
 	}
 }
+
+// Returned Class handles are valid local jclass aliases, including after deletion.
+func TestN8ClassIdentity(t *testing.T) {
+	g, e := NewGuest(26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	class := g.EnsureClassRef("apkc/Example")
+	var called bool
+	g.SetInstanceMethodInvoker(func(owner, name, sig string, receiver any, args []any) (any, error) {
+		if receiver != (GuestClass{Name: "apkc/Example"}) || name != "getClassLoader" {
+			t.Fatalf("unexpected receiver %v %s", receiver, name)
+		}
+		called = true
+		return nil, nil
+	})
+	method := uint64(0x2a100000)
+	g.jniMethodIDs[method] = jniMethodID{class: "java/lang/Class", name: "getClassLoader", signature: "()Ljava/lang/ClassLoader;"}
+	if _, e = g.Call(g.stub("JNIEnv.CallObjectMethodA"), []uint64{probeJNIEnv, class, method, 0}, nil); e != nil || !called {
+		t.Fatalf("class callback: %v", e)
+	}
+	ref, e := g.newInstanceMethodObjectRef(GuestClass{Name: "apkc/Example"})
+	if e != nil || ref == class || !g.IsSameObject(ref, class) {
+		t.Fatalf("alias %#x %v", ref, e)
+	}
+	if e = g.validateJNIObjectMethodReturn("JNIEnv.CallObjectMethodA", "()Ljava/lang/Class;", ref); e != nil {
+		t.Fatal(e)
+	}
+	g.DeleteLocalRef(ref)
+	if g.IsSameObject(ref, class) {
+		t.Fatal("deleted local class alias remained live")
+	}
+	if _, e = g.GetObjectClass(class); e != nil {
+		t.Fatal(e)
+	}
+}
