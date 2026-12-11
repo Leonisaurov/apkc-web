@@ -508,7 +508,7 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		return nil, fmt.Errorf("relocate main process image: %w", err)
 	}
 	memory := NewMemory()
-	if err := memory.Map(mainImage.Base+mainImage.MinVAddr, mainImage.Memory); err != nil {
+	if err := memory.MapImage(mainImage); err != nil {
 		return nil, fmt.Errorf("map main process image: %w", err)
 	}
 	libraries := make([]*Image, 0, len(ordered))
@@ -521,7 +521,7 @@ func LinkDynamicProcess(data []byte, argv, envp []string, options ProcessLinkOpt
 		if err != nil {
 			return nil, fmt.Errorf("relocate dependency %s: %w", node.soname, err)
 		}
-		if err := memory.Map(image.Base+image.MinVAddr, image.Memory); err != nil {
+		if err := memory.MapImage(image); err != nil {
 			return nil, fmt.Errorf("map dependency %s: %w", node.soname, err)
 		}
 		if image.SONAME == "" {
