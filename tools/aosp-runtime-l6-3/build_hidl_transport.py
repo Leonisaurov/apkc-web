@@ -32,7 +32,7 @@ for name,sources,libs in spec:
     d=E/name;d.mkdir(exist_ok=True);start=time.monotonic()
     r={"name":name,"expected":len(sources),"compiled":0,"link":"SKIP","functional":"SKIP","ipc":"NOT_TESTED"}
     def one(item):
-        i,p=item;out=d/(str(i)+".o");rc=run([CXX,*flags,"-c",p,"-o",out],d/(str(i)+".log"));return {"source":str(p),"object":str(out),"status":rc}
+        i,p=item;out=d/(str(i)+".o");rc=run([CXX,*flags,*(["-include","atomic"] if p.is_relative_to(G) else []),"-c",p,"-o",out],d/(str(i)+".log"));return {"source":str(p),"object":str(out),"status":rc}
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:rr=list(pool.map(one,enumerate(sources)))
     r["objects"]=rr;r["compiled"]=sum(x["status"]==0 for x in rr)
     if r["compiled"]==len(sources) and all((F/(x+".so")).is_file() for x in libs):
