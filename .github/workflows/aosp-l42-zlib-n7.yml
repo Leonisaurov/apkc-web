@@ -1,0 +1,155 @@
+name: AOSP L4.2 regression (zlib on N7)
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l4-2]
+    paths: ['.github/workflows/aosp-l42-zlib-n7.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  zlib:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build source candidate and record ABI
+        shell: bash
+        run: |
+          set -euxo pipefail
+          E="$PWD/n7-zlib-evidence"; mkdir -p "$E"
+          export E
+          exec > >(tee "$E/build.log") 2>&1
+          TAG=android-8.0.0_r1
+          URL=https://android.googlesource.com/platform/external/zlib
+          S="$RUNNER_TEMP/zlib"
+          git clone --depth 1 --branch "$TAG" "$URL" "$S"
+          git -C "$S" rev-parse HEAD | tee "$E/source-commit.txt"
+          grep -qx 92127dd26b3d617becd49d8a5789d9228a061275 "$E/source-commit.txt"
+          printf '%s\n%s\n' "$URL" "$TAG" > "$E/source-ref.txt"
+          git -C "$S" ls-files -z | (cd "$S"; xargs -0 sha256sum) > "$E/source.sha256"
+          for f in NOTICE LICENSE README Android.bp Android.mk zlib.h; do
+            if test -f "$S/$f"; then cp "$S/$f" "$E/"; fi
+          done
+          test -s "$E/NOTICE" || test -s "$E/LICENSE"
+          NDK="$RUNNER_TEMP/android-ndk-r27c"
+          if true; then
+            curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$RUNNER_TEMP/ndk.zip"
+            sha256sum "$RUNNER_TEMP/ndk.zip" > "$E/ndk-download.sha256"
+            echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $RUNNER_TEMP/ndk.zip" | sha256sum -c -
+            unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP"
+            NDK="$RUNNER_TEMP/android-ndk-r27c"
+          fi
+          grep -q "Pkg.Revision = 27.2.12479018" "$NDK/source.properties"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          "$CC" --version | tee "$E/compiler.txt"
+          cp "$NDK/source.properties" "$E/ndk.properties"
+          mkdir -p "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/repeat"
+          cd "$S/src"
+          cp zlib.h "$E/zlib-implementation.h"
+          sources=(adler32.c compress.c crc32.c deflate.c gzclose.c gzlib.c gzread.c gzwrite.c infback.c inffast.c inflate.c inftrees.c trees.c uncompr.c zutil.c)
+          build() {
+            "$CC" -O3 -fPIC -shared -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wl,-z,relro,-z,now,-z,noexecstack -DUSE_MMAP -DZLIB_CONST -D_LARGEFILE64_SOURCE -DHAVE_UNISTD_H -Wl,-soname,libz.so -Wl,--no-undefined -Wl,--build-id=sha1 -o "$1/libz.so" "${sources[@]}" -nodefaultlibs -lc -lm
+          }
+          /usr/bin/time -v -o "$E/build-time.txt" bash -c '"$@"' bash "$CC" -O3 -fPIC -shared -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wl,-z,relro,-z,now,-z,noexecstack -DUSE_MMAP -DZLIB_CONST -D_LARGEFILE64_SOURCE -DHAVE_UNISTD_H -Wl,-soname,libz.so -Wl,--no-undefined -Wl,--build-id=sha1 -o "$RUNNER_TEMP/candidate/libz.so" "${sources[@]}" -nodefaultlibs -lc -lm
+          build "$RUNNER_TEMP/repeat"
+          cmp "$RUNNER_TEMP/candidate/libz.so" "$RUNNER_TEMP/repeat/libz.so"
+          F="$RUNNER_TEMP/candidate/libz.so"
+          readelf -h -lW -dW -rW --dyn-syms --version-info "$F" > "$E/candidate.elf.txt"
+          grep -q 'AArch64' "$E/candidate.elf.txt"
+          grep -q 'Library soname: \[libz.so\]' "$E/candidate.elf.txt"
+          grep -Eq '^ +LOAD .* R E[[:space:]]' "$E/candidate.elf.txt"
+          grep -q ' compress' "$E/candidate.elf.txt"
+          (cd "$RUNNER_TEMP/candidate"; sha256sum libz.so) > "$E/candidate.sha256"
+          cp "$F" "$E/libz.so"
+          cat > "$RUNNER_TEMP/probe.c" <<'EOF'
+          #include <stdio.h>
+          #include <string.h>
+          #include <zlib.h>
+          int main(void) {
+            unsigned char a[4096], b[8192], c[4096];
+            for (unsigned i=0;i<sizeof(a);i++) a[i]=(i*17u+i/11u)%251u;
+            for (int level=0;level<=9;level++) {
+              uLongf n=sizeof(b), m=sizeof(c);
+              if(compress2(b,&n,a,sizeof(a),level)!=Z_OK) return 1;
+              if(uncompress(c,&m,b,n)!=Z_OK||m!=sizeof(a)||memcmp(a,c,m)) return 2;
+              printf("%d %lu %08lx %08lx\n",level,n,(unsigned long)crc32(0,b,n),(unsigned long)adler32(1,c,m));
+            }
+            uLongf n=sizeof(c); unsigned char bad[]={0,1,2,3};
+            if(uncompress(c,&n,bad,sizeof(bad))!=Z_DATA_ERROR) return 3;
+            puts("PASS");
+            return 0;
+          }
+          EOF
+          "$CC" -I"$S" "$RUNNER_TEMP/probe.c" -L"$RUNNER_TEMP/candidate" -Wl,-rpath,/system/lib64 -lz -o "$RUNNER_TEMP/probe"
+          cp "$RUNNER_TEMP/probe.c" "$E/"
+          "$CC" -I"$S/src" -DSTANDALONE "$GITHUB_WORKSPACE/tools/aosp-runtime-l2/probe.c" -L"$RUNNER_TEMP/candidate" -lz -o "$RUNNER_TEMP/corpus"
+          "$CC" -I"$S/src" -fPIC -shared -nostdlib -fno-builtin -fno-stack-protector -Wl,-soname,libl2probe.so -Wl,--no-undefined "$GITHUB_WORKSPACE/tools/aosp-runtime-l2/probe.c" -L"$RUNNER_TEMP/candidate" -lz -lc -o "$RUNNER_TEMP/libl2probe.so"
+          cp "$GITHUB_WORKSPACE/tools/aosp-runtime-l2/probe.c" "$E/corpus.c"
+          du -sh "$S" > "$E/source-size.txt"
+      - name: Differential execution against original API 26 (no SDK binaries uploaded)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          E="$PWD/n7-zlib-evidence"
+          exec > >(tee "$E/differential.log") 2>&1
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user
+          bash tools/nativeprofile/acquire-api26.sh "$RUNNER_TEMP/api26"
+          A="$RUNNER_TEMP/api26"
+          grep -q 'd3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b' "$A/source.sha256"
+          cp "$A/"{source.sha256,source-url.txt,build.prop} "$E/"
+          R="$RUNNER_TEMP/root"
+          mkdir -p "$R/system/bin" "$R/system/lib64"
+          cp -L "$A/extracted/lib64/"{libz.so,libc.so,libm.so,libdl.so,ld-android.so} "$R/system/lib64/"
+          debugfs -R "dump /bin/linker64 $R/system/bin/linker64" "$A/system.raw.img"
+          if ! test -s "$R/system/bin/linker64"; then debugfs -R "dump /system/bin/linker64 $R/system/bin/linker64" "$A/system.raw.img"; fi
+          test -s "$R/system/bin/linker64"
+          chmod +x "$R/system/bin/linker64"
+          readelf -h -lW -dW -rW --dyn-syms --version-info "$R/system/lib64/libz.so" > "$E/original.elf.txt"
+          sha256sum "$R/system/lib64/libz.so" > "$E/original-zlib.sha256"
+          run_probe() { timeout 30 qemu-aarch64 -L "$R" -E LD_LIBRARY_PATH="$R/system/lib64" "$RUNNER_TEMP/probe"; }
+          run_probe > "$E/original.stdout"
+          timeout 60 qemu-aarch64 -L "$R" -E LD_LIBRARY_PATH="$R/system/lib64" "$RUNNER_TEMP/corpus" > "$E/original-corpus.stdout"
+          P="$RUNNER_TEMP/profiles"; mkdir -p "$P"
+          cp "$RUNNER_TEMP/libl2probe.so" "$P/"
+          python3 tools/nativeprofile/pack.py "$A/extracted/lib64" "$P/original.zip" --source "DIAGNOSTIC original SDK" --root libz.so --inventory "$E/original-inventory.json"
+          cp "$RUNNER_TEMP/candidate/libz.so" "$R/system/lib64/libz.so"
+          run_probe > "$E/candidate.stdout"
+          diff -u "$E/original.stdout" "$E/candidate.stdout" | tee "$E/differential.diff"
+          grep -qx PASS "$E/candidate.stdout"
+          timeout 60 qemu-aarch64 -L "$R" -E LD_LIBRARY_PATH="$R/system/lib64" "$RUNNER_TEMP/corpus" > "$E/candidate-corpus.stdout"
+          diff -u "$E/original-corpus.stdout" "$E/candidate-corpus.stdout"
+          grep -qx "crc=cbf43926 corpus=0" "$E/candidate-corpus.stdout"
+          cp "$RUNNER_TEMP/candidate/libz.so" "$A/extracted/lib64/libz.so"
+          python3 tools/nativeprofile/pack.py "$A/extracted/lib64" "$P/candidate.zip" --source "DIAGNOSTIC mixed AOSP/SDK not redistributable" --root libz.so --inventory "$E/candidate-inventory.json"
+          sha256sum "$P/"*.zip > "$E/profiles.sha256"
+      - uses: actions/checkout@v4
+        with:
+          ref: 56bbeddd35ad98b8422658b280e835f3273dd1c6
+          path: engine-l2
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.0"
+          cache: false
+      - name: Real APKC native and WASM (both attempted even on failure)
+        run: |
+          set -u
+          E="$PWD/n7-zlib-evidence"
+          cp tools/aosp-runtime-l2/engine_test.go engine-l2/apkc/nativearm64/l2_aosp_test.go
+          export APKC_L2_PROFILES="$RUNNER_TEMP/profiles"
+          cd engine-l2/apkc
+          git rev-parse HEAD > "$E/engine-commit.txt"
+          set +e
+          go test -count=1 -v -run "^TestL2AOSPZlib$" ./nativearm64 > "$E/apkc-native.log" 2>&1
+          N=$?
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run "^TestL2AOSPZlib$" ./nativearm64 > "$E/apkc-wasm.log" 2>&1
+          W=$?
+          cat "$E/apkc-native.log" "$E/apkc-wasm.log"
+          printf "native=%s\nwasm=%s\n" "$N" "$W" > "$E/engine-status.txt"
+          test "$N" = 0 && test "$W" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: n7-zlib-diagnostic-evidence
+          path: n7-zlib-evidence/
