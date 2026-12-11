@@ -1194,9 +1194,14 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 		}
 	}
 	profileLibdl := r.usesRealProfileLibdl(current, requirement, pending)
+	// In a strict API 26 profile keep the real Bionic once primitive. It
+	// performs the acquire/release transitions, calls the actual initializer,
+	// and uses the guest futex syscall (no host pthreads).
+	realThreadImport := r.systemProfile.strict() && requirement.Library == "libc.so" &&
+		r.systemProfile.HasLibrary("libc.so") && symbol == "pthread_once"
 	if requirement.Library != "" && r.systemProfile != nil &&
 		r.systemProfile.HasLibrary(requirement.Library) && resolvableGuestImport(symbol) &&
-		!profileLibdl {
+		!profileLibdl && !realThreadImport {
 		return r.stub(symbol), true, nil
 	}
 	// Android API 23+ searches the local group breadth-first in DT_NEEDED order.
@@ -1229,7 +1234,7 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 				return definition.Address, true, nil
 			}
 		}
-		if resolvableGuestImport(symbol) && !profileLibdl {
+		if resolvableGuestImport(symbol) && !profileLibdl && !realThreadImport {
 			return r.stub(symbol), true, nil
 		}
 		if requirement.Binding == elf.STB_WEAK {
