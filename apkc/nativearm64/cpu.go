@@ -761,6 +761,16 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 			binary.LittleEndian.PutUint64(c.V[r][:8], v)
 		}
 	}
+	if op == "DMB" {
+		// All guest loads/stores and host import callbacks complete synchronously
+		// on one cooperative CPU. Their program order already satisfies DMB.
+		// This is not an implementation of cross-thread/device memory ordering.
+		option := (w >> 8) & 15
+		if option&3 == 0 {
+			return false, fmt.Errorf("unsupported DMB option %#x", option)
+		}
+		return true, nil
+	}
 	if op == "HINT" { // BTI and other architectural hints have no guest-state effect here
 		return true, nil
 	}
