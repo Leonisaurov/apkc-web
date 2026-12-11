@@ -41,11 +41,18 @@ jobs:
         run: |
           set -o pipefail
           cd apkc
+          export APKC_ANDROID_BIONIC_LIBC_FIXTURE="$RUNNER_TEMP/api26/extracted/lib64/libc.so"
           go test -count=1 -v -run '^(TestN5|TestN3ProfileFromSystemImage|TestN4RealCXXDiagnostic)$' ./nativearm64 | tee ../evidence/real-services.log
       - name: Original Godot APK with full profile and D17
         run: |
           set -euo pipefail
-          cp emulator-native-n2/preview.go emulator-d16/preview.go
+          git -C emulator-native-n2 fetch --depth=1 origin c49a99e08766376a3670bec0cbc231a8d8e80cbe
+          git -C emulator-native-n2 diff --no-ext-diff c49a99e08766376a3670bec0cbc231a8d8e80cbe HEAD -- preview.go > evidence/native-bridge.patch
+          test -s evidence/native-bridge.patch
+          git -C emulator-d16 apply --check "$PWD/evidence/native-bridge.patch"
+          git -C emulator-d16 apply "$PWD/evidence/native-bridge.patch"
+          git -C emulator-d16 hash-object preview.go | tee evidence/merged-preview.sha
+          grep -q aplicaColoresVistaD17 emulator-d16/preview.go
           sh tools/materializar-emulador.sh . emulator-d16
           curl -fsSL --retry 2 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
           echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -
