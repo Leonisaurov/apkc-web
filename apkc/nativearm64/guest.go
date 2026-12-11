@@ -1730,31 +1730,24 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		c.X[0] = 0
 	case "calloc":
-		if x1 != 0 && x0 > probeHeapSize/x1 {
-			return fmt.Errorf("guest calloc size overflows the %d-byte heap", probeHeapSize)
+		if x1 != 0 && x0 > maxGuestHeapSize/x1 {
+			return r.failAllocation(c)
 		}
 		size := x0 * x1
-		if size == 0 {
-			size = 1
-		}
 		ptr, err := r.allocate(size)
 		if err != nil {
-			return err
+			return r.failAllocation(c)
 		}
-		if err := c.Memory.Write(ptr, make([]byte, int(size))); err != nil {
+		if err := r.clearAllocation(ptr, r.heapAllocs[ptr]); err != nil {
+			r.release(ptr)
 			return err
 		}
 		c.X[0] = ptr
 	case "realloc":
-		if x1 == 0 {
-			r.release(x0)
-			c.X[0] = 0
-			return nil
-		}
 		if x0 == 0 {
 			ptr, err := r.allocate(x1)
 			if err != nil {
-				return err
+				return r.failAllocation(c)
 			}
 			c.X[0] = ptr
 			return nil
@@ -1763,17 +1756,21 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		if oldSize == 0 {
 			return fmt.Errorf("guest realloc received unknown allocation %#x", x0)
 		}
+		if x1 == 0 {
+			r.release(x0)
+			c.X[0] = 0
+			return nil
+		}
+		// Retain the original allocation if allocation of the new block fails.
+		if x1 <= oldSize {
+			c.X[0] = x0
+			return nil
+		}
 		ptr, err := r.allocate(x1)
 		if err != nil {
-			return err
+			return r.failAllocation(c)
 		}
-		count := minU64(oldSize, x1)
-		data := make([]byte, int(count))
-		if err := c.Memory.Read(x0, data); err != nil {
-			r.release(ptr)
-			return err
-		}
-		if err := c.Memory.Write(ptr, data); err != nil {
+		if err := r.copyAllocation(ptr, x0, oldSize); err != nil {
 			r.release(ptr)
 			return err
 		}
@@ -3843,7 +3840,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		ptr, err := r.allocate(size)
 		if err != nil {
-			return err
+			return r.failAllocation(c)
 		}
 		c.X[0] = ptr
 	case "__cxa_atexit":
@@ -4617,7 +4614,47 @@ func (r *Guest) bitmapFromRef(ref uint64) (*GuestBitmap, error) {
 	return bitmap, nil
 }
 
+// Allocation failure is an ordinary C ABI result, not an emulator trap.
+func (r *Guest) failAllocation(c *CPU) error {
+	if err := r.failGuestSyscall(c, 12); err != nil {
+		return err
+	}
+	c.X[0] = 0
+	return nil
+}
+
+// Use a fixed buffer so calloc/realloc cannot double the host allocation size.
+func (r *Guest) clearAllocation(ptr, size uint64) error {
+	var zero [4096]byte
+	for off := uint64(0); off < size; {
+		n := minU64(uint64(len(zero)), size-off)
+		if err := r.memory.Write(ptr+off, zero[:int(n)]); err != nil {
+			return err
+		}
+		off += n
+	}
+	return nil
+}
+func (r *Guest) copyAllocation(dst, src, size uint64) error {
+	var buf [4096]byte
+	for off := uint64(0); off < size; {
+		n := minU64(uint64(len(buf)), size-off)
+		if err := r.memory.Read(src+off, buf[:int(n)]); err != nil {
+			return err
+		}
+		if err := r.memory.Write(dst+off, buf[:int(n)]); err != nil {
+			return err
+		}
+		off += n
+	}
+	return nil
+}
 func (r *Guest) allocate(size uint64) (uint64, error) {
+	// malloc(0), calloc(0,n), realloc(NULL,0) still return distinct freeable blocks.
+	if size == 0 {
+		size = 1
+	}
+
 	if size > math.MaxUint64-15 {
 		return 0, fmt.Errorf("guest heap allocation size overflows: %d", size)
 	}
