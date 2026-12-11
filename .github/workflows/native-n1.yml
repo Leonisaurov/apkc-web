@@ -1,4 +1,4 @@
-name: Native ARM64 N1
+name: Native ARM64 N2
 on:
   push:
     branches: [chatgpt/native-development]
@@ -14,8 +14,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: 021505f53136e130e0da929dba253ae4db7009b0
+          ref: d7a6c181d61c747ede54b2feb4e2477a86fa5ff5
           path: emulator-n1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: 021505f53136e130e0da929dba253ae4db7009b0
+          path: emulator-native-n1
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -36,6 +42,7 @@ jobs:
           node-version: '22'
       - name: Materialize exact companion branch (no gitlink changes)
         run: |
+          cp emulator-native-n1/preview.go emulator-n1/preview.go
           sh tools/materializar-emulador.sh . emulator-n1
           mkdir -p studio/apkc-emulador evidence
           cp emulator-n1/rom.json studio/apkc-emulador/
@@ -43,12 +50,14 @@ jobs:
           readelf -lW "$RUNNER_TEMP/liblarge.so" > evidence/large-elf.txt
           sha256sum "$RUNNER_TEMP/liblarge.so" > evidence/fixture.sha256
           echo "APKC_LARGE_ELF_FIXTURE=$RUNNER_TEMP/liblarge.so" >> "$GITHUB_ENV"
+          sh apkc/nativearm64/testdata/n2-build.sh "$RUNNER_TEMP/n2-fixtures" | tee evidence/n2-fixture.log
+          echo "APKC_N2_FIXTURES=$RUNNER_TEMP/n2-fixtures" >> "$GITHUB_ENV"
       - name: ARM64 ELF and JNI, Go and WASM
         run: |
           set -o pipefail
           cd apkc
           go test -count=1 -v ./nativearm64 | tee ../evidence/native.log
-          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestLargeELF' ./nativearm64 | tee ../evidence/native-wasm.log
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2)' ./nativearm64 | tee ../evidence/native-wasm.log
           go test -count=1 -v -run '^TestN1NativeAPK' . | tee ../evidence/extraction.log
       - name: Compile native and WASM
         run: |
@@ -56,6 +65,28 @@ jobs:
           go build -o "$RUNNER_TEMP/apkc-native" .
           GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o "$RUNNER_TEMP/apkc.wasm" .
           sha256sum "$RUNNER_TEMP/apkc-native" "$RUNNER_TEMP/apkc.wasm" | tee ../evidence/build.sha256
+      - name: Prepare SDK and generate the AOSP reference stub (existing android-jar workflow)
+        run: |
+          set -euo pipefail
+          SDK="$RUNNER_TEMP/apkc-sdk34"
+          mkdir -p "$SDK/platforms" "$RUNNER_TEMP/aosp" "$RUNNER_TEMP/stub"
+          curl -fsSL --retry 2 https://dl.google.com/android/repository/platform-34-ext7_r03.zip -o "$RUNNER_TEMP/platform34.zip"
+          unzip -q "$RUNNER_TEMP/platform34.zip" -d "$SDK/platforms"
+          echo "APKC_ANDROID_JAR=$SDK/platforms/android-34/android.jar" >> "$GITHUB_ENV"
+          echo "JAVAC17=$JAVA_HOME/bin/javac" >> "$GITHUB_ENV"
+          base="https://android.googlesource.com/platform"
+          tag=android-14.0.0_r75
+          curl -fsSL "$base/frameworks/base/+/refs/tags/$tag/core/api/current.txt?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/current.txt"
+          curl -fsSL "$base/libcore/+/refs/tags/$tag/api/current.txt?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/libcore-current.txt"
+          for f in public-final.xml attrs.xml attrs_manifest.xml; do
+            curl -fsSL "$base/frameworks/base/+/refs/tags/$tag/core/res/res/values/$f?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/$f"
+          done
+          curl -fsSL "$base/frameworks/base/+/refs/tags/$tag/NOTICE?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/NOTICE-frameworks-base"
+          curl -fsSL https://www.apache.org/licenses/LICENSE-2.0.txt -o "$RUNNER_TEMP/aosp/LICENSE"
+          go -C tools/androidjar run . -in "$RUNNER_TEMP/aosp" -out "$RUNNER_TEMP/stub" -api 34 -tag "$tag" -notice "$RUNNER_TEMP/aosp/NOTICE-frameworks-base" -license "$RUNNER_TEMP/aosp/LICENSE"
+          test -s "$RUNNER_TEMP/stub/android-stub-34.jar"
+          sha256sum "$RUNNER_TEMP/stub/android-stub-34.jar" | tee evidence/reference-stub.sha256
+          echo "APKC_STUB_JAR=$RUNNER_TEMP/stub/android-stub-34.jar" >> "$GITHUB_ENV"
       - name: Full Go suite (missing external fixture failures remain visible)
         env:
           LC_ALL: C.UTF-8
@@ -67,7 +98,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n1-evidence
+          name: native-n2-evidence
           path: evidence/
   browser:
     runs-on: ubuntu-latest
@@ -77,8 +108,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: 021505f53136e130e0da929dba253ae4db7009b0
+          ref: d7a6c181d61c747ede54b2feb4e2477a86fa5ff5
           path: emulator-n1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: 021505f53136e130e0da929dba253ae4db7009b0
+          path: emulator-native-n1
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
@@ -90,6 +127,7 @@ jobs:
           java-version: '17'
       - name: Build laboratory and DEX fixture using SDK 34
         run: |
+          cp emulator-native-n1/preview.go emulator-n1/preview.go
           sh emulator-n1/laboratorio/preparar.sh "$PWD" "$PWD/dist"
           export ANDROID_HOME="$RUNNER_TEMP/apkc-sdk34"
           mkdir -p "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$RUNNER_TEMP/apkc-bt" evidence
@@ -116,5 +154,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n1-browser
+          name: native-n2-browser
           path: evidence/
