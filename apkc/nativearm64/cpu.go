@@ -691,6 +691,12 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	if handled, err := c.execSIMDPermute(w, op, rd, rn, rm); handled {
 		return true, err
 	}
+	if handled, err := c.execSIMDImmediateLogic(w, rd); handled {
+		return true, err
+	}
+	if handled, err := c.execSIMDInteger(w, rd, rn, rm); handled {
+		return true, err
+	}
 	if handled, err := c.execSIMDLogic(w, rd, rn, rm); handled {
 		return true, err
 	}
