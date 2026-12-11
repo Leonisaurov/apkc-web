@@ -41,6 +41,30 @@ func (c *CPU) execSIMDImmediateLogic(w uint32, rd int) (bool, error) {
 // Integer lane arithmetic and comparisons. The encoding mask excludes scalar,
 // widening and saturating instructions, whose semantics are different.
 func (c *CPU) execSIMDInteger(w uint32, rd, rn, rm int) (bool, error) {
+	zero := w & 0xbf3ffc00
+	switch zero {
+	case 0x0e20a800, 0x2e209800, 0x2e208800, 0x0e208800:
+		width := 1 << ((w >> 22) & 3)
+		n := 8
+		if w&(1<<30) != 0 {
+			n = 16
+		}
+		if width == 8 && n == 8 {
+			return true, fmt.Errorf("reserved compare-zero arrangement")
+		}
+		a := c.V[rn]
+		var out Vector
+		for off := 0; off < n; off += width {
+			x := signExtend(readVectorLane(a, off, width), uint(width*8))
+			ok := zero == 0x0e20a800 && x < 0 || zero == 0x2e209800 && x <= 0 || zero == 0x2e208800 && x >= 0 || zero == 0x0e208800 && x > 0
+			if ok {
+				writeVectorLane(&out, off, width, ^uint64(0))
+			}
+		}
+		c.V[rd] = out
+		return true, nil
+	}
+
 	form := w & 0xbf20fc00
 	switch form {
 	case 0x0e208400, 0x2e208400, 0x0e209c00, 0x0e209400, 0x2e209400, 0x0e203400, 0x2e203400, 0x0e203c00, 0x2e203c00:
