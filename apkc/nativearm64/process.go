@@ -1330,7 +1330,7 @@ func processReadlinkAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSy
 	if target == "" {
 		readlinkFilesystem, ok := filesystem.(VirtualReadlinkFileSystem)
 		if !ok {
-			return ^uint64(22) // -EINVAL for paths whose final component is not modeled as a symlink.
+			return ^uint64(21) // -EINVAL for paths whose final component is not modeled as a symlink.
 		}
 		var err error
 		target, err = readlinkFilesystem.Readlink(resolvedPath)
@@ -1342,7 +1342,7 @@ func processReadlinkAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSy
 		target = target[:size]
 	}
 	if err := cpu.Memory.Write(buffer, []byte(target)); err != nil {
-		return ^uint64(14) // -EFAULT
+		return ^uint64(13) // -EFAULT
 	}
 	return uint64(len(target))
 }
