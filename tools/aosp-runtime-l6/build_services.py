@@ -121,7 +121,7 @@ int main(){if(android::NativeBridgeAvailable())return 1;if(android::NativeBridge
 for r in results:
     if r["link"]!=0:continue
     name=r["name"];d=E/name;p=d/"probe.cpp";p.write_text(tests[name])
-    cmd=[CXX,"-O0","-std=c++14","-nostdinc++","-I"+str(T/"libcxx/include"),*flags,"-U__ANDROID_API__","-D__ANDROID_API__=10000","-I"+str(S/"libsync/include"),p,"-nostdlib++","-L"+str(O),"-Wl,-rpath-link,"+str(O),"-l:"+name+".so","-l:libc++.so","-ldl","-o",d/"probe"]
+    cmd=[CXX,"-O0","-std=c++14","-fno-rtti","-fno-exceptions","-nostdinc++","-I"+str(T/"libcxx/include"),*flags,"-U__ANDROID_API__","-D__ANDROID_API__=10000","-I"+str(S/"libsync/include"),p,"-nostdlib++","-L"+str(O),"-Wl,-rpath-link,"+str(O),"-l:"+name+".so","-l:libutils.so","-l:libc++.so","-ldl","-o",d/"probe"]
     rc=run(cmd,d/"probe.link.log");r["probe_link"]=rc
     if rc==0:
         for root,lib,label in [(T/"root",O,"original"),(T/"free-root",F,"candidate")]:
