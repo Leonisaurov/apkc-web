@@ -37,7 +37,7 @@ jobs:
           mkdir -p "$T/generated"
           # C++ skeletons are intrinsically pure; modern Bison rejects the legacy directive.
           grep -E '^%(skeleton|language|pure-parser)' hidl-gen_y.yy > "$E/grammar-config.txt"
-          grep -Eq '^%skeleton[[:space:]]+"lalr1.cc"|^%language[[:space:]]+"c\+\+"' hidl-gen_y.yy
+          grep -Eq '^%skeleton[[:space:]]+"(lalr1|glr)\.cc"|^%language[[:space:]]+"c\+\+"' hidl-gen_y.yy
           test "$(grep -c '^%pure-parser[[:space:]]*$' hidl-gen_y.yy)" = 1
           sed -i '/^%pure-parser[[:space:]]*$/d' hidl-gen_y.yy
           git diff -- hidl-gen_y.yy > "$E/bison-compat.patch"
