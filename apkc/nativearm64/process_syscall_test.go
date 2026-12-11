@@ -1175,7 +1175,7 @@ func TestProcessSyscallMmapFixedReplacesAndNoReplaceRejects(t *testing.T) {
 	}
 	cpu := NewCPU(memory)
 	result := &ProcessResult{}
-	cpu.X[8], cpu.X[0], cpu.X[1], cpu.X[3] = linuxSysMmap, base, 0x1000, 0x32 // MAP_FIXED | PRIVATE | ANONYMOUS
+	cpu.X[8], cpu.X[0], cpu.X[1], cpu.X[2], cpu.X[3] = linuxSysMmap, base, 0x1000, 3, 0x32 // MAP_FIXED | PRIVATE | ANONYMOUS
 	if stop, err := handleProcessSyscall(cpu, result); stop || err != nil || cpu.X[0] != base {
 		t.Fatalf("fixed mmap result=%#x stop=%v err=%v", cpu.X[0], stop, err)
 	}
