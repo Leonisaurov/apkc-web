@@ -95,6 +95,9 @@ def compile_module(name,root,files,flags,config=None):
         elif f.endswith(".cpp"):
             ff=[x for x in ff if not x.startswith("-std=")]+["-std=gnu++14","-fno-exceptions","-fno-rtti"]
         else:ff=[x for x in ff if not x.startswith("-std=")]+["-std=gnu99","-fcommon","-Wno-implicit-function-declaration","-Wno-incompatible-pointer-types"]
+        # Oreo public headers gate three newly introduced locale declarations on FUTURE.
+        # Platform source must see the declarations with C linkage; target triple stays API26.
+        if f=="bionic/locale.cpp": ff+=["-U__ANDROID_API__","-D__ANDROID_API__=10000"]
         cmd=[CXX if f.endswith(".cpp") else CC,*BASE,*ff,"-c",str(root/f),"-o",str(out)]
         rc=run(cmd,d/(str(i)+".log"));return {"source":f,"object":str(out),"status":rc}
     start=time.monotonic()

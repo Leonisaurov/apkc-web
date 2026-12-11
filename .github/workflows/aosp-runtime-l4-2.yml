@@ -170,7 +170,7 @@ jobs:
           cp tools/aosp-runtime-l4-2/runtime-probe.c "$E/"
           O="$T/root/system/lib64"
           set +e
-          "$CC" -O0 -D_GNU_SOURCE -DALLOCATOR_ONLY -fno-builtin -Wl,--gc-sections "$E/runtime-probe.c" "$T/out/libjemalloc.a" "$T/out/libc_bionic_ndk.a" -o "$T/allocator-probe" > "$E/allocator-probe.link.log" 2>&1
+          "$CC" -O0 -D_GNU_SOURCE -DALLOCATOR_ONLY -fno-builtin -Wl,--gc-sections "$E/runtime-probe.c" -Wl,--start-group "$T/out/libjemalloc.a" "$T/out/libc_bionic_ndk.a" "$T/out/libc_syscalls.a" -Wl,--end-group -o "$T/allocator-probe" > "$E/allocator-probe.link.log" 2>&1
           rc=$?
           echo "$rc" > "$E/allocator-probe.link-status"
           if test "$rc" = 0; then
