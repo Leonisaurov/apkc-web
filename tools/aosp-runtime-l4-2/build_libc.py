@@ -128,13 +128,26 @@ flags=[str(B/"libc/private/libc_logging.h") if x=="bionic/libc/private/libc_logg
 flags+=["-I"+str(J/"src"),"-I"+str(J/"include"),"-U_LIBC","-U_FORTIFY_SOURCE"]
 results.append(compile_module("libjemalloc",J,expand(J,m["srcs"]),flags,{"defaults":cfg,"module":m,"malloc_not_svelte":pv}))
 (E/"module-results.json").write_text(json.dumps(results,indent=2))
+# Real libdl forwarding module from the same Bionic tree; needed for private LIBC_PLATFORM imports.
+d=E/"libdl-link-input";d.mkdir(exist_ok=True)
+ld=OUT/"ld-android.so"
+rc=run([CC,"-shared","-nostdlib","-Wl,-soname,ld-android.so",str(B/"libdl/ld_android.c"),"-o",str(ld)],d/"ld-android.log")
+ldmod=compile_module("libdl-link-objects",B/"libdl",["libdl.c","libdl_cfi.cpp"],["-fno-stack-protector","-U_FORTIFY_SOURCE"])
+dl=OUT/"libdl.so";dlrc=1
+if rc==0 and ldmod["compiled"]==ldmod["total"]:
+    dlrc=run([CC,"-shared","-nostdlib","-Wl,-soname,libdl.so,-z,relro,-z,now","-Wl,--version-script="+str(B/"libdl/libdl.arm64.map"),*[x["object"] for x in ldmod["objects"]],"-L"+str(OUT),"-Wl,--no-as-needed","-l:ld-android.so","-o",str(dl)],d/"link.log")
+    if dlrc==0:
+        shutil.copyfile(dl,E/"libdl-link-input.so")
+        (d/"sha256.txt").write_text(hashlib.sha256(dl.read_bytes()).hexdigest()+"  libdl-link-input.so\n")
+        (d/"elf.txt").write_text(subprocess.check_output(["readelf","-h","-dW","--dyn-syms","--version-info",dl],text=True))
+(d/"link.status").write_text(str(dlrc))
 # Only a complete set is eligible for final link. Build shared libc without SDK CRT or libc.
 needed=[r for r in results if r["name"]!="libc_init_static"]
-status={"complete_objects":all(r["compiled"]==r["total"] for r in needed),"link":"not-run"}
-if status["complete_objects"]:
+status={"complete_objects":all(r["compiled"]==r["total"] for r in needed),"link":"not-run","libdl_source_link":dlrc}
+if status["complete_objects"] and dlrc==0:
     builtins=subprocess.check_output([CC,"-print-libgcc-file-name"],text=True).strip()
-    # NDK libdl is a link-time interface only, never copied to evidence or embedded.
-    args=[CC,"-shared","-nostdlib","-Wl,-soname,libc.so,--no-undefined,--error-limit=0,-z,relro,-z,now","-Wl,--version-script="+str(L/"libc.arm64.map"),"-Wl,--whole-archive",*[r["archive"] for r in needed],"-Wl,--no-whole-archive",builtins,"-ldl","-o",str(OUT/"libc.so")]
+    # Link against the real source-built libdl, including its private versioned interface.
+    args=[CC,"-shared","-nostdlib","-Wl,-soname,libc.so,--no-undefined,--error-limit=0,-z,relro,-z,now","-Wl,--version-script="+str(L/"libc.arm64.map"),"-Wl,--whole-archive",*[r["archive"] for r in needed],"-Wl,--no-whole-archive",builtins,str(dl),"-Wl,-rpath-link,"+str(OUT),"-o",str(OUT/"libc.so")]
     rc=run(args,E/"libc-link.log");status["link"]=rc
     if rc==0:
         (E/"libc.elf.txt").write_text(subprocess.check_output(["readelf","-h","-lW","-dW","-rW","--dyn-syms","--version-info",OUT/"libc.so"],text=True))
