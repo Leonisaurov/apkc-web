@@ -1,0 +1,96 @@
+package nativearm64
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestN8CompiledSIMD(t *testing.T) {
+	dir := os.Getenv("APKC_N8_FIXTURES")
+	if dir == "" {
+		t.Skip("set compiled N8 ARM64 fixture")
+	}
+	data, e := os.ReadFile(filepath.Join(dir, "libn8consumer.so"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	g, e := NewGuest(26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	img, version, e := g.LoadLibrary("libn8consumer.so", data)
+	if e != nil || version != 0x10006 {
+		t.Fatalf("load version=%#x error=%v", version, e)
+	}
+	got, e := g.Call(img.ExportedSymbols["Java_apkc_N8_probe"], nil, nil)
+	if e != nil || got != 42 {
+		t.Fatalf("JNI result=%d error=%v", int32(got), e)
+	}
+	raw, e := os.ReadFile("testdata/n8-expected.inc")
+	if e != nil {
+		t.Fatal(e)
+	}
+	want := []byte{}
+	for _, s := range strings.Split(strings.TrimSpace(string(raw)), ",") {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		n, e := strconv.Atoi(s)
+		if e != nil || n < 0 || n > 255 {
+			t.Fatalf("invalid expected byte %q", s)
+		}
+		want = append(want, byte(n))
+	}
+	if len(want) != 512 {
+		t.Fatalf("want length=%d", len(want))
+	}
+	out, e := g.allocate(512)
+	if e != nil {
+		t.Fatal(e)
+	}
+	a, e := g.allocate(16)
+	if e != nil {
+		t.Fatal(e)
+	}
+	b, e := g.allocate(16)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var av, bv Vector
+	for i := range av {
+		av[i] = byte(i + 128)
+		bv[i] = byte(i + 16)
+	}
+	if e = g.memory.Write(a, av[:]); e != nil {
+		t.Fatal(e)
+	}
+	if e = g.memory.Write(b, bv[:]); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = g.Call(img.ExportedSymbols["n8_vectors"], []uint64{out, a, b}, nil); e != nil {
+		t.Fatal(e)
+	}
+	actual := make([]byte, 512)
+	if e = g.memory.Read(out, actual); e != nil {
+		t.Fatal(e)
+	}
+	for i, v := range want {
+		if actual[i] != v {
+			t.Fatalf("output byte %d = %d want %d", i, actual[i], v)
+		}
+	}
+	if p := os.Getenv("APKC_N8_QEMU_ORACLE"); p != "" {
+		oracle, e := os.ReadFile(p)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if string(oracle) != string(actual) {
+			t.Fatal("QEMU output differs")
+		}
+	}
+	t.Logf("JNI=42; 32 SIMD blocks, 512 verified bytes, %d instructions in assembly probe", g.InstructionCount())
+}
