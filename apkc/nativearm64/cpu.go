@@ -1989,7 +1989,15 @@ func vectorElementSize(w uint32) int {
 	}
 }
 func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int) uint64, readV func(int, int) uint64, write func(int, uint64, int), writeV func(int, int, uint64)) (bool, error) {
-	if op == "FCVTZU" || op == "FCVTZS" {
+	// AArch64 scalar FP -> W/X conversions: round first, then saturate to
+	// the destination width. Fixed-point and SIMD encodings are distinct
+	// forms and must not accidentally write a general-purpose register.
+	if op == "FCVTZU" || op == "FCVTZS" || op == "FCVTPU" || op == "FCVTPS" ||
+		op == "FCVTMU" || op == "FCVTMS" || op == "FCVTNU" || op == "FCVTNS" ||
+		op == "FCVTAU" || op == "FCVTAS" {
+		if w&0x7f200000 != 0x1e200000 || (w>>22)&3 > 1 {
+			return true, fmt.Errorf("unsupported %s non-GPR scalar encoding %#08x", op, w)
+		}
 		integerWidth := 4
 		if w&(1<<31) != 0 {
 			integerWidth = 8
@@ -2004,8 +2012,20 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 		} else {
 			value = math.Float64frombits(readV(rn, 8))
 		}
+		switch op[4] {
+		case 'Z':
+			value = math.Trunc(value)
+		case 'P':
+			value = math.Ceil(value)
+		case 'M':
+			value = math.Floor(value)
+		case 'N':
+			value = math.RoundToEven(value)
+		case 'A':
+			value = math.Round(value)
+		}
 		var result uint64
-		if op == "FCVTZU" {
+		if op[5] == 'U' {
 			limit := math.Ldexp(1, integerWidth*8)
 			if math.IsNaN(value) || value <= 0 {
 				result = 0
