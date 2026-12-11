@@ -2,7 +2,7 @@
 .p2align 2
 .global n7_vectors
 .type n7_vectors,%function
-// x0: output buffer 18*16, x1/x2: two input vectors.
+// x0: output buffer 27*16, x1/x2: two input vectors.
 n7_vectors:
  ldr q1,[x1]
  ldr q3,[x2]
@@ -44,6 +44,39 @@ n7_vectors:
  str q2,[x0,#256]
  fmov v2.2d,#2.0
  str q2,[x0,#272]
+ adr x9,.Lfp32a
+ ldr q1,[x9]
+ adr x9,.Lfp32b
+ ldr q3,[x9]
+ mov v2.16b,v1.16b
+ faddp v2.4s,v2.4s,v2.4s
+ str q2,[x0,#288]
+ faddp s2,v1.2s
+ str q2,[x0,#304]
+ fadd v2.4s,v1.4s,v3.4s
+ str q2,[x0,#320]
+ fsub v2.4s,v1.4s,v3.4s
+ str q2,[x0,#336]
+ fdiv v2.2s,v1.2s,v3.2s
+ str q2,[x0,#352]
+ fabs v2.4s,v3.4s
+ str q2,[x0,#368]
+ adr x9,.Lfp64a
+ ldr q1,[x9]
+ adr x9,.Lfp64b
+ ldr q3,[x9]
+ faddp v2.2d,v1.2d,v3.2d
+ str q2,[x0,#384]
+ fmul v2.2d,v1.2d,v3.2d
+ str q2,[x0,#400]
+ fsqrt v2.2d,v1.2d
+ str q2,[x0,#416]
  ret
 .size n7_vectors,.-n7_vectors
+.section .rodata
+.p2align 4
+.Lfp32a: .float 1.0,2.0,3.0,4.0
+.Lfp32b: .float 2.0,4.0,-1.0,-2.0
+.Lfp64a: .double 4.0,9.0
+.Lfp64b: .double 0.5,2.0
 .section .note.GNU-stack,"",@progbits
