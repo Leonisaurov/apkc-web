@@ -167,3 +167,42 @@ func TestN9InstructionBudget(t *testing.T) {
 		t.Fatalf("import loop %v", e)
 	}
 }
+
+type n9ObserverHost struct {
+	n9AssetHost
+	status string
+	steps  uint64
+	value  *bool
+	method NativeMethod
+}
+
+func (h *n9ObserverHost) JNIExecutionDiagnosticsEnabled() bool { return true }
+func (h *n9ObserverHost) ObserveJNIExecution(m NativeMethod, steps uint64, status string, v *bool) {
+	h.method = m
+	h.steps = steps
+	h.status = status
+	h.value = v
+}
+func TestN9NativeReturnObservation(t *testing.T) {
+	g, e := NewGuest(26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := &n9ObserverHost{}
+	g.SetStaticFieldAccess(h)
+	entry := uint64(0x16100000)
+	if e = g.memory.Map(entry, []byte{0x20, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6}); e != nil {
+		t.Fatal(e)
+	}
+	m := NativeMethod{Class: "fixture/Probe", Name: "ready", Signature: "()Z", Entry: entry, Library: "fixture.so"}
+	g.nativeMethodCache[nativeMethodKey{Class: m.Class, Name: m.Name, Signature: m.Signature}] = m
+	result, _, e := g.CallWithFP(entry, nil, nil)
+	if e != nil || result != 1 || h.method != m || h.status != "returned" || h.steps != 2 || h.value == nil || !*h.value {
+		t.Fatalf("observed result=%d err=%v host=%+v", result, e, h)
+	}
+	h.budget = 1
+	_, _, e = g.CallWithFP(entry, nil, nil)
+	if e == nil || h.status != "failed" || h.value != nil || h.steps != 1 {
+		t.Fatalf("failure observation %v %+v", e, h)
+	}
+}
