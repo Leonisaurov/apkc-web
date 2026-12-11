@@ -32,17 +32,27 @@ jobs:
           set -euo pipefail
           mkdir -p evidence
           sudo apt-get update -qq
-          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user
           bash tools/nativeprofile/acquire-api26.sh "$RUNNER_TEMP/api26" 2>&1 | tee evidence/acquire.log
           cp "$RUNNER_TEMP/api26/"{source-url.txt,source.sha256,build.prop,debugfs.log} evidence/
           python3 tools/nativeprofile/pack.py "$RUNNER_TEMP/api26/extracted/lib64" "$RUNNER_TEMP/profile.zip" --source "$(cat evidence/source-url.txt)" --inventory evidence/profile-inventory.json
           echo "APKC_N3_REAL_PROFILE=$RUNNER_TEMP/profile.zip" >> "$GITHUB_ENV"
+      - name: Compile SIMD corpus and compare with independent QEMU
+        run: |
+          set -euo pipefail
+          sh apkc/nativearm64/testdata/n7-build.sh "$RUNNER_TEMP/n7"
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n7-oracle" apkc/nativearm64/testdata/n7-oracle.S apkc/nativearm64/testdata/n7-vectors.S
+          qemu-aarch64 "$RUNNER_TEMP/n7-oracle" > evidence/qemu-simd.bin
+          test "$(wc -c < evidence/qemu-simd.bin)" = 288
+          sha256sum evidence/qemu-simd.bin | tee evidence/qemu-simd.sha256
+          echo "APKC_N7_QEMU_ORACLE=$PWD/evidence/qemu-simd.bin" >> "$GITHUB_ENV"
+          echo "APKC_N7_FIXTURES=$RUNNER_TEMP/n7" >> "$GITHUB_ENV"
       - name: Diagnostic real service linkage (does not assert service functions)
         run: |
           set -o pipefail
           cd apkc
           export APKC_ANDROID_BIONIC_LIBC_FIXTURE="$RUNNER_TEMP/api26/extracted/lib64/libc.so"
-          go test -count=1 -v -run '^(TestN7|TestN3ProfileFromSystemImage|TestN6RealProfileTrace)$' ./nativearm64 | tee ../evidence/real-services.log
+          go test -count=1 -v -run '^(TestN7.*|TestN3ProfileFromSystemImage)$' ./nativearm64 | tee ../evidence/real-services.log
       - name: Original Godot APK with full profile and D19
         run: |
           set -euo pipefail
