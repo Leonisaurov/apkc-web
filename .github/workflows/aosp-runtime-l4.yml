@@ -75,7 +75,10 @@ jobs:
               d=E/label;d.mkdir(exist_ok=True);o=T/label;o.mkdir(exist_ok=True)
               def one(item):
                   i,f=item;out=o/(str(i)+".o");src=root/f
-                  cmd=[cxx if f.endswith(".cpp") else cc,*common,*flags]
+                  localflags=list(flags)
+                  if f.endswith(".S") and "-include" in localflags:
+                      idx=localflags.index("-include");del localflags[idx:idx+2]
+                  cmd=[cxx if f.endswith(".cpp") else cc,*common,*localflags]
                   if f.endswith(".cpp"):cmd+=["-std=gnu++14","-fno-exceptions","-fno-rtti"]
                   elif f.endswith(".c"):cmd+=["-std=gnu99","-Wno-implicit-function-declaration","-Wno-incompatible-pointer-types"]
                   cmd+=["-c",str(src),"-o",str(out)]
@@ -122,6 +125,16 @@ jobs:
           if objs and all(x["status"]==0 for x in objs):
               f=T/"out/libc-string-diagnostic.a";run([ar,"rcD",str(f),*[x["object"] for x in objs]],d/"archive.log")
               if f.exists(): (d/"archive-symbols.txt").write_text(subprocess.check_output([str(N/"llvm-nm"),str(f)],text=True))
+          # Compile the actual Soong libc_syscalls module, not fabricated syscall stubs.
+          fs=[str(x.relative_to(B/"libc")) for x in sorted((B/"libc/arch-arm64/syscalls").rglob("*.S"))]
+          assert len(fs)>150
+          d,objs=compile_set("libc-syscalls",B/"libc",fs,["-I"+str(B/"libc/arch-arm64/include"),"-I"+str(B/"libc/include"),"-I"+str(B/"libc/kernel/uapi"),"-I"+str(B/"libc/kernel/uapi/asm-arm64"),"-fno-stack-protector"])
+          if all(x["status"]==0 for x in objs):
+              f=T/"out/libc-syscalls-diagnostic.a";rc=run([ar,"rcD",str(f),*[x["object"] for x in objs]],d/"archive.log")
+              (d/"archive.status").write_text(str(rc))
+              if rc==0:
+                  (d/"archive-symbols.txt").write_text(subprocess.check_output([str(N/"llvm-nm"),str(f)],text=True))
+                  (d/"archive.sha256").write_text(hashlib.sha256(f.read_bytes()).hexdigest()+"  "+f.name+"\n")
           # Capture source build graph for full libc/linker; do not manufacture missing runtime.
           for name in ("libc","linker","libdl","libm"):
               src=(B/name/"Android.bp").read_text()
@@ -194,6 +207,7 @@ jobs:
             timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$O" "$T/string-candidate" > "$E/string-candidate.stdout"
             diff -u "$E/string-original.stdout" "$E/string-candidate.stdout" > "$E/string.diff"
           fi
+          if test -s "$T/out/libc-syscalls-diagnostic.a"; then cp "$T/out/libc-syscalls-diagnostic.a" "$E/"; fi
           test -s "$E/libm.so" && test -s "$E/libdl.so" && grep -qx exit=0 "$E/libm.test-status" && grep -qx diff=0 "$E/libm.test-status" && grep -qx exit=0 "$E/libdl.test-status" && grep -qx diff=0 "$E/libdl.test-status"
       - uses: actions/upload-artifact@v4
         if: always()
