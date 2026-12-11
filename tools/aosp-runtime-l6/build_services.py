@@ -91,10 +91,11 @@ protected:
    return reply->writeInt32(value+1);
  }
 };
-int main(){
+int main(int argc,char**){
  Parcel p;if(p.writeInt32(26)||p.writeInt64(123456789))return 1;
  p.setDataPosition(0);if(p.readInt32()!=26||p.readInt64()!=123456789)return 2;
  int32_t v=0;if(p.readInt32(&v)==NO_ERROR)return 3;
+ if(argc==1){puts("binder Parcel local roundtrip and bounds PASS");return 0;}
  Parcel in,out;if(in.writeInt32(41))return 4;sp<Local> local=new Local();
  if(local->transact(IBinder::FIRST_CALL_TRANSACTION,in,&out)!=NO_ERROR)return 5;
  out.setDataPosition(0);if(out.readInt32()!=42)return 6;
@@ -131,5 +132,25 @@ for r in results:
         trace=(d/"candidate.stderr").read_text()
         r["provider_path_seen"]=str(F/(name+".so")) in trace
         r["local"]="PASS" if r["original"]==r["candidate"]==0 and same and r["provider_path_seen"] and str(O)+"/" not in trace else "FAIL"
+        if name=="libbinder":
+            # Keep the actual BBinder transaction as an independent diagnostic.
+            # A missing kernel device blocks the operation; never treat abort as a functional pass.
+            transaction={}
+            for root,lib,label in [(T/"root",O,"original"),(T/"free-root",F,"candidate")]:
+                with (d/(label+".transaction.stdout")).open("w") as stdout,(d/(label+".transaction.stderr")).open("w") as stderr:
+                    transaction[label]=subprocess.run(["timeout","60","qemu-aarch64","-strace","-L",str(root),"-E","LD_LIBRARY_PATH="+str(lib),str(d/"probe"),"transaction"],stdout=stdout,stderr=stderr).returncode
+            ot=(d/"original.transaction.stderr").read_text()
+            ct=(d/"candidate.transaction.stderr").read_text()
+            transaction["provider_path_seen"]=str(F/(name+".so")) in ct
+            nofallback=transaction["provider_path_seen"] and str(O)+"/" not in ct
+            same=(d/"original.transaction.stdout").read_bytes()==(d/"candidate.transaction.stdout").read_bytes()
+            if transaction["original"]==transaction["candidate"]==0 and same and nofallback:
+                transaction["status"]="PASS"
+            elif transaction["original"]!=0 and transaction["candidate"]!=0 and nofallback and all("Binder driver could not be opened" in t and "/dev/binder" in t for t in (ot,ct)):
+                transaction["status"]="BLOCKED_KERNEL_DEVICE"
+            else:
+                transaction["status"]="FAIL"
+            r["bbinder_transaction"]=transaction
     (E/"build-results.json").write_text(json.dumps(results,indent=2))
-if any(r["link"]!=0 or r["local"]!="PASS" for r in results):raise SystemExit(1)
+if any(r["link"]!=0 or r["local"]!="PASS" or r.get("bbinder_transaction",{}).get("status")=="FAIL" for r in results):raise SystemExit(1)
+
