@@ -45,7 +45,7 @@ func (r *Guest) SetTargetSDKVersion(version uint32) {
 func (r *Guest) resolveLibraryData(name string) ([]byte, error) {
 	if isGuestSystemLibrary(name) {
 		if r.systemProfile != nil && r.systemProfile.HasLibrary(name) {
-			return r.systemProfile.OpenLibrary(name)
+			return r.systemProfile.libraries[name], nil
 		}
 		return nil, fmt.Errorf("Android system profile has no %s: %w", name, fs.ErrNotExist)
 	}
