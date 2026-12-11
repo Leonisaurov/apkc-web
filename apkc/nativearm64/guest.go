@@ -870,6 +870,15 @@ func (r *Guest) LoadLibrary(name string, data []byte) (*Image, uint32, error) {
 // resolves ELF imports only from that dependency graph or the guest's explicit Go imports.
 func (r *Guest) LoadLibraryWithResolver(name string, data []byte, resolveLibrary GuestLibraryResolver) (*Image, uint32, error) {
 	r.libraryResolver = resolveLibrary
+	// The root must obey the same provider rules as its dependencies: an APK
+	// cannot preload a platform SONAME to bypass a later DT_NEEDED lookup.
+	if isGuestSystemLibrary(name) {
+		var err error
+		data, err = r.resolveLibraryData(name)
+		if err != nil {
+			return nil, 0, fmt.Errorf("load Android system library %s: %w", name, err)
+		}
+	}
 	return r.loadLibraryResolved(name, data, r.resolveLibraryData, true, false)
 }
 
@@ -1097,6 +1106,9 @@ func neededLibraries(data []byte) ([]string, error) {
 	}
 	return result, nil
 }
+
+// IsAndroidSystemLibrary identifies the supported platform namespace catalog.
+func IsAndroidSystemLibrary(name string) bool { return isGuestSystemLibrary(name) }
 
 func isGuestSystemLibrary(name string) bool {
 	switch name {
