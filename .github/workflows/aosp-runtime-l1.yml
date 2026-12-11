@@ -42,19 +42,20 @@ jobs:
           "$CC" --version | tee "$E/compiler.txt"
           cp "$NDK/source.properties" "$E/ndk.properties"
           mkdir -p "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/repeat"
-          cd "$S"
+          cd "$S/src"
+          cp zlib.h "$E/zlib-implementation.h"
           sources=(adler32.c compress.c crc32.c deflate.c gzclose.c gzlib.c gzread.c gzwrite.c infback.c inffast.c inflate.c inftrees.c trees.c uncompr.c zutil.c)
           build() {
-            "$CC" -O2 -fPIC -shared -D_LARGEFILE64_SOURCE -DHAVE_UNISTD_H -Wl,-soname,libz.so -Wl,--no-undefined -Wl,--build-id=sha1 -o "$1/libz.so" "${sources[@]}" -lm
+            "$CC" -O3 -fPIC -shared -DUSE_MMAP -DZLIB_CONST -D_LARGEFILE64_SOURCE -DHAVE_UNISTD_H -Wl,-soname,libz.so -Wl,--no-undefined -Wl,--build-id=sha1 -o "$1/libz.so" "${sources[@]}" -lm
           }
-          /usr/bin/time -v -o "$E/build-time.txt" bash -c '"$@"' bash "$CC" -O2 -fPIC -shared -D_LARGEFILE64_SOURCE -DHAVE_UNISTD_H -Wl,-soname,libz.so -Wl,--no-undefined -Wl,--build-id=sha1 -o "$RUNNER_TEMP/candidate/libz.so" "${sources[@]}" -lm
+          /usr/bin/time -v -o "$E/build-time.txt" bash -c '"$@"' bash "$CC" -O3 -fPIC -shared -DUSE_MMAP -DZLIB_CONST -D_LARGEFILE64_SOURCE -DHAVE_UNISTD_H -Wl,-soname,libz.so -Wl,--no-undefined -Wl,--build-id=sha1 -o "$RUNNER_TEMP/candidate/libz.so" "${sources[@]}" -lm
           build "$RUNNER_TEMP/repeat"
           cmp "$RUNNER_TEMP/candidate/libz.so" "$RUNNER_TEMP/repeat/libz.so"
           F="$RUNNER_TEMP/candidate/libz.so"
           readelf -h -lW -dW -rW --dyn-syms --version-info "$F" > "$E/candidate.elf.txt"
           grep -q 'AArch64' "$E/candidate.elf.txt"
           grep -q 'Library soname: \[libz.so\]' "$E/candidate.elf.txt"
-          grep -Eq '^ +LOAD .* R E ' "$E/candidate.elf.txt"
+          grep -Eq '^ +LOAD .* R E[[:space:]]' "$E/candidate.elf.txt"
           grep -q ' compress' "$E/candidate.elf.txt"
           (cd "$RUNNER_TEMP/candidate"; sha256sum libz.so) > "$E/candidate.sha256"
           cp "$F" "$E/libz.so"
