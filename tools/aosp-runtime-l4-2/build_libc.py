@@ -94,7 +94,7 @@ def compile_module(name,root,files,flags,config=None):
             ff=[x for x in ff if not x.startswith("-std=")]+["-D__ASSEMBLY__"]
         elif f.endswith(".cpp"):
             ff=[x for x in ff if not x.startswith("-std=")]+["-std=gnu++14","-fno-exceptions","-fno-rtti"]
-        else:ff=[x for x in ff if not x.startswith("-std=")]+["-std=gnu99","-Wno-implicit-function-declaration","-Wno-incompatible-pointer-types"]
+        else:ff=[x for x in ff if not x.startswith("-std=")]+["-std=gnu99","-fcommon","-Wno-implicit-function-declaration","-Wno-incompatible-pointer-types"]
         cmd=[CXX if f.endswith(".cpp") else CC,*BASE,*ff,"-c",str(root/f),"-o",str(out)]
         rc=run(cmd,d/(str(i)+".log"));return {"source":f,"object":str(out),"status":rc}
     start=time.monotonic()
@@ -134,7 +134,7 @@ status={"complete_objects":all(r["compiled"]==r["total"] for r in needed),"link"
 if status["complete_objects"]:
     builtins=subprocess.check_output([CC,"-print-libgcc-file-name"],text=True).strip()
     # NDK libdl is a link-time interface only, never copied to evidence or embedded.
-    args=[CC,"-shared","-nostdlib","-Wl,-soname,libc.so,--no-undefined,-z,relro,-z,now","-Wl,--version-script="+str(L/"libc.arm64.map"),"-Wl,--whole-archive",*[r["archive"] for r in needed],"-Wl,--no-whole-archive",builtins,"-ldl","-o",str(OUT/"libc.so")]
+    args=[CC,"-shared","-nostdlib","-Wl,-soname,libc.so,--no-undefined,--error-limit=0,-z,relro,-z,now","-Wl,--version-script="+str(L/"libc.arm64.map"),"-Wl,--whole-archive",*[r["archive"] for r in needed],"-Wl,--no-whole-archive",builtins,"-ldl","-o",str(OUT/"libc.so")]
     rc=run(args,E/"libc-link.log");status["link"]=rc
     if rc==0:
         (E/"libc.elf.txt").write_text(subprocess.check_output(["readelf","-h","-lW","-dW","-rW","--dyn-syms","--version-info",OUT/"libc.so"],text=True))
