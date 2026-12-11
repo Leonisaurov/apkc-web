@@ -79,6 +79,9 @@ jobs:
           if test "$rc" != 0; then
             sudo apt-get install -y -qq python3-lib2to3 > "$E/id-generator-install.log" 2>&1
             /usr/bin/python3 -m lib2to3 -w -n "$T/generated/fs_config_generator.py" > "$E/id-generator-2to3.log" 2>&1
+            # The old Python 2 generator compares a numeric string with integer OEM bounds.
+            # Preserve the intended numeric range validation, rather than dropping the check.
+            /usr/bin/python3 -c 'import pathlib,sys;p=pathlib.Path(sys.argv[1]);s=p.read_text();a="Utils.in_any_range(aid, self._oem_ranges)";b="(name, aid, str(self._oem_ranges))";assert s.count(a)==s.count(b)==1;p.write_text(s.replace(a,"Utils.in_any_range(int(aid, 10), self._oem_ranges)").replace(b,"(name, int(aid, 10), str(self._oem_ranges))"))' "$T/generated/fs_config_generator.py"
             /usr/bin/python3 "$T/generated/fs_config_generator.py" aidarray "$HDR" > "$T/generated/generated_android_ids.h" 2>"$E/id-generator-second.log"
             rc=$?
           fi
@@ -89,6 +92,7 @@ jobs:
             echo "Generator failed: dependent objects must fail, other module builds continue."
           fi
           cp "$T/generated/"* "$E/"
+          diff -u "$E/fs_config_generator.original.py" "$E/fs_config_generator.py" > "$E/id-generator-python3.patch" || test "$?" = 1
           python3 - <<'PY'
           import os,pathlib
           p=pathlib.Path(os.environ["B"])/"libc/include/malloc.h"
