@@ -1,0 +1,57 @@
+--- a/previewinterprete.go
++++ b/previewinterprete.go
+@@ -792,6 +792,24 @@
+ 		return o.nativeString, "java/lang/String", nil
+ 	}
+ 	return o, nombreClaseJNI(class), nil
++}
++
++// JNIStringUTF16 exposes String contents without replacing its Dalvik identity.
++func (o *objetoDalvik) JNIStringUTF16() ([]uint16, error) {
++	if o == nil {
++		return nil, fmt.Errorf("nil Dalvik String")
++	}
++	class := o.claseConcreta
++	if class == "" {
++		class = o.clase
++	}
++	if nombreClaseJNI(class) != "java/lang/String" {
++		return nil, fmt.Errorf("JNI UTF-16 adapter expected java/lang/String, got %s", class)
++	}
++	if o.nativeString != nil {
++		return o.nativeString.UTF16, nil
++	}
++	return utf16.Encode([]rune(o.texto)), nil
+ }
+ 
+ func (a *arregloDalvik) JNIObjectField() (any, string, error) {
+--- a/preview_native_test.go
++++ b/preview_native_test.go
+@@ -70,6 +70,27 @@
+ 	}
+ 	if _, ok := objetoDalvikDesdeStringJNI(&nativearm64.GuestBitmap{}); ok {
+ 		t.Fatal("native bitmap was accepted as a Java String")
++	}
++}
++
++func TestN11DalvikStringUTF16Adapter(t *testing.T) {
++	object := &objetoDalvik{clase: "Ljava/lang/String;", texto: "A\x00é😀"}
++	adapter, ok := any(object).(nativearm64.JNIStringValue)
++	if !ok {
++		t.Fatal("missing String UTF-16 adapter")
++	}
++	units, err := adapter.JNIStringUTF16()
++	if err != nil || !reflect.DeepEqual(units, []uint16{'A', 0, 0xe9, 0xd83d, 0xde00}) {
++		t.Fatalf("UTF-16=%x err=%v", units, err)
++	}
++	object.nativeString = &nativearm64.GuestString{UTF16: []uint16{0xd800}}
++	units, err = adapter.JNIStringUTF16()
++	if err != nil || !reflect.DeepEqual(units, []uint16{0xd800}) {
++		t.Fatalf("unpaired surrogate=%x err=%v", units, err)
++	}
++	object.claseConcreta = "Lfixture/Other;"
++	if _, err = adapter.JNIStringUTF16(); err == nil {
++		t.Fatal("wrong runtime class accepted")
+ 	}
+ }
+ 

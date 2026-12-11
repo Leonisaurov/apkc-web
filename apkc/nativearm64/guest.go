@@ -444,6 +444,12 @@ type JNIObjectField interface {
 	JNIObjectField() (identity any, class string, err error)
 }
 
+// JNIStringValue exposes the UTF-16 code units of a host-backed java/lang/String
+// while keeping the original object identity (including across JNI callbacks).
+type JNIStringValue interface {
+	JNIStringUTF16() ([]uint16, error)
+}
+
 // JNIArrayField exposes the length of a DEX array passed through a JNI object handle.
 type JNIArrayField interface {
 	JNIArrayLength() (int, error)
@@ -6220,15 +6226,24 @@ func (r *Guest) guestString(ref uint64) (*GuestString, any, error) {
 	if !ok {
 		return nil, nil, fmt.Errorf("JNI string function received unknown reference %#x", ref)
 	}
-	value, ok := identity.(*GuestString)
-	if !ok || value == nil {
-		class := "unknown"
-		if object, exists := r.objectRefs[ref]; exists {
-			class = object.class
-		}
+	class := r.objectRefs[ref].class
+	if jniClassNameForField(class) != "java/lang/String" {
 		return nil, nil, fmt.Errorf("JNI string function expected java/lang/String, got %s", class)
 	}
-	return value, identity, nil
+	if value, ok := identity.(*GuestString); ok && value != nil {
+		return value, identity, nil
+	}
+	if host, ok := identity.(JNIStringValue); ok {
+		units, err := host.JNIStringUTF16()
+		if err != nil {
+			return nil, nil, fmt.Errorf("JNI host String UTF-16: %w", err)
+		}
+		if uint64(len(units)) > probeHeapSize/2 {
+			return nil, nil, fmt.Errorf("JNI string length %d exceeds guest limit", len(units))
+		}
+		return &GuestString{UTF16: append([]uint16(nil), units...)}, identity, nil
+	}
+	return nil, nil, fmt.Errorf("JNI java/lang/String identity %T has no UTF-16 adapter", identity)
 }
 
 func modifiedUTF8(value *GuestString) []byte {

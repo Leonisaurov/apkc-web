@@ -56,6 +56,8 @@ jobs:
           git -C emulator-n1 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
           git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n10-companion-test.patch"
           git -C emulator-n1 apply "$PWD/tools/nativeprofile/n10-companion-test.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n11-companion-string.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n11-companion-string.patch"
           sh tools/materializar-emulador.sh . emulator-n1
           mkdir -p studio/apkc-emulador evidence
           cp emulator-n1/rom.json studio/apkc-emulador/
@@ -198,6 +200,8 @@ jobs:
           grep -q aplicaColoresVistaD17 emulator-n1/preview.go
           grep -q 'func (f filesystemVirtualDalvik) Readlink' emulator-n1/previewvirtualfs.go
           git -C emulator-n1 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n11-companion-string.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n11-companion-string.patch"
           sh emulator-n1/laboratorio/preparar.sh "$PWD" "$PWD/dist"
           export ANDROID_HOME="$RUNNER_TEMP/apkc-sdk34"
           mkdir -p "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$RUNNER_TEMP/apkc-bt" evidence
@@ -306,6 +310,8 @@ jobs:
           git -C emulator-d16 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
           git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n10-companion-test.patch"
           git -C emulator-d16 apply "$PWD/tools/nativeprofile/n10-companion-test.patch"
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n11-companion-string.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n11-companion-string.patch"
           sh tools/materializar-emulador.sh . emulator-d16
           curl -fsSL --retry 3 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
           echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -
@@ -321,7 +327,7 @@ jobs:
           python3 -c 'import json; e=json.load(open("evidence/godot.json"))["ejecucion"]; assert any(x.get("biblioteca")=="libgodot_android.so" and x.get("estado")=="cargada" for x in e.get("intentosNativos",[])), "Godot native load regression"'
           python3 -c 'import pathlib,re; lines=pathlib.Path("evidence/godot.stderr").read_text().splitlines(); traces=[x for x in lines if x.startswith("JNI-TRACE ")]; print(*traces,sep="\n"); assert any(re.search(r"GodotLib\.initialize\(.*\)Z returned steps=[0-9]+ boolean=true$",x) for x in traces), "Godot initialize regression"' | tee evidence/godot-jni-calls.log
           python3 -c 'import pathlib,re; s=pathlib.Path("evidence/godot.stderr").read_text(); assert re.search(r"JNI-THREADS created=[1-9][0-9]* executed=[1-9][0-9]*",s), "No Godot guest thread executed"; print(*[l for l in s.splitlines() if l.startswith("JNI-THREADS")],sep="\n")' | tee evidence/godot-threads.log
-          python3 -c 'import pathlib,re,json; s=pathlib.Path("evidence/godot.stderr").read_text(); m=re.search(r"^JNI-TRACE .*GodotLib\.setup\(.*\)Z (returned|failed|exception) steps=([0-9]+)(?: boolean=(true|false))?$",s,re.M); assert m, "Godot setup trace missing"; e=json.load(open("evidence/godot.json"))["ejecucion"]; err=str(e.get("error","")); assert "worker syscall 167 not implemented" not in err and "unsupported AArch64 instruction FCSEL" not in err, "Previously reached barrier regressed"; assert (m[1]=="returned" and m[3]=="true") or (m[1]=="failed" and int(m[2])>=24176204), "Setup regressed or returned false"; print("SETUP STATUS",m[1],"STEPS",m[2],"BOOLEAN",m[3])' | tee evidence/godot-setup-progress.log
+          python3 -c 'import pathlib,re,json; s=pathlib.Path("evidence/godot.stderr").read_text(); m=re.search(r"^JNI-TRACE .*GodotLib\.setup\(.*\)Z (returned|failed|exception) steps=([0-9]+)(?: boolean=(true|false))?$",s,re.M); assert m, "Godot setup trace missing"; e=json.load(open("evidence/godot.json"))["ejecucion"]; err=str(e.get("error","")); assert "worker syscall 167 not implemented" not in err and "unsupported AArch64 instruction FCSEL" not in err and "JNI string function expected java/lang/String, got java/lang/String" not in err, "Previously reached barrier regressed"; assert (m[1]=="returned" and m[3]=="true") or (m[1]=="failed" and int(m[2])>=24229150), "Setup regressed or returned false"; print("SETUP STATUS",m[1],"STEPS",m[2],"BOOLEAN",m[3])' | tee evidence/godot-setup-progress.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
