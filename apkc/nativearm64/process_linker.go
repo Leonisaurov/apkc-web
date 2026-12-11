@@ -24,6 +24,7 @@ const (
 	// Bionic Android 8 has nine TLS slots at pthread_internal_t + 0x98. The
 	// pthread_key_data_t array starts immediately after those slots at +0xe0.
 	processThreadTLSOffset      = uint64(0x98)
+	processTLSErrnoOffset       = uint64(0x10) // API 26 TLS_SLOT_ERRNO (slot 2)
 	processThreadTIDOffset      = uint64(0x10)
 	processThreadCachedPID      = uint64(0x14)
 	processThreadAltSignalStack = uint64(0x78)
