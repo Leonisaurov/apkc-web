@@ -773,7 +773,7 @@ func supportedGuestImport(name string) bool {
 		return true
 	}
 	switch name {
-	case "JavaVM.GetEnv", "JNIEnv.GetVersion", "JNIEnv.FindClass", "JNIEnv.IsSameObject",
+	case "JavaVM.GetEnv", "JavaVM.AttachCurrentThread", "JavaVM.AttachCurrentThreadAsDaemon", "JavaVM.DetachCurrentThread", "JNIEnv.GetJavaVM", "JNIEnv.GetVersion", "JNIEnv.FindClass", "JNIEnv.IsSameObject",
 		"JNIEnv.NewLocalRef", "JNIEnv.GetObjectClass", "JNIEnv.DeleteLocalRef",
 		"JNIEnv.NewGlobalRef", "JNIEnv.DeleteGlobalRef",
 		"JNIEnv.GetMethodID", "JNIEnv.GetStaticMethodID", "JNIEnv.NewObject", "JNIEnv.NewObjectV", "JNIEnv.NewObjectA",
@@ -1465,9 +1465,13 @@ func (r *Guest) runInitArrayWith(data []byte, img *Image, call func(uint64, stri
 }
 
 func (r *Guest) installJNITables() error {
-	vmGetEnv := r.stub("JavaVM.GetEnv")
-	if err := r.memory.WriteUint(probeVMTable+6*8, 8, vmGetEnv); err != nil {
-		return err
+	// One attached JNI thread. These entries operate on that thread only;
+	// they do not create or schedule a new native thread.
+	for i, name := range []string{"JavaVM.AttachCurrentThread", "JavaVM.DetachCurrentThread", "JavaVM.GetEnv", "JavaVM.AttachCurrentThreadAsDaemon"} {
+		index := i + 4
+		if err := r.memory.WriteUint(probeVMTable+uint64(index*8), 8, r.stub(name)); err != nil {
+			return err
+		}
 	}
 	if err := r.memory.WriteUint(probeVM, 8, probeVMTable); err != nil {
 		return err
@@ -1499,7 +1503,7 @@ func (r *Guest) installJNITables() error {
 		163: "JNIEnv.NewString", 164: "JNIEnv.GetStringLength", 165: "JNIEnv.GetStringChars",
 		166: "JNIEnv.ReleaseStringChars", 167: "JNIEnv.NewStringUTF", 168: "JNIEnv.GetStringUTFLength",
 		169: "JNIEnv.GetStringUTFChars", 170: "JNIEnv.ReleaseStringUTFChars",
-		220: "JNIEnv.GetStringRegion", 221: "JNIEnv.GetStringUTFRegion",
+		219: "JNIEnv.GetJavaVM", 220: "JNIEnv.GetStringRegion", 221: "JNIEnv.GetStringUTFRegion",
 		224: "JNIEnv.GetStringCritical", 225: "JNIEnv.ReleaseStringCritical",
 		183: "JNIEnv.GetBooleanArrayElements", 184: "JNIEnv.GetByteArrayElements", 185: "JNIEnv.GetCharArrayElements", 186: "JNIEnv.GetShortArrayElements", 187: "JNIEnv.GetIntArrayElements", 188: "JNIEnv.GetLongArrayElements", 189: "JNIEnv.GetFloatArrayElements", 190: "JNIEnv.GetDoubleArrayElements",
 		191: "JNIEnv.ReleaseBooleanArrayElements", 192: "JNIEnv.ReleaseByteArrayElements", 193: "JNIEnv.ReleaseCharArrayElements", 194: "JNIEnv.ReleaseShortArrayElements", 195: "JNIEnv.ReleaseIntArrayElements", 196: "JNIEnv.ReleaseLongArrayElements", 199: "JNIEnv.GetBooleanArrayRegion", 200: "JNIEnv.GetByteArrayRegion", 201: "JNIEnv.GetCharArrayRegion", 202: "JNIEnv.GetShortArrayRegion", 206: "JNIEnv.GetDoubleArrayRegion",
@@ -1622,6 +1626,30 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		return r.guestDlclose(c)
 	case "dlerror":
 		return r.guestDlerror(c)
+	case "JNIEnv.GetJavaVM":
+		if x0 != probeJNIEnv {
+			return fmt.Errorf("GetJavaVM on unknown JNIEnv %#x", x0)
+		}
+		if err := c.Memory.WriteUint(x1, 8, probeVM); err != nil {
+			return err
+		}
+		c.X[0] = 0
+	case "JavaVM.AttachCurrentThread", "JavaVM.AttachCurrentThreadAsDaemon":
+		if x0 != probeVM {
+			return fmt.Errorf("attach on unknown JavaVM %#x", x0)
+		}
+		// JNI attach is idempotent for an already attached thread. No new thread.
+		if err := c.Memory.WriteUint(x1, 8, probeJNIEnv); err != nil {
+			return err
+		}
+		c.X[0] = 0
+	case "JavaVM.DetachCurrentThread":
+		if x0 != probeVM {
+			return fmt.Errorf("detach on unknown JavaVM %#x", x0)
+		}
+		// Calls currently execute on the Java-owned thread with an active frame.
+		// It cannot be detached safely (JNI_ERR).
+		c.X[0] = uint64(^uint32(0))
 	case "JavaVM.GetEnv":
 		if err := c.Memory.WriteUint(x1, 8, probeJNIEnv); err != nil {
 			return err
