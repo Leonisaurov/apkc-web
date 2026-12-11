@@ -51,6 +51,23 @@ func (r *processLibdlRuntime) load(process *LinkedProcess, cpu *CPU, name string
 		}
 	}
 
+	mappedBytes := uint64(0)
+	if process.Main != nil {
+		mappedBytes = uint64(len(process.Main.Memory))
+		if mappedBytes > processMaxMappedBytes {
+			return 0, fmt.Errorf("main ELF image already exceeds %d mapped bytes", processMaxMappedBytes)
+		}
+	}
+	for _, image := range process.Libraries {
+		if image == nil {
+			continue
+		}
+		if uint64(len(image.Memory)) > processMaxMappedBytes-mappedBytes {
+			return 0, fmt.Errorf("loaded ELF graph already exceeds %d mapped bytes", processMaxMappedBytes)
+		}
+		mappedBytes += uint64(len(image.Memory))
+	}
+	var stagedBytes, sourceBytes uint64
 	newBySONAME := make(map[string]*processDlopenNode)
 	newBuiltins := make(map[string]*ProcessBuiltinLibrary)
 	newBuiltinOrder := make([]*ProcessBuiltinLibrary, 0)
@@ -65,8 +82,11 @@ func (r *processLibdlRuntime) load(process *LinkedProcess, cpu *CPU, name string
 	}
 	probeResolver := func(ImportRequirement) (uint64, bool) { return processProbeBase + maxImageSpan, true }
 	open := func(request ProcessLibraryRequest) ([]byte, error) {
-		if process.linkOptions.SystemProfile != nil && isGuestSystemLibrary(request.Needed) {
-			return process.linkOptions.SystemProfile.OpenLibrary(request.Needed)
+		if data, handled, err := process.linkOptions.SystemProfile.resolveDependency(request.RequesterSONAME, request.Needed); handled {
+			return data, err
+		}
+		if isGuestSystemLibrary(request.Needed) && !legacyGuestPlatformLibrary(request.Needed) {
+			return nil, fmt.Errorf("Android system library %s has no configured profile", request.Needed)
 		}
 		if process.linkOptions.OpenLibrary == nil {
 			return nil, fmt.Errorf("no guest library opener is configured for %s", request.Needed)
@@ -75,13 +95,16 @@ func (r *processLibdlRuntime) load(process *LinkedProcess, cpu *CPU, name string
 	}
 	var loadRequest func(ProcessLibraryRequest, string) (string, error)
 	loadRequest = func(request ProcessLibraryRequest, expectedSONAME string) (string, error) {
+		if err := process.linkOptions.SystemProfile.checkAccess(request.RequesterSONAME, request.Needed); err != nil {
+			return "", err
+		}
 		if expectedSONAME != "" {
 			if loaded[expectedSONAME] || newBySONAME[expectedSONAME] != nil || newBuiltins[expectedSONAME] != nil {
 				addGroupSONAME(expectedSONAME)
 				return expectedSONAME, nil
 			}
 		}
-		if builtin := builtinCatalog[request.Needed]; builtin != nil {
+		if builtin := builtinCatalog[request.Needed]; builtin != nil && !process.linkOptions.SystemProfile.HasLibrary(request.Needed) && !(process.linkOptions.SystemProfile.strict() && (process.linkOptions.SystemProfile.HasLibrary(request.RequesterSONAME) || isGuestSystemLibrary(request.Needed))) {
 			soname := builtin.SONAME
 			if loaded[soname] {
 				addGroupSONAME(soname)
@@ -94,6 +117,9 @@ func (r *processLibdlRuntime) load(process *LinkedProcess, cpu *CPU, name string
 			addGroupSONAME(soname)
 			return soname, nil
 		}
+		if 1+len(process.Libraries)+len(process.BuiltinLibraries)+len(ordered)+len(newBuiltinOrder) >= processMaxLibraries {
+			return "", fmt.Errorf("loaded ELF graph would exceed %d libraries", processMaxLibraries)
+		}
 		data, err := open(request)
 		if err != nil {
 			return "", fmt.Errorf("resolve %s from %s: %w", request.Needed, request.RequesterSONAME, err)
@@ -101,7 +127,10 @@ func (r *processLibdlRuntime) load(process *LinkedProcess, cpu *CPU, name string
 		if len(data) == 0 || uint64(len(data)) > MaxProcessFileBytes {
 			return "", fmt.Errorf("guest DSO %s has invalid size %d", request.Needed, len(data))
 		}
-		probe, err := inspectProcessDlopenELF(data, probeResolver)
+		if uint64(len(data)) > processMaxMappedBytes-sourceBytes {
+			return "", fmt.Errorf("dlopen source graph exceeds %d bytes", processMaxMappedBytes)
+		}
+		probe, err := inspectProcessDlopenELF(data, processMaxMappedBytes-mappedBytes-stagedBytes, probeResolver)
 		if err != nil {
 			return "", fmt.Errorf("inspect guest DSO %s: %w", request.Needed, err)
 		}
@@ -114,6 +143,9 @@ func (r *processLibdlRuntime) load(process *LinkedProcess, cpu *CPU, name string
 				return "", err
 			}
 		}
+		if process.linkOptions.SystemProfile.HasLibrary(soname) && soname != request.Needed {
+			return "", fmt.Errorf("dlopen cannot impersonate system library %s", soname)
+		}
 		if loaded[soname] {
 			addGroupSONAME(soname)
 			return soname, nil
@@ -123,6 +155,9 @@ func (r *processLibdlRuntime) load(process *LinkedProcess, cpu *CPU, name string
 			return soname, nil
 		}
 		probe.SONAME = soname
+		stagedBytes += probe.MaxVAddr - probe.MinVAddr
+		sourceBytes += uint64(len(data))
+		probe.Memory = nil
 		node := &processDlopenNode{soname: soname, data: data, probe: probe}
 		newBySONAME[soname] = node
 		ordered = append(ordered, node)
@@ -163,22 +198,6 @@ func (r *processLibdlRuntime) load(process *LinkedProcess, cpu *CPU, name string
 		return 0, fmt.Errorf("loaded ELF graph would exceed %d libraries", processMaxLibraries)
 	}
 
-	mappedBytes := uint64(0)
-	if process.Main != nil {
-		mappedBytes = uint64(len(process.Main.Memory))
-		if mappedBytes > processMaxMappedBytes {
-			return 0, fmt.Errorf("main ELF image already exceeds %d mapped bytes", processMaxMappedBytes)
-		}
-	}
-	for _, image := range process.Libraries {
-		if image == nil {
-			continue
-		}
-		if uint64(len(image.Memory)) > processMaxMappedBytes-mappedBytes {
-			return 0, fmt.Errorf("loaded ELF graph already exceeds %d mapped bytes", processMaxMappedBytes)
-		}
-		mappedBytes += uint64(len(image.Memory))
-	}
 	cursor := processLibraryBase
 	for _, image := range append(append([]*Image(nil), process.Libraries...), process.Main) {
 		if image == nil || image.Base > math.MaxUint64-image.MaxVAddr-processImageGap {
@@ -275,7 +294,7 @@ func (r *processLibdlRuntime) load(process *LinkedProcess, cpu *CPU, name string
 
 	newImages := make(map[string]*Image, len(ordered))
 	for _, node := range ordered {
-		image, err := LoadAtVersioned(node.data, node.base, resolve)
+		image, err := loadAtVersionedWithLimit(node.data, node.base, node.probe.MaxVAddr-node.probe.MinVAddr, resolve)
 		if err != nil {
 			return 0, fmt.Errorf("relocate dynamically loaded DSO %s: %w", node.soname, err)
 		}
@@ -382,7 +401,7 @@ func processDlopenRootRequest(process *LinkedProcess, objects []processLibdlObje
 	return request, nil
 }
 
-func inspectProcessDlopenELF(data []byte, resolve ResolveVersionedImport) (*Image, error) {
+func inspectProcessDlopenELF(data []byte, limit uint64, resolve ResolveVersionedImport) (*Image, error) {
 	file, err := elf.NewFile(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("read ELF: %w", err)
@@ -400,7 +419,7 @@ func inspectProcessDlopenELF(data []byte, resolve ResolveVersionedImport) (*Imag
 	if !hasDynamic {
 		return nil, fmt.Errorf("ELF has no PT_DYNAMIC segment")
 	}
-	return LoadAtVersioned(data, processProbeBase, resolve)
+	return loadAtVersionedWithLimit(data, processProbeBase, limit, resolve)
 }
 
 func processDlopenProviders(objects []processLibdlObject) []*Image {
