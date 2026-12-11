@@ -1,0 +1,95 @@
+package nativearm64
+
+import "fmt"
+
+// AdvSIMD modified-immediate logical forms. Only odd cmodes below 12
+// encode read-modify-write ORR/BIC, other forms are handled by MOVI/MVNI/FMOV.
+func (c *CPU) execSIMDImmediateLogic(w uint32, rd int) (bool, error) {
+	if w&0x9ff80c00 != 0x0f000400 {
+		return false, nil
+	}
+	cmode := (w >> 12) & 15
+	if cmode >= 12 || cmode&1 == 0 {
+		return false, nil
+	}
+	n := 8
+	if w&(1<<30) != 0 {
+		n = 16
+	}
+	width := 4
+	shift := uint((cmode / 2) * 8)
+	if cmode >= 8 {
+		width = 2
+		shift = uint(((cmode - 8) / 2) * 8)
+	}
+	imm := uint64(((w>>16)&7)<<5|((w>>5)&31)) << shift
+	var out Vector
+	old := c.V[rd]
+	for off := 0; off < n; off += width {
+		v := readVectorLane(old, off, width)
+		if w&(1<<29) != 0 {
+			v &^= imm
+		} else {
+			v |= imm
+		}
+		writeVectorLane(&out, off, width, v)
+	}
+	c.V[rd] = out
+	return true, nil
+}
+
+// Integer lane arithmetic and comparisons. The encoding mask excludes scalar,
+// widening and saturating instructions, whose semantics are different.
+func (c *CPU) execSIMDInteger(w uint32, rd, rn, rm int) (bool, error) {
+	form := w & 0xbf20fc00
+	switch form {
+	case 0x0e208400, 0x2e208400, 0x0e209c00, 0x0e209400, 0x2e209400, 0x0e203400, 0x2e203400, 0x0e203c00, 0x2e203c00:
+	default:
+		return false, nil
+	}
+	width := 1 << ((w >> 22) & 3)
+	n := 8
+	if w&(1<<30) != 0 {
+		n = 16
+	}
+	if width == 8 && (n == 8 || form == 0x0e209c00 || form == 0x0e209400 || form == 0x2e209400) {
+		return true, fmt.Errorf("reserved integer vector arrangement")
+	}
+	a, b, d := c.V[rn], c.V[rm], c.V[rd]
+	var out Vector
+	for off := 0; off < n; off += width {
+		x, y := readVectorLane(a, off, width), readVectorLane(b, off, width)
+		var v uint64
+		switch form {
+		case 0x0e208400:
+			v = x + y
+		case 0x2e208400:
+			v = x - y
+		case 0x0e209c00:
+			v = x * y
+		case 0x0e209400:
+			v = readVectorLane(d, off, width) + x*y
+		case 0x2e209400:
+			v = readVectorLane(d, off, width) - x*y
+		case 0x0e203400:
+			if signExtend(x, uint(width*8)) > signExtend(y, uint(width*8)) {
+				v = ^uint64(0)
+			}
+		case 0x2e203400:
+			if x > y {
+				v = ^uint64(0)
+			}
+		case 0x0e203c00:
+			if signExtend(x, uint(width*8)) >= signExtend(y, uint(width*8)) {
+				v = ^uint64(0)
+			}
+		case 0x2e203c00:
+			if x >= y {
+				v = ^uint64(0)
+			}
+		}
+		writeVectorLane(&out, off, width, v)
+	}
+	c.V[rd] = out
+	return true, nil
+}
