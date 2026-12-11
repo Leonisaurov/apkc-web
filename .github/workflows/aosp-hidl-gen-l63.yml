@@ -29,7 +29,7 @@ jobs:
             (cd "$T/$n"; find . -type f \( -name Android.bp -o -name NOTICE -o -name LICENSE -o -name '*.hal' \) -not -path './.git/*' -exec cp --parents '{}' "$E/$n/" \;)
           done
           sudo apt-get update -qq
-          sudo apt-get install -y -qq bison flex libssl-dev android-libbase-dev android-liblog-dev android-libutils-dev
+          sudo apt-get install -y -qq bison flex libssl-dev android-libbase-dev android-liblog-dev android-libutils-dev gdb
           dpkg-query -W bison flex libssl-dev android-libbase-dev android-liblog-dev android-libutils-dev g++ > "$E/host-packages.txt"
           g++ --version > "$E/compiler.txt"
           # Host-only dependencies, not Android runtime implementations. Record exact installed versions and ELF dependencies.
@@ -66,15 +66,18 @@ jobs:
           ldd "$T/hidl-gen" > "$E/host-ldd.txt"
           "$T/hidl-gen" -h > "$E/help.txt" 2>&1 || true
           # Retain exact implementation for diagnosing old parser assumptions.
-          cp utils/FQName.cpp utils/include/hidl-util/FQName.h main.cpp Coordinator.cpp "$E/" || true
+          cp utils/FQName.cpp main.cpp Coordinator.cpp "$E/"
+          find utils -name FQName.h -exec cp {} "$E/" \;
+          nl -ba utils/FQName.cpp | sed -n '230,285p'
           git diff > "$E/host-compat.patch"
           mkdir -p "$T/tree/system/libhidl" "$E/generated"
           ln -s "$T/libhidl/transport" "$T/tree/system/libhidl/transport"
           cd "$T/tree"
+          ulimit -c 0
           set +e
           for pkg in android.hidl.base@1.0 android.hidl.base@1.0::IBase android.hidl.manager@1.0 android.hidl.manager@1.0::IServiceManager; do
             for lang in c++-sources c++-headers; do
-              "$T/hidl-gen" -o "$E/generated" -L "$lang" -r android.hidl:system/libhidl/transport "$pkg" > "$E/$pkg.$lang.log" 2>&1
+              "$T/hidl-gen" -o "$E/generated" -L "$lang" -r android.hidl:system/libhidl/transport "$pkg" > "$E/${pkg//:/_}.$lang.log" 2>&1
               rc=$?
               printf '%s %s %s\n' "$pkg" "$lang" "$rc" >> "$E/generation-status.txt"
             done
