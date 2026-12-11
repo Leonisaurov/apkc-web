@@ -811,7 +811,7 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.GetByteArrayRegion", "JNIEnv.SetByteArrayRegion", "JNIEnv.GetIntArrayElements",
 		"JNIEnv.ReleaseIntArrayElements", "JNIEnv.GetIntArrayRegion", "JNIEnv.SetIntArrayRegion",
 		"JNIEnv.GetLongArrayElements", "JNIEnv.ReleaseLongArrayElements", "JNIEnv.GetLongArrayRegion", "JNIEnv.SetLongArrayRegion", "JNIEnv.ExceptionCheck",
-		"JNIEnv.Throw", "JNIEnv.ThrowNew", "JNIEnv.ExceptionOccurred", "JNIEnv.ExceptionClear",
+		"JNIEnv.Throw", "JNIEnv.ThrowNew", "JNIEnv.ExceptionOccurred", "JNIEnv.ExceptionDescribe", "JNIEnv.ExceptionClear",
 		"__android_log_print", "android_get_application_target_sdk_version", "calloc", "memcpy", "memmove", "memset", "memcmp",
 		"realloc", "strlen", "strcmp", "strncmp", "__emutls_get_address",
 		"pthread_mutex_init", "pthread_mutex_destroy", "pthread_mutex_lock", "pthread_mutex_unlock",
@@ -1486,7 +1486,7 @@ func (r *Guest) installJNITables() error {
 	}
 	known := map[int]string{
 		4: "JNIEnv.GetVersion", 6: "JNIEnv.FindClass", 13: "JNIEnv.Throw", 14: "JNIEnv.ThrowNew",
-		15: "JNIEnv.ExceptionOccurred", 17: "JNIEnv.ExceptionClear",
+		15: "JNIEnv.ExceptionOccurred", 16: "JNIEnv.ExceptionDescribe", 17: "JNIEnv.ExceptionClear",
 		21: "JNIEnv.NewGlobalRef", 22: "JNIEnv.DeleteGlobalRef",
 		23: "JNIEnv.DeleteLocalRef",
 		24: "JNIEnv.IsSameObject", 25: "JNIEnv.NewLocalRef", 28: "JNIEnv.NewObject", 29: "JNIEnv.NewObjectV",
@@ -1681,6 +1681,16 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return fmt.Errorf("JNI ExceptionOccurred: %w", err)
 		}
 		c.X[0] = ref
+	case "JNIEnv.ExceptionDescribe":
+		// JNI specifies that this diagnostic also clears the pending exception.
+		// No fabricated stack trace: record only the class and message we have.
+		if class, message, pending := r.PendingException(); pending {
+			if len(r.logs) < 1024 {
+				r.logs = append(r.logs, GuestLog{Priority: 6, Tag: "JNI.ExceptionDescribe", Format: class + ": " + message})
+			}
+			r.ClearPendingException()
+		}
+		c.X[0] = 0
 	case "JNIEnv.ExceptionClear":
 		r.ClearPendingException()
 		c.X[0] = 0
@@ -4251,7 +4261,7 @@ func jniAllowedWhileExceptionPending(name string) bool {
 	// These are the recovery calls whose semantics this guest currently implements.
 	switch name {
 	case "JNIEnv.DeleteGlobalRef", "JNIEnv.DeleteLocalRef", "JNIEnv.ExceptionCheck", "JNIEnv.ExceptionClear",
-		"JNIEnv.ExceptionOccurred", "JNIEnv.ReleasePrimitiveArrayCritical",
+		"JNIEnv.ExceptionOccurred", "JNIEnv.ExceptionDescribe", "JNIEnv.ReleasePrimitiveArrayCritical",
 		"JNIEnv.ReleaseStringChars", "JNIEnv.ReleaseStringCritical", "JNIEnv.ReleaseStringUTFChars":
 		return true
 	}
