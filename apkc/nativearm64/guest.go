@@ -646,6 +646,7 @@ type Guest struct {
 	subprocessPTYMasterFD int
 	registered            []NativeMethod
 	logs                  []GuestLog
+	assets                guestAssets
 	nextRef               uint64
 	freeRefs              []uint64
 	heapNext              uint64
@@ -774,6 +775,9 @@ func (r *Guest) LoadELF(data []byte) (*Image, error) {
 }
 
 func supportedGuestImport(name string) bool {
+	if guestAssetImport(name) {
+		return true
+	}
 	if _, ok := jniInstanceMethodReturnType(name); ok {
 		return true
 	}
@@ -1204,6 +1208,12 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 			return r.stub(symbol), true, nil
 		}
 	}
+	// NDK asset functions require the Java host's actual AssetManager. An Android
+	// process-internal AssetManager pointer is not available to this JNI model.
+	// Restrict the adapter to libandroid consumers (not arbitrary app symbols).
+	if guestAssetImport(symbol) && (requirement.Library == "libandroid.so" || (requirement.Library == "" && containsGuestDependency(current.needed, "libandroid.so"))) {
+		return r.stub(symbol), true, nil
+	}
 	profileLibdl := r.usesRealProfileLibdl(current, requirement, pending)
 	// Use actual API26 Bionic for the nonblocking condition-variable and once
 	// operations. Wait and thread creation still trap until a scheduler exists.
@@ -1610,6 +1620,9 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return nil
 		}
 		return writeJNIStaticMethodResult(c, name, result, r.jniMethodIDs[x2].signature)
+	}
+	if guestAssetImport(name) {
+		return r.callAssetImport(c, name)
 	}
 	switch name {
 	case guestTLSDescName:
@@ -5207,6 +5220,13 @@ func (r *Guest) CallFloat32(entry uint64, args []uint64, floats []float32) (floa
 // CallWithFP executes guest code with mixed scalar float/double arguments and returns both x0 and
 // the low 64 bits of v0. JNI uses the latter for float and double method results.
 func (r *Guest) CallWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgument) (uint64, uint64, error) {
+	limit, err := r.jniCallBudget()
+	if err != nil {
+		return 0, 0, err
+	}
+	oldLimit := r.cpu.MaxSteps
+	r.cpu.MaxSteps = limit
+	defer func() { r.cpu.MaxSteps = oldLimit }()
 	integer, fp, err := r.callWithFP(entry, args, fpArgs)
 	if err != nil {
 		return 0, 0, fmt.Errorf("%w (pc=%#x x0=%#x sp=%#x)", err, r.cpu.PC, r.cpu.X[0], r.cpu.SP)
