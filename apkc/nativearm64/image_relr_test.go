@@ -203,3 +203,50 @@ func minimalRELRSharedObject() []byte {
 	binary.LittleEndian.PutUint64(data[0x208:], 0x600)
 	return data
 }
+
+func TestAndroidRELRWithoutSectionHeaders(t *testing.T) {
+	data := minimalRELRSharedObject()
+	for i, tag := range []uint64{0x6fffe000, 0x6fffe001, 0x6fffe003} {
+		binary.LittleEndian.PutUint64(data[0x100+(5+i)*16:], tag)
+	}
+	image, err := Load(data, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image.Relocations.RELR != 2 {
+		t.Fatalf("RELR count = %d", image.Relocations.RELR)
+	}
+	var got [8]byte
+	if err := image.Read(image.Base+0x200, got[:]); err != nil {
+		t.Fatal(err)
+	}
+	if binary.LittleEndian.Uint64(got[:]) != image.Base+0x500 {
+		t.Fatal("Android RELR did not relocate target")
+	}
+}
+
+func TestAndroidRELRMetadata(t *testing.T) {
+	img := newRELRTestImage()
+	for _, tc := range []struct {
+		name    string
+		dynamic dynamicInfo
+		want    string
+	}{
+		{"incomplete", dynamicInfo{0x6fffe000: 0x200, 0x6fffe003: 8}, "incomplete Android RELR"},
+		{"conflict", dynamicInfo{36: 0x200, 35: 8, 37: 8, 0x6fffe000: 0x300, 0x6fffe001: 8, 0x6fffe003: 8}, "conflicting"},
+		{"identical", dynamicInfo{36: 0x200, 35: 8, 37: 8, 0x6fffe000: 0x200, 0x6fffe001: 8, 0x6fffe003: 8}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, got, err := dynamicRelocationTables(img, tc.dynamic)
+			if tc.want == "" {
+				if err != nil || len(got) != 8 {
+					t.Fatalf("identical table: %x %v", got, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
