@@ -1,0 +1,107 @@
+name: AOSP runtime L1 (isolated zlib)
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  zlib:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build source candidate and record ABI
+        shell: bash
+        run: |
+          set -euxo pipefail
+          E="$PWD/l1-evidence"; mkdir -p "$E"
+          export E
+          exec > >(tee "$E/build.log") 2>&1
+          TAG=android-8.0.0_r1
+          URL=https://android.googlesource.com/platform/external/zlib
+          S="$RUNNER_TEMP/zlib"
+          git clone --depth 1 --branch "$TAG" "$URL" "$S"
+          git -C "$S" rev-parse HEAD | tee "$E/source-commit.txt"
+          printf '%s\n%s\n' "$URL" "$TAG" > "$E/source-ref.txt"
+          git -C "$S" ls-files -z | (cd "$S"; xargs -0 sha256sum) > "$E/source.sha256"
+          for f in NOTICE LICENSE README Android.bp Android.mk zlib.h; do
+            if test -f "$S/$f"; then cp "$S/$f" "$E/"; fi
+          done
+          test -s "$E/NOTICE" || test -s "$E/LICENSE"
+          NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          if ! test -d "$NDK"; then sdkmanager 'ndk;27.2.12479018'; fi
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          "$CC" --version | tee "$E/compiler.txt"
+          cp "$NDK/source.properties" "$E/ndk.properties"
+          mkdir -p "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/repeat"
+          cd "$S"
+          sources=(adler32.c compress.c crc32.c deflate.c gzclose.c gzlib.c gzread.c gzwrite.c infback.c inffast.c inflate.c inftrees.c trees.c uncompr.c zutil.c)
+          build() {
+            "$CC" -O2 -fPIC -shared -D_LARGEFILE64_SOURCE -DHAVE_UNISTD_H -Wl,-soname,libz.so -Wl,--no-undefined -Wl,--build-id=sha1 -o "$1/libz.so" "${sources[@]}" -lm
+          }
+          /usr/bin/time -v -o "$E/build-time.txt" bash -c '"$@"' bash "$CC" -O2 -fPIC -shared -D_LARGEFILE64_SOURCE -DHAVE_UNISTD_H -Wl,-soname,libz.so -Wl,--no-undefined -Wl,--build-id=sha1 -o "$RUNNER_TEMP/candidate/libz.so" "${sources[@]}" -lm
+          build "$RUNNER_TEMP/repeat"
+          cmp "$RUNNER_TEMP/candidate/libz.so" "$RUNNER_TEMP/repeat/libz.so"
+          F="$RUNNER_TEMP/candidate/libz.so"
+          readelf -h -lW -dW -rW --dyn-syms --version-info "$F" > "$E/candidate.elf.txt"
+          grep -q 'AArch64' "$E/candidate.elf.txt"
+          grep -q 'Library soname: \[libz.so\]' "$E/candidate.elf.txt"
+          grep -Eq '^ +LOAD .* R E ' "$E/candidate.elf.txt"
+          grep -q ' compress' "$E/candidate.elf.txt"
+          (cd "$RUNNER_TEMP/candidate"; sha256sum libz.so) > "$E/candidate.sha256"
+          cp "$F" "$E/libz.so"
+          cat > "$RUNNER_TEMP/probe.c" <<'EOF'
+          #include <stdio.h>
+          #include <string.h>
+          #include <zlib.h>
+          int main(void) {
+            unsigned char a[4096], b[8192], c[4096];
+            for (unsigned i=0;i<sizeof(a);i++) a[i]=(i*17u+i/11u)%251u;
+            for (int level=0;level<=9;level++) {
+              uLongf n=sizeof(b), m=sizeof(c);
+              if(compress2(b,&n,a,sizeof(a),level)!=Z_OK) return 1;
+              if(uncompress(c,&m,b,n)!=Z_OK||m!=sizeof(a)||memcmp(a,c,m)) return 2;
+              printf("%d %lu %08lx %08lx\n",level,n,(unsigned long)crc32(0,b,n),(unsigned long)adler32(1,c,m));
+            }
+            uLongf n=sizeof(c); unsigned char bad[]={0,1,2,3};
+            if(uncompress(c,&n,bad,sizeof(bad))!=Z_DATA_ERROR) return 3;
+            puts("PASS");
+            return 0;
+          }
+          EOF
+          "$CC" -I"$S" "$RUNNER_TEMP/probe.c" -L"$RUNNER_TEMP/candidate" -Wl,-rpath,/system/lib64 -lz -o "$RUNNER_TEMP/probe"
+          cp "$RUNNER_TEMP/probe.c" "$E/"
+          du -sh "$S" > "$E/source-size.txt"
+      - name: Differential execution against original API 26 (no SDK binaries uploaded)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          E="$PWD/l1-evidence"
+          exec > >(tee "$E/differential.log") 2>&1
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user
+          bash tools/nativeprofile/acquire-api26.sh "$RUNNER_TEMP/api26"
+          A="$RUNNER_TEMP/api26"
+          grep -q 'd3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b' "$A/source.sha256"
+          cp "$A/"{source.sha256,source-url.txt,build.prop} "$E/"
+          R="$RUNNER_TEMP/root"
+          mkdir -p "$R/system/bin" "$R/system/lib64"
+          cp -L "$A/extracted/lib64/"{libz.so,libc.so,libm.so,libdl.so,ld-android.so} "$R/system/lib64/"
+          debugfs -R "dump /bin/linker64 $R/system/bin/linker64" "$A/system.raw.img"
+          if ! test -s "$R/system/bin/linker64"; then debugfs -R "dump /system/bin/linker64 $R/system/bin/linker64" "$A/system.raw.img"; fi
+          test -s "$R/system/bin/linker64"
+          chmod +x "$R/system/bin/linker64"
+          readelf -h -lW -dW -rW --dyn-syms --version-info "$R/system/lib64/libz.so" > "$E/original.elf.txt"
+          sha256sum "$R/system/lib64/libz.so" > "$E/original-zlib.sha256"
+          run_probe() { timeout 30 qemu-aarch64 -L "$R" -E LD_LIBRARY_PATH="$R/system/lib64" "$RUNNER_TEMP/probe"; }
+          run_probe > "$E/original.stdout"
+          cp "$RUNNER_TEMP/candidate/libz.so" "$R/system/lib64/libz.so"
+          run_probe > "$E/candidate.stdout"
+          diff -u "$E/original.stdout" "$E/candidate.stdout" | tee "$E/differential.diff"
+          grep -qx PASS "$E/candidate.stdout"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l1-diagnostic-evidence
+          path: l1-evidence/
