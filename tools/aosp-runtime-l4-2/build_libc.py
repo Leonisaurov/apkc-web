@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Selective Oreo libc module experiment. Never emit libc.so if objects or link fail."""
-import os,pathlib,re,json,subprocess,shlex,concurrent.futures,time,hashlib,collections
+import os,pathlib,re,json,subprocess,shlex,concurrent.futures,time,hashlib,collections,shutil
 B=pathlib.Path(os.environ["B"]); T=pathlib.Path(os.environ["T"]); E=pathlib.Path(os.environ["E"]); N=pathlib.Path(os.environ["N"]); J=T/"jemalloc"; S=T/"system-core"
 L=B/"libc"; OUT=T/"out"; OUT.mkdir(exist_ok=True)
 CC=str(N/"aarch64-linux-android26-clang"); CXX=CC+"++"; AR=str(N/"llvm-ar"); NM=str(N/"llvm-nm")
@@ -91,7 +91,7 @@ def compile_module(name,root,files,flags,config=None):
         if f.endswith(".S"):
             while "-include" in ff:
                 j=ff.index("-include");del ff[j:j+2]
-            ff=[x for x in ff if not x.startswith("-std=")]
+            ff=[x for x in ff if not x.startswith("-std=")]+["-D__ASSEMBLY__"]
         elif f.endswith(".cpp"):
             ff=[x for x in ff if not x.startswith("-std=")]+["-std=gnu++14","-fno-exceptions","-fno-rtti"]
         else:ff=[x for x in ff if not x.startswith("-std=")]+["-std=gnu99","-Wno-implicit-function-declaration","-Wno-incompatible-pointer-types"]
@@ -107,6 +107,7 @@ def compile_module(name,root,files,flags,config=None):
         assert run([AR,"rcD",str(archive),*good],d/"archive.log")==0
         (d/"symbols.txt").write_text(subprocess.check_output([NM,str(archive)],text=True))
         (d/"archive.sha256").write_text(hashlib.sha256(archive.read_bytes()).hexdigest()+"  "+archive.name+"\n")
+        shutil.copyfile(archive,E/archive.name)
     print(name,len(good),len(r),flush=True)
     return {"name":name,"compiled":len(good),"total":len(r),"archive":str(archive) if good else None,"objects":r}
 env,mods=parse(L/"Android.bp")
@@ -117,6 +118,7 @@ for n in names:
     assert files,n
     flags=["-fstack-protector-strong","-U_FORTIFY_SOURCE"]+flags_for(cfg,L)
     results.append(compile_module(n,L,files,flags,cfg))
+    (E/"module-results.json").write_text(json.dumps(results,indent=2))
 # Jemalloc platform module uses actual Android.bp lists and Android defaults, not libc from NDK.
 je,jmods=parse(J/"Android.bp")
 cfg=select(jmods["jemalloc_defaults"]);m=select(jmods["libjemalloc"])
