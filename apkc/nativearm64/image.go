@@ -205,6 +205,11 @@ func loadAtVersionedWithLimit(data []byte, base, limit uint64, resolve ResolveVe
 			rInfo := binary.LittleEndian.Uint64(b[off+8:])
 			rAddend := int64(binary.LittleEndian.Uint64(b[off+16:]))
 			symIndex, kind := uint32(rInfo>>32), uint32(rInfo)
+			// Old Android relocation_packer uses R_AARCH64_NONE for alignment.
+			// NONE must not access or modify any target address.
+			if kind == 0 {
+				continue
+			}
 			if rOffset > math.MaxUint64-img.Base {
 				return nil, fmt.Errorf("relocation target %#x overflows guest address", rOffset)
 			}
