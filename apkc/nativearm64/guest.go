@@ -1200,15 +1200,17 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 		return r.stub(symbol), true, nil
 	}
 	// Android API 23+ searches the local group breadth-first in DT_NEEDED order.
-	// Apply this to a verified platform graph, not an arbitrary APK claiming to be
-	// a platform DSO. Exact version/provider restrictions remain in effect.
-	if r.systemProfile.strict() && r.systemProfile.HasLibrary(current.name) {
+	// Strict profile namespace boundaries prevent APK code from importing private
+	// platform definitions; system code cannot resolve against the app's objects.
+	// Exact version/provider restrictions remain in effect.
+	if r.systemProfile.strict() {
+		systemRequester := r.systemProfile.HasLibrary(current.name)
 		queue := append([]string(nil), current.needed...)
 		seen := map[string]bool{}
 		for len(queue) != 0 {
 			name := queue[0]
 			queue = queue[1:]
-			if seen[name] || !r.systemProfile.HasLibrary(name) {
+			if seen[name] || (systemRequester && !r.systemProfile.HasLibrary(name)) || (!systemRequester && r.systemProfile.isPrivate(name)) {
 				continue
 			}
 			seen[name] = true
