@@ -404,6 +404,36 @@ jobs:
           fi
           set -e
           test "$r" = 0 && grep -qx original=0 "$E/system-runtime.status" && grep -qx candidate=0 "$E/system-runtime.status" && grep -qx diff=0 "$E/system-runtime.status"
+      - name: Source-only extended root and provider audit
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          R="$T/free-root"; D="$R/system/lib64"
+          test -s "$T/out/llvm-cxx/libc++.so"
+          cp "$T/out/llvm-cxx/libc++.so" "$D/"
+          for n in libz liblzma liblog libbase libvndksupport libcutils libunwind libbacktrace libutils libziparchive; do
+            cp "$T/out/shared/$n.so" "$D/"
+          done
+          (cd "$R"; find system -type f -print0 | sort -z | xargs -0 sha256sum) > "$E/extended-root.sha256"
+          python3 - <<'PY'
+          import os, pathlib, subprocess, re
+          root=pathlib.Path(os.environ["T"])/"free-root/system/lib64"
+          for f in sorted(root.glob("*.so")):
+              out=subprocess.check_output(["readelf","-dW",str(f)],text=True)
+              for n in re.findall(r"\(NEEDED\).*?\[(.*?)\]",out):
+                  assert (root/n).is_file(),(f.name,n)
+          PY
+          set +e
+          timeout 60 qemu-aarch64 -L "$R" -E LD_LIBRARY_PATH="$D" "$T/cxx-probe" free-root > "$E/extended-cxx.stdout" 2>"$E/extended-cxx.stderr"
+          a=$?
+          timeout 60 qemu-aarch64 -strace -L "$R" -E LD_LIBRARY_PATH="$D" "$T/system-probe" "$T/test.zip" candidate > "$E/extended-system.stdout" 2>"$E/extended-system.strace"
+          b=$?
+          diff -u "$E/cxx-original.stdout" "$E/extended-cxx.stdout" > "$E/extended-cxx.diff"; c=$?
+          diff -u "$E/system-original.stdout" "$E/extended-system.stdout" > "$E/extended-system.diff"; d=$?
+          set -e
+          printf 'cxx=%s\nsystem=%s\ncxx_diff=%s\nsystem_diff=%s\n' "$a" "$b" "$c" "$d" > "$E/extended-root.status"
+          test "$a" = 0 && test "$b" = 0 && test "$c" = 0 && test "$d" = 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
