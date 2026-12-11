@@ -41,10 +41,12 @@ type guestThread struct {
 	detached                bool
 	joiner                  uint64
 	values                  map[uint32]uint64
+	name                    guestThreadName
 }
 type guestThreadScheduler struct {
 	workers                                           []*guestThread // creation order = deterministic wake order
 	mainWait                                          guestThreadWait
+	mainName                                          guestThreadName
 	next, ticks, cursor, budget                       uint64
 	created, executed, exited, switches, waits, wakes uint64
 	fatal                                             error
@@ -189,7 +191,7 @@ func (r *Guest) threadCreate(c *CPU) error {
 		cleanup()
 		return err
 	}
-	r.threads.workers = append(r.threads.workers, &guestThread{id: base, base: base, stack: stack, cpu: child, state: guestThreadReady, values: map[uint32]uint64{}})
+	r.threads.workers = append(r.threads.workers, &guestThread{id: base, base: base, stack: stack, cpu: child, state: guestThreadReady, values: map[uint32]uint64{}, name: *r.threadName(c)})
 	r.threads.created++
 	c.X[0] = 0
 	return nil
@@ -598,6 +600,8 @@ func (r *Guest) threadSyscall(c *CPU, immediate uint16) (bool, error) {
 		return false, nil
 	}
 	switch c.X[8] {
+	case 167: // prctl (per-thread name operations only)
+		return true, r.threadPrctl(c)
 	case 178: // gettid
 		if c == r.cpu {
 			return false, nil
