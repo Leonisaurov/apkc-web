@@ -9,6 +9,21 @@ unsigned long l2_checksum(void) {
   static const unsigned char msg[]="123456789";
   return crc32(0,msg,9);
 }
+/* Separate diagnostic for the first failing roundtrip; no success substitution. */
+static unsigned long trace[6];
+unsigned long l2_trace(unsigned i) { return i<6?trace[i]:~0UL; }
+int l2_level0(void) {
+  for(unsigned i=0;i<sizeof(input);i++) input[i]=(i*17u+i/11u)%251u;
+  uLongf n=sizeof(encoded), m=sizeof(decoded);
+  int r=compress2(encoded,&n,input,sizeof(input),0);
+  trace[0]=(unsigned long)(long)r; trace[1]=n;
+  trace[2]=crc32(0,encoded,n<=sizeof(encoded)?n:0);
+  if(r!=Z_OK||n>sizeof(encoded)) return 1;
+  r=uncompress(decoded,&m,encoded,n);
+  trace[3]=(unsigned long)(long)r; trace[4]=m;
+  trace[5]=crc32(0,decoded,m<=sizeof(decoded)?m:0);
+  return r==Z_OK&&m==sizeof(input)&&same(m)?0:2;
+}
 int l2_probe(void) {
   for(unsigned i=0;i<sizeof(input);i++) input[i]=(i*17u+i/11u)%251u;
   for(int level=0;level<=9;level++) {
