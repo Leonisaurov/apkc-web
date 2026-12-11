@@ -19,7 +19,16 @@ const (
 	guestMaxLibraries     = 128
 )
 
-func (r *Guest) guestDlopen(cpu *CPU) error {
+func (r *Guest) guestDlopen(cpu *CPU) error { return r.guestDlopenFrom(cpu, cpu.X[30]) }
+func (r *Guest) guestCallerLibrary(caller uint64) string {
+	for soname, object := range r.loaded {
+		if caller >= object.Base+object.MinVAddr && caller < object.Base+object.MaxVAddr {
+			return soname
+		}
+	}
+	return "<app>"
+}
+func (r *Guest) guestDlopenFrom(cpu *CPU, caller uint64) error {
 	flags := cpu.X[1]
 	if flags & ^(guestRTLDLazy|guestRTLDNow|guestRTLDNoLoad|guestRTLDGlobal|guestRTLDNoDelete) != 0 {
 		return r.dlopenFailure(cpu, fmt.Errorf("dlopen received unsupported flags %#x", flags))
@@ -48,6 +57,10 @@ func (r *Guest) guestDlopen(cpu *CPU) error {
 	if name == "." || name == "/" || name == ".." || !strings.HasSuffix(name, ".so") {
 		return r.dlopenFailure(cpu, fmt.Errorf("invalid Android library name %q", name))
 	}
+	requester := r.guestCallerLibrary(caller)
+	if err := r.systemProfile.checkAccess(requester, name); err != nil {
+		return r.dlopenFailure(cpu, err)
+	}
 	image := r.loaded[name]
 	if image == nil {
 		if flags&guestRTLDNoLoad != 0 {
@@ -56,15 +69,21 @@ func (r *Guest) guestDlopen(cpu *CPU) error {
 		if isGuestSystemLibrary(name) && (r.systemProfile == nil || !r.systemProfile.HasLibrary(name)) {
 			return r.dlopenFailure(cpu, fmt.Errorf("Android system library %q is absent from the JNI guest profile", name))
 		}
-		if !isGuestSystemLibrary(name) && r.libraryResolver == nil {
+		if !isGuestSystemLibrary(name) && !r.systemProfile.HasLibrary(name) && r.libraryResolver == nil {
 			return r.dlopenFailure(cpu, fmt.Errorf("no APK library resolver is available for %q", name))
 		}
-		data, err := r.resolveLibraryData(name)
+		data, handled, err := r.systemProfile.resolveDependency(requester, name)
+		if !handled {
+			data, err = r.resolveLibraryData(name)
+		}
 		if err != nil {
 			return r.dlopenFailure(cpu, fmt.Errorf("resolve APK library %q: %w", name, err))
 		}
 		if len(data) == 0 {
 			return r.dlopenFailure(cpu, fmt.Errorf("APK resolver returned empty bytes for %q", name))
+		}
+		if err := r.systemProfile.rejectAlias(name, data); err != nil {
+			return r.dlopenFailure(cpu, err)
 		}
 		image, _, err = r.loadLibraryResolved(name, data, r.resolveLibraryData, false, true)
 		if err != nil {
@@ -93,7 +112,9 @@ func (r *Guest) guestDlopen(cpu *CPU) error {
 	return nil
 }
 
-func (r *Guest) guestDlsym(cpu *CPU) error {
+func (r *Guest) guestDlsym(cpu *CPU) error { return r.guestDlsymFrom(cpu, cpu.X[30]) }
+func (r *Guest) guestDlsymFrom(cpu *CPU, caller uint64) error {
+	requester := r.guestCallerLibrary(caller)
 	name, err := readCStringLimit(cpu.Memory, cpu.X[1], guestDLerrorLimit)
 	if err != nil || name == "" {
 		if err == nil {
@@ -107,7 +128,6 @@ func (r *Guest) guestDlsym(cpu *CPU) error {
 	case 0, guestDLOpenMainHandle:
 		scope = append(scope, r.globalLibraries...)
 	case guestRTLDNext:
-		caller := cpu.X[30]
 		start := -1
 		for index, library := range r.globalLibraries {
 			image := r.loaded[library]
@@ -128,6 +148,9 @@ func (r *Guest) guestDlsym(cpu *CPU) error {
 		scope = r.libraryScope(root)
 	}
 	for _, library := range scope {
+		if r.systemProfile.checkAccess(requester, library) != nil {
+			continue
+		}
 		if image := r.loaded[library]; image != nil {
 			if address := image.ExportedSymbols[name]; address != 0 {
 				cpu.X[0] = address
@@ -155,7 +178,7 @@ func (r *Guest) guestDlclose(cpu *CPU) error {
 		}
 	}
 	for _, library := range scope {
-		if r.dlopenReferences[library] != 0 || r.pinnedLibraries[library] || isGuestSystemLibrary(library) {
+		if r.dlopenReferences[library] != 0 || r.pinnedLibraries[library] || isGuestSystemLibrary(library) || r.systemProfile.HasLibrary(library) {
 			continue
 		}
 		if !r.finiDone[library] {
@@ -171,7 +194,7 @@ func (r *Guest) guestDlclose(cpu *CPU) error {
 		}
 	}
 	for _, library := range scope {
-		if r.dlopenReferences[library] != 0 || r.pinnedLibraries[library] || isGuestSystemLibrary(library) {
+		if r.dlopenReferences[library] != 0 || r.pinnedLibraries[library] || isGuestSystemLibrary(library) || r.systemProfile.HasLibrary(library) {
 			continue
 		}
 		if err := r.unloadLibrary(library); err != nil {
