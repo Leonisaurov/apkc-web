@@ -43,7 +43,7 @@ func (c *CPU) execSIMDImmediateLogic(w uint32, rd int) (bool, error) {
 func (c *CPU) execSIMDInteger(w uint32, rd, rn, rm int) (bool, error) {
 	// SSHLL/USHLL and upper-half variants, including SXTL/UXTL aliases.
 	// Each source lane is sign/zero extended before shifting into twice its width.
-	if w&0x9f80fc00 == 0x0f00a400 {
+	if w&0x9f80fc00 == 0x0f00a400 && w&0x00780000 != 0 {
 		imm := int((w >> 16) & 127)
 		width := 0
 		switch {
