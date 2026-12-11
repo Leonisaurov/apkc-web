@@ -10,7 +10,8 @@ import (
 // The host may opt into a bounded larger budget for complex initialization.
 type JNIExecutionPolicy interface{ JNIInstructionBudget() uint64 }
 
-const maxJNIInstructionBudget = uint64(20_000_000)
+// Laboratory cap only: the default CPU budget remains unchanged.
+const maxJNIInstructionBudget = uint64(100_000_000)
 
 func (r *Guest) jniCallBudget() (uint64, error) {
 	limit := r.cpu.MaxSteps
@@ -73,5 +74,9 @@ func (r *Guest) observeJNIExecution(entry uint64, value uint64, err error) {
 	observer.ObserveJNIExecution(method, r.cpu.Steps, status, boolean)
 	if s := &r.threads; s.created > 0 {
 		fmt.Fprintf(os.Stderr, "JNI-THREADS created=%d executed=%d exited=%d switches=%d waits=%d wakes=%d live=%d\n", s.created, s.executed, s.exited, s.switches, s.waits, s.wakes, len(s.workers))
+		fmt.Fprintf(os.Stderr, "JNI-THREAD-MAIN pc=%#x lr=%#x wait=%q\n", r.cpu.PC, r.cpu.X[30], s.mainWait.kind)
+		for _, t := range s.workers {
+			fmt.Fprintf(os.Stderr, "JNI-THREAD-WORKER id=%#x pc=%#x state=%d wait=%q steps=%d\n", t.id, t.cpu.PC, t.state, t.wait.kind, t.cpu.Steps)
+		}
 	}
 }

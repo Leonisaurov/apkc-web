@@ -313,7 +313,7 @@ jobs:
           APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^(TestN8DEXClassLoaderBridge|TestN9JNIInternalClassNames|TestN9APKAssetProvider|TestN9OriginalGodotAssets)$' . | tee evidence/classbridge.log
           go -C apkc build -o "$RUNNER_TEMP/apkc" .
           set +e
-          APKC_JNI_DIAGNOSTICS=1 APKC_JNI_INSTRUCTION_BUDGET=20000000 /usr/bin/time -v -o evidence/godot.time timeout 300 "$RUNNER_TEMP/apkc" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/godot.json 2> evidence/godot.stderr
+          APKC_JNI_DIAGNOSTICS=1 APKC_JNI_INSTRUCTION_BUDGET=100000000 /usr/bin/time -v -o evidence/godot.time timeout 300 "$RUNNER_TEMP/apkc" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/godot.json 2> evidence/godot.stderr
           rc=$?
           set -e
           echo "$rc" > evidence/godot.exit
