@@ -213,10 +213,10 @@ func TestN7CompiledSIMD(t *testing.T) {
 		}
 		want = append(want, byte(n))
 	}
-	if len(want) != 288 {
+	if len(want) != 432 {
 		t.Fatalf("want length=%d", len(want))
 	}
-	out, e := g.allocate(288)
+	out, e := g.allocate(432)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -242,7 +242,7 @@ func TestN7CompiledSIMD(t *testing.T) {
 	if _, e = g.Call(img.ExportedSymbols["n7_vectors"], []uint64{out, a, b}, nil); e != nil {
 		t.Fatal(e)
 	}
-	actual := make([]byte, 288)
+	actual := make([]byte, 432)
 	if e = g.memory.Read(out, actual); e != nil {
 		t.Fatal(e)
 	}
@@ -260,7 +260,7 @@ func TestN7CompiledSIMD(t *testing.T) {
 			t.Fatal("QEMU output differs")
 		}
 	}
-	t.Logf("JNI=42; 18 SIMD blocks, 288 verified bytes, %d instructions in assembly probe", g.InstructionCount())
+	t.Logf("JNI=42; 27 SIMD blocks, 432 verified bytes, %d instructions in assembly probe", g.InstructionCount())
 }
 
 func TestN7RealBionicSyscall(t *testing.T) {
@@ -302,5 +302,129 @@ func TestN7RealBionicSyscall(t *testing.T) {
 	}
 	if _, e = g.Call(entry, []uint64{0x7fffffff}, nil); e == nil {
 		t.Fatal("unsupported syscall did not trap")
+	}
+}
+
+func TestN7NativeTLSDescriptor(t *testing.T) {
+	dir := os.Getenv("APKC_N7_FIXTURES")
+	if dir == "" {
+		t.Skip("set N7 compiled fixtures")
+	}
+	data, e := os.ReadFile(filepath.Join(dir, "libn7tls.so"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	data2, e := os.ReadFile(filepath.Join(dir, "libn7tls2.so"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	// The API26 profile and plain process linker must not pretend to support API29 TLS.
+	if _, e = Load(data, nil); e == nil || !strings.Contains(e.Error(), "PT_TLS") {
+		t.Fatalf("generic loader accepted unsupported TLS: %v", e)
+	}
+	old, e := NewGuest(26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = old.LoadLibrary("libn7tls.so", data); e == nil || len(old.loaded) != 0 {
+		t.Fatalf("API26 accepted TLS: %v", e)
+	}
+	g, e := NewGuest(29)
+	if e != nil {
+		t.Fatal(e)
+	}
+	img, v, e := g.LoadLibrary("libn7tls.so", data)
+	if e != nil || v != 0x10006 {
+		t.Fatalf("native TLS constructor: %#x %v", v, e)
+	}
+	if img.nativeTLS == nil || img.Relocations.TLSDesc < 2 {
+		t.Fatal("no native TLS descriptors")
+	}
+	call := func(img *Image, name string) uint64 {
+		t.Helper()
+		v, e := g.Call(img.ExportedSymbols[name], nil, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return v
+	}
+	for _, want := range []uint64{42, 44} {
+		if got := call(img, "n7_tls_probe"); got != want {
+			t.Fatalf("TLS result=%d want=%d", got, want)
+		}
+	}
+	addr := call(img, "n7_tls_address")
+	zero := call(img, "n7_tls_zeroaddr")
+	if addr%64 != 0 || zero <= addr || zero-addr >= img.nativeTLS.memsz {
+		t.Fatalf("TLS offsets %#x %#x", addr, zero)
+	}
+	img2, _, e := g.loadLibraryResolved("libn7tls2.so", data2, nil, false, false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if call(img2, "n7_tls_probe") != 42 || call(img, "n7_tls_probe") != 46 {
+		t.Fatal("TLS modules alias")
+	}
+	addr2 := call(img2, "n7_tls_address")
+	if addr == addr2 {
+		t.Fatal("TLS modules share address")
+	}
+	for descriptor := range img.nativeTLS.descriptors {
+		if e = g.memory.WriteUint(descriptor, 8, 0); e == nil {
+			t.Fatal("TLSDESC not protected by RELRO")
+		}
+	}
+	if _, e = g.Call(g.stubs[guestTLSDescName], []uint64{addr}, nil); e == nil {
+		t.Fatal("unregistered TLS descriptor accepted")
+	}
+	if e = g.unloadLibrary("libn7tls2.so"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = g.memory.ReadUint(addr2, 8); e == nil {
+		t.Fatal("TLS block retained after unmap")
+	}
+	img2, _, e = g.loadLibraryResolved("libn7tls2.so", data2, nil, false, false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if call(img2, "n7_tls_probe") != 42 {
+		t.Fatal("TLS reloaded with stale state")
+	}
+	t.Logf("native ELF TLSDESC: %d descriptors, initialized tdata=%d bytes tbss=%d bytes, two independent modules, reload resets state", img.Relocations.TLSDesc, img.nativeTLS.filesz, img.nativeTLS.memsz-img.nativeTLS.filesz)
+}
+
+func TestN7MalformedTLS(t *testing.T) {
+	dir := os.Getenv("APKC_N7_FIXTURES")
+	if dir == "" {
+		t.Skip("set N7 compiled fixtures")
+	}
+	data, e := os.ReadFile(filepath.Join(dir, "libn7tls.so"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	phoff := binary.LittleEndian.Uint64(data[32:])
+	entsz := uint64(binary.LittleEndian.Uint16(data[54:]))
+	count := uint64(binary.LittleEndian.Uint16(data[56:]))
+	var pos uint64
+	for i := uint64(0); i < count; i++ {
+		off := phoff + i*entsz
+		if binary.LittleEndian.Uint32(data[off:]) == uint32(elf.PT_TLS) {
+			pos = off
+			break
+		}
+	}
+	if pos == 0 {
+		t.Fatal("missing PT_TLS")
+	}
+	for _, tc := range []struct{ field, value uint64 }{{48, 3}, {48, 8192}, {40, 1 << 21}, {32, 1 << 22}, {8, ^uint64(0)}} {
+		b := append([]byte(nil), data...)
+		binary.LittleEndian.PutUint64(b[pos+tc.field:], tc.value)
+		g, e := NewGuest(29)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, _, e = g.LoadLibrary("libn7tls.so", b); e == nil || len(g.loaded) != 0 {
+			t.Fatalf("malformed TLS accepted field=%d value=%d", tc.field, tc.value)
+		}
 	}
 }
