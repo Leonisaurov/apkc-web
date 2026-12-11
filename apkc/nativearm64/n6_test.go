@@ -344,3 +344,31 @@ func TestN6CompiledEmulatedTLS(t *testing.T) {
 	}
 	t.Logf("real compiled emutls ELF, constructor + JNI returned 42 then 43, %d TLS objects, %d instructions in last call", len(g.emulatedTLS), g.InstructionCount())
 }
+
+func TestN6DataMemoryBarrier(t *testing.T) {
+	// A compiled protobuf initializer uses DMB ISH. Store and read on either
+	// side of each valid DMB domain/access option in the serial guest.
+	for _, option := range []uint32{1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15} {
+		words := []uint32{0xf9000020, 0xd50330bf | option<<8, 0xf9400020, 0xd65f03c0}
+		var code [16]byte
+		for i, w := range words {
+			binary.LittleEndian.PutUint32(code[i*4:], w)
+		}
+		m := NewMemory()
+		if e := m.Map(0x1000, code[:]); e != nil {
+			t.Fatal(e)
+		}
+		if e := m.Map(0x3000, make([]byte, 8)); e != nil {
+			t.Fatal(e)
+		}
+		c := NewCPU(m)
+		v, e := c.Call(0x1000, 0x1010, 0x8000, []uint64{42, 0x3000}, nil)
+		if e != nil || v != 42 {
+			t.Fatalf("DMB option=%d %d %v", option, v, e)
+		}
+	}
+	c := NewCPU(NewMemory())
+	if _, e := c.exec(0xd50330bf, "DMB", 0x1000); e == nil {
+		t.Fatal("accepted reserved barrier option")
+	}
+}
