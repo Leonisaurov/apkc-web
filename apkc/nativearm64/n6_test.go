@@ -97,3 +97,98 @@ func TestN6RealProfileTrace(t *testing.T) {
 		t.Logf("TRACE %d %s", i, ring[i%capacity])
 	}
 }
+
+func TestN6HeapCABI(t *testing.T) {
+	g, e := NewGuest(26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	call := func(name string, args ...uint64) uint64 {
+		t.Helper()
+		v, e := g.Call(g.stub(name), args, nil)
+		if e != nil {
+			t.Fatalf("%s: %v", name, e)
+		}
+		return v
+	}
+	a, b := call("malloc", 0), call("calloc", 0, 32)
+	if a == 0 || b == 0 || a == b || g.heapAllocs[a] < 16 || g.heapAllocs[b] < 16 {
+		t.Fatalf("zero blocks %#x %#x", a, b)
+	}
+	call("free", a)
+	call("free", b)
+	p := call("malloc", 64)
+	if e = g.memory.WriteUint(p, 8, 0x1122334455667788); e != nil {
+		t.Fatal(e)
+	}
+	if q := call("realloc", p, ^uint64(0)); q != 0 {
+		t.Fatalf("oversize realloc %#x", q)
+	}
+	if v, e := g.memory.ReadUint(p, 8); e != nil || v != 0x1122334455667788 || g.heapAllocs[p] != 64 {
+		t.Fatalf("failed realloc lost payload %#x %v", v, e)
+	}
+	if n, e := g.memory.ReadUint(g.errnoAddress, 4); e != nil || n != 12 {
+		t.Fatalf("errno %d %v", n, e)
+	}
+	if q := call("calloc", ^uint64(0), 2); q != 0 {
+		t.Fatalf("overflow calloc %#x", q)
+	}
+	q := call("realloc", p, 2<<20)
+	if q == 0 || g.heapAllocs[p] != 0 {
+		t.Fatalf("realloc %#x", q)
+	}
+	if v, e := g.memory.ReadUint(q, 8); e != nil || v != 0x1122334455667788 {
+		t.Fatalf("realloc lost payload %#x %v", v, e)
+	}
+	call("free", q)
+	r := call("calloc", 2, 1<<20)
+	if r == 0 {
+		t.Fatal("calloc >1MiB failed")
+	}
+	for _, off := range []uint64{0, 4095, 4096, (2 << 20) - 8} {
+		if v, e := g.memory.ReadUint(r+off, 8); e != nil || v != 0 {
+			t.Fatalf("calloc not zero at %d: %#x %v", off, v, e)
+		}
+	}
+	call("free", r)
+	t.Log("zero-sized allocations unique; ENOMEM and overflow; failed realloc preserves contents; 2MiB calloc cleared reused data")
+}
+
+// Reproduce the exact UDIV/MSUB remainder from libandroidfw's hash table.
+// MSUB X11,X13,X20,X11 yielded -4 instead of 4 on N5.
+func TestN6MultiplySubtract(t *testing.T) {
+	cases := []struct {
+		name                   string
+		word                   uint32
+		left, right, acc, want uint64
+	}{
+		{"original MSUB", 0x9b008000, 0x1379cccc, 5, 0x61610000, 4},
+		{"MSUB x", 0x9b008000, 7, 9, 100, 37},
+		{"MSUB w", 0x1b008000, 7, 9, 100, 37},
+		{"MSUB wraps", 0x9b008000, 7, 9, 2, ^uint64(60)},
+		{"MSUB w wraps", 0x1b008000, 7, 9, 2, 0xffffffc3},
+		{"MADD x", 0x9b000000, 7, 9, 100, 163},
+		{"MADD w wraps", 0x1b000000, 0xffffffff, 2, 7, 5},
+		{"SMSUBL signed", 0x9b208000, 0xffffffff, 5, 100, 105},
+		{"SMADDL signed", 0x9b200000, 0xffffffff, 5, 100, 95},
+		{"UMSUBL unsigned", 0x9ba08000, 0xffffffff, 5, 0x500000000, 5},
+		{"UMADDL unsigned", 0x9ba00000, 0xffffffff, 5, 100, 0x50000005f},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// destination X0/W0, operand registers 1,2, accumulator 3
+			var code [8]byte
+			binary.LittleEndian.PutUint32(code[:4], tc.word|(2<<16)|(3<<10)|(1<<5))
+			binary.LittleEndian.PutUint32(code[4:], 0xd65f03c0)
+			m := NewMemory()
+			if e := m.Map(0x1000, code[:]); e != nil {
+				t.Fatal(e)
+			}
+			c := NewCPU(m)
+			v, e := c.Call(0x1000, 0x1008, 0x8000, []uint64{0, tc.left, tc.right, tc.acc}, nil)
+			if e != nil || v != tc.want {
+				t.Fatalf("got %#x want %#x err %v", v, tc.want, e)
+			}
+		})
+	}
+}
