@@ -57,6 +57,21 @@ jobs:
           # Flex's reentrant Bison bridge requires these names; they refer to the actual generated C++ parser types.
           p.write_text(s.replace(anchor,anchor+'\n#ifndef YYSTYPE\n#define YYSTYPE yy::parser::semantic_type\n#endif\n#ifndef YYLTYPE\n#define YYLTYPE yy::parser::location_type\n#endif'))
           PY
+          # FQName's namespace-scope regexes were initialized after gIBaseFqName in the monolithic host link.
+          # Function-local static construction preserves the exact patterns and removes cross-TU initialization order.
+          python3 - <<'PY'
+          import pathlib,re
+          p=pathlib.Path("utils/FQName.cpp")
+          s=p.read_text()
+          pattern=r'^static const std::regex (kRE(?:[1-8]|Ver))\((.*)\);$'
+          names=re.findall(pattern,s,re.M)
+          assert len(names)==9
+          s=re.sub(pattern,lambda m:"static const std::regex& "+m[1]+"() { static const std::regex value("+m[2]+"); return value; }",s,flags=re.M)
+          s,n=re.subn(r'(\bstd::regex_match\([^\n]*,\s*)(kRE(?:[1-8]|Ver))(\))',r'\1\2()\3',s)
+          assert n==9
+          p.write_text(s)
+          PY
+          git diff -- utils/FQName.cpp > "$E/fqname-init.patch"
           git diff > "$E/host-compat.patch"
           flex --header-file="$T/generated/hidl-gen_l.h" -o "$T/generated/hidl-gen_l.cpp" hidl-gen_l.ll > "$E/flex.log" 2>&1
           files=(Annotation.cpp ArrayType.cpp CompoundType.cpp ConstantExpression.cpp DeathRecipientType.cpp EnumType.cpp HandleType.cpp HidlTypeAssertion.cpp Interface.cpp MemoryType.cpp Method.cpp NamedType.cpp PointerType.cpp FmqType.cpp RefType.cpp ScalarType.cpp Scope.cpp StringType.cpp Type.cpp TypeDef.cpp VectorType.cpp Coordinator.cpp generateCpp.cpp generateCppImpl.cpp generateJava.cpp generateVts.cpp AST.cpp Hash.cpp main.cpp utils/FQName.cpp utils/Formatter.cpp utils/StringHelper.cpp "$T/generated/hidl-gen_y.cpp" "$T/generated/hidl-gen_l.cpp")
@@ -87,6 +102,9 @@ jobs:
           fi
           set -e
           cat "$E/generation-status.txt"
+          awk '$3 != 0 { bad=1 } END {exit bad}' "$E/generation-status.txt"
+          # Invalid package must fail; a successful run would indicate lost validation.
+          if "$T/hidl-gen" -o "$E/invalid" -L c++-headers -r android.hidl:system/libhidl/transport 'android.hidl.base@x.0' > "$E/negative-fqname.log" 2>&1; then exit 1; fi
           (cd "$E/generated"; find . -type f -print0 | sort -z | xargs -0 -r sha256sum) > "$E/generated.sha256"
           test -s "$E/generated.sha256"
           for p in android/hidl/base/1.0/types.cpp android/hidl/base/1.0/BaseAll.cpp android/hidl/manager/1.0/ServiceManagerAll.cpp android/hidl/manager/1.0/ServiceNotificationAll.cpp android/hidl/base/1.0/IBase.h android/hidl/manager/1.0/IServiceManager.h; do test -s "$E/generated/$p"; done
