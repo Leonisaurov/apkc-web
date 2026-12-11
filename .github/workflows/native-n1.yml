@@ -1,4 +1,4 @@
-name: Native ARM64 N2
+name: Native ARM64 N3
 on:
   push:
     branches: [chatgpt/native-development]
@@ -52,12 +52,29 @@ jobs:
           echo "APKC_LARGE_ELF_FIXTURE=$RUNNER_TEMP/liblarge.so" >> "$GITHUB_ENV"
           sh apkc/nativearm64/testdata/n2-build.sh "$RUNNER_TEMP/n2-fixtures" | tee evidence/n2-fixture.log
           echo "APKC_N2_FIXTURES=$RUNNER_TEMP/n2-fixtures" >> "$GITHUB_ENV"
+      - name: N3 fixtures and real Android Bionic / Termux corpus
+        run: |
+          set -euo pipefail
+          sh apkc/nativearm64/testdata/n3-build.sh "$RUNNER_TEMP/n3-fixtures" | tee evidence/n3-fixture.log
+          echo "APKC_N3_FIXTURES=$RUNNER_TEMP/n3-fixtures" >> "$GITHUB_ENV"
+          curl -fsSL --retry 2 https://dl.google.com/android/repository/build-tools_r34-linux.zip -o "$RUNNER_TEMP/bt34.zip"
+          unzip -q "$RUNNER_TEMP/bt34.zip" 'android-14/renderscript/lib/intermediates/arm64-v8a/*' -d "$RUNNER_TEMP/bt34"
+          B="$RUNNER_TEMP/bt34/android-14/renderscript/lib/intermediates/arm64-v8a"
+          echo "dba9e91341c1ac3213f939e8ea796c2ef08e8ceb8c46a2c33919902b7bdf66f6  $B/libc.so" | sha256sum -c -
+          echo "06058af55fc85804d8a5f9b7b38ef726e22953e0a79b3b59cbcfad490872da85  $B/libm.so" | sha256sum -c -
+          echo "APKC_ANDROID_BIONIC_LIBC_FIXTURE=$B/libc.so" >> "$GITHUB_ENV"
+          echo "APKC_N3_LIBM_FIXTURE=$B/libm.so" >> "$GITHUB_ENV"
+          curl -fsSL --retry 2 'https://github.com/termux/termux-app/releases/download/v0.118.3/termux-app_v0.118.3+github-debug_arm64-v8a.apk' -o "$RUNNER_TEMP/termux.apk"
+          echo "72fdb596045116bf5ba1b5bdf5b26fddb9acc0bd074ad9f2da9eb0ae85e83a4e  $RUNNER_TEMP/termux.apk" | sha256sum -c -
+          python3 tools/nativeprofile/extract-termux.py "$RUNNER_TEMP/termux.apk" "$RUNNER_TEMP/termux" | tee evidence/termux-corpus.log
+          echo "APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE=$RUNNER_TEMP/termux/update-alternatives" >> "$GITHUB_ENV"
+          echo "APKC_TERMUX_ELF_FIXTURE=$RUNNER_TEMP/termux/libtermux.so" >> "$GITHUB_ENV"
       - name: ARM64 ELF and JNI, Go and WASM
         run: |
           set -o pipefail
           cd apkc
           go test -count=1 -v ./nativearm64 | tee ../evidence/native.log
-          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2)' ./nativearm64 | tee ../evidence/native-wasm.log
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
           go test -count=1 -v -run '^TestN1NativeAPK' . | tee ../evidence/extraction.log
       - name: Compile native and WASM
         run: |
@@ -98,7 +115,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n2-evidence
+          name: native-n3-evidence
           path: evidence/
   browser:
     runs-on: ubuntu-latest
@@ -154,5 +171,34 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n2-browser
+          name: native-n3-browser
+          path: evidence/
+  system-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache-dependency-path: apkc/go.sum
+      - name: Recover official API 26 ARM64 system image and inventory closure
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils
+          bash tools/nativeprofile/acquire-api26.sh "$RUNNER_TEMP/api26" 2>&1 | tee evidence/acquire.log
+          cp "$RUNNER_TEMP/api26/"{source-url.txt,source.sha256,build.prop,debugfs.log} evidence/
+          python3 tools/nativeprofile/pack.py "$RUNNER_TEMP/api26/extracted/lib64" "$RUNNER_TEMP/profile.zip" --source "$(cat evidence/source-url.txt)" --inventory evidence/profile-inventory.json --allow-incomplete
+          echo "APKC_N3_REAL_PROFILE=$RUNNER_TEMP/profile.zip" >> "$GITHUB_ENV"
+      - name: Diagnostic real service linkage (does not assert service functions)
+        run: |
+          set -o pipefail
+          cd apkc
+          go test -count=1 -v -run '^TestN3ProfileFromSystemImage$' ./nativearm64 | tee ../evidence/real-services.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-n3-system-image
           path: evidence/
