@@ -167,8 +167,34 @@ jobs:
             timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$T/root/system/lib64" "$T/tls-probe" > "$E/tls-probe.stdout" 2>"$E/tls-probe.stderr"
             rc=$?; set -e; echo "$rc" > "$E/tls-probe.status"
           fi
-          # Do not mark complete libc as validated if the full link was not possible.
-          test -s "$E/libc.so" && test -s "$E/tls-probe.status" && grep -qx 0 "$E/tls-probe.status"
+          cp tools/aosp-runtime-l4-2/runtime-probe.c "$E/"
+          O="$T/root/system/lib64"
+          set +e
+          "$CC" -O0 -D_GNU_SOURCE -DALLOCATOR_ONLY -fno-builtin -Wl,--gc-sections "$E/runtime-probe.c" "$T/out/libjemalloc.a" "$T/out/libc_bionic_ndk.a" -o "$T/allocator-probe" > "$E/allocator-probe.link.log" 2>&1
+          rc=$?
+          echo "$rc" > "$E/allocator-probe.link-status"
+          if test "$rc" = 0; then
+            readelf -Ws "$T/allocator-probe" > "$E/allocator-probe.symbols"
+            timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$O" "$T/allocator-probe" > "$E/allocator-probe.stdout" 2>"$E/allocator-probe.stderr"
+            echo "$?" > "$E/allocator-probe.status"
+          fi
+          "$CC" -O0 -D_GNU_SOURCE -fno-builtin "$E/runtime-probe.c" -ldl -o "$T/libc-probe" > "$E/libc-probe.link.log" 2>&1
+          rc=$?
+          echo "$rc" > "$E/libc-probe.link-status"
+          if test "$rc" = 0; then
+            timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$O" "$T/libc-probe" > "$E/libc-original.stdout" 2>"$E/libc-original.stderr"
+            echo "$?" > "$E/libc-original.status"
+            if test -s "$E/libc.so"; then
+              mkdir -p "$T/only-libc"; cp "$E/libc.so" "$T/only-libc/"
+              timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$T/only-libc:$O" "$T/libc-probe" only-libc > "$E/libc-probe.stdout" 2>"$E/libc-probe.stderr"
+              echo "$?" > "$E/libc-probe.status"
+              diff -u "$E/libc-original.stdout" "$E/libc-probe.stdout" > "$E/libc-probe.diff"
+              echo "$?" > "$E/libc-probe.diff-status"
+            fi
+          fi
+          set -e
+          # No green verdict until candidate actually runs, matches oracle, and provenance probe confirms replacement.
+          test -s "$E/libc.so" && grep -qx 0 "$E/tls-probe.status" && grep -qx 0 "$E/allocator-probe.status" && grep -qx 0 "$E/libc-original.status" && grep -qx 0 "$E/libc-probe.status" && grep -qx 0 "$E/libc-probe.diff-status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
