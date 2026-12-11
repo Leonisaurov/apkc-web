@@ -54,6 +54,8 @@ jobs:
           grep -q aplicaColoresVistaD17 emulator-n1/preview.go
           grep -q 'func (f filesystemVirtualDalvik) Readlink' emulator-n1/previewvirtualfs.go
           git -C emulator-n1 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n10-companion-test.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n10-companion-test.patch"
           sh tools/materializar-emulador.sh . emulator-n1
           mkdir -p studio/apkc-emulador evidence
           cp emulator-n1/rom.json studio/apkc-emulador/
@@ -302,6 +304,8 @@ jobs:
           grep -q aplicaColoresVistaD17 emulator-d16/preview.go
           grep -q 'func (f filesystemVirtualDalvik) Readlink' emulator-d16/previewvirtualfs.go
           git -C emulator-d16 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n10-companion-test.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n10-companion-test.patch"
           sh tools/materializar-emulador.sh . emulator-d16
           curl -fsSL --retry 3 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
           echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -

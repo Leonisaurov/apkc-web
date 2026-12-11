@@ -1,0 +1,45 @@
+--- a/preview_native_test.go
++++ b/preview_native_test.go
+@@ -6976,6 +6976,31 @@
+ 
+ func TestGuestBindsKnownDeferredImportToFailClosedTrap(t *testing.T) {
+ 	const library = "libndk_consumer.so"
++	data := elfNativeDependencyFixture("libstdc++.so", "Java_fixture_Ndk_answer", "abort")
++	guest, err := nativearm64.NewGuest(34)
++	if err != nil {
++		t.Fatal(err)
++	}
++	image, _, err := guest.LoadLibraryWithResolver(library, data, func(name string) ([]byte, error) {
++		if name != "libstdc++.so" {
++			t.Fatalf("requested dependency=%q, want libstdc++.so", name)
++		}
++		return nil, os.ErrNotExist
++	})
++	if err != nil {
++		t.Fatalf("known deferred Bionic imports should link: %v", err)
++	}
++	entry := image.ExportedSymbols["Java_fixture_Ndk_answer"]
++	if entry == 0 {
++		t.Fatal("fixture export is missing")
++	}
++	if _, err := guest.Call(entry, nil, nil); err == nil || !strings.Contains(err.Error(), `unimplemented guest import "abort"`) {
++		t.Fatalf("deferred import execution error=%v, want an explicit abort trap", err)
++	}
++}
++
++func TestGuestBindsPthreadCreateAndRejectsNullArguments(t *testing.T) {
++	const library = "libndk_consumer.so"
+ 	data := elfNativeDependencyFixture("libstdc++.so", "Java_fixture_Ndk_answer", "pthread_create")
+ 	guest, err := nativearm64.NewGuest(34)
+ 	if err != nil {
+@@ -6994,8 +7019,8 @@
+ 	if entry == 0 {
+ 		t.Fatal("fixture export is missing")
+ 	}
+-	if _, err := guest.Call(entry, nil, nil); err == nil || !strings.Contains(err.Error(), `unimplemented guest import "pthread_create"`) {
+-		t.Fatalf("deferred import execution error=%v, want an explicit pthread_create trap", err)
++	if v, err := guest.Call(entry, nil, nil); err != nil || v != 22 {
++		t.Fatalf("pthread_create(null) = %d, error=%v; want EINVAL", v, err)
+ 	}
+ }
+ 
