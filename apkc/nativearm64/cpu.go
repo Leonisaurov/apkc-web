@@ -1108,28 +1108,33 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		write(rd, high, 64)
 		return true, nil
 	}
-	if w&0x1f000000 == 0x1b000000 { // MADD / MSUB and MUL alias
+	// A64 integer multiply-accumulate: MSUB is Ra - Rn*Rm, not its inverse.
+	// Long variants take two W registers and a full-width X accumulator.
+	switch op {
+	case "MADD", "MSUB", "MUL", "MNEG", "SMADDL", "SMSUBL", "SMULL", "SMNEGL", "UMADDL", "UMSUBL", "UMULL", "UMNEGL":
 		accumulator := int((w >> 10) & 31)
 		left, right := readX(rn), readX(rm)
-		if width == 32 {
+		switch op {
+		case "SMADDL", "SMSUBL", "SMULL", "SMNEGL":
+			left, right = uint64(int64(int32(left))), uint64(int64(int32(right)))
+			width = 64
+		case "UMADDL", "UMSUBL", "UMULL", "UMNEGL":
 			left, right = uint64(uint32(left)), uint64(uint32(right))
+			width = 64
+		default:
+			if width == 32 {
+				left, right = uint64(uint32(left)), uint64(uint32(right))
+			}
+		}
+		acc := readX(accumulator)
+		if width == 32 {
+			acc = uint64(uint32(acc))
 		}
 		value := left * right
-		subtract := w&(1<<15) != 0
-		if accumulator == 31 {
-			if subtract { // MNEG alias: 0 - (left * right).
-				value = 0 - value
-			}
+		if w&(1<<15) != 0 {
+			value = acc - value
 		} else {
-			acc := readX(accumulator)
-			if width == 32 {
-				acc = uint64(uint32(acc))
-			}
-			if subtract {
-				value -= acc
-			} else {
-				value += acc
-			}
+			value = acc + value
 		}
 		write(rd, value, width)
 		return true, nil
