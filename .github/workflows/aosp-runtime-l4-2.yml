@@ -72,11 +72,22 @@ jobs:
           test -n "$GEN"; test -n "$HDR"
           cp "$GEN" "$T/generated/fs_config_generator.py"
           cp "$HDR" "$E/android_filesystem_config.h"
-          if ! python3 "$T/generated/fs_config_generator.py" aidarray "$HDR" > "$T/generated/generated_android_ids.h" 2>"$E/id-generator-first.log"; then
-            python3 -m lib2to3 -w -n "$T/generated/fs_config_generator.py" > "$E/id-generator-2to3.log" 2>&1
-            python3 "$T/generated/fs_config_generator.py" aidarray "$HDR" > "$T/generated/generated_android_ids.h"
+          cp "$GEN" "$E/fs_config_generator.original.py"
+          set +e
+          /usr/bin/python3 "$T/generated/fs_config_generator.py" aidarray "$HDR" > "$T/generated/generated_android_ids.h" 2>"$E/id-generator-first.log"
+          rc=$?
+          if test "$rc" != 0; then
+            sudo apt-get install -y -qq python3-lib2to3 > "$E/id-generator-install.log" 2>&1
+            /usr/bin/python3 -m lib2to3 -w -n "$T/generated/fs_config_generator.py" > "$E/id-generator-2to3.log" 2>&1
+            /usr/bin/python3 "$T/generated/fs_config_generator.py" aidarray "$HDR" > "$T/generated/generated_android_ids.h" 2>"$E/id-generator-second.log"
+            rc=$?
           fi
-          test -s "$T/generated/generated_android_ids.h"
+          set -e
+          echo "$rc" > "$E/id-generator.status"
+          if test "$rc" != 0 || ! test -s "$T/generated/generated_android_ids.h"; then
+            rm -f "$T/generated/generated_android_ids.h"
+            echo "Generator failed: dependent objects must fail, other module builds continue."
+          fi
           cp "$T/generated/"* "$E/"
           python3 - <<'PY'
           import os,pathlib
