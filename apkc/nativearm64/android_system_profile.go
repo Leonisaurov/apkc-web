@@ -3,7 +3,9 @@ package nativearm64
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"debug/elf"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -21,10 +23,13 @@ const MaxAndroidGuestSystemProfileArchiveBytes = processMaxMappedBytes + (1 << 2
 const androidGuestSystemProfileManifestBytes = 64 << 10
 
 type androidGuestSystemProfileArchiveManifest struct {
-	Version   int      `json:"version"`
-	APILevel  int      `json:"apiLevel"`
-	ABI       string   `json:"abi"`
-	Libraries []string `json:"libraries"`
+	Version          int               `json:"version"`
+	APILevel         int               `json:"apiLevel"`
+	ABI              string            `json:"abi"`
+	Libraries        []string          `json:"libraries"`
+	PrivateLibraries []string          `json:"privateLibraries,omitempty"`
+	SHA256           map[string]string `json:"sha256,omitempty"`
+	Source           string            `json:"source,omitempty"`
 }
 
 // NewAndroidGuestSystemProfileFromArchive reads the versioned ZIP package used by `apkc preview
@@ -71,7 +76,7 @@ func NewAndroidGuestSystemProfileFromArchive(data []byte) (*AndroidGuestSystemPr
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return nil, fmt.Errorf("Android system profile manifest has trailing data")
 	}
-	if manifest.Version != 1 {
+	if manifest.Version != 1 && manifest.Version != 2 {
 		return nil, fmt.Errorf("Android system profile archive version %d is unsupported", manifest.Version)
 	}
 	if len(manifest.Libraries) == 0 || len(manifest.Libraries) > processMaxLibraries {
@@ -82,10 +87,25 @@ func NewAndroidGuestSystemProfileFromArchive(data []byte) (*AndroidGuestSystemPr
 		return nil, fmt.Errorf("Android system profile archive has %d files for %d declared libraries",
 			len(entries)-1, len(manifest.Libraries))
 	}
+	private := make(map[string]bool, len(manifest.PrivateLibraries))
+	if manifest.Version == 1 && (len(manifest.PrivateLibraries) > 0 || len(manifest.SHA256) > 0 || manifest.Source != "") {
+		return nil, fmt.Errorf("version 1 profile cannot declare version 2 metadata")
+	}
+	if manifest.Version == 2 {
+		if manifest.Source == "" || len(manifest.Source) > 2048 || len(manifest.SHA256) != len(manifest.Libraries) {
+			return nil, fmt.Errorf("version 2 profile requires source and one SHA-256 per library")
+		}
+		for _, name := range manifest.PrivateLibraries {
+			if !validProfileSONAME(name) || isGuestSystemLibrary(name) || private[name] {
+				return nil, fmt.Errorf("invalid or duplicate private library %q", name)
+			}
+			private[name] = true
+		}
+	}
 	libraries := make(map[string][]byte, len(manifest.Libraries))
 	var profileBytes uint64
 	for _, soname := range manifest.Libraries {
-		if !isGuestSystemLibrary(soname) {
+		if !isGuestSystemLibrary(soname) && !private[soname] {
 			return nil, fmt.Errorf("%q is not an allowed Android system library SONAME", soname)
 		}
 		if _, exists := libraries[soname]; exists {
@@ -104,6 +124,13 @@ func NewAndroidGuestSystemProfileFromArchive(data []byte) (*AndroidGuestSystemPr
 		if err != nil {
 			return nil, fmt.Errorf("read Android system library %s: %w", soname, err)
 		}
+		if manifest.Version == 2 {
+			expected, err := hex.DecodeString(manifest.SHA256[soname])
+			digest := sha256.Sum256(library)
+			if err != nil || !bytes.Equal(expected, digest[:]) {
+				return nil, fmt.Errorf("SHA-256 mismatch for system library %s", soname)
+			}
+		}
 		libraries[soname] = library
 	}
 	for name := range entries {
@@ -117,7 +144,18 @@ func NewAndroidGuestSystemProfileFromArchive(data []byte) (*AndroidGuestSystemPr
 			return nil, fmt.Errorf("Android system profile archive has undeclared entry %q", name)
 		}
 	}
-	return newAndroidGuestSystemProfile(manifest.APILevel, manifest.ABI, libraries, false)
+	for name := range private {
+		if _, ok := libraries[name]; !ok {
+			return nil, fmt.Errorf("private library %s is not declared in libraries", name)
+		}
+	}
+	profile, err := newAndroidGuestSystemProfileWithPrivate(manifest.APILevel, manifest.ABI, libraries, false, private)
+	if err != nil {
+		return nil, err
+	}
+	profile.version = manifest.Version
+	profile.source = manifest.Source
+	return profile, nil
 }
 
 func validateAndroidSystemProfileArchiveSize(size uint64) error {
@@ -165,6 +203,9 @@ type AndroidGuestSystemProfile struct {
 	apiLevel  int
 	abi       string
 	libraries map[string][]byte
+	private   map[string]bool
+	version   int
+	source    string
 }
 
 // NewAndroidGuestSystemProfile validates and copies system libraries for a specific Android
@@ -174,6 +215,9 @@ func NewAndroidGuestSystemProfile(apiLevel int, abi string, libraries map[string
 }
 
 func newAndroidGuestSystemProfile(apiLevel int, abi string, libraries map[string][]byte, copyData bool) (*AndroidGuestSystemProfile, error) {
+	return newAndroidGuestSystemProfileWithPrivate(apiLevel, abi, libraries, copyData, nil)
+}
+func newAndroidGuestSystemProfileWithPrivate(apiLevel int, abi string, libraries map[string][]byte, copyData bool, private map[string]bool) (*AndroidGuestSystemProfile, error) {
 	if apiLevel < 21 || apiLevel > 100 {
 		return nil, fmt.Errorf("Android system profile API level %d is outside the supported range 21..100", apiLevel)
 	}
@@ -189,7 +233,7 @@ func newAndroidGuestSystemProfile(apiLevel int, abi string, libraries map[string
 	owned := make(map[string][]byte, len(libraries))
 	var profileBytes uint64
 	for soname, data := range libraries {
-		if !isGuestSystemLibrary(soname) {
+		if !isGuestSystemLibrary(soname) && !private[soname] {
 			return nil, fmt.Errorf("%q is not an allowed Android system library SONAME", soname)
 		}
 		if len(data) == 0 || uint64(len(data)) > MaxProcessFileBytes {
@@ -216,7 +260,7 @@ func newAndroidGuestSystemProfile(apiLevel int, abi string, libraries map[string
 		}
 		owned[soname] = data
 	}
-	return &AndroidGuestSystemProfile{apiLevel: apiLevel, abi: abi, libraries: owned}, nil
+	return &AndroidGuestSystemProfile{apiLevel: apiLevel, abi: abi, libraries: owned, private: private, version: 1}, nil
 }
 
 // APILevel reports the Android release represented by this library set.
@@ -258,7 +302,7 @@ func (profile *AndroidGuestSystemProfile) OpenLibrary(soname string) ([]byte, er
 		return nil, fmt.Errorf("Android system profile is unavailable: %w", fs.ErrNotExist)
 	}
 	if !isGuestSystemLibrary(soname) {
-		return nil, fmt.Errorf("%q is not an Android system library SONAME", soname)
+		return nil, fmt.Errorf("%q is not a public Android system library SONAME", soname)
 	}
 	data, ok := profile.libraries[soname]
 	if !ok {
@@ -278,4 +322,64 @@ func (profile *AndroidGuestSystemProfile) LibraryNames() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// validProfileSONAME permits only a single portable library basename.
+func validProfileSONAME(name string) bool {
+	if len(name) < 7 || len(name) > 255 || !strings.HasPrefix(name, "lib") || !strings.HasSuffix(name, ".so") {
+		return false
+	}
+	for _, c := range name {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.' || c == '+') {
+			return false
+		}
+	}
+	return !strings.Contains(name, "..")
+}
+func (p *AndroidGuestSystemProfile) isPrivate(name string) bool { return p != nil && p.private[name] }
+func (p *AndroidGuestSystemProfile) strict() bool               { return p != nil && p.version == 2 }
+
+// A private system SONAME can only be selected by another system object. Callers
+// must derive requester from the mapped object or the verified dependency graph.
+func (p *AndroidGuestSystemProfile) checkAccess(requester, name string) error {
+	if p.isPrivate(name) && !p.HasLibrary(requester) {
+		return fmt.Errorf("Android private system library %s is not accessible from %s", name, requester)
+	}
+	return nil
+}
+func (p *AndroidGuestSystemProfile) resolveDependency(requester, name string) ([]byte, bool, error) {
+	if err := p.checkAccess(requester, name); err != nil {
+		return nil, true, err
+	}
+	if p == nil {
+		return nil, false, nil
+	}
+	if data, ok := p.libraries[name]; ok {
+		return data, true, nil
+	}
+	if (p.strict() && (p.HasLibrary(requester) || isGuestSystemLibrary(name))) || isGuestSystemLibrary(name) {
+		return nil, true, fmt.Errorf("Android system profile %s has no %s required by %s: %w", p.Identity(), name, requester, fs.ErrNotExist)
+	}
+	return nil, false, nil
+}
+
+// Reject loading a protected SONAME under an arbitrary application filename.
+func (p *AndroidGuestSystemProfile) rejectAlias(name string, data []byte) error {
+	if p == nil {
+		return nil
+	}
+	f, err := elf.NewFile(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	names, err := f.DynString(elf.DT_SONAME)
+	if err != nil {
+		return err
+	}
+	for _, actual := range names {
+		if actual != name && (p.HasLibrary(actual) || isGuestSystemLibrary(actual)) {
+			return fmt.Errorf("ELF alias %s cannot impersonate system library %s", name, actual)
+		}
+	}
+	return nil
 }
