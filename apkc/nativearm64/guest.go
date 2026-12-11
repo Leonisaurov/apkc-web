@@ -414,6 +414,14 @@ type JNIStaticFieldAccess interface {
 	SetJNIStaticField(owner, name, signature string, value any) error
 }
 
+// GuestClass identifies an interned guest class, not a host Java class.
+type GuestClass struct{ Name string }
+
+// JNIClassLoaderAccess is an optional DEX-host adapter for existing class-loader semantics.
+type JNIClassLoaderAccess interface {
+	InvokeJNIClassLoaderMethod(owner, name, signature string, receiver any, args []any) (any, bool, error)
+}
+
 // JNIStaticFieldInitializer initializes a declaring class before its first active JNI access to a
 // static field. Hosts without class-initialization semantics can omit this optional interface.
 type JNIStaticFieldInitializer interface {
@@ -4273,8 +4281,14 @@ func (r *Guest) callInstanceMethod(c *CPU, variant string, receiverRef, methodRe
 		return nil, fmt.Errorf("JNI %s has no Java instance-method host", variant)
 	}
 	receiver, ok := r.objectRefs[receiverRef]
-	if receiverRef == 0 || !ok || receiver.identity == nil {
-		return nil, fmt.Errorf("JNI %s received null or unknown receiver %#x", variant, receiverRef)
+	var identity any
+	if ok {
+		identity = receiver.identity
+	} else if name := r.classes[receiverRef]; name != "" {
+		identity = GuestClass{Name: name}
+	}
+	if receiverRef == 0 || identity == nil {
+		return nil, fmt.Errorf("JNI %s %s.%s%s received null or unknown receiver %#x", variant, method.class, method.name, method.signature, receiverRef)
 	}
 	kinds, err := jniParameterKinds(method.signature)
 	if err != nil {
@@ -4299,7 +4313,13 @@ func (r *Guest) callInstanceMethod(c *CPU, variant string, receiverRef, methodRe
 	if err != nil {
 		return nil, fmt.Errorf("JNI %s arguments: %w", variant, err)
 	}
-	return r.instanceMethodInvoker(method.class, method.name, method.signature, receiver.identity, arguments)
+	if host, ok := r.staticFields.(JNIClassLoaderAccess); ok {
+		value, handled, err := host.InvokeJNIClassLoaderMethod(method.class, method.name, method.signature, identity, arguments)
+		if handled || err != nil {
+			return value, err
+		}
+	}
+	return r.instanceMethodInvoker(method.class, method.name, method.signature, identity, arguments)
 }
 
 func (r *Guest) newObject(c *CPU, variant string, classRef, methodRef, argumentPointer uint64) (uint64, error) {
@@ -4400,6 +4420,12 @@ func jniInstanceMethodMode(variant string) byte {
 }
 
 func (r *Guest) newInstanceMethodObjectRef(value any) (uint64, error) {
+	if class, ok := value.(GuestClass); ok {
+		if class.Name == "" {
+			return 0, fmt.Errorf("empty guest class identity")
+		}
+		return r.NewLocalRef(r.EnsureClassRef(class.Name))
+	}
 	if value == nil {
 		return 0, nil
 	}
@@ -4428,12 +4454,17 @@ func (r *Guest) validateJNIObjectMethodReturn(variant, signature string, ref uin
 	if ref == 0 {
 		return nil
 	}
-	object, ok := r.objectRefs[ref]
-	if !ok || object.identity == nil {
-		return fmt.Errorf("returned reference %#x has no runtime object", ref)
-	}
 	target := signature[close+1:]
-	source := jniObjectReferenceDescriptor(object.class)
+	var source string
+	if r.classes[ref] != "" {
+		source = "Ljava/lang/Class;"
+	} else {
+		object, ok := r.objectRefs[ref]
+		if !ok || object.identity == nil {
+			return fmt.Errorf("returned reference %#x has no runtime object", ref)
+		}
+		source = jniObjectReferenceDescriptor(object.class)
+	}
 	assignable, known := r.referenceAssignable(target, source)
 	if !known {
 		return fmt.Errorf("cannot verify that returned %s is assignable to %s", source, target)
