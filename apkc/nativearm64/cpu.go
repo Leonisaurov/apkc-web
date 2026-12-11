@@ -19,11 +19,13 @@ type Memory struct {
 }
 
 type memoryRegion struct {
-	base        uint64
-	size        uint64
-	data        []byte
-	pages       map[uint64][]byte
-	copyOnWrite bool
+	base            uint64
+	size            uint64
+	data            []byte
+	pages           map[uint64][]byte
+	copyOnWrite     bool
+	protection      uint8
+	pageProtections []uint8
 }
 
 const maxSparseMemoryResidentBytes = uint64(256 << 20)
@@ -40,6 +42,7 @@ func (m *Memory) Clone() (*Memory, error) {
 	clone := &Memory{sparseLimit: m.sparseLimit, sparseBytes: m.sparseBytes,
 		regions: append([]memoryRegion(nil), m.regions...)}
 	for i := range m.regions {
+		clone.regions[i].pageProtections = append([]uint8(nil), m.regions[i].pageProtections...)
 		if m.regions[i].pages != nil {
 			pages := make(map[uint64][]byte, len(m.regions[i].pages))
 			for offset, page := range m.regions[i].pages {
@@ -58,7 +61,7 @@ func (m *Memory) Map(base uint64, data []byte) error {
 	if err := m.checkMap(base, len(data)); err != nil {
 		return err
 	}
-	m.regions = append(m.regions, memoryRegion{base: base, size: uint64(len(data)), data: data})
+	m.regions = append(m.regions, memoryRegion{base: base, size: uint64(len(data)), data: data, protection: guestAll})
 	return nil
 }
 
@@ -72,7 +75,7 @@ func (m *Memory) Reserve(base, size uint64) error {
 	if err := m.checkMapRange(base, size); err != nil {
 		return err
 	}
-	m.regions = append(m.regions, memoryRegion{base: base, size: size, pages: make(map[uint64][]byte)})
+	m.regions = append(m.regions, memoryRegion{base: base, size: size, pages: make(map[uint64][]byte), protection: guestAll})
 	return nil
 }
 
@@ -86,6 +89,9 @@ func (m *Memory) Grow(base uint64, size int) error {
 		region := &m.regions[i]
 		if region.base != base {
 			continue
+		}
+		if region.pageProtections != nil {
+			return fmt.Errorf("protected guest region cannot grow")
 		}
 		if region.pages != nil {
 			return fmt.Errorf("sparse guest region at %#x cannot grow in place", base)
@@ -141,19 +147,19 @@ func (m *Memory) Unmap(base, size uint64) error {
 			leftEnd := base
 			if region.pages == nil {
 				left := append([]byte(nil), region.data[:int(leftEnd-region.base)]...)
-				remaining = append(remaining, memoryRegion{base: region.base, size: leftEnd - region.base, data: left})
+				remaining = append(remaining, memoryRegion{base: region.base, size: leftEnd - region.base, data: left, protection: region.protection, pageProtections: region.clippedProtections(region.base, leftEnd)})
 			} else {
 				remaining = append(remaining, memoryRegion{base: region.base, size: leftEnd - region.base,
-					pages: selectSparsePages(region.pages, region.base, leftEnd)})
+					pages: selectSparsePages(region.pages, region.base, leftEnd), protection: region.protection, pageProtections: region.clippedProtections(region.base, leftEnd)})
 			}
 		}
 		if regionEnd > end {
 			if region.pages == nil {
 				right := append([]byte(nil), region.data[int(end-region.base):]...)
-				remaining = append(remaining, memoryRegion{base: end, size: regionEnd - end, data: right})
+				remaining = append(remaining, memoryRegion{base: end, size: regionEnd - end, data: right, protection: region.protection, pageProtections: region.clippedProtections(end, regionEnd)})
 			} else {
 				remaining = append(remaining, memoryRegion{base: end, size: regionEnd - end,
-					pages: selectSparsePages(region.pages, end, regionEnd)})
+					pages: selectSparsePages(region.pages, end, regionEnd), protection: region.protection, pageProtections: region.clippedProtections(end, regionEnd)})
 			}
 		}
 	}
@@ -250,8 +256,15 @@ func (m *Memory) Covers(addr, size uint64) bool {
 }
 
 func (m *Memory) Read(addr uint64, dst []byte) error {
+	return m.readWithProtection(addr, dst, guestRead)
+}
+
+func (m *Memory) readWithProtection(addr uint64, dst []byte, permission uint8) error {
 	r, off, err := m.region(addr, len(dst))
 	if err != nil {
+		return err
+	}
+	if err := r.checkProtection(off, uint64(len(dst)), permission); err != nil {
 		return err
 	}
 	if r.pages == nil {
@@ -265,6 +278,9 @@ func (m *Memory) Read(addr uint64, dst []byte) error {
 func (m *Memory) Write(addr uint64, src []byte) error {
 	r, off, err := m.region(addr, len(src))
 	if err != nil {
+		return err
+	}
+	if err := r.checkProtection(off, uint64(len(src)), guestWrite); err != nil {
 		return err
 	}
 	if r.pages == nil {
@@ -625,7 +641,7 @@ func (c *CPU) CallWithFP(entry, stop, stackTop uint64, args []uint64, fpArgs []S
 
 func (c *CPU) step() error {
 	var b [4]byte
-	if err := c.Memory.Read(c.PC, b[:]); err != nil {
+	if err := c.Memory.readWithProtection(c.PC, b[:], guestExecute); err != nil {
 		return fmt.Errorf("fetch at %#x: %w", c.PC, err)
 	}
 	w := binary.LittleEndian.Uint32(b[:])
