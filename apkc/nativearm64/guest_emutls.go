@@ -17,7 +17,7 @@ type emutlsAllocation struct{ raw, address, size, charge uint64 }
 
 func guestRealBionicThreadImport(symbol string) bool {
 	switch symbol {
-	case "pthread_once", "pthread_cond_init", "pthread_cond_destroy", "pthread_cond_signal", "pthread_cond_broadcast":
+	case "syscall", "pthread_once", "pthread_cond_init", "pthread_cond_destroy", "pthread_cond_signal", "pthread_cond_broadcast":
 		return true
 	default:
 		return false
