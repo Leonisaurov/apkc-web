@@ -98,7 +98,7 @@ func TestN2APS2Malformed(t *testing.T) {
 	if e != nil || len(got) != 24 || binary.LittleEndian.Uint64(got) != 8 || binary.LittleEndian.Uint64(got[8:]) != 1 {
 		t.Fatalf("decode=%x err=%v", got, e)
 	}
-	for _, b := range [][]byte{[]byte("BAD!"), valid[:9], append(append([]byte(nil), valid...), 0), append([]byte("APS2"), 1, 0, 0, 3), append([]byte("APS2"), 1, 0, 1, 4), append([]byte("APS2"), 0xff, 0x7f), append([]byte("APS2"), 0x81, 0x80, 0x40, 0), append([]byte("APS2"), 1, 0, 1, 3, 0x7f, 1)} {
+	for _, b := range [][]byte{[]byte("BAD!"), valid[:9], append(append([]byte(nil), valid...), 1), append([]byte("APS2"), 1, 0, 0, 3), append([]byte("APS2"), 1, 0, 1, 4), append([]byte("APS2"), 0xff, 0x7f), append([]byte("APS2"), 0x81, 0x80, 0x40, 0), append([]byte("APS2"), 1, 0, 1, 3, 0x7f, 1)} {
 		if _, e = decodeAndroidAPS2(b); e == nil {
 			t.Fatalf("invalid APS2 accepted %x", b)
 		}
