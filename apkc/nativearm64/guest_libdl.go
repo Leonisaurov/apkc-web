@@ -253,6 +253,7 @@ func (r *Guest) unloadLibrary(name string) error {
 	if err := r.memory.Unmap(image.Base+image.MinVAddr, uint64(len(image.Memory))); err != nil {
 		return fmt.Errorf("unmap %q after dlclose: %w", name, err)
 	}
+	r.releaseEmutlsImage(image)
 	delete(r.loaded, name)
 	delete(r.libraryNeeded, name)
 	delete(r.libraryInitializers, name)
