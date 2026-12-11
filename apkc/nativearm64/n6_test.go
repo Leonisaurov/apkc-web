@@ -1,9 +1,11 @@
 package nativearm64
 
 import (
+	"debug/elf"
 	"encoding/binary"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -191,4 +193,154 @@ func TestN6MultiplySubtract(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestN6RealBionicCondition(t *testing.T) {
+	p := os.Getenv("APKC_ANDROID_BIONIC_LIBC_FIXTURE")
+	if p == "" {
+		t.Skip("set original API26 libc")
+	}
+	data, e := os.ReadFile(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	libc, e := LoadAtVersioned(data, 0x10000000, func(req ImportRequirement) (uint64, bool) { return 0x30000000, req.Library == "libdl.so" })
+	if e != nil {
+		t.Fatal(e)
+	}
+	g, e := NewGuest(26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = g.initializeBionicGuestState(); e != nil {
+		t.Fatal(e)
+	}
+	if e = g.memory.MapImage(libc); e != nil {
+		t.Fatal(e)
+	}
+	addr, e := g.allocate(64)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = g.memory.WriteUint(addr, 4, 0xdeadbeef); e != nil {
+		t.Fatal(e)
+	}
+	g.systemProfile = &AndroidGuestSystemProfile{version: 2, libraries: map[string][]byte{"libc.so": data}}
+	g.loaded["libc.so"] = libc
+	for i, name := range []string{"pthread_cond_init", "pthread_cond_signal", "pthread_cond_broadcast", "pthread_cond_destroy"} {
+		entry := libc.ExportedSymbols[name]
+		if entry == 0 {
+			t.Fatalf("missing %s", name)
+		}
+		req := ImportRequirement{Name: name, Version: "LIBC", Library: "libc.so", Type: elf.STT_FUNC}
+		resolved, ok, e := g.resolveLibraryImport(&pendingGuestLibrary{name: "libclient.so", needed: []string{"libc.so"}}, req, nil)
+		if e != nil || !ok || resolved != entry {
+			t.Fatalf("real %s not selected: %#x %v %v", name, resolved, ok, e)
+		}
+		v, e := g.Call(entry, []uint64{addr, 0}, nil)
+		if e != nil || v != 0 {
+			t.Fatalf("%s=%d %v", name, v, e)
+		}
+		state, e := g.memory.ReadUint(addr, 4)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if want := []uint64{0, 4, 8, 0xdeadc04d}[i]; state != want {
+			t.Fatalf("%s condition state %#x want %#x", name, state, want)
+		}
+		t.Logf("real %s state=%#x steps=%d", name, state, g.InstructionCount())
+	}
+	if guestRealBionicThreadImport("pthread_cond_wait") || guestRealBionicThreadImport("pthread_create") {
+		t.Fatal("blocking operations must remain unsupported")
+	}
+}
+
+func TestN6EmulatedTLS(t *testing.T) {
+	g, e := NewGuest(26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	control, e := g.allocate(64)
+	if e != nil {
+		t.Fatal(e)
+	}
+	template, e := g.allocate(16)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = g.memory.WriteUint(template, 8, 41); e != nil {
+		t.Fatal(e)
+	}
+	for off, v := range map[uint64]uint64{0: 8, 8: 64, 24: template, 32: 16, 40: 16} {
+		if e = g.memory.WriteUint(control+off, 8, v); e != nil {
+			t.Fatal(e)
+		}
+	}
+	call := func(control uint64) uint64 {
+		t.Helper()
+		p, e := g.Call(g.stub("__emutls_get_address"), []uint64{control}, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return p
+	}
+	a, b := call(control), call(control+32)
+	if a == b || a%64 != 0 || b%16 != 0 {
+		t.Fatalf("TLS addresses %#x %#x", a, b)
+	}
+	if v, e := g.memory.ReadUint(a, 8); e != nil || v != 41 {
+		t.Fatalf("template=%d %v", v, e)
+	}
+	if v, e := g.memory.ReadUint(b, 8); e != nil || v != 0 {
+		t.Fatalf("zero=%d %v", v, e)
+	}
+	if e = g.memory.WriteUint(a, 8, 42); e != nil {
+		t.Fatal(e)
+	}
+	if call(control) != a {
+		t.Fatal("TLS address changed")
+	}
+	if v, e := g.memory.ReadUint(a, 8); e != nil || v != 42 {
+		t.Fatalf("TLS state=%d %v", v, e)
+	}
+	if e = g.memory.WriteUint(control+8, 8, 3); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = g.Call(g.stub("__emutls_get_address"), []uint64{control}, nil); e == nil {
+		t.Fatal("accepted invalid TLS alignment")
+	}
+	g.releaseEmutlsImage(&Image{Base: control, MinVAddr: 0, MaxVAddr: 64})
+	if len(g.emulatedTLS) != 0 || g.emulatedTLSBytes != 0 {
+		t.Fatal("TLS leaked after unload")
+	}
+	t.Log("emutls initialized and zero templates; stable and aligned addresses; invalid descriptor rejected; unload releases storage")
+}
+
+func TestN6CompiledEmulatedTLS(t *testing.T) {
+	dir := os.Getenv("APKC_N6_FIXTURES")
+	if dir == "" {
+		t.Skip("set compiled N6 ARM64 fixture")
+	}
+	data, e := os.ReadFile(filepath.Join(dir, "libn6consumer.so"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	g, e := NewGuest(26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	img, version, e := g.LoadLibrary("libn6consumer.so", data)
+	if e != nil || version != 0x10006 {
+		t.Fatalf("version=%#x err=%v", version, e)
+	}
+	for _, want := range []uint64{42, 43} {
+		got, e := g.Call(img.ExportedSymbols["Java_apkc_N6_probe"], nil, nil)
+		if e != nil || got != want {
+			t.Fatalf("probe=%d want=%d %v", got, want, e)
+		}
+	}
+	if len(g.emulatedTLS) != 2 {
+		t.Fatalf("expected two TLS objects, got %d", len(g.emulatedTLS))
+	}
+	t.Logf("real compiled emutls ELF, constructor + JNI returned 42 then 43, %d TLS objects, %d instructions in last call", len(g.emulatedTLS), g.InstructionCount())
 }
