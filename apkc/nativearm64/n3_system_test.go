@@ -267,3 +267,16 @@ func TestN3ProfileFromSystemImage(t *testing.T) {
 		}
 	}
 }
+
+func TestN3PlatformSONAMEs(t *testing.T) {
+	for _, name := range []string{"ld-android.so", "android.hardware.graphics.mapper@2.0.so", "android.hidl.base@1.0.so", "libstagefright_xmlparser@1.0.so"} {
+		if !validProfileSONAME(name) {
+			t.Errorf("rejecting valid platform SONAME %s", name)
+		}
+	}
+	for _, name := range []string{"../libc.so", "android../libc.so", "android.foo/bar.so", "lib..so", "libx\\evil.so", "libx.so\n"} {
+		if validProfileSONAME(name) {
+			t.Errorf("accepting unsafe SONAME %q", name)
+		}
+	}
+}
