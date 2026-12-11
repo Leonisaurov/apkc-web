@@ -1,4 +1,4 @@
-name: Native ARM64 N3
+name: Native ARM64 N4
 on:
   push:
     branches: [chatgpt/native-development]
@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: d7a6c181d61c747ede54b2feb4e2477a86fa5ff5
+          ref: d542ccbedb7ecc5d56d984f52548c7480ea1066d
           path: emulator-n1
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -69,12 +69,17 @@ jobs:
           python3 tools/nativeprofile/extract-termux.py "$RUNNER_TEMP/termux.apk" "$RUNNER_TEMP/termux" | tee evidence/termux-corpus.log
           echo "APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE=$RUNNER_TEMP/termux/update-alternatives" >> "$GITHUB_ENV"
           echo "APKC_TERMUX_ELF_FIXTURE=$RUNNER_TEMP/termux/libtermux.so" >> "$GITHUB_ENV"
+      - name: Compile N4 AArch64 permission fixture
+        run: |
+          set -o pipefail
+          sh apkc/nativearm64/testdata/n4-build.sh "$RUNNER_TEMP/n4-fixtures" | tee evidence/n4-fixture.log
+          echo "APKC_N4_FIXTURES=$RUNNER_TEMP/n4-fixtures" >> "$GITHUB_ENV"
       - name: ARM64 ELF and JNI, Go and WASM
         run: |
           set -o pipefail
           cd apkc
           go test -count=1 -v ./nativearm64 | tee ../evidence/native.log
-          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
           go test -count=1 -v -run '^TestN1NativeAPK' . | tee ../evidence/extraction.log
       - name: Compile native and WASM
         run: |
@@ -115,7 +120,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n3-evidence
+          name: native-n4-evidence
           path: evidence/
   browser:
     runs-on: ubuntu-latest
@@ -125,7 +130,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: d7a6c181d61c747ede54b2feb4e2477a86fa5ff5
+          ref: d542ccbedb7ecc5d56d984f52548c7480ea1066d
           path: emulator-n1
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -155,6 +160,7 @@ jobs:
           mv "$RUNNER_TEMP/apkc-bt/android-14" "$ANDROID_HOME/build-tools/34.0.0"
           chmod +x "$ANDROID_HOME/build-tools/34.0.0/"{aapt2,d8,apksigner}
           bash emulator-n1/laboratorio/fixtures/contador/build.sh "$PWD/evidence/contador.apk"
+          bash emulator-n1/laboratorio/fixtures/d16/build.sh "$PWD/evidence/d16.apk"
       - name: Existing Chromium and OPFS integration harness
         run: |
           python3 -m pip install playwright
@@ -167,11 +173,12 @@ jobs:
           for i in {1..20}; do curl -fsS http://127.0.0.1:8765/ >/dev/null && break; sleep 1; done
           set -o pipefail
           python3 emulator-n1/laboratorio/fixtures/prueba-integrada.py dist evidence/contador.apk evidence/opfs contador --url http://127.0.0.1:8765/ | tee evidence/opfs.log
+          python3 emulator-n1/laboratorio/fixtures/prueba-integrada.py dist evidence/d16.apk evidence/d16 d16 --url http://127.0.0.1:8765/ | tee evidence/d16.log
           python3 emulator-n1/laboratorio/fixtures/prueba-opfs.py dist evidence/contador.apk evidence/perfil http://127.0.0.1:8765/ | tee evidence/opfs-restart.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n3-browser
+          name: native-n4-browser
           path: evidence/
   system-image:
     runs-on: ubuntu-latest
@@ -182,6 +189,18 @@ jobs:
         with:
           go-version: '1.24.0'
           cache-dependency-path: apkc/go.sum
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: d542ccbedb7ecc5d56d984f52548c7480ea1066d
+          path: emulator-d16
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: a919057b5a77ba8eea20848e234e0267171ed380
+          path: emulator-native-n2
+          persist-credentials: false
       - name: Recover official API 26 ARM64 system image and inventory closure
         run: |
           set -euo pipefail
@@ -190,15 +209,49 @@ jobs:
           sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils
           bash tools/nativeprofile/acquire-api26.sh "$RUNNER_TEMP/api26" 2>&1 | tee evidence/acquire.log
           cp "$RUNNER_TEMP/api26/"{source-url.txt,source.sha256,build.prop,debugfs.log} evidence/
-          python3 tools/nativeprofile/pack.py "$RUNNER_TEMP/api26/extracted/lib64" "$RUNNER_TEMP/profile.zip" --source "$(cat evidence/source-url.txt)" --inventory evidence/profile-inventory.json --allow-incomplete
+          python3 tools/nativeprofile/pack.py "$RUNNER_TEMP/api26/extracted/lib64" "$RUNNER_TEMP/profile.zip" --source "$(cat evidence/source-url.txt)" --inventory evidence/profile-inventory.json
           echo "APKC_N3_REAL_PROFILE=$RUNNER_TEMP/profile.zip" >> "$GITHUB_ENV"
       - name: Diagnostic real service linkage (does not assert service functions)
         run: |
           set -o pipefail
           cd apkc
-          go test -count=1 -v -run '^TestN3ProfileFromSystemImage$' ./nativearm64 | tee ../evidence/real-services.log
+          go test -count=1 -v -run '^(TestN3ProfileFromSystemImage|TestN4RealCXXDiagnostic) ./nativearm64 | tee ../evidence/real-services.log
+      - name: Original Godot APK with full profile and D16
+        run: |
+          set -euo pipefail
+          cp emulator-native-n2/preview.go emulator-d16/preview.go
+          sh tools/materializar-emulador.sh . emulator-d16
+          curl -fsSL --retry 2 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
+          echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -
+          go -C apkc build -o "$RUNNER_TEMP/apkc" .
+          set +e
+          /usr/bin/time -v -o evidence/godot.time timeout 180 "$RUNNER_TEMP/apkc" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/godot.json 2> evidence/godot.stderr
+          rc=$?
+          set -e
+          echo "$rc" > evidence/godot.exit
+          python3 -c 'import json; d=json.load(open("evidence/godot.json")); e=d.get("ejecucion",{}); print("GODOT STEPS",e.get("pasos"),"NATIVE",e.get("intentosNativos"),"ERROR",e.get("error"))' | tee evidence/godot-summary.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n3-system-image
+          name: native-n4-system-image
+          path: evidence/
+ ./nativearm64 | tee ../evidence/real-services.log
+      - name: Original Godot APK with full profile and D16
+        run: |
+          set -euo pipefail
+          cp emulator-native-n2/preview.go emulator-d16/preview.go
+          sh tools/materializar-emulador.sh . emulator-d16
+          curl -fsSL --retry 2 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
+          echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -
+          go -C apkc build -o "$RUNNER_TEMP/apkc" .
+          set +e
+          /usr/bin/time -v -o evidence/godot.time timeout 180 "$RUNNER_TEMP/apkc" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/godot.json 2> evidence/godot.stderr
+          rc=$?
+          set -e
+          echo "$rc" > evidence/godot.exit
+          python3 -c 'import json; d=json.load(open("evidence/godot.json")); e=d.get("ejecucion",{}); print("GODOT STEPS",e.get("pasos"),"NATIVE",e.get("intentosNativos"),"ERROR",e.get("error"))' | tee evidence/godot-summary.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-n4-probe
           path: evidence/
