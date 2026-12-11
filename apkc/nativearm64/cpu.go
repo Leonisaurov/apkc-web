@@ -624,11 +624,16 @@ func (c *CPU) CallWithFP(entry, stop, stackTop uint64, args []uint64, fpArgs []S
 	}
 	c.SP, c.PC, c.X[30], c.Steps = stackTop, entry, stop, 0
 	c.exclusiveValid = false
+	var imports uint64
 	for c.Steps < c.MaxSteps {
 		if c.PC == stop {
 			return c.X[0], binary.LittleEndian.Uint64(c.V[0][:8]), nil
 		}
 		if fn := c.Imports[c.PC]; fn != nil {
+			imports++
+			if imports > c.MaxSteps {
+				return 0, 0, fmt.Errorf("AArch64 import limit %d reached at PC=%#x", c.MaxSteps, c.PC)
+			}
 			if c.traceInstruction != nil {
 				c.traceInstruction(c, 0, true)
 			}
