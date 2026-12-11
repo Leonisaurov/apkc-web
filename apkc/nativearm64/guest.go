@@ -941,7 +941,7 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 				return fmt.Errorf("dependency %s previously failed: %w", dependency, err)
 			}
 			if resolveLibrary == nil {
-				if isGuestSystemLibrary(dependency) {
+				if legacyGuestPlatformLibrary(dependency) {
 					continue
 				}
 				return fmt.Errorf("%s needs packaged library %s but no resolver is available", library, dependency)
@@ -949,7 +949,10 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 			dependencyBytes, resolveErr := resolveLibrary(dependency)
 			if resolveErr != nil {
 				if errors.Is(resolveErr, fs.ErrNotExist) && isGuestSystemLibrary(dependency) {
-					continue
+					if legacyGuestPlatformLibrary(dependency) {
+						continue
+					}
+					return fmt.Errorf("%s requires Android system library %s (not an APK dependency): %w", library, dependency, resolveErr)
 				}
 				if errors.Is(resolveErr, fs.ErrNotExist) {
 					return fmt.Errorf("%s needs missing APK library %s: %w", library, dependency, resolveErr)
@@ -958,6 +961,9 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 			}
 			if len(dependencyBytes) == 0 {
 				return fmt.Errorf("resolver returned empty bytes for dependency %s", dependency)
+			}
+			if err := validateGuestDependencyIdentity(dependency, dependencyBytes); err != nil {
+				return err
 			}
 			if err := visit(dependency, dependencyBytes); err != nil {
 				return err
@@ -1096,7 +1102,41 @@ func isGuestSystemLibrary(name string) bool {
 	switch name {
 	case "libc.so", "libm.so", "libdl.so", "ld-android.so", "liblog.so", "libandroid.so", "libz.so", "libstdc++.so",
 		"libEGL.so", "libGLESv1_CM.so", "libGLESv2.so", "libGLESv3.so", "libOpenSLES.so",
-		"libjnigraphics.so", "libvulkan.so", "libmediandk.so", "libnativewindow.so":
+		"libjnigraphics.so", "libvulkan.so", "libmediandk.so", "libnativewindow.so",
+		"libcamera2ndk.so", "libaaudio.so", "libamidi.so", "libbinder_ndk.so", "libneuralnetworks.so":
+		return true
+	default:
+		return false
+	}
+}
+
+func validateGuestDependencyIdentity(name string, data []byte) error {
+	f, err := elf.NewFile(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("dependency %s: %w", name, err)
+	}
+	if f.Class != elf.ELFCLASS64 || f.Data != elf.ELFDATA2LSB || f.Machine != elf.EM_AARCH64 || f.Type != elf.ET_DYN {
+		return fmt.Errorf("dependency %s has unsupported ELF identity", name)
+	}
+	names, err := f.DynString(elf.DT_SONAME)
+	if err != nil {
+		return fmt.Errorf("dependency %s SONAME: %w", name, err)
+	}
+	if len(names) > 1 {
+		return fmt.Errorf("dependency %s has multiple SONAMEs", name)
+	}
+	if len(names) == 1 {
+		return validateProcessDependencySONAME(name, names[0])
+	}
+	return nil
+}
+
+// Only the pre-existing compatibility providers may be absent as ELF files.
+// Native services (camera, graphics, media, etc.) must have an actual provider.
+// This does not claim the legacy providers implement the entire Android ABI.
+func legacyGuestPlatformLibrary(name string) bool {
+	switch name {
+	case "libc.so", "libm.so", "libdl.so", "ld-android.so", "liblog.so", "libandroid.so", "libz.so", "libstdc++.so", "libjnigraphics.so":
 		return true
 	default:
 		return false
