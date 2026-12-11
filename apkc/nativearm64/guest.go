@@ -1783,6 +1783,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		r.release(x0)
 		c.X[0] = ptr
 	case "memset":
+		if x2 == 0 {
+			c.X[0] = x0
+			return nil
+		}
 		size, err := guestMemorySize(x2)
 		if err != nil {
 			return fmt.Errorf("guest memset: %w", err)
@@ -1796,6 +1800,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		c.X[0] = x0
 	case "memcpy", "memmove":
+		if x2 == 0 {
+			c.X[0] = x0
+			return nil
+		}
 		size, err := guestMemorySize(x2)
 		if err != nil {
 			return fmt.Errorf("guest %s: %w", name, err)
@@ -1809,6 +1817,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		c.X[0] = x0
 	case "memcmp":
+		if x2 == 0 {
+			c.X[0] = 0
+			return nil
+		}
 		size, err := guestMemorySize(x2)
 		if err != nil {
 			return fmt.Errorf("guest memcmp: %w", err)
@@ -1835,6 +1847,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		c.X[0] = uint64(len(value))
 	case "strcmp", "strncmp":
+		if name == "strncmp" && x2 == 0 {
+			c.X[0] = 0
+			return nil
+		}
 		limit := int(probeHeapSize)
 		if name == "strncmp" {
 			var err error
