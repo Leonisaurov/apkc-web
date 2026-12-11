@@ -591,6 +591,8 @@ type Guest struct {
 	nextPthreadKey        uint32
 	freePthreadKeys       []uint32
 	pthreadMutexes        map[uint64]bool
+	emulatedTLS           map[emutlsKey]emutlsAllocation
+	emulatedTLSBytes      uint64
 	nativeSymbols         map[string][]loadedNativeSymbol
 	nativeMethodCache     map[nativeMethodKey]NativeMethod
 	jniMethodIDs          map[uint64]jniMethodID
@@ -802,7 +804,7 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.GetLongArrayElements", "JNIEnv.ReleaseLongArrayElements", "JNIEnv.GetLongArrayRegion", "JNIEnv.SetLongArrayRegion", "JNIEnv.ExceptionCheck",
 		"JNIEnv.Throw", "JNIEnv.ThrowNew", "JNIEnv.ExceptionOccurred", "JNIEnv.ExceptionClear",
 		"__android_log_print", "android_get_application_target_sdk_version", "calloc", "memcpy", "memmove", "memset", "memcmp",
-		"realloc", "strlen", "strcmp", "strncmp",
+		"realloc", "strlen", "strcmp", "strncmp", "__emutls_get_address",
 		"pthread_mutex_init", "pthread_mutex_destroy", "pthread_mutex_lock", "pthread_mutex_unlock",
 		"JNIEnv.CallStaticObjectMethod", "JNIEnv.CallStaticObjectMethodV", "JNIEnv.CallStaticObjectMethodA",
 		"JNIEnv.CallObjectMethod", "JNIEnv.CallObjectMethodV", "JNIEnv.CallObjectMethodA",
@@ -1194,11 +1196,10 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 		}
 	}
 	profileLibdl := r.usesRealProfileLibdl(current, requirement, pending)
-	// In a strict API 26 profile keep the real Bionic once primitive. It
-	// performs the acquire/release transitions, calls the actual initializer,
-	// and uses the guest futex syscall (no host pthreads).
+	// Use actual API26 Bionic for the nonblocking condition-variable and once
+	// operations. Wait and thread creation still trap until a scheduler exists.
 	realThreadImport := r.systemProfile.strict() && requirement.Library == "libc.so" &&
-		r.systemProfile.HasLibrary("libc.so") && symbol == "pthread_once"
+		r.systemProfile.HasLibrary("libc.so") && guestRealBionicThreadImport(symbol)
 	if requirement.Library != "" && r.systemProfile != nil &&
 		r.systemProfile.HasLibrary(requirement.Library) && resolvableGuestImport(symbol) &&
 		!profileLibdl && !realThreadImport {
@@ -1729,6 +1730,8 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			r.logs = append(r.logs, GuestLog{Priority: int32(x0), Tag: tag, Format: format})
 		}
 		c.X[0] = 0
+	case "__emutls_get_address":
+		return r.guestEmutlsGetAddress(c)
 	case "calloc":
 		if x1 != 0 && x0 > maxGuestHeapSize/x1 {
 			return r.failAllocation(c)
