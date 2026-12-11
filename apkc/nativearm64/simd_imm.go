@@ -41,6 +41,38 @@ func (c *CPU) execSIMDImmediateLogic(w uint32, rd int) (bool, error) {
 // Integer lane arithmetic and comparisons. The encoding mask excludes scalar,
 // widening and saturating instructions, whose semantics are different.
 func (c *CPU) execSIMDInteger(w uint32, rd, rn, rm int) (bool, error) {
+	// SSHLL/USHLL and upper-half variants, including SXTL/UXTL aliases.
+	// Each source lane is sign/zero extended before shifting into twice its width.
+	if w&0x9f80fc00 == 0x0f00a400 {
+		imm := int((w >> 16) & 127)
+		width := 0
+		switch {
+		case imm >= 32 && imm < 64:
+			width = 4
+		case imm >= 16 && imm < 32:
+			width = 2
+		case imm >= 8 && imm < 16:
+			width = 1
+		default:
+			return true, fmt.Errorf("reserved SIMD widening shift")
+		}
+		shift := uint(imm - width*8)
+		src := c.V[rn]
+		var out Vector
+		start := 0
+		if w&(1<<30) != 0 {
+			start = 8
+		}
+		for i := 0; i < 8; i += width {
+			v := readVectorLane(src, start+i, width)
+			if w&(1<<29) == 0 {
+				v = uint64(signExtend(v, uint(width*8)))
+			}
+			writeVectorLane(&out, i*2, width*2, v<<shift)
+		}
+		c.V[rd] = out
+		return true, nil
+	}
 	zero := w & 0xbf3ffc00
 	switch zero {
 	case 0x0e20a800, 0x2e209800, 0x2e208800, 0x0e208800:
