@@ -1,0 +1,59 @@
+name: AOSP L6.2 historical HIDL generator
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-2]
+    paths: ['.github/workflows/aosp-hidl-gen-l62.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build actual Oreo hidl-gen and generate base and manager bindings
+        shell: bash
+        run: |
+          set -euxo pipefail
+          E="$PWD/hidl-gen-evidence"; T="$RUNNER_TEMP/hidl"; mkdir -p "$E" "$T"
+          echo "E=$E" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/system/tools/hidl "$T/gen"
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/system/libhidl "$T/libhidl"
+          test "$(git -C "$T/gen" rev-parse HEAD)" = bb165f573fa9e69ee9c517e9ccc7f93c816cc9ea
+          test "$(git -C "$T/libhidl" rev-parse HEAD)" = 9e74e9d823a701c87f2f7376e85463c2fee3a0b6
+          for n in gen libhidl; do
+            mkdir -p "$E/$n"
+            git -C "$T/$n" rev-parse HEAD > "$E/$n/commit.txt"
+            git -C "$T/$n" ls-files --stage > "$E/$n/index.txt"
+            (cd "$T/$n"; find . -type f \( -name Android.bp -o -name NOTICE -o -name LICENSE -o -name '*.hal' \) -not -path './.git/*' -exec cp --parents '{}' "$E/$n/" \;)
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bison flex libssl-dev android-libbase-dev android-liblog-dev
+          dpkg-query -W bison flex libssl-dev android-libbase-dev android-liblog-dev clang g++ > "$E/host-packages.txt"
+          g++ --version > "$E/compiler.txt"
+          # Host-only dependencies, not Android runtime implementations. Record exact installed versions and ELF dependencies.
+          cd "$T/gen"
+          mkdir -p "$T/generated"
+          bison --defines="$T/generated/hidl-gen_y.h" -o "$T/generated/hidl-gen_y.cpp" hidl-gen_y.yy > "$E/bison.log" 2>&1
+          flex --header-file="$T/generated/hidl-gen_l.h" -o "$T/generated/hidl-gen_l.cpp" hidl-gen_l.ll > "$E/flex.log" 2>&1
+          files=(Annotation.cpp ArrayType.cpp CompoundType.cpp ConstantExpression.cpp DeathRecipientType.cpp EnumType.cpp HandleType.cpp HidlTypeAssertion.cpp Interface.cpp MemoryType.cpp Method.cpp NamedType.cpp PointerType.cpp FmqType.cpp RefType.cpp ScalarType.cpp Scope.cpp StringType.cpp Type.cpp TypeDef.cpp VectorType.cpp Coordinator.cpp generateCpp.cpp generateCppImpl.cpp generateJava.cpp generateVts.cpp AST.cpp Hash.cpp main.cpp utils/FQName.cpp utils/Formatter.cpp utils/StringHelper.cpp "$T/generated/hidl-gen_y.cpp" "$T/generated/hidl-gen_l.cpp")
+          printf '%s\n' "${files[@]}" > "$E/sources.txt"
+          /usr/bin/time -v -o "$E/build.time" g++ -std=gnu++14 -O2 -g0 -I. -I"$T/generated" -Iinclude_hash -Iinclude_hash/hidl-hash -Iutils/include -Iutils/include/hidl-util -I/usr/include/android "${files[@]}" -L/usr/lib/x86_64-linux-gnu/android -Wl,-rpath,/usr/lib/x86_64-linux-gnu/android -Wl,--no-undefined -lbase -llog -lcrypto -lssl -pthread -o "$T/hidl-gen" > "$E/build.log" 2>&1
+          sha256sum "$T/hidl-gen" > "$E/hidl-gen.sha256"
+          ldd "$T/hidl-gen" > "$E/host-ldd.txt"
+          "$T/hidl-gen" -h > "$E/help.txt" 2>&1 || true
+          mkdir -p "$E/generated"
+          for pkg in android.hidl.base@1.0 android.hidl.manager@1.0; do
+            for lang in c++-sources c++-headers; do
+              "$T/hidl-gen" -o "$E/generated" -L"$lang" -randroid.hidl:"$T/libhidl/transport" "$pkg" > "$E/$pkg.$lang.log" 2>&1
+            done
+          done
+          for p in android/hidl/base/1.0/types.cpp android/hidl/base/1.0/BaseAll.cpp android/hidl/manager/1.0/ServiceManagerAll.cpp android/hidl/manager/1.0/ServiceNotificationAll.cpp android/hidl/base/1.0/IBase.h android/hidl/manager/1.0/IServiceManager.h; do test -s "$E/generated/$p"; done
+          (cd "$E/generated"; find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$E/generated.sha256"
+          echo PASS > "$E/status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hidl-gen-l62
+          path: hidl-gen-evidence/
