@@ -9,6 +9,17 @@ for name,sha in pins.items():
     actual=subprocess.check_output(["git","-C",str(T/name),"rev-parse","HEAD"],text=True).strip()
     if actual!=sha:raise SystemExit(f"source pin mismatch {name}: {actual}")
 (E/"source-lock.json").write_text(json.dumps(pins,indent=2))
+# IMemory uses std::atomic; the C header introduces macros and a different memory_order enum.
+# Apply narrowly to the pinned translation unit, preserving each memory order.
+p=T/"frameworks-native/libs/binder/IMemory.cpp"
+original=p.read_text()
+assert original.count("#include <stdatomic.h>")==1
+assert "#include <atomic>" in original
+patched=original.replace("#include <stdatomic.h>","// C++ atomics use <atomic>, not the C macro header.")
+patched,n=re.subn(r"(?<![\w:])memory_order_(relaxed|consume|acquire|release|acq_rel|seq_cst)\b",r"std::memory_order_\1",patched)
+assert n>0
+p.write_text(patched)
+(E/"IMemory.compat.patch").write_text(subprocess.check_output(["git","-C",str(T/"frameworks-native"),"diff","--","libs/binder/IMemory.cpp"],text=True))
 CC=str(N/"aarch64-linux-android26-clang");CXX=CC+"++"
 inc=[B/"libc",B/"libc/include",B/"libc/arch-arm64/include",B/"libc/kernel/uapi",B/"libc/kernel/uapi/asm-arm64",B/"libc/kernel/android/uapi",S/"include",S/"base/include",S/"libutils/include",S/"libcutils/include",S/"liblog/include",S/"libbacktrace/include",S/"libsystem/include",S/"libvndksupport/include",T/"frameworks-native/include",T/"frameworks-native/libs/binder/include",T/"libhwbinder/include",T/"libhidl/base/include",T/"libhardware/include"]
 flags=["-O2","-g0","-fPIC","-march=armv8-a","-mno-outline-atomics","-fcommon","-ffunction-sections","-fdata-sections","-D_GNU_SOURCE","-DPLATFORM_SDK_VERSION=26","-D__STDC_CONSTANT_MACROS","-D__STDC_FORMAT_MACROS","-D__STDC_LIMIT_MACROS","-ffile-prefix-map="+str(T)+"=/apkc/aosp","-Wno-error"]+["-I"+str(p) for p in inc]
@@ -57,8 +68,27 @@ for name,root,count,deps,extra in specs:
 # Strict local operations, not device IPC. A failed build cannot be called a runtime pass.
 tests={
 "libbinder":'''#include <binder/Parcel.h>
+#include <binder/Binder.h>
+#include <utils/StrongPointer.h>
 #include <cstdio>
-int main(){android::Parcel p;if(p.writeInt32(26)||p.writeInt64(123456789))return 1;p.setDataPosition(0);if(p.readInt32()!=26||p.readInt64()!=123456789)return 2;puts("binder Parcel local roundtrip PASS");return 0;}''',
+using namespace android;
+class Local final: public BBinder {
+protected:
+ status_t onTransact(uint32_t code,const Parcel& data,Parcel* reply,uint32_t) override {
+   if(code!=IBinder::FIRST_CALL_TRANSACTION)return UNKNOWN_TRANSACTION;
+   int32_t value=0; if(data.readInt32(&value)!=NO_ERROR)return BAD_VALUE;
+   return reply->writeInt32(value+1);
+ }
+};
+int main(){
+ Parcel p;if(p.writeInt32(26)||p.writeInt64(123456789))return 1;
+ p.setDataPosition(0);if(p.readInt32()!=26||p.readInt64()!=123456789)return 2;
+ int32_t v=0;if(p.readInt32(&v)==NO_ERROR)return 3;
+ Parcel in,out;if(in.writeInt32(41))return 4;sp<Local> local=new Local();
+ if(local->transact(IBinder::FIRST_CALL_TRANSACTION,in,&out)!=NO_ERROR)return 5;
+ out.setDataPosition(0);if(out.readInt32()!=42)return 6;
+ puts("binder Parcel roundtrip, bounds, local BBinder transaction PASS");return 0;
+}''',
 "libhwbinder":'''#include <hwbinder/Parcel.h>
 #include <cstdio>
 int main(){android::hardware::Parcel p;if(p.writeInt32(26)||p.writeInt64(123456789))return 1;p.setDataPosition(0);if(p.readInt32()!=26||p.readInt64()!=123456789)return 2;puts("hwbinder Parcel local roundtrip PASS");return 0;}''',
