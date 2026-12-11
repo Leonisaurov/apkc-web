@@ -488,6 +488,8 @@ type CPU struct {
 	exclusiveValid bool
 	// Optional bounded diagnostic observer; nil in normal execution.
 	traceInstruction func(*CPU, uint32, bool)
+	// JNI guest scheduler safe point, not used by standalone Linux processes.
+	guestSafePoint func(*CPU) error
 }
 
 // ScalarFloatArgument is one AAPCS64 scalar argument in the SIMD/FP register bank.
@@ -626,6 +628,11 @@ func (c *CPU) CallWithFP(entry, stop, stackTop uint64, args []uint64, fpArgs []S
 	c.exclusiveValid = false
 	var imports uint64
 	for c.Steps < c.MaxSteps {
+		if c.guestSafePoint != nil {
+			if err := c.guestSafePoint(c); err != nil {
+				return 0, 0, err
+			}
+		}
 		if c.PC == stop {
 			return c.X[0], binary.LittleEndian.Uint64(c.V[0][:8]), nil
 		}

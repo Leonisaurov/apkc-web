@@ -598,7 +598,8 @@ type Guest struct {
 	pthreadValues         map[uint32]uint64
 	nextPthreadKey        uint32
 	freePthreadKeys       []uint32
-	pthreadMutexes        map[uint64]bool
+	pthreadMutexes        map[uint64]uint64
+	threads               guestThreadScheduler
 	emulatedTLS           map[emutlsKey]emutlsAllocation
 	emulatedTLSBytes      uint64
 	nativeTLSBlocks       map[uint64]nativeTLSAllocation
@@ -680,7 +681,7 @@ func NewGuest(api int) (*Guest, error) {
 		finiDone: map[string]bool{}, finiProgress: map[string]guestFiniProgress{},
 		dlopenReferences: map[string]uint32{},
 		pthreadKeys:      map[uint32]uint64{}, pthreadValues: map[uint32]uint64{}, nextPthreadKey: 1,
-		pthreadMutexes: map[uint64]bool{},
+		pthreadMutexes: map[uint64]uint64{},
 		nativeSymbols:  map[string][]loadedNativeSymbol{}, nativeMethodCache: map[nativeMethodKey]NativeMethod{},
 		jniMethodIDs: map[uint64]jniMethodID{}, jniMethodByKey: map[jniMethodKey]uint64{},
 		jniFieldIDs: map[uint64]jniFieldID{}, jniFieldByKey: map[jniFieldKey]uint64{},
@@ -708,6 +709,7 @@ func NewGuest(api int) (*Guest, error) {
 	}
 	r.cpu = NewCPU(r.memory)
 	r.cpu.TLS = probeTLS
+	r.cpu.guestSafePoint = r.threadSafePoint
 	if err := r.installJNITables(); err != nil {
 		return nil, err
 	}
@@ -819,6 +821,7 @@ func supportedGuestImport(name string) bool {
 		"__android_log_print", "android_get_application_target_sdk_version", "calloc", "memcpy", "memmove", "memset", "memcmp",
 		"realloc", "strlen", "strcmp", "strncmp", "__emutls_get_address",
 		"pthread_mutex_init", "pthread_mutex_destroy", "pthread_mutex_lock", "pthread_mutex_unlock",
+		"pthread_create", "pthread_join", "pthread_detach", "pthread_self", "pthread_equal", "pthread_exit", "pthread_mutex_trylock", "pthread_cond_wait", "pthread_cond_init", "pthread_cond_destroy", "pthread_cond_signal", "pthread_cond_broadcast", "sched_yield",
 		"JNIEnv.CallStaticObjectMethod", "JNIEnv.CallStaticObjectMethodV", "JNIEnv.CallStaticObjectMethodA",
 		"JNIEnv.CallObjectMethod", "JNIEnv.CallObjectMethodV", "JNIEnv.CallObjectMethodA",
 		"JNIEnv.CallBooleanMethodA", "JNIEnv.CallByteMethodA", "JNIEnv.CallCharMethodA", "JNIEnv.CallShortMethodA", "JNIEnv.CallIntMethodA", "JNIEnv.CallLongMethodA", "JNIEnv.CallFloatMethodA", "JNIEnv.CallDoubleMethodA", "JNIEnv.CallVoidMethodA",
@@ -1216,7 +1219,7 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 	}
 	profileLibdl := r.usesRealProfileLibdl(current, requirement, pending)
 	// Use actual API26 Bionic for the nonblocking condition-variable and once
-	// operations. Wait and thread creation still trap until a scheduler exists.
+	// operations. Blocking wait and creation use the cooperative guest scheduler.
 	realThreadImport := r.systemProfile.strict() && requirement.Library == "libc.so" &&
 		r.systemProfile.HasLibrary("libc.so") && guestRealBionicThreadImport(symbol)
 	if requirement.Library != "" && r.systemProfile != nil &&
@@ -1570,10 +1573,7 @@ func (r *Guest) registerImport(name string, addr uint64) {
 }
 
 func (r *Guest) failGuestSyscall(c *CPU, errno uint32) error {
-	address := r.errnoAddress
-	if address == 0 {
-		address = c.TLS + probeErrnoOffset
-	}
+	address := r.threadErrno(c)
 	if err := c.Memory.WriteUint(address, 4, uint64(errno)); err != nil {
 		return fmt.Errorf("write guest errno %d: %w", errno, err)
 	}
@@ -1583,6 +1583,12 @@ func (r *Guest) failGuestSyscall(c *CPU, errno uint32) error {
 
 func (r *Guest) callImport(c *CPU, name string) error {
 	x0, x1, x2, x3, x4 := c.X[0], c.X[1], c.X[2], c.X[3], c.X[4]
+	if c != r.cpu && (strings.HasPrefix(name, "JNIEnv.") || strings.HasPrefix(name, "JavaVM.") || name == "dlopen" || name == "dlclose" || name == "__loader_dlopen" || name == "__loader_android_dlopen_ext" || name == "__cxa_finalize" || name == "fork") {
+		return fmt.Errorf("guest worker import %s requires per-thread JNI/loader/process support", name)
+	}
+	if handled, err := r.threadImport(c, name); handled {
+		return err
+	}
 	if class, message, pending := r.PendingException(); pending && strings.HasPrefix(name, "JNIEnv.") && !jniAllowedWhileExceptionPending(name) {
 		return fmt.Errorf("JNI %s called while %s is pending: %s", name, class, message)
 	}
@@ -3506,10 +3512,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		c.X[0] = uint64(len(value))
 	case "__errno":
-		c.X[0] = r.errnoAddress
-		if c.X[0] == 0 {
-			c.X[0] = c.TLS + probeErrnoOffset
-		}
+		c.X[0] = r.threadErrno(c)
 	case "close":
 		fd := int(int32(x0))
 		file, open := r.fileDescriptors[fd]
@@ -3949,73 +3952,14 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			c.X[0] = 0
 			break
 		}
-		c.X[0] = r.pthreadValues[key]
-	case "pthread_mutex_init":
-		if x0 == 0 {
-			c.X[0] = 22 // EINVAL
-			break
-		}
-		if _, err := c.Memory.ReadUint(x0, 1); err != nil {
-			return fmt.Errorf("pthread_mutex_init address: %w", err)
-		}
-		if r.pthreadMutexes[x0] {
-			c.X[0] = 16 // EBUSY
-			break
-		}
-		r.pthreadMutexes[x0] = false
-		c.X[0] = 0
-	case "pthread_mutex_destroy":
-		if x0 == 0 {
-			c.X[0] = 22
-			break
-		}
-		if _, err := c.Memory.ReadUint(x0, 1); err != nil {
-			return fmt.Errorf("pthread_mutex_destroy address: %w", err)
-		}
-		if r.pthreadMutexes[x0] {
-			c.X[0] = 16 // EBUSY
-			break
-		}
-		delete(r.pthreadMutexes, x0)
-		c.X[0] = 0
-	case "pthread_mutex_lock":
-		if x0 == 0 {
-			c.X[0] = 22
-			break
-		}
-		if _, err := c.Memory.ReadUint(x0, 1); err != nil {
-			return fmt.Errorf("pthread_mutex_lock address: %w", err)
-		}
-		if r.pthreadMutexes[x0] {
-			c.X[0] = 16 // EBUSY: the single guest thread cannot block on itself.
-			break
-		}
-		if len(r.pthreadMutexes) >= 4096 {
-			return fmt.Errorf("guest pthread mutex limit exceeded")
-		}
-		r.pthreadMutexes[x0] = true
-		c.X[0] = 0
-	case "pthread_mutex_unlock":
-		if x0 == 0 {
-			c.X[0] = 22
-			break
-		}
-		if _, err := c.Memory.ReadUint(x0, 1); err != nil {
-			return fmt.Errorf("pthread_mutex_unlock address: %w", err)
-		}
-		if !r.pthreadMutexes[x0] {
-			c.X[0] = 1 // EPERM
-			break
-		}
-		r.pthreadMutexes[x0] = false
-		c.X[0] = 0
+		c.X[0] = r.threadValues(c)[key]
 	case "pthread_setspecific":
 		key := uint32(x0)
 		if _, ok := r.pthreadKeys[key]; !ok {
 			c.X[0] = 22 // EINVAL
 			break
 		}
-		r.pthreadValues[key] = x1
+		r.threadValues(c)[key] = x1
 		c.X[0] = 0
 	case "pthread_key_delete":
 		key := uint32(x0)
@@ -4025,6 +3969,9 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		delete(r.pthreadKeys, key)
 		delete(r.pthreadValues, key)
+		for _, t := range r.threads.workers {
+			delete(t.values, key)
+		}
 		r.freePthreadKeys = append(r.freePthreadKeys, key)
 		c.X[0] = 0
 	case "__stack_chk_fail":
@@ -5262,7 +5209,15 @@ func (r *Guest) callWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgu
 	if len(registerArgs) > 8 {
 		registerArgs = registerArgs[:8]
 	}
-	return r.cpu.CallWithFP(entry, probeStop, stackTop, registerArgs, fpArgs)
+	if r.threads.fatal != nil {
+		return 0, 0, r.threads.fatal
+	}
+	r.threads.budget = r.cpu.MaxSteps
+	integer, fp, err := r.cpu.CallWithFP(entry, probeStop, stackTop, registerArgs, fpArgs)
+	if err != nil && len(r.threads.workers) != 0 {
+		r.threads.fatal = err
+	}
+	return integer, fp, err
 }
 
 // CallFloat64 invokes guest code with double-precision arguments and returns scalar d0.

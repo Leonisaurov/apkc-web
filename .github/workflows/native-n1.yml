@@ -1,7 +1,7 @@
-name: Native ARM64 N9
+name: Native ARM64 N10
 on:
   push:
-    branches: [chatgpt/native-development]
+    branches: [chatgpt/native-n10-godot]
   workflow_dispatch:
 permissions:
   contents: read
@@ -105,12 +105,16 @@ jobs:
           set -o pipefail
           sh apkc/nativearm64/testdata/n8-build.sh "$RUNNER_TEMP/n8-fixtures" | tee evidence/n8-fixture.log
           echo "APKC_N8_FIXTURES=$RUNNER_TEMP/n8-fixtures" >> "$GITHUB_ENV"
+      - name: Compile N10 AArch64 pthread fixture
+        run: |
+          bash apkc/nativearm64/testdata/n10-build.sh "$RUNNER_TEMP/n10"
+          echo "APKC_N10_FIXTURE=$RUNNER_TEMP/n10/libn10.so" >> "$GITHUB_ENV"
       - name: ARM64 ELF and JNI, Go and WASM
         run: |
           set -o pipefail
           cd apkc
           go test -count=1 -v ./nativearm64 | tee ../evidence/native.log
-          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestN5|TestN6|TestN7|TestN8|TestN9|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestN5|TestN6|TestN7|TestN8|TestN9|TestN10|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
           go test -count=1 -v -run '^(TestN1NativeAPK|TestN5ROMReadlink)' . | tee ../evidence/extraction.log
       - name: Compile native and WASM
         run: |
@@ -151,7 +155,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n9-evidence
+          name: native-n10-evidence
           path: evidence/
   browser:
     runs-on: ubuntu-latest
@@ -220,7 +224,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n9-browser
+          name: native-n10-browser
           path: evidence/
   system-image:
     runs-on: ubuntu-latest
@@ -273,12 +277,16 @@ jobs:
           sha256sum evidence/qemu-n8.bin | tee evidence/qemu-n8.sha256
           echo "APKC_N8_QEMU_ORACLE=$PWD/evidence/qemu-n8.bin" >> "$GITHUB_ENV"
           echo "APKC_N8_FIXTURES=$RUNNER_TEMP/n8" >> "$GITHUB_ENV"
+      - name: Compile N10 AArch64 pthread fixture
+        run: |
+          bash apkc/nativearm64/testdata/n10-build.sh "$RUNNER_TEMP/n10"
+          echo "APKC_N10_FIXTURE=$RUNNER_TEMP/n10/libn10.so" >> "$GITHUB_ENV"
       - name: Diagnostic real service linkage (does not assert service functions)
         run: |
           set -o pipefail
           cd apkc
           export APKC_ANDROID_BIONIC_LIBC_FIXTURE="$RUNNER_TEMP/api26/extracted/lib64/libc.so"
-          go test -count=1 -v -run '^(TestN7.*|TestN8.*|TestN9.*|TestN3ProfileFromSystemImage)$' ./nativearm64 | tee ../evidence/real-services.log
+          go test -count=1 -v -run '^(TestN7.*|TestN8.*|TestN9.*|TestN10.*|TestN3ProfileFromSystemImage)$' ./nativearm64 | tee ../evidence/real-services.log
       - name: Original Godot APK with full profile and D20
         run: |
           set -euo pipefail
@@ -308,8 +316,9 @@ jobs:
           python3 -c 'import json; d=json.load(open("evidence/godot.json")); e=d.get("ejecucion",{}); print("GODOT STEPS",e.get("pasos"),"NATIVE",e.get("intentosNativos"),"ERROR",e.get("error"))' | tee evidence/godot-summary.log
           python3 -c 'import json; e=json.load(open("evidence/godot.json"))["ejecucion"]; assert any(x.get("biblioteca")=="libgodot_android.so" and x.get("estado")=="cargada" for x in e.get("intentosNativos",[])), "Godot native load regression"'
           python3 -c 'import pathlib,re; lines=pathlib.Path("evidence/godot.stderr").read_text().splitlines(); traces=[x for x in lines if x.startswith("JNI-TRACE ")]; print(*traces,sep="\n"); assert any(re.search(r"GodotLib\.initialize\(.*\)Z returned steps=[0-9]+ boolean=true$",x) for x in traces), "Godot initialize regression"' | tee evidence/godot-jni-calls.log
+          python3 -c 'import pathlib,re; s=pathlib.Path("evidence/godot.stderr").read_text(); assert re.search(r"JNI-THREADS created=[1-9][0-9]* executed=[1-9][0-9]*",s), "No Godot guest thread executed"; print(*[l for l in s.splitlines() if l.startswith("JNI-THREADS")],sep="\n")' | tee evidence/godot-threads.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n9-system-image
+          name: native-n10-system-image
           path: evidence/

@@ -1,6 +1,9 @@
 package nativearm64
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+)
 
 // JNIExecutionPolicy is optional and applies only to public JNI calls, never to
 // ELF constructors or a nested loader call. Default remains two million steps.
@@ -68,4 +71,7 @@ func (r *Guest) observeJNIExecution(entry uint64, value uint64, err error) {
 		boolean = &b
 	}
 	observer.ObserveJNIExecution(method, r.cpu.Steps, status, boolean)
+	if s := &r.threads; s.created > 0 {
+		fmt.Fprintf(os.Stderr, "JNI-THREADS created=%d executed=%d exited=%d switches=%d waits=%d wakes=%d live=%d\n", s.created, s.executed, s.exited, s.switches, s.waits, s.wakes, len(s.workers))
+	}
 }

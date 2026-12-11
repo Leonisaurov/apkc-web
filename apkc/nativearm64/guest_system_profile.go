@@ -92,6 +92,9 @@ func (r *Guest) initializeBionicGuestState() error {
 	ids := &guestProcessIDAllocator{next: 1001, count: 1}
 	r.cpu.linkedProcess = process
 	r.cpu.syscallHandler = func(cpu *CPU, immediate uint16) (bool, error) {
+		if handled, err := r.threadSyscall(cpu, immediate); handled {
+			return false, err
+		}
 		stop, err := runLinkedProcessSyscall(process, cpu, result, ids, 0, immediate)
 		if err != nil {
 			return false, fmt.Errorf("API 26 Bionic JNI syscall %d: %w", cpu.X[8], err)

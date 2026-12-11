@@ -28,14 +28,14 @@ func guestRealBionicThreadImport(symbol string) bool {
 // object ABI for the existing cooperative JNI guest. The four 64-bit fields
 // are size, alignment, runtime-managed index, and template pointer. Keep the
 // index out of guest memory so this fallback never publishes host pointers.
-// Native ELF PT_TLS/TLSDESC and concurrent pthread scheduling are separate.
+// Native ELF PT_TLS/TLSDESC uses its own resolver.
 func (r *Guest) guestEmutlsGetAddress(c *CPU) error {
 	descriptor := c.X[0]
 	if descriptor == 0 || descriptor%8 != 0 || c.TLS == 0 {
 		return fmt.Errorf("invalid guest emutls descriptor/thread %#x/%#x", descriptor, c.TLS)
 	}
-	// This is a single cooperative guest thread, not arbitrary TPIDR_EL0 values.
-	if c.TLS != probeTLS && (r.bionicStackPointer == 0 || c.TLS != processTLSBase) {
+	// Accept only registered guest CPU contexts, not arbitrary TPIDR_EL0 values.
+	if c.TLS != probeTLS && (r.bionicStackPointer == 0 || c.TLS != processTLSBase) && !r.isWorkerCPU(c) {
 		return fmt.Errorf("guest emutls thread %#x is not registered", c.TLS)
 	}
 	var raw [32]byte

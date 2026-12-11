@@ -1,0 +1,631 @@
+package nativearm64
+
+import "fmt"
+
+// N10: deterministic single-host-thread scheduler. CPU register banks and TLS are
+// separate; guest memory is shared. No host goroutine executes guest instructions.
+const (
+	guestThreadQuantum   = 128
+	guestMaxWorkers      = 16
+	guestMaxThreadIDs    = 256 // monotonic handles, never recycled in a guest
+	guestThreadRegion    = uint64(0x80000000)
+	guestThreadStride    = uint64(0x200000)
+	guestThreadStackSize = uint64(1 << 20)
+)
+
+type guestThreadState uint8
+
+const (
+	guestThreadReady guestThreadState = iota
+	guestThreadRunning
+	guestThreadBlocked
+	guestThreadExited
+)
+
+type guestThreadWait struct {
+	kind                   string
+	address, result, mutex uint64
+}
+type guestThread struct {
+	id, base, stack, result uint64
+	cpu                     *CPU
+	state                   guestThreadState
+	wait                    guestThreadWait
+	detached                bool
+	joiner                  uint64
+	values                  map[uint32]uint64
+}
+type guestThreadScheduler struct {
+	workers                                           []*guestThread // creation order = deterministic wake order
+	mainWait                                          guestThreadWait
+	next, ticks, cursor, budget                       uint64
+	created, executed, exited, switches, waits, wakes uint64
+	fatal                                             error
+	scheduling                                        bool
+}
+
+func (r *Guest) threadID(c *CPU) uint64 {
+	if c == r.cpu {
+		if r.bionicStackPointer != 0 {
+			return processThreadBase
+		}
+		return probeTLS
+	}
+	for _, t := range r.threads.workers {
+		if t.cpu == c {
+			return t.id
+		}
+	}
+	return 0
+}
+func (r *Guest) isWorkerCPU(c *CPU) bool { return c != r.cpu && r.threadID(c) != 0 }
+func (r *Guest) threadValues(c *CPU) map[uint32]uint64 {
+	for _, t := range r.threads.workers {
+		if t.cpu == c {
+			return t.values
+		}
+	}
+	return r.pthreadValues
+}
+func (r *Guest) threadErrno(c *CPU) uint64 {
+	if c == r.cpu && r.errnoAddress != 0 {
+		return r.errnoAddress
+	}
+	if r.bionicStackPointer != 0 {
+		return c.TLS + processTLSErrnoOffset
+	}
+	return c.TLS + probeErrnoOffset
+}
+func (r *Guest) threadByID(id uint64) *guestThread {
+	for _, t := range r.threads.workers {
+		if t.id == id {
+			return t
+		}
+	}
+	return nil
+}
+func (r *Guest) threadWait(c *CPU) *guestThreadWait {
+	if c == r.cpu {
+		return &r.threads.mainWait
+	}
+	if t := r.threadByID(r.threadID(c)); t != nil {
+		return &t.wait
+	}
+	return nil
+}
+func (r *Guest) blockThread(c *CPU, w guestThreadWait) error {
+	p := r.threadWait(c)
+	if p == nil || p.kind != "" {
+		return fmt.Errorf("invalid or already blocked guest thread")
+	}
+	*p = w
+	r.threads.waits++
+	if c != r.cpu {
+		r.threadByID(r.threadID(c)).state = guestThreadBlocked
+	}
+	return nil
+}
+func (r *Guest) unblockThread(c *CPU) {
+	*r.threadWait(c) = guestThreadWait{}
+	r.threads.wakes++
+	if c != r.cpu {
+		r.threadByID(r.threadID(c)).state = guestThreadReady
+	}
+}
+func (r *Guest) threadCreate(c *CPU) error {
+	out, attr, entry, arg := c.X[0], c.X[1], c.X[2], c.X[3]
+	if out == 0 || entry == 0 {
+		c.X[0] = 22
+		return nil
+	}
+	if attr != 0 {
+		return fmt.Errorf("pthread_create non-default attributes not supported")
+	}
+	var opcode [4]byte
+	if err := r.memory.readWithProtection(entry, opcode[:], guestExecute); err != nil {
+		return fmt.Errorf("pthread entry: %w", err)
+	}
+	if len(r.threads.workers) >= guestMaxWorkers || r.threads.next >= guestMaxThreadIDs {
+		c.X[0] = 11
+		return nil
+	}
+	r.threads.next++
+	base := guestThreadRegion + (r.threads.next-1)*guestThreadStride
+	stack := base + 0x10000 // preceding page is an unmapped guard
+	if err := r.memory.Map(base, make([]byte, 0x5000)); err != nil {
+		return err
+	}
+	if err := r.memory.Map(stack, make([]byte, guestThreadStackSize)); err != nil {
+		_ = r.memory.Unmap(base, 0x5000)
+		return err
+	}
+	cleanup := func() { _ = r.memory.Unmap(base, 0x5000); _ = r.memory.Unmap(stack, guestThreadStackSize) }
+	for _, m := range [][2]uint64{{base, 0x5000}, {stack, guestThreadStackSize}} {
+		if err := r.memory.Protect(m[0], m[1], guestRead|guestWrite); err != nil {
+			cleanup()
+			return err
+		}
+	}
+	child := NewCPU(r.memory)
+	child.Imports = r.cpu.Imports
+	child.traceInstruction = r.cpu.traceInstruction
+	child.TLS = base
+	if r.bionicStackPointer != 0 {
+		child.TLS = base + processThreadTLSOffset
+		for _, v := range [][3]uint64{{child.TLS, 8, child.TLS}, {child.TLS + 8, 8, base}, {base + processThreadTIDOffset, 4, 1000 + r.threads.next}, {base + processThreadCachedPID, 4, 1000}, {base + processThreadBionicTLS, 8, base + 0x1000}} {
+			if err := r.memory.WriteUint(v[0], int(v[1]), v[2]); err != nil {
+				cleanup()
+				return err
+			}
+		}
+	}
+	guard, err := r.memory.ReadUint(r.cpu.TLS+40, 8)
+	if err != nil {
+		cleanup()
+		return err
+	}
+	if err = r.memory.WriteUint(child.TLS+40, 8, guard); err != nil {
+		cleanup()
+		return err
+	}
+	child.SP = stack + guestThreadStackSize - 0x100
+	child.PC = entry
+	child.X[0] = arg
+	child.X[30] = probeStop
+	child.syscallHandler = func(cpu *CPU, imm uint16) (bool, error) {
+		if ok, err := r.threadSyscall(cpu, imm); ok {
+			return false, err
+		}
+		return false, fmt.Errorf("worker syscall %d not implemented", cpu.X[8])
+	}
+	if err = r.memory.WriteUint(out, 8, base); err != nil {
+		cleanup()
+		return err
+	}
+	r.threads.workers = append(r.threads.workers, &guestThread{id: base, base: base, stack: stack, cpu: child, state: guestThreadReady, values: map[uint32]uint64{}})
+	r.threads.created++
+	c.X[0] = 0
+	return nil
+}
+func (r *Guest) reapThread(t *guestThread) {
+	for k, v := range r.emulatedTLS {
+		if k.thread == t.cpu.TLS {
+			r.release(v.raw)
+			r.emulatedTLSBytes -= v.charge
+			delete(r.emulatedTLS, k)
+		}
+	}
+	_ = r.memory.Unmap(t.base, 0x5000)
+	_ = r.memory.Unmap(t.stack, guestThreadStackSize)
+	for i, v := range r.threads.workers {
+		if v == t {
+			r.threads.workers = append(r.threads.workers[:i], r.threads.workers[i+1:]...)
+			if uint64(i) < r.threads.cursor {
+				r.threads.cursor--
+			}
+			break
+		}
+	}
+}
+func (r *Guest) finishThread(t *guestThread) error {
+	for key, value := range t.values {
+		if value != 0 && r.pthreadKeys[key] != 0 {
+			return fmt.Errorf("worker TLS destructor execution not implemented (key %d)", key)
+		}
+	}
+	t.state = guestThreadExited
+	r.threads.exited++
+	t.result = t.cpu.X[0]
+	if t.detached {
+		r.reapThread(t)
+	}
+	return nil
+}
+func (r *Guest) eachWaiting(fn func(*CPU, *guestThreadWait) bool) {
+	if r.threads.mainWait.kind != "" {
+		if !fn(r.cpu, &r.threads.mainWait) {
+			return
+		}
+	}
+	for _, t := range r.threads.workers {
+		if t.wait.kind != "" {
+			if !fn(t.cpu, &t.wait) {
+				return
+			}
+		}
+	}
+}
+func (r *Guest) refreshThreads() error {
+	var failure error
+	r.eachWaiting(func(c *CPU, w *guestThreadWait) bool {
+		switch w.kind {
+		case "join":
+			t := r.threadByID(w.address)
+			if t == nil {
+				failure = fmt.Errorf("lost guest join target")
+				return false
+			}
+			if t.state != guestThreadExited {
+				return true
+			}
+			if w.result != 0 {
+				if failure = r.memory.WriteUint(w.result, 8, t.result); failure != nil {
+					return false
+				}
+			}
+			r.unblockThread(c)
+			c.X[0] = 0 // defer reaping until iteration ends
+		case "mutex", "cond-relock":
+			if r.pthreadMutexes[w.address] == 0 {
+				r.pthreadMutexes[w.address] = r.threadID(c)
+				r.unblockThread(c)
+				c.X[0] = 0
+			}
+		}
+		return true
+	})
+	if failure != nil {
+		return failure
+	}
+	for i := len(r.threads.workers) - 1; i >= 0; i-- {
+		t := r.threads.workers[i]
+		if t.state == guestThreadExited && t.joiner != 0 {
+			r.reapThread(t)
+		}
+	}
+	return nil
+}
+func (r *Guest) runThreadSlice() (bool, error) {
+	if err := r.refreshThreads(); err != nil {
+		return false, err
+	}
+	n := uint64(len(r.threads.workers))
+	if n == 0 {
+		return false, nil
+	}
+	for i := uint64(0); i < n; i++ {
+		idx := (r.threads.cursor + i) % n
+		t := r.threads.workers[idx]
+		if t.state != guestThreadReady {
+			continue
+		}
+		r.threads.cursor = (idx + 1) % n
+		c := t.cpu
+		r.cpu.exclusiveValid = false
+		c.exclusiveValid = false
+		t.state = guestThreadRunning
+		r.threads.switches++
+		for j := 0; j < guestThreadQuantum; j++ {
+			if c.PC == probeStop {
+				return true, r.finishThread(t)
+			}
+			if r.threads.budget == 0 {
+				return false, fmt.Errorf("guest worker instruction/import budget exhausted at %#x", c.PC)
+			}
+			r.threads.budget--
+			if fn := c.Imports[c.PC]; fn != nil {
+				if c.traceInstruction != nil {
+					c.traceInstruction(c, 0, true)
+				}
+				if err := fn(c); err != nil {
+					return false, fmt.Errorf("guest thread %#x import PC=%#x LR=%#x: %w", t.id, c.PC, c.X[30], err)
+				}
+				c.PC = c.X[30]
+			} else {
+				if err := c.step(); err != nil {
+					return false, fmt.Errorf("guest thread %#x: %w", t.id, err)
+				}
+			}
+			c.Steps++
+			r.threads.executed++
+			if t.state == guestThreadBlocked || t.state == guestThreadReady {
+				return true, nil
+			}
+			if c.PC == probeStop {
+				return true, r.finishThread(t)
+			}
+		}
+		t.state = guestThreadReady
+		c.exclusiveValid = false
+		return true, nil
+	}
+	return false, nil
+}
+func (r *Guest) threadSafePoint(c *CPU) error {
+	s := &r.threads
+	if s.fatal != nil {
+		return s.fatal
+	}
+	if len(s.workers) == 0 && s.mainWait.kind == "" {
+		return nil
+	}
+	if s.scheduling {
+		return fmt.Errorf("recursive guest thread scheduler")
+	}
+	s.ticks++
+	if s.ticks < guestThreadQuantum && s.mainWait.kind == "" {
+		return nil
+	}
+	s.ticks = 0
+	s.scheduling = true
+	defer func() { s.scheduling = false }()
+	for {
+		progress, err := r.runThreadSlice()
+		if err != nil {
+			s.fatal = err
+			return err
+		}
+		if s.mainWait.kind == "" {
+			return nil
+		}
+		if !progress {
+			s.fatal = fmt.Errorf("guest thread deadlock: main waiting on %s %#x, no runnable worker", s.mainWait.kind, s.mainWait.address)
+			return s.fatal
+		}
+	}
+}
+func (r *Guest) threadImport(c *CPU, name string) (bool, error) {
+	x0, x1 := c.X[0], c.X[1]
+	id := r.threadID(c)
+	switch name {
+	case "pthread_create":
+		return true, r.threadCreate(c)
+	case "pthread_self":
+		c.X[0] = id
+	case "pthread_equal":
+		c.X[0] = 0
+		if x0 == x1 {
+			c.X[0] = 1
+		}
+	case "pthread_exit":
+		if c == r.cpu {
+			return true, fmt.Errorf("pthread_exit of Java-owned thread not supported")
+		}
+		c.X[30] = probeStop
+	case "pthread_join":
+		if x0 == id {
+			c.X[0] = 35
+			break
+		}
+		t := r.threadByID(x0)
+		if t == nil {
+			c.X[0] = 3
+			break
+		}
+		if t.detached || t.joiner != 0 {
+			c.X[0] = 22
+			break
+		}
+		if t.state == guestThreadExited {
+			if x1 != 0 {
+				if err := r.memory.WriteUint(x1, 8, t.result); err != nil {
+					return true, err
+				}
+			}
+			r.reapThread(t)
+			c.X[0] = 0
+			break
+		}
+		t.joiner = id
+		return true, r.blockThread(c, guestThreadWait{kind: "join", address: x0, result: x1})
+	case "pthread_detach":
+		t := r.threadByID(x0)
+		if t == nil {
+			c.X[0] = 3
+			break
+		}
+		if t.detached || t.joiner != 0 {
+			c.X[0] = 22
+			break
+		}
+		t.detached = true
+		if t.state == guestThreadExited {
+			r.reapThread(t)
+		}
+		c.X[0] = 0
+	case "sched_yield":
+		r.yieldThread(c)
+		c.X[0] = 0
+	case "pthread_mutex_init", "pthread_mutex_destroy", "pthread_mutex_lock", "pthread_mutex_trylock", "pthread_mutex_unlock":
+		if x0 == 0 {
+			c.X[0] = 22
+			break
+		}
+		if _, err := r.memory.ReadUint(x0, 1); err != nil {
+			return true, err
+		}
+		owner := r.pthreadMutexes[x0]
+		switch name {
+		case "pthread_mutex_init":
+			if x1 != 0 {
+				return true, fmt.Errorf("non-default pthread mutex attributes not supported")
+			}
+			if owner != 0 {
+				c.X[0] = 16
+				break
+			}
+			if _, exists := r.pthreadMutexes[x0]; !exists && len(r.pthreadMutexes) >= 4096 {
+				return true, fmt.Errorf("guest mutex limit")
+			}
+			r.pthreadMutexes[x0] = 0
+			c.X[0] = 0
+		case "pthread_mutex_destroy":
+			if owner != 0 {
+				c.X[0] = 16
+				break
+			}
+			delete(r.pthreadMutexes, x0)
+			c.X[0] = 0
+		case "pthread_mutex_unlock":
+			if owner != id {
+				c.X[0] = 1
+				break
+			}
+			r.pthreadMutexes[x0] = 0
+			c.X[0] = 0
+		default:
+			if owner != 0 {
+				if owner == id || name == "pthread_mutex_trylock" {
+					c.X[0] = 16
+					break
+				}
+				return true, r.blockThread(c, guestThreadWait{kind: "mutex", address: x0})
+			}
+			if _, exists := r.pthreadMutexes[x0]; !exists && len(r.pthreadMutexes) >= 4096 {
+				return true, fmt.Errorf("guest mutex limit")
+			}
+			r.pthreadMutexes[x0] = id
+			c.X[0] = 0
+		}
+	case "pthread_cond_init", "pthread_cond_destroy", "pthread_cond_signal", "pthread_cond_broadcast":
+		if x0 == 0 || x0&3 != 0 {
+			c.X[0] = 22
+			break
+		}
+		word, err := r.memory.ReadUint(x0, 4)
+		if err != nil {
+			return true, err
+		}
+		switch name {
+		case "pthread_cond_init":
+			if x1 != 0 {
+				return true, fmt.Errorf("non-default condition attributes not supported")
+			}
+			if err = r.memory.WriteUint(x0, 4, 0); err != nil {
+				return true, err
+			}
+		case "pthread_cond_destroy":
+			busy := false
+			r.eachWaiting(func(_ *CPU, w *guestThreadWait) bool {
+				if w.kind == "cond" && w.address == x0 {
+					busy = true
+					return false
+				}
+				return true
+			})
+			if busy {
+				c.X[0] = 16
+				return true, nil
+			}
+			if err = r.memory.WriteUint(x0, 4, 0xdeadc04d); err != nil {
+				return true, err
+			}
+		default:
+			if word == 0xdeadc04d {
+				c.X[0] = 22
+				return true, nil
+			}
+			if err = r.memory.WriteUint(x0, 4, uint64(uint32(word+4))); err != nil {
+				return true, err
+			}
+			limit := uint64(1)
+			if name == "pthread_cond_broadcast" {
+				limit = guestMaxWorkers + 1
+			}
+			r.wakeThreads(x0, limit)
+		}
+		c.X[0] = 0
+	case "pthread_cond_wait":
+		if x0 == 0 || x1 == 0 || r.pthreadMutexes[x1] != id {
+			c.X[0] = 22
+			break
+		}
+		if word, err := r.memory.ReadUint(x0, 4); err != nil {
+			return true, err
+		} else if word == 0xdeadc04d {
+			c.X[0] = 22
+			break
+		}
+		r.pthreadMutexes[x1] = 0
+		return true, r.blockThread(c, guestThreadWait{kind: "cond", address: x0, mutex: x1})
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+func (r *Guest) threadSyscall(c *CPU, immediate uint16) (bool, error) {
+	if immediate != 0 {
+		return false, nil
+	}
+	switch c.X[8] {
+	case 178: // gettid
+		if c == r.cpu {
+			return false, nil
+		}
+		t := r.threadByID(r.threadID(c))
+		if t == nil {
+			return true, fmt.Errorf("unknown thread")
+		}
+		if r.bionicStackPointer != 0 {
+			v, e := r.memory.ReadUint(t.base+processThreadTIDOffset, 4)
+			c.X[0] = v
+			return true, e
+		}
+		c.X[0] = (t.base-guestThreadRegion)/guestThreadStride + 1001
+	case 172:
+		if c == r.cpu {
+			return false, nil
+		}
+		c.X[0] = 1000
+	case 124:
+		r.yieldThread(c)
+		c.X[0] = 0
+	case 98: // FUTEX_WAIT / FUTEX_WAKE, including PRIVATE. No fake timeout support.
+		addr, op, val, timeout := c.X[0], c.X[1], c.X[2], c.X[3]
+		if addr&3 != 0 || op&^uint64(129) != 0 {
+			c.X[0] = ^uint64(21)
+			break
+		}
+		word, e := r.memory.ReadUint(addr, 4)
+		if e != nil {
+			c.X[0] = ^uint64(13)
+			break
+		}
+		if op&1 == 0 {
+			if uint32(word) != uint32(val) {
+				c.X[0] = ^uint64(10)
+				break
+			}
+			if timeout != 0 {
+				c.X[0] = ^uint64(37)
+				break
+			}
+			c.X[0] = 0
+			return true, r.blockThread(c, guestThreadWait{kind: "futex", address: addr})
+		}
+		c.X[0] = r.wakeThreads(addr, val)
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
+func (r *Guest) yieldThread(c *CPU) {
+	if c == r.cpu {
+		r.threads.ticks = guestThreadQuantum
+		return
+	}
+	if t := r.threadByID(r.threadID(c)); t != nil && t.state == guestThreadRunning {
+		t.state = guestThreadReady
+	}
+}
+func (r *Guest) wakeThreads(addr, limit uint64) uint64 {
+	count := uint64(0)
+	r.eachWaiting(func(wc *CPU, w *guestThreadWait) bool {
+		if count >= limit {
+			return false
+		}
+		if w.address == addr && (w.kind == "futex" || w.kind == "cond") {
+			count++
+			if w.kind == "cond" {
+				w.kind = "cond-relock"
+				w.address = w.mutex
+			} else {
+				r.unblockThread(wc)
+				wc.X[0] = 0
+			}
+		}
+		return true
+	})
+	return count
+}
