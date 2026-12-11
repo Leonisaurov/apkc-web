@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Isolated real source modules. No device/service mocks or SDK fallback."""
+import os,pathlib,subprocess,json,re,hashlib,shlex,time,concurrent.futures,shutil
+T=pathlib.Path(os.environ["T"]); E=pathlib.Path(os.environ["E"])/"l63-build"; E.mkdir(exist_ok=True)
+B=pathlib.Path(os.environ["B"]); N=pathlib.Path(os.environ["N"]); S=T/"system-core"; H=T/"libnativehelper"
+F=T/"free-root/system/lib64"; O=T/"root/system/lib64"; A=T/"api26/extracted/lib64"
+def rev(p):return subprocess.check_output(["git","-C",str(p),"rev-parse","HEAD"],text=True).strip()
+assert rev(S)=="f6a78079a81a177a3edebc9980829cbf39bf6655"
+pins={"system/core":rev(S),"libnativehelper":rev(H)}
+(E/"source-lock-discovery.json").write_text(json.dumps(pins,indent=2))
+CC=str(N/"aarch64-linux-android26-clang");CXX=CC+"++"
+inc=[B/"libc",B/"libc/include",B/"libc/arch-arm64/include",B/"libc/kernel/uapi",B/"libc/kernel/uapi/asm-arm64",B/"libc/kernel/android/uapi",S/"include",S/"base/include",S/"libutils/include",S/"libcutils/include",S/"liblog/include",S/"libbacktrace/include",S/"libsystem/include",S/"libvndksupport/include",S/"debuggerd/include",H/"include",H/"include/nativehelper",H/"include_jni",H/"include_jni/jni",H]
+flags=["-O2","-g0","-fPIC","-march=armv8-a","-mno-outline-atomics","-fcommon","-ffunction-sections","-fdata-sections","-D_GNU_SOURCE","-DPLATFORM_SDK_VERSION=26","-D__STDC_CONSTANT_MACROS","-D__STDC_FORMAT_MACROS","-D__STDC_LIMIT_MACROS","-ffile-prefix-map="+str(T)+"=/apkc/aosp","-Wno-error"]+["-I"+str(p) for p in inc]
+def run(cmd,log):
+    p=subprocess.run(list(map(str,cmd)),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+    log.write_text(shlex.join(list(map(str,cmd)))+"\n"+p.stdout);return p.returncode
+def bp_literal(root,name,expected=None):
+    s=(root/"Android.bp").read_text()
+    m=re.search(r'\bname:\s*"'+re.escape(name)+r'"\s*,',s)
+    if not m:raise ValueError("module not found "+name)
+    block=s[m.end():].split("\n}",1)[0]
+    if "generated_sources:" in block or "exclude_srcs:" in block:raise ValueError("unsupported selection "+name)
+    match=re.search(r'\bsrcs:\s*\[(.*?)\]',block,re.S)
+    if not match:raise ValueError("no literal sources "+name)
+    names=re.findall(r'"([^"]+)"',match.group(1))
+    if expected is not None and names!=expected:raise ValueError((name,names,expected))
+    if not names or len(set(names))!=len(names) or any(not (root/n).is_file() for n in names):raise ValueError((name,names))
+    return names
+def mk_literal(root,name,expected):
+    s=(root/"Android.mk").read_text()
+    for block in s.split("include $(CLEAR_VARS)"):
+        if re.search(r'LOCAL_MODULE\s*:?=\s*'+re.escape(name)+r'\s*$',block,re.M) and "include $(BUILD_SHARED_LIBRARY)" in block:
+            m=re.search(r'LOCAL_SRC_FILES\s*:?=\s*([^\n]+)',block)
+            if m and m.group(1).split()==expected and all((root/n).is_file() for n in expected):return expected
+    raise ValueError("unsupported shared make module "+name)
+# Historical sources and dependency selections from exact system/core build definitions.
+core=["libc","libdl","libm"]
+cxx=["libc++",*core]
+specs=[
+ ("libpackagelistparser",S/"libpackagelistparser",lambda:bp_literal(S/"libpackagelistparser","libpackagelistparser",["packagelistparser.c"]),cxx+["liblog"],["-I"+str(S/"libpackagelistparser/include")]),
+ ("libprocessgroup",S/"libprocessgroup",lambda:mk_literal(S/"libprocessgroup","libprocessgroup",["processgroup.cpp"]),cxx+["libbase"],["-I"+str(S/"libprocessgroup/include")]),
+ ("libappfuse",S/"libappfuse",lambda:bp_literal(S/"libappfuse","libappfuse",["FuseAppLoop.cc","FuseBuffer.cc","FuseBridgeLoop.cc","EpollController.cc"]),cxx+["libbase"],["-I"+str(S/"libappfuse/include")]),
+ ("libusbhost",S/"libusbhost",lambda:mk_literal(S/"libusbhost","libusbhost",["usbhost.c"]),cxx+["libcutils","liblog"],["-DUSE_LIBLOG","-I"+str(S/"libusbhost/include")]),
+ ("libdebuggerd_client",S/"debuggerd",lambda:bp_literal(S/"debuggerd","libdebuggerd_client",["client/debuggerd_client.cpp","util.cpp"]),cxx+["libbase","libcutils"],["-I"+str(S/"debuggerd"),"-I"+str(S/"debuggerd/include")]),
+ ("libnativehelper",H,lambda:bp_literal(H,"libnativehelper"),cxx+["liblog"],["-I"+str(H/"include"),"-I"+str(H/"include/nativehelper")]),
+]
+results=[]
+for name,root,select,deps,extra in specs:
+    d=E/name;d.mkdir(exist_ok=True); start=time.monotonic()
+    r={"name":name,"compiled":0,"expected":None,"link":"SKIP","load":"SKIP","functional":"SKIP","source_commit":rev(root if name=="libnativehelper" else S)}
+    try:
+        srcs=select();r["expected"]=len(srcs);(d/"sources.json").write_text(json.dumps(srcs,indent=2))
+        for f in ["Android.bp","Android.mk","NOTICE","LICENSE"]:
+            if (root/f).is_file():shutil.copyfile(root/f,d/f)
+        def one(item):
+            i,src=item;out=d/(str(i)+".o");cpp=src.endswith((".cpp",".cc",".cxx"))
+            opts=["-std=gnu++14","-nostdinc++","-fno-exceptions","-fno-rtti","-U__ANDROID_API__","-D__ANDROID_API__=10000"] if cpp else ["-std=gnu99"]
+            cmd=[CXX if cpp else CC,* (["-I"+str(T/"libcxx/include")] if cpp else []),*flags,*opts,*extra,"-c",root/src,"-o",out]
+            rc=run(cmd,d/(str(i)+".log"));return {"source":src,"status":rc,"object":str(out)}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:rr=list(pool.map(one,enumerate(srcs)))
+        r["objects"]=rr;r["compiled"]=sum(x["status"]==0 for x in rr)
+        if r["compiled"]==r["expected"]:
+            out=d/(name+".so")
+            r["link"]=run([CXX,"-shared","-nostdlib","-Wl,-soname,"+out.name+",--no-undefined,-z,relro,-z,now,-z,noexecstack,--error-limit=0",*[x["object"] for x in rr],"-Wl,--no-as-needed",*[F/(x+".so") for x in deps],"-Wl,-rpath-link,"+str(F),"-o",out],d/"link.log")
+            if r["link"]==0:
+                shutil.copyfile(out,F/out.name);shutil.copyfile(A/out.name,O/out.name)
+                for p,label in [(out,"candidate"),(O/out.name,"original")]:
+                    q=subprocess.check_output(["readelf","-h","-dW","-rW","--dyn-syms","--version-info",str(p)],text=True);(d/(label+".elf.txt")).write_text(q)
+                r["bytes"]=out.stat().st_size;r["sha256"]=hashlib.sha256(out.read_bytes()).hexdigest()
+                needed=re.findall(r'\(NEEDED\).*?\[(.*?)\]',(d/"candidate.elf.txt").read_text())
+                r["missing_dependencies"]=[n for n in needed if not (F/n).is_file()]
+    except Exception as ex:r["error"]=repr(ex)
+    r["seconds"]=time.monotonic()-start;results.append(r);(E/"results.json").write_text(json.dumps(results,indent=2));print(name,r["compiled"],r["expected"],r["link"],flush=True)
+# Load a real DSO with RTLD_NOW and verify dlsym+dladdr for a public function,
+# chosen from the intersection of SDK/candidate function exports. This is a load test only.
+probe=E/"load.c";probe.write_text(r'''#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdio.h>
+#include <string.h>
+int main(int argc,char **argv){
+ if(argc!=4)return 1;
+ void*h=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);if(!h){fprintf(stderr,"%s\n",dlerror());return 2;}
+ void*f=dlsym(h,argv[2]);if(!f)return 3;
+ Dl_info i;if(!dladdr(f,&i)||!i.dli_fname||!strstr(i.dli_fname,argv[3]))return 4;
+ fprintf(stderr,"provider=%s\n",i.dli_fname);
+ puts("RTLD_NOW and dlsym provider PASS");return dlclose(h)!=0;
+}''')
+assert run([CC,probe,"-ldl","-o",E/"load"],E/"load.link.log")==0
+def funcs(p):
+    out=set()
+    for line in p.read_text().splitlines():
+        m=re.match(r'\s*\d+:\s+[0-9a-fA-F]+\s+\d+\s+FUNC\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\d+)\s+(\S+)',line)
+        if m:out.add(m.group(4).split("@")[0])
+    return out
+for r in results:
+    if r["link"]!=0:continue
+    n=r["name"];d=E/n
+    common=sorted(funcs(d/"candidate.elf.txt")&funcs(d/"original.elf.txt"))
+    if not common:r["load"]="FAIL_NO_COMMON_EXPORT";continue
+    preferred=[x for x in common if not x.startswith("_Z")]
+    symbol=(preferred or common)[0];r["load_symbol"]=symbol
+    for root,lib,label in [(T/"root",O,"original"),(T/"free-root",F,"candidate")]:
+        with (d/(label+".load.stdout")).open("w") as stdout,(d/(label+".load.stderr")).open("w") as stderr:
+            r[label+"_load"]=subprocess.run(["timeout","30","qemu-aarch64","-strace","-L",str(root),"-E","LD_LIBRARY_PATH="+str(lib),str(E/"load"),n+".so",symbol,str(lib)],stdout=stdout,stderr=stderr).returncode
+    trace=(d/"candidate.load.stderr").read_text()
+    r["load"]="PASS" if r["original_load"]==r["candidate_load"]==0 and "provider="+str(F) in trace and str(O)+"/" not in trace and not r["missing_dependencies"] else "FAIL"
+    # Avoid claiming actual kernel/device operations from a load test.
+    (E/"results.json").write_text(json.dumps(results,indent=2))
+if any(r["link"]!=0 or r["load"]!="PASS" for r in results):raise SystemExit(1)
