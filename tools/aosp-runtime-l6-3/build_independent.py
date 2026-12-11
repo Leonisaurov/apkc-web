@@ -124,4 +124,30 @@ for r in results:
     r["load"]=r["retain"]["status"];r["unload"]=r["close"]["status"]
     # No pass assigned to a crashing unload. Retained-handle and unload paths are independent.
     (E/"results.json").write_text(json.dumps(results,indent=2))
+# Diagnostic only: compare the very same candidate libraries with the SDK linker.
+# This isolated hybrid root is never published or counted as source-only evidence.
+HR=T/"hybrid-linker-root"; HF=HR/"system/lib64"; HB=HR/"system/bin"
+HF.mkdir(parents=True,exist_ok=True);HB.mkdir(parents=True,exist_ok=True)
+for p in F.glob("*.so"):shutil.copyfile(p,HF/p.name)
+shutil.copyfile(T/"root/system/bin/linker64",HB/"linker64")
+(HB/"linker64").chmod(0o755)
+for r in results:
+    if r["link"]!=0 or not r.get("load_symbol"):continue
+    n=r["name"];d=E/n
+    with (d/"hybrid.close.stdout").open("w") as stdout,(d/"hybrid.close.stderr").open("w") as stderr:
+        h=subprocess.run(["timeout","30","qemu-aarch64","-strace","-L",str(HR),"-E","LD_LIBRARY_PATH="+str(HF),str(E/"load"),n+".so",r["load_symbol"],str(HF),"close"],stdout=stdout,stderr=stderr).returncode
+    trace=(d/"hybrid.close.stderr").read_text()
+    r["hybrid_diagnostic"]={"exit":h,"candidate_provider":("provider="+str(HF) in trace),"sdk_library_fallback":str(O)+"/" in trace}
+    (E/"results.json").write_text(json.dumps(results,indent=2))
+# Independent reproduction on one newly loaded DSO; preserve a bounded trace tail for PC attribution.
+d=E/"libpackagelistparser"
+if (d/"libpackagelistparser.so").is_file():
+    log=T/"dlclose-qemu.trace"
+    with (E/"dlclose.trace.stdout").open("w") as stdout,(E/"dlclose.trace.stderr").open("w") as stderr:
+        rc=subprocess.run(["timeout","10","qemu-aarch64","-d","in_asm,cpu","-D",str(log),"-L",str(T/"free-root"),"-E","LD_LIBRARY_PATH="+str(F),str(E/"load"),"libpackagelistparser.so","packagelist_free",str(F),"close"],stdout=stdout,stderr=stderr).returncode
+    (E/"dlclose.trace.status").write_text(str(rc)+"\n")
+    if log.is_file():
+        with log.open("rb") as f:
+            f.seek(max(0,log.stat().st_size-300000));(E/"dlclose.trace.tail").write_bytes(f.read())
+        log.unlink()
 if any(r["link"]!=0 or r["load"]!="PASS" or r.get("unload")!="PASS" for r in results):raise SystemExit(1)
