@@ -53,6 +53,15 @@ jobs:
         shell: bash
         run: |
           set -eu
+          # Oreo expected a pre-alloc_size Clang. Use the attribute when the pinned modern Clang supports it.
+          python3 - <<'PY'
+          import os,pathlib
+          p=pathlib.Path(os.environ["B"])/"libc/include/malloc.h"
+          s=p.read_text();old='#error "We should enable alloc_size for clang."'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          PY
+          git -C "$B" diff -- libc/include/malloc.h > "$E/compiler-compat.patch"
           cat > "$T/build.py" <<'PY'
           import os,pathlib,re,subprocess,concurrent.futures,json,shlex,hashlib,time
           B=pathlib.Path(os.environ["B"]);T=pathlib.Path(os.environ["T"]);E=pathlib.Path(os.environ["E"]);N=pathlib.Path(os.environ["N"])
@@ -84,7 +93,7 @@ jobs:
           base=sources(bp);lp64=sources(bp.split("lib64: {",1)[1]);arm64=bp.split("arm64: {",1)[1].split("mips: {",1)[0]
           files=[x for x in base+lp64+sources(arm64) if x not in sources(arm64,"exclude_srcs")]
           assert len(files)>180 and len(files)==len(set(files))
-          inc=["-I"+str(B/p) for p in ["libc/upstream-freebsd/android/include","libm/upstream-freebsd/android/include","libm/upstream-freebsd/lib/msun/src","libm/upstream-freebsd/lib/msun/ld128","libc/arch-arm64/include","libc/include","libc/kernel/uapi","libc/kernel/uapi/asm-arm64"]]
+          inc=["-I"+str(B/p) for p in ["libm","libc/upstream-freebsd/android/include","libm/upstream-freebsd/android/include","libm/upstream-freebsd/lib/msun/src","libm/upstream-freebsd/lib/msun/ld128","libc/arch-arm64/include","libc/include","libc/kernel/uapi","libc/kernel/uapi/asm-arm64"]]
           d,objs=compile_set("libm-build",B/"libm",files,inc+["-D__BIONIC_NO_MATH_INLINES","-D_BSD_SOURCE","-DFLT_EVAL_METHOD=0","-include","freebsd-compat.h","-fno-builtin"])
           if all(x["status"]==0 for x in objs):
               f=T/"out/libm.so"
@@ -108,7 +117,7 @@ jobs:
           # Compile real Bionic ARM64 string assembly, separately labelled object archive, NOT libc.so.
           p=B/"libc/arch-arm64/generic/bionic"
           if not p.exists(): p=B/"libc/arch-arm64/bionic"
-          fs=[str(x.relative_to(B/"libc")) for x in sorted(p.glob("*.S")) if re.search(r'(memcpy|memmove|memset|memcmp|strlen|strcmp|strchr|strnlen|strcpy|strncmp)',x.name)]
+          fs=[str(x.relative_to(B/"libc")) for x in sorted(p.glob("*.S")) if x.name!="memcpy_base.S" and re.search(r'(memcpy|memmove|memset|memcmp|strlen|strcmp|strchr|strnlen|strcpy|strncmp)',x.name)]
           d,objs=compile_set("libc-objects",B/"libc",fs,["-I"+str(B/"libc/arch-arm64/include"),"-I"+str(B/"libc/include"),"-I"+str(B/"libc/kernel/uapi"),"-I"+str(B/"libc/kernel/uapi/asm-arm64")])
           if objs and all(x["status"]==0 for x in objs):
               f=T/"out/libc-string-diagnostic.a";run([ar,"rcD",str(f),*[x["object"] for x in objs]],d/"archive.log")
@@ -160,7 +169,31 @@ jobs:
               cp "$T/out/$n.so" "$E/"
             fi
           done
-          if test -s "$T/out/libc-string-diagnostic.a"; then cp "$T/out/libc-string-diagnostic.a" "$E/"; fi
+          if test -s "$T/out/libc-string-diagnostic.a"; then
+            cp "$T/out/libc-string-diagnostic.a" "$E/"
+            cat > "$E/string-probe.c" <<'C'
+          #include <stdio.h>
+          #include <string.h>
+          int main(void) {
+            char a[300],b[300];
+            for(unsigned n=0;n<256;n++){
+              for(unsigned i=0;i<n;i++){a[i]='a'+i%26;b[i]=a[i];}
+              a[n]=b[n]=0;
+              if(strlen(a)!=n||strnlen(a,n/2)!=n/2||strcmp(a,b)||strncmp(a,b,n)||memcmp(a,b,n))return 1;
+              if(strchr(a,0)!=a+n||strcpy(b,a)!=b||strcmp(a,b))return 2;
+              if(n){b[n-1]='z';a[n-1]='a';if(strcmp(a,b)>=0||strncmp(a,b,n)>=0||memcmp(a,b,n)>=0)return 3;}
+            }
+            puts("256 lengths: strlen strnlen strcmp strncmp memcmp strchr strcpy PASS");return 0;
+          }
+          C
+            "$CC" -O0 -fno-builtin "$E/string-probe.c" -o "$T/string-original"
+            "$CC" -O0 -fno-builtin "$E/string-probe.c" "$T/out/libc-string-diagnostic.a" -o "$T/string-candidate"
+            readelf -Ws "$T/string-candidate" > "$E/string-candidate.symbols"
+            for sym in strlen strnlen strcmp strncmp memcmp strchr strcpy; do grep -E "GLOBAL +DEFAULT +[0-9]+ +$sym$" "$E/string-candidate.symbols"; done
+            timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$O" "$T/string-original" > "$E/string-original.stdout"
+            timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$O" "$T/string-candidate" > "$E/string-candidate.stdout"
+            diff -u "$E/string-original.stdout" "$E/string-candidate.stdout" > "$E/string.diff"
+          fi
           test -s "$E/libm.so" && test -s "$E/libdl.so" && grep -qx exit=0 "$E/libm.test-status" && grep -qx diff=0 "$E/libm.test-status" && grep -qx exit=0 "$E/libdl.test-status" && grep -qx diff=0 "$E/libdl.test-status"
       - uses: actions/upload-artifact@v4
         if: always()
