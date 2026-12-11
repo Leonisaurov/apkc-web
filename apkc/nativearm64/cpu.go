@@ -486,6 +486,8 @@ type CPU struct {
 	exclusiveAddr  uint64
 	exclusiveSize  uint8
 	exclusiveValid bool
+	// Optional bounded diagnostic observer; nil in normal execution.
+	traceInstruction func(*CPU, uint32, bool)
 }
 
 // ScalarFloatArgument is one AAPCS64 scalar argument in the SIMD/FP register bank.
@@ -550,6 +552,9 @@ func (c *CPU) runFromState(syscalls SyscallHandler) error {
 			return nil
 		}
 		if fn := c.Imports[c.PC]; fn != nil {
+			if c.traceInstruction != nil {
+				c.traceInstruction(c, 0, true)
+			}
 			if err := fn(c); err != nil {
 				return fmt.Errorf("guest import at %#x (lr=%#x x0=%#x x1=%#x x2=%#x x3=%#x sp=%#x): %w",
 					c.PC, c.X[30], c.X[0], c.X[1], c.X[2], c.X[3], c.SP, err)
@@ -624,6 +629,9 @@ func (c *CPU) CallWithFP(entry, stop, stackTop uint64, args []uint64, fpArgs []S
 			return c.X[0], binary.LittleEndian.Uint64(c.V[0][:8]), nil
 		}
 		if fn := c.Imports[c.PC]; fn != nil {
+			if c.traceInstruction != nil {
+				c.traceInstruction(c, 0, true)
+			}
 			if err := fn(c); err != nil {
 				return 0, 0, fmt.Errorf("guest import at %#x (lr=%#x x0=%#x x1=%#x x2=%#x x3=%#x sp=%#x): %w",
 					c.PC, c.X[30], c.X[0], c.X[1], c.X[2], c.X[3], c.SP, err)
@@ -645,6 +653,9 @@ func (c *CPU) step() error {
 		return fmt.Errorf("fetch at %#x: %w", c.PC, err)
 	}
 	w := binary.LittleEndian.Uint32(b[:])
+	if c.traceInstruction != nil {
+		c.traceInstruction(c, w, false)
+	}
 	pc := c.PC
 	op := ""
 	if cached, ok := c.decoded[pc]; ok && cached.word == w {
