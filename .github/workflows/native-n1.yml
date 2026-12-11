@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: 2f3805d431689a3250dc24df0c2c75377ce294d2
+          ref: 994b1ed570665b6f30d0649925182ba1c48cb35f
           path: emulator-native-n1
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -167,7 +167,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: 2f3805d431689a3250dc24df0c2c75377ce294d2
+          ref: 994b1ed570665b6f30d0649925182ba1c48cb35f
           path: emulator-native-n1
           persist-credentials: false
       - uses: actions/setup-go@v5
@@ -240,7 +240,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Leonisaurov/apkc-emulador
-          ref: 2f3805d431689a3250dc24df0c2c75377ce294d2
+          ref: 994b1ed570665b6f30d0649925182ba1c48cb35f
           path: emulator-native-n2
           persist-credentials: false
       - name: Recover official API 26 ARM64 system image and inventory closure
@@ -307,7 +307,7 @@ jobs:
           echo "$rc" > evidence/godot.exit
           python3 -c 'import json; d=json.load(open("evidence/godot.json")); e=d.get("ejecucion",{}); print("GODOT STEPS",e.get("pasos"),"NATIVE",e.get("intentosNativos"),"ERROR",e.get("error"))' | tee evidence/godot-summary.log
           python3 -c 'import json; e=json.load(open("evidence/godot.json"))["ejecucion"]; assert any(x.get("biblioteca")=="libgodot_android.so" and x.get("estado")=="cargada" for x in e.get("intentosNativos",[])), "Godot native load regression"'
-          python3 -c 'import json; e=json.load(open("evidence/godot.json"))["ejecucion"]; ds=e.get("diagnosticos",[]); assert any(x.get("codigo")=="jni-call-returned" and "GodotLib.initialize(" in x.get("mensaje","") and "boolean=true" in x.get("mensaje","") for x in ds), "Godot initialize regression"; print(*[x["mensaje"] for x in ds if x.get("codigo","").startswith("jni-call-")],sep="\n")' | tee evidence/godot-jni-calls.log
+          python3 -c 'import pathlib,re; lines=pathlib.Path("evidence/godot.stderr").read_text().splitlines(); traces=[x for x in lines if x.startswith("JNI-TRACE ")]; print(*traces,sep="\n"); assert any(re.search(r"GodotLib\.initialize\(.*\)Z returned steps=[0-9]+ boolean=true$",x) for x in traces), "Godot initialize regression"' | tee evidence/godot-jni-calls.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
