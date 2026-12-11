@@ -24,12 +24,21 @@ CC=str(N/"aarch64-linux-android26-clang");CXX=CC+"++"
 inc=[B/"libc",B/"libc/include",B/"libc/arch-arm64/include",B/"libc/kernel/uapi",B/"libc/kernel/uapi/asm-arm64",B/"libc/kernel/android/uapi",S/"include",S/"base/include",S/"libutils/include",S/"libcutils/include",S/"liblog/include",S/"libbacktrace/include",S/"libsystem/include",S/"libvndksupport/include",T/"frameworks-native/include",T/"frameworks-native/libs/binder/include",T/"libhwbinder/include",T/"libhidl/base/include",T/"libhardware/include"]
 flags=["-O2","-g0","-fPIC","-march=armv8-a","-mno-outline-atomics","-fcommon","-ffunction-sections","-fdata-sections","-D_GNU_SOURCE","-DPLATFORM_SDK_VERSION=26","-D__STDC_CONSTANT_MACROS","-D__STDC_FORMAT_MACROS","-D__STDC_LIMIT_MACROS","-ffile-prefix-map="+str(T)+"=/apkc/aosp","-Wno-error"]+["-I"+str(p) for p in inc]
 specs=[("libbinder",T/"frameworks-native/libs/binder",31,["libbase","libc++","libc","libcutils","libdl","liblog","libm","libutils"],[]),("libhwbinder",T/"libhwbinder",10,["libbase","libc++","libc","libcutils","libdl","liblog","libm","libutils"],[]),("libhidlbase",T/"libhidl/base",4,["libbase","libc++","libc","libcutils","libdl","liblog","libm","libutils"],[]),("libhardware",T/"libhardware",1,["libc++","libc","libcutils","libdl","liblog","libm","libvndksupport"],["-DQEMU_HARDWARE"])]
+# Two independent, authentic system/core modules. Source selection audited from their own Blueprint definitions.
+specs += [
+ ("libsync",S/"libsync",1,["libc","libdl","libm"],["-I"+str(S/"libsync/include")]),
+ ("libnativebridge",S/"libnativebridge",1,["libc++","libc","libdl","liblog","libm"],["-fvisibility=protected"]),
+]
 def run(cmd,log):
     p=subprocess.run(list(map(str,cmd)),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
     log.write_text(shlex.join(list(map(str,cmd)))+"\n"+p.stdout);return p.returncode
 def select(root,name,count):
     # Pinned modules have literal srcs; deliberately reject any unexpected shape.
     s=(root/"Android.bp").read_text()
+    if name=="libsync":
+        assert 'name: "libsync_defaults"' in s and 'defaults: ["libsync_defaults"]' in s
+        assert 'srcs: ["sync.c"]' in s and (root/"sync.c").is_file()
+        return ["sync.c"]
     m=re.search(r'\bname:\s*"'+re.escape(name)+r'"\s*,',s)
     if not m:raise ValueError(name)
     block=s[m.end():].split("\n}",1)[0]
@@ -46,7 +55,7 @@ for name,root,count,deps,extra in specs:
     try:
         srcs=select(root,name,count);(d/"sources.json").write_text(json.dumps(srcs,indent=2))
         def one(item):
-            i,src=item;out=d/(str(i)+".o");cpp=src.endswith(".cpp")
+            i,src=item;out=d/(str(i)+".o");cpp=src.endswith((".cpp",".cc",".cxx"))
             opts=["-std=gnu++14","-nostdinc++","-fno-exceptions","-fno-rtti","-U__ANDROID_API__","-D__ANDROID_API__=10000"] if cpp else ["-std=gnu99"]
             cmd=[CXX if cpp else CC,* (["-I"+str(T/"libcxx/include")] if cpp else []),*flags,*opts,*extra,"-c",root/src,"-o",out]
             rc=run(cmd,d/(str(i)+".log"))
@@ -98,12 +107,19 @@ int main(){android::hardware::Parcel p;if(p.writeInt32(26)||p.writeInt64(1234567
 int main(){android::hardware::hidl_string s("oreo");android::hardware::hidl_string t=s;if(t.size()!=4||strcmp(t.c_str(),"oreo"))return 1;puts("hidl_string local copy PASS");return 0;}''',
 "libhardware":'''#include <hardware/hardware.h>
 #include <cstdio>
-int main(){const hw_module_t*m=nullptr;int rc=hw_get_module("apkc.nonexistent.module",&m);if(rc>=0||m)return 1;puts("missing HAL correctly rejected");return 0;}'''
+int main(){const hw_module_t*m=nullptr;int rc=hw_get_module("apkc.nonexistent.module",&m);if(rc>=0||m)return 1;puts("missing HAL correctly rejected");return 0;}''',
+"libsync":'''#include <android/sync.h>
+#include <cerrno>
+#include <cstdio>
+int main(){errno=0;if(sync_wait(-1,0)!=-1||errno!=EINVAL)return 1;puts("libsync rejects invalid fence fd PASS");return 0;}''',
+"libnativebridge":'''#include <nativebridge/native_bridge.h>
+#include <cstdio>
+int main(){if(android::NativeBridgeAvailable())return 1;if(android::NativeBridgeInitialized())return 2;puts("native bridge not loaded or initialized PASS");return 0;}'''
 }
 for r in results:
     if r["link"]!=0:continue
     name=r["name"];d=E/name;p=d/"probe.cpp";p.write_text(tests[name])
-    cmd=[CXX,"-O0","-std=c++14","-nostdinc++","-I"+str(T/"libcxx/include"),*flags,"-U__ANDROID_API__","-D__ANDROID_API__=10000",p,"-nostdlib++","-L"+str(O),"-Wl,-rpath-link,"+str(O),"-l:"+name+".so","-l:libc++.so","-ldl","-o",d/"probe"]
+    cmd=[CXX,"-O0","-std=c++14","-nostdinc++","-I"+str(T/"libcxx/include"),*flags,"-U__ANDROID_API__","-D__ANDROID_API__=10000","-I"+str(S/"libsync/include"),p,"-nostdlib++","-L"+str(O),"-Wl,-rpath-link,"+str(O),"-l:"+name+".so","-l:libc++.so","-ldl","-o",d/"probe"]
     rc=run(cmd,d/"probe.link.log");r["probe_link"]=rc
     if rc==0:
         for root,lib,label in [(T/"root",O,"original"),(T/"free-root",F,"candidate")]:
