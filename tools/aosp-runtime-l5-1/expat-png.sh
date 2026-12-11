@@ -29,6 +29,8 @@ for n in libexpat libpng; do
  readelf -h -dW -rW --dyn-syms --version-info "$F/$n.so" > "$D/$n.candidate.elf.txt"
  readelf -h -dW -rW --dyn-syms --version-info "$O/$n.so" > "$D/$n.original.elf.txt"
 done
+# SDK Expat/PNG may need historical libstdc++; keep it only in oracle root.
+cp "$T/api26/extracted/lib64/libstdc++.so" "$O/"
 cat > "$D/probe.c" <<'EOF'
 #include <expat.h>
 #include <png.h>
@@ -76,5 +78,7 @@ timeout 60 qemu-aarch64 -strace -L "$R" -E LD_LIBRARY_PATH="$F" "$D/probe" "$D/f
 diff -u "$D/original.stdout" "$D/candidate.stdout" > "$D/diff"; c=$?
 set -e
 printf 'original=%s\ncandidate=%s\ndiff=%s\n' "$a" "$b" "$c" > "$D/status"
-test "$a" = 0 && test "$b" = 0 && test "$c" = 0
+test "$a" = 0
+test "$b" = 0
+test "$c" = 0
 ! grep -F "$O/" "$D/candidate.strace"
