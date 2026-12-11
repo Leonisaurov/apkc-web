@@ -565,6 +565,7 @@ type GuestLibraryResolver func(name string) ([]byte, error)
 type Guest struct {
 	image                 *Image
 	imageBytes            uint64
+	imageMemoryLimit      uint64
 	loaded                map[string]*Image
 	loadErrors            map[string]error
 	loadVersions          map[string]uint32
@@ -672,7 +673,7 @@ func NewGuest(api int) (*Guest, error) {
 		jniMethodIDs: map[uint64]jniMethodID{}, jniMethodByKey: map[jniMethodKey]uint64{},
 		jniFieldIDs: map[uint64]jniFieldID{}, jniFieldByKey: map[jniFieldKey]uint64{},
 		nextRef: probeRefs, targetSDK: uint32(api), errnoAddress: probeTLS + probeErrnoOffset,
-		heapNext: probeHeap, heapLimit: probeHeap + probeHeapSize, heapAllocs: map[uint64]uint64{}, nextBase: imageBase, api: api,
+		heapNext: probeHeap, heapLimit: probeHeap + probeHeapSize, heapAllocs: map[uint64]uint64{}, nextBase: imageBase, api: api, imageMemoryLimit: maxGuestImageMemory,
 	}
 	r.memory = NewMemory()
 	for _, mapSpec := range []struct {
@@ -716,9 +717,27 @@ func (r *Guest) stub(name string) uint64 {
 	return addr
 }
 
+// SetImageMemoryLimit configures the total guest image budget, capped by the existing
+// process-wide hard ceiling. It never invalidates already mapped images.
+func (r *Guest) SetImageMemoryLimit(limit uint64) error {
+	if limit == 0 || limit > maxGuestImageMemory || limit < r.imageBytes {
+		return fmt.Errorf("invalid guest ELF memory budget %d", limit)
+	}
+	r.imageMemoryLimit = limit
+	return nil
+}
+
+func (r *Guest) remainingImageMemory() uint64 {
+	if r.imageBytes >= r.imageMemoryLimit {
+		return 0
+	}
+	return r.imageMemoryLimit - r.imageBytes
+}
+
 // LoadELF maps an ELF shared object without calling its constructors or JNI_OnLoad.
 func (r *Guest) LoadELF(data []byte) (*Image, error) {
-	img, err := LoadAt(data, r.nextBase, func(name string) (uint64, bool) {
+	img, err := loadAtVersionedWithLimit(data, r.nextBase, r.remainingImageMemory(), func(requirement ImportRequirement) (uint64, bool) {
+		name := requirement.Name
 		if address, ok := platformDataSymbolAddress(name); ok {
 			return address, true
 		}
@@ -730,9 +749,9 @@ func (r *Guest) LoadELF(data []byte) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	if uint64(len(img.Memory)) > maxGuestImageMemory-r.imageBytes {
+	if uint64(len(img.Memory)) > r.remainingImageMemory() {
 		return nil, fmt.Errorf("guest ELF memory budget exceeded: requested %d bytes, %d remain",
-			len(img.Memory), maxGuestImageMemory-r.imageBytes)
+			len(img.Memory), r.remainingImageMemory())
 	}
 	if err := r.memory.Map(img.Base+img.MinVAddr, img.Memory); err != nil {
 		return nil, err
@@ -893,6 +912,7 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 	order := make([]*pendingGuestLibrary, 0, 4)
 	pending := map[string]*pendingGuestLibrary{}
 	visiting := map[string]bool{}
+	var sourceBytes uint64
 	var visit func(string, []byte) error
 	visit = func(library string, bytes []byte) error {
 		if r.loaded[library] != nil || pending[library] != nil {
@@ -901,6 +921,13 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 		if visiting[library] {
 			return fmt.Errorf("DT_NEEDED dependency cycle reaches %s", library)
 		}
+		if len(r.loaded)+len(pending)+len(visiting) >= guestMaxLibraries {
+			return fmt.Errorf("guest ELF graph exceeds %d loaded libraries", guestMaxLibraries)
+		}
+		if uint64(len(bytes)) > maxGuestImageMemory-sourceBytes {
+			return fmt.Errorf("guest ELF source budget exceeded while staging %s", library)
+		}
+		sourceBytes += uint64(len(bytes))
 		visiting[library] = true
 		needed, err := neededLibraries(bytes)
 		if err != nil {
@@ -956,7 +983,7 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 	var stagedBytes uint64
 	for _, library := range order {
 		var resolveErr error
-		image, err := LoadAtVersioned(library.data, base, func(requirement ImportRequirement) (uint64, bool) {
+		image, err := loadAtVersionedWithLimit(library.data, base, r.remainingImageMemory()-stagedBytes, func(requirement ImportRequirement) (uint64, bool) {
 			address, ok, linkErr := r.resolveLibraryImport(library, requirement, pending)
 			if linkErr != nil {
 				resolveErr = linkErr
@@ -970,8 +997,8 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 			}
 			return failed(fmt.Errorf("link %s: %w", library.name, err))
 		}
-		if r.imageBytes > maxGuestImageMemory || stagedBytes > maxGuestImageMemory-r.imageBytes ||
-			uint64(len(image.Memory)) > maxGuestImageMemory-r.imageBytes-stagedBytes {
+		if stagedBytes > r.remainingImageMemory() ||
+			uint64(len(image.Memory)) > r.remainingImageMemory()-stagedBytes {
 			return failed(fmt.Errorf("guest ELF memory budget exceeded while staging %s", library.name))
 		}
 		initializers, err := readProcessELFInitializers(library.data, image, false)
