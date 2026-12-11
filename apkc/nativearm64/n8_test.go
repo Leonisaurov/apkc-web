@@ -120,3 +120,56 @@ func TestN8ZeroLengthLibc(t *testing.T) {
 		})
 	}
 }
+
+func TestN8JNIVMIdentity(t *testing.T) {
+	g, e := NewGuest(26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	dest, e := g.allocate(8)
+	if e != nil {
+		t.Fatal(e)
+	}
+	callSlot := func(table uint64, slot int, receiver uint64, args ...uint64) uint64 {
+		t.Helper()
+		entry, e := g.memory.ReadUint(table+uint64(slot*8), 8)
+		if e != nil || entry == 0 {
+			t.Fatalf("slot %d entry %#x %v", slot, entry, e)
+		}
+		v, e := g.Call(entry, append([]uint64{receiver}, args...), nil)
+		if e != nil {
+			t.Fatalf("slot %d: %v", slot, e)
+		}
+		return v
+	}
+	check := func(want uint64) {
+		t.Helper()
+		v, e := g.memory.ReadUint(dest, 8)
+		if e != nil || v != want {
+			t.Fatalf("handle %#x want %#x: %v", v, want, e)
+		}
+	}
+	if v := callSlot(probeJNITable, 219, probeJNIEnv, dest); v != 0 {
+		t.Fatal(v)
+	}
+	check(probeVM)
+	for _, slot := range []int{4, 6, 7} {
+		if v := callSlot(probeVMTable, slot, probeVM, dest, 0x10006); v != 0 {
+			t.Fatal(v)
+		}
+		check(probeJNIEnv)
+	}
+	if v := callSlot(probeVMTable, 5, probeVM); int32(v) != -1 {
+		t.Fatalf("detach=%d", v)
+	}
+	if v := callSlot(probeVMTable, 6, probeVM, dest, 0x10006); v != 0 {
+		t.Fatal(v)
+	}
+	check(probeJNIEnv)
+	if _, e = g.Call(g.stub("JNIEnv.GetJavaVM"), []uint64{probeJNIEnv, 0}, nil); e == nil {
+		t.Fatal("invalid output pointer accepted")
+	}
+	if _, e = g.Call(g.stub("JNIEnv.GetJavaVM"), []uint64{0, dest}, nil); e == nil {
+		t.Fatal("invalid JNIEnv accepted")
+	}
+}
