@@ -21,7 +21,9 @@ jobs:
           git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/bionic "$T/bionic"
           B="$T/bionic"; echo "B=$B" >> "$GITHUB_ENV"
           git -C "$B" rev-parse HEAD > "$E/bionic-commit.txt"
-          git -C "$B" ls-files -z | (cd "$B"; xargs -0 sha256sum) > "$E/bionic-source.sha256"
+          grep -qx f711b078b9656f7dbb52a046a7f992a450e8fa13 "$E/bionic-commit.txt"
+          git -C "$B" ls-files --stage > "$E/bionic-git-index.txt"
+          (cd "$B"; git ls-files -z | while IFS= read -r -d '' p; do if test -L "$p"; then printf '%s' "$(readlink "$p")" | sha256sum | sed "s|  -$|  LINK:$p|"; else sha256sum "$p"; fi; done) > "$E/bionic-source.sha256"
           (cd "$B"; find . -type f \( -name NOTICE -o -name LICENSE -o -name MODULE_LICENSE\* -o -name Android.bp -o -name '*.arm64.map' \) -not -path './.git/*' -exec cp --parents '{}' "$E/" \;)
           du -sh "$B" > "$E/source-size.txt"
           curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
