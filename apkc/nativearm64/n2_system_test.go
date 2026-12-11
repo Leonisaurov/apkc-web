@@ -29,6 +29,9 @@ func TestN2SystemProvider(t *testing.T) {
 	}
 	calls := 0
 	resolver := func(name string) ([]byte, error) { calls++; return provider, nil }
+	if _, _, e = g.LoadLibraryWithResolver("libcamera2ndk.so", provider, resolver); e == nil || !strings.Contains(e.Error(), "load Android system library") {
+		t.Fatalf("root APK platform impersonation accepted: %v", e)
+	}
 	if _, _, e = g.LoadLibraryWithResolver("libn2consumer.so", consumer, resolver); e == nil || !strings.Contains(e.Error(), "requires Android system library libcamera2ndk.so") {
 		t.Fatalf("missing platform: %v", e)
 	}
@@ -47,6 +50,20 @@ func TestN2SystemProvider(t *testing.T) {
 	if e = g.SetAndroidSystemProfile(profile); e != nil {
 		t.Fatal(e)
 	}
+	// Supply bytes with the wrong SONAME as the root; the real source must be
+	// the profile, not the bytes supplied by the caller.
+	root, _, e := g.LoadLibraryWithResolver("libcamera2ndk.so", consumer, resolver)
+	if e != nil || root.SONAME != "libcamera2ndk.so" {
+		t.Fatalf("root profile load: %v", e)
+	}
+	g, e = NewGuest(26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = g.SetAndroidSystemProfile(profile); e != nil {
+		t.Fatal(e)
+	}
+
 	image, version, e := g.LoadLibraryWithResolver("libn2consumer.so", consumer, resolver)
 	if e != nil {
 		t.Fatal(e)
