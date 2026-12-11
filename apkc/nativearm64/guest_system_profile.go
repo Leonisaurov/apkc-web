@@ -78,7 +78,9 @@ func (r *Guest) initializeBionicGuestState() error {
 		return fmt.Errorf("initialize API 26 Bionic JNI stack guard: %w", err)
 	}
 	r.cpu.TLS = processTLSBase
-	r.errnoAddress = processTLSBase + probeErrnoOffset
+	// API 26 __errno returns TPIDR_EL0 + 0x10 (slot 2). The old
+	// probe offset aliases pthread key_data in the real Bionic layout.
+	r.errnoAddress = processTLSBase + processTLSErrnoOffset
 	r.bionicStackPointer = stackPointer
 	process := &LinkedProcess{Memory: r.memory, StackPointer: stackPointer, TLS: processTLSBase,
 		GuestUID: 10000, GuestGID: 10000, GuestPID: 1000, GuestPPID: 1,
