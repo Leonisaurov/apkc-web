@@ -53,7 +53,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          for pair in "external/jemalloc jemalloc" "system/core system-core"; do
+          for pair in "external/jemalloc jemalloc" "system/core system-core" "build build-make"; do
             read -r path dest <<< "$pair"
             git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$path" "$T/$dest"
             git -C "$T/$dest" rev-parse HEAD > "$E/$dest.commit.txt"
@@ -62,7 +62,12 @@ jobs:
             (cd "$T/$dest"; find . -maxdepth 3 -type f \( -name NOTICE -o -name LICENSE -o -name COPYING -o -name Android.bp -o -name Android.mk \) -not -path './.git/*' -exec cp --parents '{}' "$E/$dest/" \;)
           done
           mkdir -p "$T/generated"
-          GEN=$(find "$T/system-core" -name fs_config_generator.py -type f -print -quit)
+          grep -qx d5c1bf179a45738c221062c82f4544d48431547c "$E/jemalloc.commit.txt"
+          grep -qx f6a78079a81a177a3edebc9980829cbf39bf6655 "$E/system-core.commit.txt"
+          grep -qx fb692ad9395d793f95be5dc62fba73019f5e2aaa "$E/build-make.commit.txt"
+          GEN="$T/build-make/tools/fs_config/fs_config_generator.py"
+          test -f "$GEN"
+          readlink "$B/libc/fs_config_generator.py" > "$E/id-generator-link.txt"
           HDR=$(find "$T/system-core" -name android_filesystem_config.h -type f -print -quit)
           test -n "$GEN"; test -n "$HDR"
           cp "$GEN" "$T/generated/fs_config_generator.py"
