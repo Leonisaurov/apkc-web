@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"debug/elf"
 	"encoding/binary"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -171,5 +174,134 @@ func TestN4SystemBreadthFirst(t *testing.T) {
 	req.Binding = elf.STB_GLOBAL
 	if a, ok, e := g.resolveLibraryImport(current, req, pending); a != 0 || ok || e != nil {
 		t.Fatalf("undefined strong %x %v %v", a, ok, e)
+	}
+}
+
+func TestN4AppNamespacePrecedence(t *testing.T) {
+	symbol := func(name string, addr uint64) *Image {
+		return &Image{SONAME: name, DynamicSymbols: map[SymbolVersion]DynamicSymbol{{Name: "delete_object"}: {Address: addr, Binding: elf.STB_GLOBAL, Type: elf.STT_FUNC}}}
+	}
+	profile := &AndroidGuestSystemProfile{version: 2, libraries: map[string][]byte{"libOpenSLES.so": {1}, "libprivatecpp.so": {1}}, private: map[string]bool{"libprivatecpp.so": true}}
+	g := &Guest{systemProfile: profile, loaded: map[string]*Image{"libOpenSLES.so": {SONAME: "libOpenSLES.so"}, "libprivatecpp.so": symbol("libprivatecpp.so", 0x3333), "libc++_shared.so": symbol("libc++_shared.so", 0x4444)}, libraryNeeded: map[string][]string{"libOpenSLES.so": {"libprivatecpp.so"}}}
+	current := &pendingGuestLibrary{name: "libapplication.so", needed: []string{"libOpenSLES.so", "libc++_shared.so"}}
+	req := ImportRequirement{Name: "delete_object", Type: elf.STT_FUNC}
+	if a, ok, e := g.resolveLibraryImport(current, req, nil); a != 0x4444 || !ok || e != nil {
+		t.Fatalf("APK C++ provider %x %v %v", a, ok, e)
+	}
+	current.needed = []string{"libOpenSLES.so"}
+	if a, ok, e := g.resolveLibraryImport(current, req, nil); a != 0 || ok || e != nil {
+		t.Fatalf("private C++ leaked to app %x %v %v", a, ok, e)
+	}
+}
+
+// Execute an actual Clang-built AArch64 DSO through JNI using the private system
+// dependency graph. The guest issues its own mmap/mprotect/munmap SVCs.
+func TestN4NativeMprotectFixture(t *testing.T) {
+	dir := os.Getenv("APKC_N4_FIXTURES")
+	if dir == "" {
+		t.Skip("set APKC_N4_FIXTURES")
+	}
+	read := func(n string) []byte {
+		b, e := os.ReadFile(filepath.Join(dir, n))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	profile, e := NewAndroidGuestSystemProfileFromArchive(n3ProfileArchive(t, map[string][]byte{"libOpenSLES.so": read("libOpenSLES.so"), "libn3private.so": read("libn3private.so")}, []string{"libn3private.so"}, false))
+	if e != nil {
+		t.Fatal(e)
+	}
+	g, e := NewGuest(26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = g.SetAndroidSystemProfile(profile); e != nil {
+		t.Fatal(e)
+	}
+	image, version, e := g.LoadLibraryWithResolver("libn4consumer.so", read("libn4consumer.so"), func(n string) ([]byte, error) { return nil, fmt.Errorf("unexpected APK dependency %s", n) })
+	if e != nil || version != 0x10006 {
+		t.Fatalf("JNI load version=%x err=%v", version, e)
+	}
+	before := len(g.memory.regions)
+	start := g.InstructionCount()
+	result, e := g.Call(image.ExportedSymbols["Java_apkc_N4_probe"], nil, nil)
+	if e != nil || result != 42 {
+		t.Fatalf("native MMU probe %d %v", result, e)
+	}
+	if len(g.memory.regions) != before {
+		t.Fatal("munmap leaked mapping")
+	}
+	t.Logf("real AArch64 JNI+MMU=%d, %d instructions, %d ELF pages, mapped bytes=%d, no mmap leak", result, g.InstructionCount()-start, len(image.pageProtections), g.imageBytes)
+}
+
+func TestN4RealCXXDiagnostic(t *testing.T) {
+	path := os.Getenv("APKC_N3_REAL_PROFILE")
+	if path == "" {
+		t.Skip("official system-image profile required")
+	}
+	raw, e := os.ReadFile(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	profile, e := NewAndroidGuestSystemProfileFromArchive(raw)
+	if e != nil {
+		t.Fatal(e)
+	}
+	g, e := NewGuest(26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = g.SetAndroidSystemProfile(profile); e != nil {
+		t.Fatal(e)
+	}
+	data, e := profile.OpenLibrary("libOpenSLES.so")
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, _, loadErr := g.LoadLibraryWithResolver("libOpenSLES.so", data, func(n string) ([]byte, error) { return nil, fmt.Errorf("unexpected APK dependency %s", n) })
+	initialized := 0
+	for _, done := range g.initDone {
+		if done {
+			initialized++
+		}
+	}
+	t.Logf("REAL CXX GRAPH mapped=%d initialized=%d mappedBytes=%d instructions=%d error=%v", len(g.loaded), initialized, g.imageBytes, g.InstructionCount(), loadErr)
+	image := g.loaded["libc++.so"]
+	if image == nil {
+		return
+	}
+	original := profile.libraries["libc++.so"]
+	f, e := elf.NewFile(bytes.NewReader(original))
+	if e != nil {
+		t.Fatal(e)
+	}
+	meta, e := readProcessELFInitializers(original, image, false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Logf("CXX BASE=%#x INIT_ARRAY=%#x SIZE=%d REL=%+v", image.Base, meta.InitArray, meta.InitArraySize, image.Relocations)
+	for offset := uint64(0); offset < meta.InitArraySize && offset < 128; offset += 8 {
+		addr, e := g.memory.ReadUint(meta.InitArray+offset, 8)
+		if e != nil {
+			t.Log(e)
+			continue
+		}
+		if addr < image.Base {
+			t.Logf("CXX init[%d]=%#x outside own base", offset/8, addr)
+			continue
+		}
+		va := addr - image.Base
+		var source []byte
+		for _, seg := range f.Progs {
+			if seg.Type == elf.PT_LOAD && va >= seg.Vaddr && va-seg.Vaddr <= seg.Filesz && seg.Filesz-(va-seg.Vaddr) >= 4 {
+				off := seg.Off + va - seg.Vaddr
+				source = original[off : off+4]
+				break
+			}
+		}
+		var mapped [4]byte
+		readErr := image.Read(addr, mapped[:])
+		t.Logf("CXX init[%d]=%#x vaddr=%#x source=%x mapped=%x err=%v", offset/8, addr, va, source, mapped, readErr)
 	}
 }
