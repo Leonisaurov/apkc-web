@@ -94,3 +94,29 @@ func TestN8CompiledSIMD(t *testing.T) {
 	}
 	t.Logf("JNI=42; 32 SIMD blocks, 512 verified bytes, %d instructions in assembly probe", g.InstructionCount())
 }
+
+// A zero-byte libc operation must never touch source or destination, including
+// std::vector's first copy from an empty backing store in original Godot.
+func TestN8ZeroLengthLibc(t *testing.T) {
+	g, e := NewGuest(26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, name := range []string{"memcpy", "memmove", "memset", "memcmp", "strncmp"} {
+		t.Run(name, func(t *testing.T) {
+			for _, a := range [][2]uint64{{0, 0}, {0xabcdef, 0}, {0, 0xabcdef}, {0xabcdef, 0xfedcba}} {
+				v, e := g.Call(g.stub(name), []uint64{a[0], a[1], 0}, nil)
+				want := a[0]
+				if name == "memcmp" || name == "strncmp" {
+					want = 0
+				}
+				if e != nil || v != want {
+					t.Fatalf("%s %#x %#x returned %#x want %#x: %v", name, a[0], a[1], v, want, e)
+				}
+			}
+			if _, e := g.Call(g.stub(name), []uint64{0, 0, 1}, nil); e == nil {
+				t.Fatal("nonzero invalid access accepted")
+			}
+		})
+	}
+}
