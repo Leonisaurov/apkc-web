@@ -870,6 +870,9 @@ func (r *Guest) LoadLibrary(name string, data []byte) (*Image, uint32, error) {
 // resolves ELF imports only from that dependency graph or the guest's explicit Go imports.
 func (r *Guest) LoadLibraryWithResolver(name string, data []byte, resolveLibrary GuestLibraryResolver) (*Image, uint32, error) {
 	r.libraryResolver = resolveLibrary
+	if err := r.systemProfile.checkAccess("<app>", name); err != nil {
+		return nil, 0, err
+	}
 	// The root must obey the same provider rules as its dependencies: an APK
 	// cannot preload a platform SONAME to bypass a later DT_NEEDED lookup.
 	if isGuestSystemLibrary(name) {
@@ -878,6 +881,9 @@ func (r *Guest) LoadLibraryWithResolver(name string, data []byte, resolveLibrary
 		if err != nil {
 			return nil, 0, fmt.Errorf("load Android system library %s: %w", name, err)
 		}
+	}
+	if err := r.systemProfile.rejectAlias(name, data); err != nil {
+		return nil, 0, err
 	}
 	return r.loadLibraryResolved(name, data, r.resolveLibraryData, true, false)
 }
@@ -943,6 +949,9 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 			return fmt.Errorf("%s: %w", library, err)
 		}
 		for _, dependency := range needed {
+			if err := r.systemProfile.checkAccess(library, dependency); err != nil {
+				return err
+			}
 			if r.loaded[dependency] != nil || pending[dependency] != nil {
 				continue
 			}
@@ -955,13 +964,19 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 				}
 				return fmt.Errorf("%s needs packaged library %s but no resolver is available", library, dependency)
 			}
-			dependencyBytes, resolveErr := resolveLibrary(dependency)
+			dependencyBytes, handled, resolveErr := r.systemProfile.resolveDependency(library, dependency)
+			if !handled {
+				dependencyBytes, resolveErr = resolveLibrary(dependency)
+			}
 			if resolveErr != nil {
 				if errors.Is(resolveErr, fs.ErrNotExist) && isGuestSystemLibrary(dependency) {
-					if legacyGuestPlatformLibrary(dependency) {
+					if legacyGuestPlatformLibrary(dependency) && !r.systemProfile.strict() {
 						continue
 					}
 					return fmt.Errorf("%s requires Android system library %s (not an APK dependency): %w", library, dependency, resolveErr)
+				}
+				if handled {
+					return fmt.Errorf("%s requires Android system library %s: %w", library, dependency, resolveErr)
 				}
 				if errors.Is(resolveErr, fs.ErrNotExist) {
 					return fmt.Errorf("%s needs missing APK library %s: %w", library, dependency, resolveErr)
@@ -1163,15 +1178,15 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 	if current.name == "libdl.so" && strings.HasPrefix(symbol, "__loader_") {
 		switch symbol {
 		case "__loader_dlopen":
-			return r.stub("dlopen"), true, nil
+			return r.stub("__loader_dlopen"), true, nil
 		case "__loader_dlsym":
-			return r.stub("dlsym"), true, nil
+			return r.stub("__loader_dlsym"), true, nil
 		case "__loader_dlclose":
 			return r.stub("dlclose"), true, nil
 		case "__loader_dlerror":
 			return r.stub("dlerror"), true, nil
 		case "__loader_android_dlopen_ext":
-			return r.stub("dlopen"), true, nil
+			return r.stub("__loader_android_dlopen_ext"), true, nil
 		default:
 			// Keep optional linker entry points explicit; an executed stub still traps with its
 			// exact internal symbol instead of silently jumping through an unresolved weak import.
@@ -1202,6 +1217,9 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 			return
 		}
 		if requirement.Library != "" && image.SONAME != requirement.Library {
+			for _, dependency := range dependencies {
+				visit(dependency)
+			}
 			return
 		}
 		definition, defined := ResolveDynamicImport(requirement, image)
@@ -1539,8 +1557,20 @@ func (r *Guest) callImport(c *CPU, name string) error {
 	switch name {
 	case "dlopen":
 		return r.guestDlopen(c)
+	case "__loader_dlopen", "__loader_android_dlopen_ext":
+		// Android libdl forwards the real caller PC, not libdl's return address.
+		caller := c.X[2]
+		if name == "__loader_android_dlopen_ext" {
+			if c.X[2] != 0 {
+				return r.dlopenFailure(c, fmt.Errorf("android_dlopen_ext extensions are unsupported"))
+			}
+			caller = c.X[3]
+		}
+		return r.guestDlopenFrom(c, caller)
 	case "dlsym":
 		return r.guestDlsym(c)
+	case "__loader_dlsym":
+		return r.guestDlsymFrom(c, c.X[2])
 	case "dlclose":
 		return r.guestDlclose(c)
 	case "dlerror":
