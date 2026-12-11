@@ -1,0 +1,167 @@
+name: AOSP runtime L4 (Bionic selective)
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l4]
+    paths: ['.github/workflows/aosp-runtime-l4.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bionic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Acquire source and pinned toolchain
+        shell: bash
+        run: |
+          set -euxo pipefail
+          E="$PWD/l4-evidence"; T="$RUNNER_TEMP/l4"; mkdir -p "$E" "$T"
+          echo "E=$E" >> "$GITHUB_ENV"; echo "T=$T" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/bionic "$T/bionic"
+          B="$T/bionic"; echo "B=$B" >> "$GITHUB_ENV"
+          git -C "$B" rev-parse HEAD > "$E/bionic-commit.txt"
+          git -C "$B" ls-files -z | (cd "$B"; xargs -0 sha256sum) > "$E/bionic-source.sha256"
+          (cd "$B"; find . -type f \( -name NOTICE -o -name LICENSE -o -name MODULE_LICENSE\* -o -name Android.bp -o -name '*.arm64.map' \) -not -path './.git/*' -exec cp --parents '{}' "$E/" \;)
+          du -sh "$B" > "$E/source-size.txt"
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          N="$T/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "N=$N" >> "$GITHUB_ENV"
+          "$N/aarch64-linux-android26-clang" --version > "$E/compiler.txt"
+          cp "$T/android-ndk-r27c/source.properties" "$E/"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > "$E/acquire.log" 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/"{source.sha256,source-url.txt,build.prop} "$E/"
+          mkdir -p "$T/root/system/bin" "$T/root/system/lib64" "$T/out"
+          O="$T/root/system/lib64"
+          cp -L "$T/api26/extracted/lib64/"{libc.so,libm.so,libdl.so,ld-android.so} "$O/"
+          debugfs -R "dump /bin/linker64 $T/root/system/bin/linker64" "$T/api26/system.raw.img"
+          if ! test -s "$T/root/system/bin/linker64"; then debugfs -R "dump /system/bin/linker64 $T/root/system/bin/linker64" "$T/api26/system.raw.img"; fi
+          chmod +x "$T/root/system/bin/linker64"
+          for f in "$O/"*.so "$T/root/system/bin/linker64"; do
+            n=$(basename "$f"); mkdir -p "$E/original"
+            sha256sum "$f" > "$E/original/$n.sha256"
+            readelf -h -lW -dW -rW --dyn-syms --version-info "$f" > "$E/original/$n.elf.txt"
+          done
+      - name: Compile full ARM64 libm source manifest, libdl forwarding module, libc object subset
+        shell: bash
+        run: |
+          set -eu
+          cat > "$T/build.py" <<'PY'
+          import os,pathlib,re,subprocess,concurrent.futures,json,shlex,hashlib,time
+          B=pathlib.Path(os.environ["B"]);T=pathlib.Path(os.environ["T"]);E=pathlib.Path(os.environ["E"]);N=pathlib.Path(os.environ["N"])
+          cc=str(N/"aarch64-linux-android26-clang"); cxx=cc+"++"; ar=str(N/"llvm-ar")
+          common=["-O2","-fPIC","-fno-vectorize","-fno-slp-vectorize","-fstack-protector-strong","-D_FORTIFY_SOURCE=2","-Wno-error","-I"+str(B/"libc")]
+          # Old AOSP headers are used for private definitions; the NDK supplies API26 public sysroot/link ABI.
+          def run(args,log):
+              p=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              log.write_text(shlex.join(args)+"\n"+p.stdout);return p.returncode
+          def compile_set(label,root,files,flags):
+              d=E/label;d.mkdir(exist_ok=True);o=T/label;o.mkdir(exist_ok=True)
+              def one(item):
+                  i,f=item;out=o/(str(i)+".o");src=root/f
+                  cmd=[cxx if f.endswith(".cpp") else cc,*common,*flags]
+                  if f.endswith(".cpp"):cmd+=["-std=gnu++14","-fno-exceptions","-fno-rtti"]
+                  elif f.endswith(".c"):cmd+=["-std=gnu99","-Wno-implicit-function-declaration","-Wno-incompatible-pointer-types"]
+                  cmd+=["-c",str(src),"-o",str(out)]
+                  rc=run(cmd,d/(str(i)+".log"));return {"source":f,"object":str(out),"status":rc}
+              start=time.monotonic()
+              with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool: results=list(pool.map(one,enumerate(files)))
+              (d/"objects.json").write_text(json.dumps(results,indent=2));(d/"compile-seconds.txt").write_text(str(time.monotonic()-start))
+              print(label,len(results),sum(x["status"]==0 for x in results),flush=True)
+              return d,results
+          def describe(d,f):
+              (d/"candidate.sha256").write_text(hashlib.sha256(f.read_bytes()).hexdigest()+"  "+f.name+"\n")
+              (d/"candidate.elf.txt").write_text(subprocess.check_output(["readelf","-h","-lW","-dW","-rW","--dyn-syms","--version-info",f],text=True))
+          bp=(B/"libm/Android.bp").read_text()
+          def sources(t,key="srcs"):return re.findall(r'"([^"]+\.(?:c|cpp|S))"',re.search(r'\b'+key+r'\s*:\s*\[(.*?)\]',t,re.S).group(1))
+          base=sources(bp);lp64=sources(bp.split("lib64: {",1)[1]);arm64=bp.split("arm64: {",1)[1].split("mips: {",1)[0]
+          files=[x for x in base+lp64+sources(arm64) if x not in sources(arm64,"exclude_srcs")]
+          assert len(files)>180 and len(files)==len(set(files))
+          inc=["-I"+str(B/p) for p in ["libc/upstream-freebsd/android/include","libm/upstream-freebsd/android/include","libm/upstream-freebsd/lib/msun/src","libm/upstream-freebsd/lib/msun/ld128","libc/arch-arm64/include","libc/include","libc/kernel/uapi","libc/kernel/uapi/asm-arm64"]]
+          d,objs=compile_set("libm-build",B/"libm",files,inc+["-D__BIONIC_NO_MATH_INLINES","-D_BSD_SOURCE","-DFLT_EVAL_METHOD=0","-include","freebsd-compat.h","-fno-builtin"])
+          if all(x["status"]==0 for x in objs):
+              f=T/"out/libm.so"
+              # Compiler runtime comes from pinned NDK; no SDK implementation linked into output.
+              args=[cc,"-shared","-Wl,--no-undefined,-soname,libm.so,-z,relro,-z,now,-z,noexecstack","-Wl,--version-script="+str(B/"libm/libm.arm64.map"),"-nodefaultlibs",*[x["object"] for x in objs],"-lc",str(N.parent/"lib/clang/18/lib/linux/libclang_rt.builtins-aarch64-android.a"),"-o",str(f)]
+              builtins=subprocess.check_output([cc,"-print-libgcc-file-name"],text=True).strip();args[-3]=builtins
+              rc=run(args,d/"link.log");(d/"link.status").write_text(str(rc))
+              if rc==0:describe(d,f)
+          else:(d/"link.status").write_text("not-run")
+          # Authentic Oreo ld-android source is empty. Its ELF is only a placeholder, not a loader implementation.
+          d=E/"libdl-build";d.mkdir(exist_ok=True)
+          ld=T/"out/ld-android.so"
+          rc=run([cc,"-shared","-nostdlib","-Wl,-soname,ld-android.so",str(B/"libdl/ld_android.c"),"-o",str(ld)],d/"ld-android.log")
+          (d/"placeholder.status").write_text(str(rc))
+          d,objs=compile_set("libdl-build",B/"libdl",["libdl.c","libdl_cfi.cpp"],["-I"+str(B/"libc/include"),"-I"+str(B/"libc/arch-arm64/include"),"-I"+str(B/"libc/kernel/uapi"),"-I"+str(B/"libc/kernel/uapi/asm-arm64"),"-fno-stack-protector"])
+          if rc==0 and all(x["status"]==0 for x in objs):
+              f=T/"out/libdl.so";rc=run([cc,"-shared","-nostdlib","-Wl,-soname,libdl.so,-z,relro,-z,now","-Wl,--version-script="+str(B/"libdl/libdl.arm64.map"),*[x["object"] for x in objs],"-L"+str(T/"out"),"-Wl,--no-as-needed","-l:ld-android.so","-o",str(f)],d/"link.log")
+              (d/"link.status").write_text(str(rc))
+              if rc==0:describe(d,f)
+          else:(d/"link.status").write_text("not-run")
+          # Compile real Bionic ARM64 string assembly, separately labelled object archive, NOT libc.so.
+          p=B/"libc/arch-arm64/generic/bionic"
+          if not p.exists(): p=B/"libc/arch-arm64/bionic"
+          fs=[str(x.relative_to(B/"libc")) for x in sorted(p.glob("*.S")) if re.search(r'(memcpy|memmove|memset|memcmp|strlen|strcmp|strchr|strnlen|strcpy|strncmp)',x.name)]
+          d,objs=compile_set("libc-objects",B/"libc",fs,["-I"+str(B/"libc/arch-arm64/include"),"-I"+str(B/"libc/include"),"-I"+str(B/"libc/kernel/uapi"),"-I"+str(B/"libc/kernel/uapi/asm-arm64")])
+          if objs and all(x["status"]==0 for x in objs):
+              f=T/"out/libc-string-diagnostic.a";run([ar,"rcD",str(f),*[x["object"] for x in objs]],d/"archive.log")
+              if f.exists(): (d/"archive-symbols.txt").write_text(subprocess.check_output([str(N/"llvm-nm"),str(f)],text=True))
+          # Capture source build graph for full libc/linker; do not manufacture missing runtime.
+          for name in ("libc","linker","libdl","libm"):
+              src=(B/name/"Android.bp").read_text()
+              (E/(name+"-module-deps.json")).write_text(json.dumps({k:re.findall(r'\b'+k+r'\s*:\s*\[(.*?)\]',src,re.S) for k in ("static_libs","whole_static_libs","shared_libs","system_shared_libs","include_dirs","generated_sources","defaults")},indent=2))
+          PY
+          cp "$T/build.py" "$E/"
+          python3 "$T/build.py" | tee "$E/compile-summary.txt"
+      - name: Differential native execution (only built candidates)
+        shell: bash
+        run: |
+          set -eu
+          CC="$N/aarch64-linux-android26-clang"
+          cat > "$T/probe.c" <<'C'
+          #include <math.h>
+          #include <fenv.h>
+          #include <stdio.h>
+          #include <stdint.h>
+          #include <string.h>
+          #include <dlfcn.h>
+          static uint64_t bits(double x){uint64_t v;memcpy(&v,&x,8);return v;}
+          int main(void){
+            double (*fn[])(double)={fabs,ceil,floor,trunc,sqrt,sin,cos,tan,exp,log,log1p,expm1,atan,cbrt};
+            double x[]={-INFINITY,-3.75,-0.0,0.0,0.125,0.5,1.0,2.0,3.75,1e20,INFINITY,NAN};
+            for(unsigned j=0;j<sizeof(fn)/sizeof(fn[0]);j++)for(unsigned i=0;i<sizeof(x)/sizeof(x[0]);i++){
+              double r=fn[j](x[i]);printf("%u %u %016llx\n",j,i,(unsigned long long)(isnan(r)?0x7ff8000000000000ULL:bits(r)));
+            }
+            for(unsigned i=0;i<4;i++){int modes[]={FE_TONEAREST,FE_DOWNWARD,FE_UPWARD,FE_TOWARDZERO};if(fesetround(modes[i]))return 2;printf("round %d %a %a\n",fegetround(),rint(1.5),rint(-1.5));}
+            fesetround(FE_TONEAREST);
+            void *h=dlopen("libm.so",RTLD_NOW);if(!h)return 3;
+            double (*p)(double)=(double(*)(double))dlsym(h,"sqrt");if(!p||p(81)!=9)return 4;
+            if(dlsym(h,"apkc_l4_nonexistent")!=NULL||dlerror()==NULL)return 5;
+            if(dlclose(h))return 6;puts("dlopen/dlsym/dlerror/dlclose PASS");return 0;
+          }
+          C
+          cp "$T/probe.c" "$E/"
+          "$CC" -O0 -fno-builtin "$T/probe.c" -lm -ldl -o "$T/probe"
+          O="$T/root/system/lib64"
+          run() { timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$1" "$T/probe"; }
+          run "$O" > "$E/original.stdout" 2>"$E/original.stderr"
+          for n in libm libdl; do
+            if test -s "$T/out/$n.so"; then
+              mkdir -p "$T/only-$n"; cp "$T/out/$n.so" "$T/only-$n/"
+              set +e; run "$T/only-$n:$O" > "$E/$n.stdout" 2>"$E/$n.stderr"; rc=$?; diff -u "$E/original.stdout" "$E/$n.stdout" > "$E/$n.diff"; df=$?; set -e
+              printf 'exit=%s\ndiff=%s\n' "$rc" "$df" > "$E/$n.test-status"
+              cp "$T/out/$n.so" "$E/"
+            fi
+          done
+          if test -s "$T/out/libc-string-diagnostic.a"; then cp "$T/out/libc-string-diagnostic.a" "$E/"; fi
+          test -s "$E/libm.so" && test -s "$E/libdl.so" && grep -qx exit=0 "$E/libm.test-status" && grep -qx diff=0 "$E/libm.test-status" && grep -qx exit=0 "$E/libdl.test-status" && grep -qx diff=0 "$E/libdl.test-status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l4-diagnostic-evidence
+          path: l4-evidence/
