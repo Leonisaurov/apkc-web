@@ -117,7 +117,7 @@ func NewAndroidGuestSystemProfileFromArchive(data []byte) (*AndroidGuestSystemPr
 			return nil, fmt.Errorf("Android system profile archive has undeclared entry %q", name)
 		}
 	}
-	return NewAndroidGuestSystemProfile(manifest.APILevel, manifest.ABI, libraries)
+	return newAndroidGuestSystemProfile(manifest.APILevel, manifest.ABI, libraries, false)
 }
 
 func validateAndroidSystemProfileArchiveSize(size uint64) error {
@@ -136,7 +136,15 @@ func readAndroidSystemProfileArchiveEntry(entry *zip.File, limit uint64) ([]byte
 	if err != nil {
 		return nil, err
 	}
-	data, readErr := io.ReadAll(io.LimitReader(file, int64(limit)+1))
+	data := make([]byte, int(entry.UncompressedSize64))
+	_, readErr := io.ReadFull(file, data)
+	if readErr == nil {
+		var trailing [1]byte
+		n, eof := io.ReadFull(file, trailing[:])
+		if n != 0 || eof != io.EOF {
+			readErr = fmt.Errorf("ZIP entry has trailing bytes or invalid CRC: %v", eof)
+		}
+	}
 	closeErr := file.Close()
 	if readErr != nil {
 		return nil, readErr
@@ -162,6 +170,10 @@ type AndroidGuestSystemProfile struct {
 // NewAndroidGuestSystemProfile validates and copies system libraries for a specific Android
 // guest. The ARM64 Go runner currently accepts only arm64-v8a libraries and platform SONAMEs.
 func NewAndroidGuestSystemProfile(apiLevel int, abi string, libraries map[string][]byte) (*AndroidGuestSystemProfile, error) {
+	return newAndroidGuestSystemProfile(apiLevel, abi, libraries, true)
+}
+
+func newAndroidGuestSystemProfile(apiLevel int, abi string, libraries map[string][]byte, copyData bool) (*AndroidGuestSystemProfile, error) {
 	if apiLevel < 21 || apiLevel > 100 {
 		return nil, fmt.Errorf("Android system profile API level %d is outside the supported range 21..100", apiLevel)
 	}
@@ -199,7 +211,10 @@ func NewAndroidGuestSystemProfile(apiLevel int, abi string, libraries map[string
 		if err != nil || len(actualSONAME) != 1 || actualSONAME[0] != soname {
 			return nil, fmt.Errorf("Android system library %s has SONAME %v (error %v)", soname, actualSONAME, err)
 		}
-		owned[soname] = append([]byte(nil), data...)
+		if copyData {
+			data = append([]byte(nil), data...)
+		}
+		owned[soname] = data
 	}
 	return &AndroidGuestSystemProfile{apiLevel: apiLevel, abi: abi, libraries: owned}, nil
 }
