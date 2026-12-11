@@ -2073,6 +2073,57 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 	if w&(1<<22) != 0 {
 		fpBytes = 8
 	}
+	// Scalar unary operations. Fixed rounding directions are independent of FPCR.
+	// Do not accept SIMD/half-precision encodings through this scalar implementation.
+	if w&0xff200000 == 0x1e200000 && (w>>22)&3 < 2 {
+		raw := readV(rn, fpBytes)
+		switch op {
+		case "FABS", "FNEG":
+			sign := uint64(1) << uint(fpBytes*8-1)
+			if op == "FABS" {
+				raw &^= sign
+			} else {
+				raw ^= sign
+			}
+			writeV(rd, fpBytes, raw)
+			return true, nil
+		case "FRINTN", "FRINTP", "FRINTM", "FRINTZ", "FRINTA":
+			var value float64
+			if fpBytes == 4 {
+				value = float64(math.Float32frombits(uint32(raw)))
+			} else {
+				value = math.Float64frombits(raw)
+			}
+			if math.IsNaN(value) { // Quiet a signaling NaN, preserve payload/sign (default FPCR).
+				if fpBytes == 4 {
+					raw |= 1 << 22
+				} else {
+					raw |= 1 << 51
+				}
+				writeV(rd, fpBytes, raw)
+				return true, nil
+			}
+			switch op {
+			case "FRINTN":
+				value = math.RoundToEven(value)
+			case "FRINTP":
+				value = math.Ceil(value)
+			case "FRINTM":
+				value = math.Floor(value)
+			case "FRINTZ":
+				value = math.Trunc(value)
+			case "FRINTA":
+				value = math.Round(value)
+			}
+			if fpBytes == 4 {
+				raw = uint64(math.Float32bits(float32(value)))
+			} else {
+				raw = math.Float64bits(value)
+			}
+			writeV(rd, fpBytes, raw)
+			return true, nil
+		}
+	}
 	if fpBytes == 8 {
 		if op == "FADD" || op == "FSUB" || op == "FMUL" || op == "FDIV" {
 			a, b := math.Float64frombits(readV(rn, 8)), math.Float64frombits(readV(rm, 8))
