@@ -298,11 +298,13 @@ jobs:
           cp "$A/libc++.so" "$O/"
           readelf -h -lW -dW -rW --dyn-syms --version-info "$O/libc++.so" > "$E/original/libc++.so.elf.txt"
           sha256sum "$O/libc++.so" > "$E/original/libc++.so.sha256"
-          # Probe exception landing pads use the same real source unwinder archive, never an NDK implementation.
-          "$CC" -O0 -std=c++14 -fexceptions -frtti -nostdinc++ -I"$T/libcxx/include" -I"$B/libc/include" -U__ANDROID_API__ -D__ANDROID_API__=10000 "$E/cxx-probe.cpp" -nostdlib++ -L"$T/out" -l:libc++.so -Wl,--start-group "$T/out/"{libunwindbacktrace.a,libunwind.a,liblzma.a} -Wl,--end-group -Wl,--exclude-libs,ALL -lc -lm -ldl -o "$T/cxx-probe"
+          # Link consumer against original SDK C++ interface for unbiased differential.
+          # This does not copy or publish original binaries; it tests exact ABI requirements.
+          "$CC" -O0 -std=c++14 -fexceptions -frtti -nostdinc++ -I"$T/libcxx/include" -I"$B/libc/include" -U__ANDROID_API__ -D__ANDROID_API__=10000 "$E/cxx-probe.cpp" -nostdlib++ -L"$O" -l:libc++.so -lc -lm -ldl -o "$T/cxx-probe"
           readelf -Ws "$T/cxx-probe" > "$E/cxx-probe.symbols"
           mkdir -p "$T/cxx-combined"
-          cp "$T/out/"{libc.so,libm.so,libdl.so,libc++.so} "$T/cxx-combined/"
+          cp "$T/out/"{libc.so,libm.so,libdl.so} "$T/cxx-combined/"
+          if test -s "$T/out/llvm-cxx/libc++.so"; then cp "$T/out/llvm-cxx/libc++.so" "$T/cxx-combined/"; else cp "$T/out/libc++.so" "$T/cxx-combined/"; fi
           set +e
           timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$O" "$T/cxx-probe" > "$E/cxx-original.stdout" 2>"$E/cxx-original.stderr"
           o=$?
@@ -340,6 +342,68 @@ jobs:
           diff -u "$E/original-math.stdout" "$E/full-math.stdout" > "$E/full-math.diff"; mf=$?
           set -e
           test "$rc" = 0 && test "$mr" = 0 && test "$df" = 0 && test "$mf" = 0
+      - name: Source system support library smoke tests (no services simulated)
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          D="$T/out/shared"; O="$T/root/system/lib64"; A="$T/api26/extracted/lib64"
+          for n in libz liblzma liblog libbase libvndksupport libcutils libunwind libbacktrace libutils libziparchive; do
+            cp "$A/$n.so" "$O/"
+            readelf -h -lW -dW -rW --dyn-syms --version-info "$O/$n.so" > "$E/original/$n.so.elf.txt"
+            sha256sum "$O/$n.so" > "$E/original/$n.so.sha256"
+          done
+          cp "$A/libc++.so" "$O/"
+          CC="$N/aarch64-linux-android26-clang++"
+          cat > "$E/system-probe.cpp" <<'C'
+          #include <stdio.h>
+          #include <string.h>
+          #include <dlfcn.h>
+          #include <cutils/str_parms.h>
+          #include <android-base/strings.h>
+          #include <android-base/stringprintf.h>
+          #include <utils/String8.h>
+          #include <utils/String16.h>
+          #include <ziparchive/zip_archive.h>
+          #include <vector>
+          #include <string>
+          int main(int argc,char**argv){
+            if(argc<2)return 1;
+            str_parms* p=str_parms_create_str("name=apkc;count=26");char b[32];
+            if(!p||str_parms_get_str(p,"name",b,sizeof(b))<0||strcmp(b,"apkc"))return 2;
+            int n=0;if(str_parms_get_int(p,"count",&n)<0||n!=26)return 3;
+            str_parms_destroy(p);
+            if(android::base::Trim("  AOSP \n")!="AOSP")return 4;
+            auto v=android::base::Split("a,b,c",",");if(v.size()!=3||v[1]!="b")return 5;
+            if(android::base::StringPrintf("%s-%d","api",26)!="api-26")return 6;
+            android::String16 u(u"Android");android::String8 s(u);
+            if(strcmp(s.string(),"Android"))return 7;
+            ZipArchiveHandle h=nullptr;if(OpenArchive(argv[1],&h))return 8;
+            ZipEntry z;ZipString key("test.txt");if(FindEntry(h,key,&z))return 9;
+            unsigned char out[32]={};if(z.uncompressed_length!=9||ExtractToMemory(h,&z,out,sizeof(out))||memcmp(out,"APKC-Oreo",9))return 10;
+            CloseArchive(h);
+            puts("str_parms, base string helpers, UTF16/UTF8, zip archive extraction PASS");
+            if(argc==3){const char* libs[]={"libcutils.so","libbase.so","libutils.so","libziparchive.so","liblog.so","libunwind.so"};for(auto l:libs){void* x=dlopen(l,RTLD_NOW);if(!x)return 11;dlclose(x);}}
+            return 0;
+          }
+          C
+          python3 - <<'PY'
+          import zipfile,os,pathlib
+          with zipfile.ZipFile(pathlib.Path(os.environ["T"])/"test.zip","w",zipfile.ZIP_DEFLATED) as z:z.writestr("test.txt","APKC-Oreo")
+          PY
+          set +e
+          "$CC" -O0 -std=c++14 -nostdinc++ -I"$T/libcxx/include" -I"$B/libc/include" -U__ANDROID_API__ -D__ANDROID_API__=10000 -I"$T/system-core/base/include" -I"$T/system-core/libcutils/include" -I"$T/system-core/libutils/include" -I"$T/system-core/libziparchive/include" -I"$T/system-core/liblog/include" -I"$T/system-core/include" -I"$T/system-core/libbacktrace/include" "$E/system-probe.cpp" -nostdlib++ -L"$O" -Wl,-rpath-link,"$O" -l:libcutils.so -l:libbase.so -l:libutils.so -l:libziparchive.so -l:libc++.so -ldl -o "$T/system-probe" > "$E/system-probe.link.log" 2>&1
+          r=$?;echo "$r" > "$E/system-probe.link.status"
+          if test "$r" = 0; then
+            timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$O" "$T/system-probe" "$T/test.zip" oracle > "$E/system-original.stdout" 2>"$E/system-original.stderr"
+            o=$?
+            timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$D:$O" "$T/system-probe" "$T/test.zip" candidate > "$E/system-candidate.stdout" 2>"$E/system-candidate.stderr"
+            c=$?
+            diff -u "$E/system-original.stdout" "$E/system-candidate.stdout" > "$E/system.diff"; d=$?
+            printf 'original=%s\ncandidate=%s\ndiff=%s\n' "$o" "$c" "$d" > "$E/system-runtime.status"
+          fi
+          set -e
+          test "$r" = 0 && grep -qx original=0 "$E/system-runtime.status" && grep -qx candidate=0 "$E/system-runtime.status" && grep -qx diff=0 "$E/system-runtime.status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

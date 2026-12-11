@@ -42,7 +42,8 @@ def build(name,root,files,flags=(),exception=False,oldcpp=True):
             if oldcpp:ff+=["-U__ANDROID_API__","-D__ANDROID_API__=10000"]
         elif p.suffix==".S":ff+=["-D__ASSEMBLY__"]
         else:ff+=["-std=gnu99","-Wno-implicit-function-declaration","-Wno-incompatible-pointer-types"]
-        rc=run([CXX if cpp else CC,*(["-I"+str(T/"libcxx/include")] if cpp and oldcpp else []),*ff,"-c",str(p),"-o",str(out)],d/(str(i)+".log"))
+        pre=["-I"+str(T/"libunwind_llvm/include")] if name in ("libunwind_llvm","libcxxabi_llvm") else []
+        rc=run([CXX if cpp else CC,*pre,*(["-I"+str(T/"libcxx/include")] if cpp and oldcpp else []),*ff,"-c",str(p),"-o",str(out)],d/(str(i)+".log"))
         return {"source":f,"object":str(out),"status":rc}
     start=time.monotonic()
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:r=list(pool.map(one,enumerate(files)))
@@ -144,3 +145,55 @@ if all(n in names and names[n]["compiled"]==names[n]["total"] and names[n].get("
         (E/"libcxx-candidate.elf.txt").write_text(subprocess.check_output(["readelf","-h","-lW","-dW","-rW","--dyn-syms","--version-info",dest],text=True))
         (E/"libcxx.sha256").write_text(hashlib.sha256(dest.read_bytes()).hexdigest()+"  libc++.so\n")
 (E/"libcxx-link-status.json").write_text(json.dumps(cppstatus,indent=2))
+
+# Alternative ARM64 unwinder from the same AOSP tag, explicitly not original Oreo ARM64 Soong variant.
+root=T/"libunwind_llvm"
+lu=attempt("libunwind_llvm",root,direct(root,"libunwind_llvm"),True,extra=["-D_LIBUNWIND_IS_NATIVE_ONLY"])
+root=T/"libcxxabi"
+def abi_llvm():
+    files,flags=abi()
+    return files,[f for f in flags if not f.startswith("-DLIBCXXABI_USE_LLVM_UNWINDER=")]
+la=attempt("libcxxabi_llvm",root,abi_llvm,True,extra=["-DLIBCXXABI_USE_LLVM_UNWINDER=1","-DLIBCXXABI_BUILDING_LIBRARY","-D_LIBCXXABI_BUILDING_LIBRARY"])
+lv={"link":"not-run"}
+if lu and la and lu["compiled"]==lu["total"] and la["compiled"]==la["total"] and names["libcxx"]["compiled"]==names["libcxx"]["total"]:
+    builtins=subprocess.check_output([CC,"-print-libgcc-file-name"],text=True).strip()
+    dst=O/"llvm-cxx";dst.mkdir(exist_ok=True);dest=dst/"libc++.so"
+    args=[CXX,"-shared","-nostdlib","-Wl,-soname,libc++.so,--no-undefined,--error-limit=0,-z,relro,-z,now,-z,noexecstack","-Wl,--whole-archive",names["libcxx"]["archive"],la["archive"],lu["archive"],"-Wl,--no-whole-archive",builtins,"-L"+str(O),"-Wl,--no-as-needed","-l:libc.so","-l:libm.so","-l:libdl.so","-Wl,-rpath-link,"+str(O),"-o",str(dest)]
+    rc=run(args,E/"libcxx-llvm-link.log");lv["link"]=rc
+    if rc==0:
+        import shutil
+        shutil.copyfile(dest,E/"libcxx-llvm.so")
+        (E/"libcxx-llvm.elf.txt").write_text(subprocess.check_output(["readelf","-h","-lW","-dW","-rW","--dyn-syms","--version-info",dest],text=True))
+        (E/"libcxx-llvm.sha256").write_text(hashlib.sha256(dest.read_bytes()).hexdigest()+"  libcxx-llvm.so\n")
+(E/"libcxx-llvm-link-status.json").write_text(json.dumps(lv,indent=2))
+# Build shared forms of the system support modules, keeping exact direct dependency names
+# from API26 inventory. Use source-built objects only. Runtime and ABI checks are separate.
+sd=O/"shared";sd.mkdir(exist_ok=True);se=E/"shared";se.mkdir(exist_ok=True)
+import shutil
+for n in ("libc","libm","libdl"):shutil.copyfile(O/(n+".so"),sd/(n+".so"))
+if (O/"llvm-cxx/libc++.so").exists():shutil.copyfile(O/"llvm-cxx/libc++.so",sd/"libc++.so")
+elif (O/"libc++.so").exists():shutil.copyfile(O/"libc++.so",sd/"libc++.so")
+shared_specs=[
+ ("libz",["libc","libm"],[]),
+ ("liblzma",["libc","libm"],[]),
+ ("liblog",["libc++","libc","libdl","libm"],[]),
+ ("libbase",["libc++","libc","libdl","liblog","libm"],[]),
+ ("libvndksupport",["libc++","libc","libdl","liblog","libm"],[]),
+ ("libcutils",["libc++","libc","libdl","liblog","libm"],[]),
+ ("libunwind",["libc","libdl","liblzma","libm"],[]),
+ ("libbacktrace",["libbase","libc++","libc","libdl","liblog","libm","libunwind"],["libcutils"]),
+ ("libutils",["libbacktrace","libc++","libc","libcutils","libdl","liblog","libm","libvndksupport"],[]),
+ ("libziparchive",["libbase","libc++","libc","libdl","liblog","libm","libutils","libz"],[])]
+shared=[]
+for n,deps,extras in shared_specs:
+    r={"name":n,"dependencies":deps,"link":"not-run"}
+    if names[n]["compiled"]==names[n]["total"] and all((sd/(x+".so")).is_file() for x in deps):
+        dest=sd/(n+".so")
+        args=[CC,"-shared","-nostdlib","-Wl,-soname,"+n+".so,--no-undefined,--error-limit=0,-z,relro,-z,now,-z,noexecstack","-Wl,--whole-archive",names[n]["archive"],"-Wl,--no-whole-archive",*[names[x]["archive"] for x in extras],"-Wl,--no-as-needed",*[str(sd/(x+".so")) for x in deps],"-Wl,-rpath-link,"+str(sd),"-o",str(dest)]
+        rc=run(args,se/(n+".link.log"));r["link"]=rc
+        if rc==0:
+            shutil.copyfile(dest,se/dest.name);r["sha256"]=hashlib.sha256(dest.read_bytes()).hexdigest();r["bytes"]=dest.stat().st_size
+            (se/(n+".elf.txt")).write_text(subprocess.check_output(["readelf","-h","-lW","-dW","-rW","--dyn-syms","--version-info",dest],text=True))
+    shared.append(r)
+    (E/"shared-results.json").write_text(json.dumps(shared,indent=2))
+    print("shared",n,r["link"],flush=True)
