@@ -134,7 +134,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libegl1 libegl-mesa0 libgl1-mesa-dri
           sh apkc/nativearm64/testdata/n12/build.sh "$RUNNER_TEMP/n12"
-          APKC_N12_RENDER_ELF="$RUNNER_TEMP/n12/librenderprobe.so" APKC_N12_RENDER_PNG="$PWD/evidence/n12-frame.png" LIBGL_ALWAYS_SOFTWARE=1 go -C apkc test -tags apkc_egl_lab -count=1 -v -run '^TestN12ActualGuestRender$' ./nativearm64 | tee evidence/n12-egl.log
+          APKC_N12_RENDER_ELF="$RUNNER_TEMP/n12/librenderprobe.so" APKC_N12_RENDER_PNG="$PWD/evidence/n12-frame.png" LIBGL_ALWAYS_SOFTWARE=1 go -C apkc test -tags apkc_egl_lab -count=1 -v -run '^TestN12ActualGuestRender(Program)?$' ./nativearm64 | tee evidence/n12-egl.log
       - name: Compile native and WASM
         run: |
           cd apkc

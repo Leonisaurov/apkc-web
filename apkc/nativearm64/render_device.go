@@ -107,6 +107,9 @@ func renderLibrary(symbol, name string) bool {
 	return strings.HasPrefix(symbol, "gl") && (name == "libGLESv2.so" || name == "libGLESv3.so")
 }
 func renderImport(name string) bool {
+	if renderGeometryImport(name) {
+		return true
+	}
 	switch name {
 	case "glGetString", "glGetIntegerv", "glClearColor", "glClear", "glScissor", "glViewport", "glEnable", "glDisable", "eglGetCurrentDisplay", "eglGetCurrentContext", "eglGetProcAddress", "eglSwapBuffers":
 		return true
@@ -161,6 +164,9 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 	}
 	if !d.valid() {
 		return fmt.Errorf("%s requires current attached graphics context", name)
+	}
+	if renderGeometryImport(name) {
+		return d.callGeometry(c, name)
 	}
 	f := func(i int) float32 { return math.Float32frombits(binary.LittleEndian.Uint32(c.V[i][:4])) }
 	x := func(i int) int32 { return int32(c.X[i]) }

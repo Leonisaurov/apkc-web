@@ -33,9 +33,11 @@ func NewWebGL2Backend(w, h int) (backend RenderBackend, err error) {
 }
 
 type webGL2Backend struct {
-	gl     js.Value
-	w, h   int
-	closed bool
+	gl         js.Value
+	w, h       int
+	closed     bool
+	objects    map[uint32]webGLObject
+	nextObject uint32
 }
 
 func (b *webGL2Backend) invoke(name string, args ...any) (err error) {
@@ -131,4 +133,190 @@ func (b *webGL2Backend) QueryInteger(p uint32) (value int32, err error) {
 		return 0, fmt.Errorf("WebGL2 parameter %#x is not scalar", p)
 	}
 	return int32(v.Int()), nil
+}
+
+type webGLObject struct {
+	kind  string
+	value js.Value
+}
+
+func (b *webGL2Backend) result(name string, args ...any) (v js.Value, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("WebGL2 %s: %v", name, p)
+		}
+	}()
+	if b.closed || b.gl.Call("isContextLost").Bool() {
+		return js.Undefined(), fmt.Errorf("WebGL2 context lost or closed")
+	}
+	v = b.gl.Call(name, args...)
+	if e := b.gl.Call("getError").Int(); e != 0 {
+		return js.Undefined(), fmt.Errorf("WebGL2 %s error %#x", name, e)
+	}
+	return v, nil
+}
+func (b *webGL2Backend) newObject(kind string, args ...any) (uint32, error) {
+	if len(b.objects) >= maxGeometryObjects || b.nextObject == ^uint32(0) {
+		return 0, fmt.Errorf("WebGL2 object limit")
+	}
+	v, e := b.result("create"+kind, args...)
+	if e != nil {
+		return 0, e
+	}
+	if v.IsNull() || v.IsUndefined() {
+		return 0, fmt.Errorf("WebGL2 create%s failed", kind)
+	}
+	if b.objects == nil {
+		b.objects = map[uint32]webGLObject{}
+	}
+	b.nextObject++
+	b.objects[b.nextObject] = webGLObject{kind, v}
+	return b.nextObject, nil
+}
+func (b *webGL2Backend) object(kind string, id uint32, nullable bool) (js.Value, error) {
+	if id == 0 && nullable {
+		return js.Null(), nil
+	}
+	o, ok := b.objects[id]
+	if !ok || o.kind != kind {
+		return js.Undefined(), fmt.Errorf("invalid WebGL2 %s name %d", kind, id)
+	}
+	return o.value, nil
+}
+func (b *webGL2Backend) deleteObject(kind string, id uint32) error {
+	if id == 0 {
+		return nil
+	}
+	v, e := b.object(kind, id, false)
+	if e != nil {
+		return e
+	}
+	if e = b.invoke("delete"+kind, v); e != nil {
+		return e
+	}
+	delete(b.objects, id)
+	return nil
+}
+func (b *webGL2Backend) objectCall(kind, name string, id uint32, nullable bool, args ...any) error {
+	v, e := b.object(kind, id, nullable)
+	if e != nil {
+		return e
+	}
+	return b.invoke(name, append([]any{v}, args...)...)
+}
+func (b *webGL2Backend) objectLog(kind string, id uint32) (string, error) {
+	v, e := b.object(kind, id, false)
+	if e != nil {
+		return "", e
+	}
+	v, e = b.result("get"+kind+"InfoLog", v)
+	if e != nil {
+		return "", e
+	}
+	if v.IsNull() {
+		return "", nil
+	}
+	if v.Type() != js.TypeString {
+		return "", fmt.Errorf("invalid GL log")
+	}
+	return v.String(), nil
+}
+func (b *webGL2Backend) objectParam(kind string, id, p uint32) (int32, error) {
+	if p == 0x8b84 {
+		s, e := b.objectLog(kind, id)
+		if len(s) > 0 {
+			return int32(len(s) + 1), e
+		}
+		return 0, e
+	}
+	v, e := b.object(kind, id, false)
+	if e != nil {
+		return 0, e
+	}
+	v, e = b.result("get"+kind+"Parameter", v, p)
+	if e != nil {
+		return 0, e
+	}
+	switch v.Type() {
+	case js.TypeBoolean:
+		if v.Bool() {
+			return 1, nil
+		}
+		return 0, nil
+	case js.TypeNumber:
+		return int32(v.Int()), nil
+	}
+	return 0, fmt.Errorf("non-scalar GL object parameter %#x", p)
+}
+func (b *webGL2Backend) CreateShader(k uint32) (uint32, error) { return b.newObject("Shader", k) }
+func (b *webGL2Backend) ShaderSource(id uint32, s string) error {
+	return b.objectCall("Shader", "shaderSource", id, false, s)
+}
+func (b *webGL2Backend) CompileShader(id uint32) error {
+	return b.objectCall("Shader", "compileShader", id, false)
+}
+func (b *webGL2Backend) ShaderParameter(id, p uint32) (int32, error) {
+	return b.objectParam("Shader", id, p)
+}
+func (b *webGL2Backend) ShaderLog(id uint32) (string, error) { return b.objectLog("Shader", id) }
+func (b *webGL2Backend) DeleteShader(id uint32) error        { return b.deleteObject("Shader", id) }
+func (b *webGL2Backend) CreateProgram() (uint32, error)      { return b.newObject("Program") }
+func (b *webGL2Backend) AttachShader(p, s uint32) error {
+	v, e := b.object("Shader", s, false)
+	if e != nil {
+		return e
+	}
+	return b.objectCall("Program", "attachShader", p, false, v)
+}
+func (b *webGL2Backend) LinkProgram(id uint32) error {
+	return b.objectCall("Program", "linkProgram", id, false)
+}
+func (b *webGL2Backend) ProgramParameter(id, p uint32) (int32, error) {
+	return b.objectParam("Program", id, p)
+}
+func (b *webGL2Backend) ProgramLog(id uint32) (string, error) { return b.objectLog("Program", id) }
+func (b *webGL2Backend) UseProgram(id uint32) error {
+	return b.objectCall("Program", "useProgram", id, true)
+}
+func (b *webGL2Backend) DeleteProgram(id uint32) error { return b.deleteObject("Program", id) }
+func (b *webGL2Backend) CreateBuffer() (uint32, error) { return b.newObject("Buffer") }
+func (b *webGL2Backend) BindBuffer(t, id uint32) error {
+	v, e := b.object("Buffer", id, true)
+	if e != nil {
+		return e
+	}
+	return b.invoke("bindBuffer", t, v)
+}
+func (b *webGL2Backend) BufferData(t uint32, n int, data []byte, usage uint32) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("WebGL2 bufferData: %v", p)
+		}
+	}()
+	if data == nil {
+		return b.invoke("bufferData", t, n, usage)
+	}
+	a := js.Global().Get("Uint8Array").New(n)
+	if js.CopyBytesToJS(a, data) != n {
+		return fmt.Errorf("short buffer transfer")
+	}
+	return b.invoke("bufferData", t, a, usage)
+}
+func (b *webGL2Backend) DeleteBuffer(id uint32) error {
+	if _, ok := b.objects[id]; !ok {
+		return nil
+	}
+	return b.deleteObject("Buffer", id)
+}
+func (b *webGL2Backend) EnableVertexAttrib(i uint32, e bool) error {
+	if e {
+		return b.invoke("enableVertexAttribArray", i)
+	}
+	return b.invoke("disableVertexAttribArray", i)
+}
+func (b *webGL2Backend) VertexAttribPointer(i uint32, n int32, k uint32, normalized bool, stride int32, offset uint32) error {
+	return b.invoke("vertexAttribPointer", i, n, k, normalized, stride, offset)
+}
+func (b *webGL2Backend) DrawArrays(m uint32, f, n int32) error {
+	return b.invoke("drawArrays", m, f, n)
 }

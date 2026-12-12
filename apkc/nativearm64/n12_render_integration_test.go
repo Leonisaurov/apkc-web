@@ -129,3 +129,126 @@ func TestN12ActualGuestRender(t *testing.T) {
 		t.Fatal("stale frame")
 	}
 }
+
+func TestN12ActualGuestRenderProgram(t *testing.T) {
+	elf, e := n12TestELF(t)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s := new(RenderSurface)
+	const w, h = 8, 6
+	if e = s.Attach(w, h); e != nil {
+		t.Fatal(e)
+	}
+	b, e := newN12TestBackend(w, h)
+	if e != nil {
+		t.Fatal(e)
+	}
+	d, e := NewRenderDevice(s, b)
+	if e != nil {
+		b.Close()
+		t.Fatal(e)
+	}
+	defer d.Close()
+	g, e := NewGuest(26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = g.SetRenderDevice(d); e != nil {
+		t.Fatal(e)
+	}
+	im, e := g.LoadELF(elf)
+	if e != nil {
+		t.Fatal(e)
+	}
+	entry := im.ExportedSymbols["render_program_probe"]
+	if entry == 0 {
+		t.Fatal("missing program probe")
+	}
+	names := []string{"glCreateShader", "glShaderSource", "glCompileShader", "glGetShaderiv", "glCreateProgram", "glAttachShader", "glLinkProgram", "glGetProgramiv", "glUseProgram", "glGenBuffers", "glBindBuffer", "glBufferData", "glVertexAttribPointer", "glEnableVertexAttribArray", "glDrawArrays", "glClearColor", "glClear", "glDeleteBuffers", "glDeleteShader", "glDeleteProgram", "eglSwapBuffers"}
+	table, e := g.allocate(uint64(len(names) * 8))
+	if e != nil {
+		t.Fatal(e)
+	}
+	for i, n := range names {
+		if e = g.memory.WriteUint(table+uint64(i*8), 8, g.stub(n)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	result, e := g.Call(entry, []uint64{table, renderDisplay, renderWindow}, nil)
+	if e != nil || result != 1 {
+		t.Fatalf("programmable draw: return=%d err=%v", result, e)
+	}
+	state, p := s.Snapshot()
+	if state.Sequence != 1 || len(p) != w*h*4 {
+		t.Fatal(state, len(p))
+	}
+	green, blue := 0, 0
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			want := []byte{0, 0, 255, 255}
+			if x < w/2 {
+				want = []byte{0, 255, 0, 255}
+				green++
+			} else {
+				blue++
+			}
+			i := (y*w + x) * 4
+			if !bytes.Equal(p[i:i+4], want) {
+				t.Fatalf("pixel %d,%d = %v want %v", x, y, p[i:i+4], want)
+			}
+		}
+	}
+	t.Logf("N12 programmable guest frame %dx%d sequence=%d green=%d blue=%d", w, h, state.Sequence, green, blue)
+	if out := os.Getenv("APKC_N12_PROGRAM_PNG"); out != "" {
+		f, e := os.Create(out)
+		if e != nil {
+			t.Fatal(e)
+		}
+		e = png.Encode(f, &image.NRGBA{Pix: p, Stride: w * 4, Rect: image.Rect(0, 0, w, h)})
+		f.Close()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	// An intentionally malformed shader must report the driver's actual failure.
+	call := func(name string, args ...uint64) uint64 {
+		t.Helper()
+		v, e := g.Call(g.stub(name), args, nil)
+		if e != nil {
+			t.Fatal(name, e)
+		}
+		return v
+	}
+	id := call("glCreateShader", 0x8b31)
+	src := []byte("#version 300 es\ninvalid shader;\x00")
+	pSrc, e := g.allocate(uint64(len(src)))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = g.memory.Write(pSrc, src); e != nil {
+		t.Fatal(e)
+	}
+	if e = g.memory.WriteUint(table, 8, pSrc); e != nil {
+		t.Fatal(e)
+	}
+	call("glShaderSource", id, 1, table, 0)
+	call("glCompileShader", id)
+	call("glGetShaderiv", id, 0x8b81, table+8)
+	v, e := g.memory.ReadUint(table+8, 4)
+	if e != nil || v != 0 {
+		t.Fatal("invalid shader compiled", v, e)
+	}
+	call("glGetShaderInfoLog", id, 16, table+16, table+24)
+	v, e = g.memory.ReadUint(table+16, 4)
+	if e != nil || v == 0 || v > 15 {
+		t.Fatal("incorrect truncated driver log", v, e)
+	}
+	if c, e := g.memory.ReadUint(table+24+v, 1); e != nil || c != 0 {
+		t.Fatal("unterminated log", c, e)
+	}
+	call("glDeleteShader", id)
+	if _, e = g.Call(g.stub("glBufferData"), []uint64{0x8892, maxGuestMemoryOperation + 1, 0, 0x88e4}, nil); e == nil {
+		t.Fatal("oversized buffer accepted")
+	}
+}
