@@ -49,8 +49,8 @@ def dyn_exports(path):
     names=set()
     for line in out.splitlines():
         m=re.match(r'\s*\d+:\s+[0-9a-fA-F]+\s+\d+\s+\S+\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)',line)
-        if m and m.group(2)!="UND":
-            name=m.group(3).split("@",1)[0]
+        if m and m.group(3)!="UND":
+            name=m.group(4).split("@",1)[0]
             if name:names.add(name)
     return names
 def export_allowlist(name):
