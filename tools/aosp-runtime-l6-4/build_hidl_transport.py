@@ -10,6 +10,12 @@ for line in (G.parent/"generated.sha256").read_text().splitlines():
     sha,p=line.split(maxsplit=1);p=p.lstrip("*").removeprefix("./")
     assert hashlib.sha256((G/p).read_bytes()).hexdigest()==sha
 CC=str(N/"aarch64-linux-android26-clang");CXX=CC+"++"
+# Same pinned Clang runtime archive already used by L4.3; this is a toolchain
+# dependency, not an independently source-rebuilt compiler-rt component.
+builtins=N.parent/"lib/clang/18/lib/linux/libclang_rt.builtins-aarch64-android.a"
+assert builtins.is_file()
+(E/"compiler-rt.sha256").write_text(hashlib.sha256(builtins.read_bytes()).hexdigest()+"  "+builtins.name+"\n")
+
 inc=[G,H/"base/include",H/"transport/include",T/"libhwbinder/include",S/"base/include",S/"libutils/include",S/"libcutils/include",S/"liblog/include",S/"include",S/"libsystem/include",B/"libc",B/"libc/include",B/"libc/arch-arm64/include",B/"libc/kernel/uapi",B/"libc/kernel/uapi/asm-arm64",B/"libc/kernel/android/uapi"]
 flags=["-O2","-g0","-fPIC","-march=armv8-a","-mno-outline-atomics","-fcommon","-ffunction-sections","-fdata-sections","-D_GNU_SOURCE","-DPLATFORM_SDK_VERSION=26","-D__STDC_CONSTANT_MACROS","-D__STDC_FORMAT_MACROS","-D__STDC_LIMIT_MACROS","-DLIBHIDL_TARGET_DEBUGGABLE","-ffile-prefix-map="+str(T)+"=/apkc/aosp","-ffile-prefix-map="+str(G)+"=/apkc/generated","-Wno-error","-std=gnu++14","-nostdinc++","-fno-rtti","-fno-exceptions","-U__ANDROID_API__","-D__ANDROID_API__=10000","-I"+str(T/"libcxx/include")]+["-I"+str(p) for p in inc]
 def run(cmd,log):
@@ -36,7 +42,7 @@ for name,sources,libs in spec:
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:rr=list(pool.map(one,enumerate(sources)))
     r["objects"]=rr;r["compiled"]=sum(x["status"]==0 for x in rr)
     if r["compiled"]==len(sources) and all((F/(x+".so")).is_file() for x in libs):
-        out=d/(name+".so");r["link"]=run([CXX,"-shared","-nostdlib","-Wl,-soname,"+out.name+",--no-undefined,-z,relro,-z,now,-z,noexecstack,--error-limit=0",*[x["object"] for x in rr],"-Wl,--no-as-needed",*[F/(x+".so") for x in libs],"-Wl,-rpath-link,"+str(F),"-o",out],d/"link.log")
+        out=d/(name+".so");r["link"]=run([CXX,"-shared","-nostdlib","-Wl,-soname,"+out.name+",--no-undefined,-z,relro,-z,now,-z,noexecstack,--error-limit=0",*[x["object"] for x in rr],builtins,"-Wl,--exclude-libs,"+builtins.name,"-Wl,--no-as-needed",*[F/(x+".so") for x in libs],"-Wl,-rpath-link,"+str(F),"-o",out],d/"link.log")
         if r["link"]==0:
             shutil.copyfile(out,F/out.name);shutil.copyfile(A/out.name,O/out.name)
             for p,label in [(out,"candidate"),(O/out.name,"original")]:
