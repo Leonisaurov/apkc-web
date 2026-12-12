@@ -7,10 +7,10 @@ F=T/"free-root/system/lib64";O=T/"root/system/lib64";A=T/"api26/extracted/lib64"
 for p,sha in [(V,"7d951867416234a6f3228eb9d888009184b1d0b7"),(I,"92fc53371e9160bcc09eb1af4fe71c4309f5ed91"),(S,"f6a78079a81a177a3edebc9980829cbf39bf6655")]:
     assert subprocess.check_output(["git","-C",str(p),"rev-parse","HEAD"],text=True).strip()==sha
 assert json.loads((C/"results.json").read_text())[-1]["status"]=="PASS"
-begin=[C/"crtbegin_so.c.o",C/"crtbrand.S.o"];end=C/"crtend_so.S.o"
+begin=[C/"crtbegin_so.c.o",C/"crtbrand.S.o"];end=[C/"crtend_so.S.o"]
 CC=str(N/"aarch64-linux-android26-clang");CXX=CC+"++"
 builtins=pathlib.Path(subprocess.check_output([CC,"-print-libgcc-file-name"],text=True).strip());assert builtins.is_file()
-inc=[G,V/"include",V/"libs/nativewindow/include",V/"libs/arect/include",V/"libs/math/include",V/"libs/ui/include",S/"libgrallocusage/include",I/"configstore/utils/include",H/"base/include",H/"transport/include",T/"libhwbinder/include",T/"libhardware/include",S/"libnativebridge/include",S/"libnativeloader/include",T/"libnativehelper/include",T/"libnativehelper/include_jni",S/"libsync/include",S/"base/include",S/"libutils/include",S/"libcutils/include",S/"liblog/include",S/"include",S/"libsystem/include",S/"libbacktrace/include",B/"libc",B/"libc/include",B/"libc/arch-arm64/include",B/"libc/kernel/uapi",B/"libc/kernel/uapi/asm-arm64",B/"libc/kernel/android/uapi"]
+inc=[G,V/"include",V/"libs/nativewindow/include",V/"libs/arect/include",V/"libs/math/include",V/"libs/ui/include",S/"libgrallocusage/include",I/"configstore/utils/include",H/"base/include",H/"transport/include",T/"libhwbinder/include",T/"libhardware/include",S/"libnativebridge/include",S/"libnativeloader/include",T/"frameworks-native/libs/binder/include",H/"transport/token/1.0/utils/include",H/"libhidlmemory/include",T/"libnativehelper/include",T/"libnativehelper/include_jni",S/"libsync/include",S/"base/include",S/"libutils/include",S/"libcutils/include",S/"liblog/include",S/"include",S/"libsystem/include",S/"libbacktrace/include",B/"libc",B/"libc/include",B/"libc/arch-arm64/include",B/"libc/kernel/uapi",B/"libc/kernel/uapi/asm-arm64",B/"libc/kernel/android/uapi"]
 flags=["-O2","-g0","-fPIC","-march=armv8-a","-mno-outline-atomics","-fcommon","-ffunction-sections","-fdata-sections","-D_GNU_SOURCE","-DPLATFORM_SDK_VERSION=26","-D__STDC_CONSTANT_MACROS","-D__STDC_FORMAT_MACROS","-D__STDC_LIMIT_MACROS","-DLIBHIDL_TARGET_DEBUGGABLE","-ffile-prefix-map="+str(T)+"=/apkc/aosp","-ffile-prefix-map="+str(G)+"=/apkc/generated","-Wno-error","-nostdinc++","-fno-rtti","-fno-exceptions","-U__ANDROID_API__","-D__ANDROID_API__=10000","-I"+str(T/"libcxx/include"),"-include","atomic","-include","memory"]+["-I"+str(p) for p in inc]
 def run(cmd,log):
     p=subprocess.run(list(map(str,cmd)),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
@@ -30,7 +30,7 @@ for n in ("arect","math"):
     assert select(V/"libs"/n,"lib"+n,"cc_library_static")[0]==[]
 gralloc,gdeps,_=select(S/"libgrallocusage","libgrallocusage","cc_library_static");assert len(gralloc)==1
 results=[]
-specs=[("android.hardware.configstore-utils",I/"configstore/utils","cc_library_shared",1,"gnu++14"),("libui",V/"libs/ui","cc_library_shared",15,"gnu++14"),("libnativewindow",V/"libs/nativewindow","cc_library",2,"gnu++17")]
+specs=[("android.hardware.configstore-utils",I/"configstore/utils","cc_library_shared",1,"gnu++14"),("libui",V/"libs/ui","cc_library_shared",15,"gnu++14"),("libnativewindow",V/"libs/nativewindow","cc_library",2,"gnu++17"),("android.hidl.token@1.0-utils",H/"transport/token/1.0/utils","cc_library",1,"gnu++14"),("libpowermanager",V/"services/powermanager","cc_library_shared",1,"gnu++14")]
 for name,root,kind,count,std in specs:
     d=E/name;d.mkdir(exist_ok=True);start=time.monotonic()
     sources,deps,static=select(root,name,kind);assert len(sources)==count
