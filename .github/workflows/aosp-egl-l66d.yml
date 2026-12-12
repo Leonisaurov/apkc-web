@@ -544,7 +544,22 @@ jobs:
           set -euxo pipefail
           export HIDL_GENERATED="$GITHUB_WORKSPACE/hidl-verified/generated"
           cp tools/aosp-runtime-l6-6c/build_egl.py "$E/"
-          python3 tools/aosp-runtime-l6-6c/build_egl.py\n          python3 - "$E/egl-native/results.json" <<'PY'\n          import json,sys\n          expected={\n           "libhidlmemory":"465c27bdb07235a00cd1539970e4854d1d3e5db35b3926034fb710e80fee3999",\n           "libETC1":"ae0615008089302479fa5e68ec24120d32c03ccb4bcb36f2569b42dd770ca40c",\n           "libEGL":"225ca2aa3fd0ebb2f13cf8d7bc5ab2a61d42af95fc767ac1707c8a50366e86e0",\n           "libGLESv1_CM":"4a9f6e1a48fb3f10ea296192783d34461464e14aa6c733a79f4016cd45a73f71",\n           "libGLESv2":"4539a70445efdfc8c889cca2c8df70b7d92e6e60bfe731a9009bc4767b8ddca0",\n           "libGLESv3":"54edc94a0b0d68a477b3da9c63d23daf92ad13ad8b29b3a6f48e4a9e6a58d50a"}\n          rows={x["name"]:x for x in json.load(open(sys.argv[1]))}\n          for name,sha in expected.items():\n           r=rows[name]; assert r["link"]==0 and r["functional"]=="PASS",(name,r)\n           assert r["sha256"]==sha,(name,r["sha256"],sha)\n           print(name,"INDEPENDENT_SHA_MATCH",sha,"bytes",r["bytes"])\n          PY
+          python3 tools/aosp-runtime-l6-6c/build_egl.py
+          python3 - "$E/egl-native/results.json" <<'PY'
+          import json,sys
+          expected={
+           "libhidlmemory":"465c27bdb07235a00cd1539970e4854d1d3e5db35b3926034fb710e80fee3999",
+           "libETC1":"ae0615008089302479fa5e68ec24120d32c03ccb4bcb36f2569b42dd770ca40c",
+           "libEGL":"225ca2aa3fd0ebb2f13cf8d7bc5ab2a61d42af95fc767ac1707c8a50366e86e0",
+           "libGLESv1_CM":"4a9f6e1a48fb3f10ea296192783d34461464e14aa6c733a79f4016cd45a73f71",
+           "libGLESv2":"4539a70445efdfc8c889cca2c8df70b7d92e6e60bfe731a9009bc4767b8ddca0",
+           "libGLESv3":"54edc94a0b0d68a477b3da9c63d23daf92ad13ad8b29b3a6f48e4a9e6a58d50a"}
+          rows={x["name"]:x for x in json.load(open(sys.argv[1]))}
+          for name,sha in expected.items():
+           r=rows[name]; assert r["link"]==0 and r["functional"]=="PASS",(name,r)
+           assert r["sha256"]==sha,(name,r["sha256"],sha)
+           print(name,"INDEPENDENT_SHA_MATCH",sha,"bytes",r["bytes"])
+          PY
       - name: Compare real geometry window ABI ETC1 and no-context EGL
         if: always()
         shell: bash
