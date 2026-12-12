@@ -1,0 +1,141 @@
+--- a/preview.go
++++ b/preview.go
+@@ -2348,6 +2348,9 @@
+ 	despachaCambiosDeTamano(raiz, modelo.Ejecucion)
+ 	if modelo.Ejecucion != nil {
+ 		medidasTablaD20(raiz, modelo.Ejecucion.maquina)
++		if e := syncMeasuredXMLSurfacesN12(raiz, modelo.Ejecucion.maquina); e != nil {
++			modelo.Ejecucion.falla(e)
++		}
+ 	}
+ 	modelo.Layout = rutaLayout
+ 	modelo.Raiz = raiz
+@@ -2850,7 +2853,7 @@
+ 				continue
+ 			}
+ 			// A programmatic child must have actual content/geometry, not an inferred placeholder.
+-			if n.Tipo != "TableLayout" && h.campos["vista.positionD20.X"] == nil && h.campos["vista.positionD20.Y"] == nil {
++			if n.Tipo != "TableLayout" && h.campos["vista.positionD20.X"] == nil && h.campos["vista.positionD20.Y"] == nil && !containsSurfaceN12(h, map[*objetoDalvik]bool{}) {
+ 				continue
+ 			}
+ 			if v := nodoTablaD20(m, h, fmt.Sprintf("vista-dinamica-%08x.%d", id, i), vistos); v != nil {
+@@ -6493,6 +6496,9 @@
+ 		}
+ 	}
+ 	n := &nodoVista{Tipo: tipo, IDRef: ruta, Visible: true, Oyente: v.oyente != nil || v.campos["vista.touchD20"] != nil, Texto: v.texto, declAncho: medidaWrap, declAlto: medidaWrap, layoutGravity: -1}
++	if containsSurfaceN12(v, map[*objetoDalvik]bool{}) {
++		n.contenedor, n.orientacion = claseBaseContenedor(tipo, m.apkPackage, m)
++	}
+ 	if tipo == "TableRow" {
+ 		n.declAncho = medidaMatch
+ 		n.orientacion = "horizontal"
+@@ -6764,3 +6770,52 @@
+ 	// Explicit CLI laboratory trace is independent of the bounded UI warnings.
+ 	fmt.Fprintf(os.Stderr, "JNI-TRACE %s.%s%s %s steps=%d%s\n", method.Class, method.Name, method.Signature, status, steps, result)
+ }
++
++// Surface children in a declared XML container use their actual LayoutParams,
++// not absolute-position heuristics. Preserve the DEX identities via the
++// existing dynamic view path. Never attach a detached or hidden holder.
++func containsSurfaceN12(v *objetoDalvik, seen map[*objetoDalvik]bool) bool {
++	if v == nil || seen[v] {
++		return false
++	}
++	seen[v] = true
++	if v.campos["n12.holder"] != nil {
++		return true
++	}
++	for _, h := range v.hijosCodigo {
++		if containsSurfaceN12(h, seen) {
++			return true
++		}
++	}
++	return false
++}
++func syncMeasuredXMLSurfacesN12(root *nodoVista, m *maquinaDalvik) error {
++	if m == nil || !m.arrancada || len(m.surfaceHoldersN12) == 0 {
++		return nil
++	}
++	measured := map[*objetoDalvik][2]int{}
++	porID := indiceVistasPorID(m)
++	var walk func(*nodoVista, bool)
++	walk = func(n *nodoVista, parentVisible bool) {
++		if n == nil {
++			return
++		}
++		visible := parentVisible && n.Visible && n.visibilidad == vistaVisible
++		if visible {
++			v := m.vistaTablaD20(n.IDRef)
++			if v == nil {
++				if id, e := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(n.IDRef), "0x"), 16, 32); e == nil && id != 0 {
++					v = porID[uint32(id)]
++				}
++			}
++			if v != nil && v.campos["n12.holder"] != nil {
++				measured[v] = [2]int{n.Rect.Ancho * dpiPantalla / 160, n.Rect.Alto * dpiPantalla / 160}
++			}
++		}
++		for _, h := range n.Hijos {
++			walk(h, visible)
++		}
++	}
++	walk(root, true)
++	return m.syncSurfacesN12(measured)
++}
+--- a/previewinterprete.go
++++ b/previewinterprete.go
+@@ -3811,6 +3811,9 @@
+ 		}
+ 		return false
+ 	}
++	if os.Getenv("APKC_JNI_DIAGNOSTICS") == "1" && (strings.Contains(texto, "la tarea de Thread.start falló") || strings.Contains(texto, "EGL") || strings.Contains(texto, "SurfaceHolder")) {
++		fmt.Fprintln(os.Stderr, "SURFACE-DIAG", texto)
++	}
+ 	if len(m.avisos) >= avisosMaximos {
+ 		// marcar también aquí: un aviso distinto que no cupo sigue siendo un aviso YA VISTO. Sin
+ 		// esto, cada repetición suya volvía a entrar por el recorte y contaba como uno nuevo.
+@@ -18818,7 +18821,7 @@
+ 				}
+ 				restaura(hijo)
+ 				// El tamaño de SurfaceView sale del LayoutParams que recibió addView.
+-				if hijo.campos["n12.holder"] != nil && strings.HasSuffix(proto, "Landroid/view/ViewGroup$LayoutParams;)V") {
++				if containsSurfaceN12(hijo, map[*objetoDalvik]bool{}) && strings.HasSuffix(proto, "Landroid/view/ViewGroup$LayoutParams;)V") {
+ 					if params, ok := vals[len(vals)-1].(*objetoDalvik); ok && params != nil {
+ 						hijo.campos["vista.layoutParams"] = params
+ 					}
+--- a/preview_native_test.go
++++ b/preview_native_test.go
+@@ -7372,3 +7372,33 @@
+ 		t.Fatal("surface invented frame", state)
+ 	}
+ }
++
++func TestN12XMLContainerSurfaceMeasured(t *testing.T) {
++	m := nuevaMaquina(&programaDalvik{dex: &dexFile{}, clases: map[string]*claseDalvik{}}, nil)
++	m.arrancada = true
++	view := &objetoDalvik{clase: "Landroid/view/SurfaceView;", campos: map[string]any{}}
++	holder := m.holderN12(view)
++	params := &objetoDalvik{campos: map[string]any{campoLayoutParamsAncho: int32(-1), campoLayoutParamsAlto: int32(-1)}}
++	view.campos["vista.layoutParams"] = params
++	frame := &objetoDalvik{clase: "Landroid/widget/FrameLayout;", campos: map[string]any{"vista.layoutParams": params}, hijosCodigo: []*objetoDalvik{view}}
++	m.contenedores = map[uint32][]*objetoDalvik{0x7f010001: {frame}}
++	root := &nodoVista{Tipo: "FrameLayout", IDRef: "0x7f010001", Visible: true, declAncho: medidaMatch, declAlto: medidaMatch, contenedor: "frame"}
++	result := &resultadoEjecucion{maquina: m}
++	expandeListas(root, result, nil, nil)
++	if len(root.Hijos) != 1 || len(root.Hijos[0].Hijos) != 1 {
++		t.Fatalf("surface subtree missing %#v", root.Hijos)
++	}
++	coloca(root, 0, 0, 60, 40)
++	if e := syncMeasuredXMLSurfacesN12(root, m); e != nil {
++		t.Fatal(e)
++	}
++	s := holder.campos["n12.surface"].(*nativearm64.RenderSurface)
++	state, p := s.Snapshot()
++	if !state.Attached || state.Width != 60*dpiPantalla/160 || state.Height != 40*dpiPantalla/160 || len(p) != 0 {
++		t.Fatal(state, len(p))
++	}
++	root.Hijos[0].Visible = false
++	if e := syncMeasuredXMLSurfacesN12(root, m); e != nil || s.State().Attached {
++		t.Fatal("hidden surface", s.State(), e)
++	}
++}
