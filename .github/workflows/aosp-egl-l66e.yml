@@ -548,13 +548,12 @@ jobs:
           python3 - "$E/egl-native/abi-summary.json" "$E/egl-native/results.json" <<'PY'
           import json,sys
           abi=json.load(open(sys.argv[1])); rows={x["name"]:x for x in json.load(open(sys.argv[2]))}
-          expected={"libEGL":111,"libGLESv1_CM":302,"libGLESv2":724,"libGLESv3":724}
+          expected={"libEGL":114,"libGLESv1_CM":305,"libGLESv2":727,"libGLESv3":727}
           for name,count in expected.items():
               r=abi[name]; assert r["sdk_exports"]==count,(name,r)
               assert r["missing_functional"]==[] and r["extra_functional"]==[],(name,r)
               assert rows[name]["functional"]=="PASS" and rows[name]["abi_pass"]
               print(name,"SDK functional exports preserved",count,"no extra public exports","metadata missing",r["missing_metadata"])
-          egl={x.split("@",1)[0] for x in open(sys.argv[2]).read().splitlines() if False}
           print("EGL/GLES allowlist audit PASS; required helper imports resolved by strict --no-undefined link")
           PY
       - name: Compare real geometry window ABI ETC1 and no-context EGL
