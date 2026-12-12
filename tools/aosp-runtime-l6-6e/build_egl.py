@@ -55,11 +55,11 @@ def dyn_exports(path):
     return names
 def export_allowlist(name):
     sdk=A/(name+".so")
-    names=dyn_exports(sdk)
+    all_names=dyn_exports(sdk);metadata={"__bss_start","_edata","_end"};names=all_names-metadata
     assert names,(name,"SDK dynamic export table empty")
     p=E/"exports"/(name+".map");p.parent.mkdir(parents=True,exist_ok=True)
     p.write_text("{\n  global:\n"+"".join("    "+x+";\n" for x in sorted(names))+"  local: *;\n};\n")
-    return p,names
+    return p,names,sorted(all_names&metadata)
 results=[]
 for name,root,kind,count,std in specs:
     d=E/name;d.mkdir(exist_ok=True);start=time.monotonic()
@@ -80,7 +80,7 @@ for name,root,kind,count,std in specs:
         out=d/(name+".so")
         version_args=[];sdk_exports=None
         if name in ("libEGL","libGLESv1_CM","libGLESv2","libGLESv3"):
-            export_map,sdk_exports=export_allowlist(name)
+            export_map,sdk_exports,metadata_symbols=export_allowlist(name)
             version_args=["-Wl,--version-script="+str(export_map)]
         r["link"]=run([CXX,"-shared","-nostdlib","-Wl,-soname,"+out.name+",--no-undefined,-z,relro,-z,now,-z,noexecstack,--error-limit=0",*version_args,*begin,*[x["object"] for x in rr],builtins,"-Wl,--exclude-libs,"+builtins.name,"-Wl,--no-as-needed",*[F/(x+".so") for x in deps],"-Wl,-rpath-link,"+str(F),*end,"-o",out],d/"link.log")
         if r["link"]==0:
@@ -89,9 +89,9 @@ for name,root,kind,count,std in specs:
                 (d/(label+".elf.txt")).write_text(subprocess.check_output(["readelf","-h","-dW","-rW","--dyn-syms","--version-info",p],text=True))
             r["bytes"]=out.stat().st_size;r["sha256"]=hashlib.sha256(out.read_bytes()).hexdigest()
             if sdk_exports is not None:
-                candidate_exports=dyn_exports(out);metadata={"__bss_start","_edata","_end"}
-                missing=sorted(sdk_exports-candidate_exports-metadata);extra=sorted(candidate_exports-sdk_exports)
-                r["abi"]={"sdk_exports":len(sdk_exports),"candidate_exports":len(candidate_exports),"missing_functional":missing,"extra_functional":extra,"missing_metadata":sorted((sdk_exports-candidate_exports) & metadata)}
+                candidate_exports=dyn_exports(out)
+                missing=sorted(sdk_exports-candidate_exports);extra=sorted(candidate_exports-sdk_exports)
+                r["abi"]={"sdk_exports":len(sdk_exports),"candidate_exports":len(candidate_exports),"missing_functional":missing,"extra_functional":extra,"metadata_excluded_from_map":metadata_symbols}
                 r["abi_pass"]=not missing and not extra
                 assert r["abi_pass"],(name,r["abi"])
     r["seconds"]=time.monotonic()-start;results.append(r);(E/"results.json").write_text(json.dumps(results,indent=2))
