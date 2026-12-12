@@ -5,7 +5,7 @@ import "testing"
 func n13ThreadEntry(t *testing.T, g *Guest) uint64 {
 	t.Helper()
 	const entry = uint64(0x60000000)
-	if err := g.memory.Map(entry, 4096); err != nil {
+	if err := g.memory.Map(entry, make([]byte, 4096)); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.memory.Protect(entry, 4096, guestRead|guestWrite|guestExecute); err != nil {
@@ -82,7 +82,7 @@ func TestN13PthreadCreateUsesCallerStackWithoutOwningIt(t *testing.T) {
 	}
 	entry := n13ThreadEntry(t, g)
 	const userStack = uint64(0x61000000)
-	if err := g.memory.Map(userStack, 64<<10); err != nil {
+	if err := g.memory.Map(userStack, make([]byte, 64<<10)); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.memory.Protect(userStack, 64<<10, guestRead|guestWrite); err != nil {
