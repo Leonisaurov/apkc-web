@@ -63,7 +63,7 @@ func TestN13JNIFailureDetails(t *testing.T) {
 }
 
 func TestN13GuestDeviceOpenDiagnostic(t *testing.T) {
-	for _, device := range []string{"/dev/binder", "/dev/hwbinder"} {
+	for _, device := range []string{"/dev/hwbinder", "/dev/unsupported"} {
 		g, err := NewGuest(26)
 		if err != nil {
 			t.Fatal(err)
