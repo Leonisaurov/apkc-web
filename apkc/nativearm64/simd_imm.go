@@ -87,6 +87,27 @@ func (c *CPU) execSIMDInteger(w uint32, rd, rn, rm int) (bool, error) {
 		c.V[rd] = out
 		return true, nil
 	}
+	// ADDV reduces lanes modulo the original lane width (unlike ADDLV).
+	// Snapshot the source for aliasing and clear the scalar destination's upper bits.
+	if w&0xbf3ffc00 == 0x0e31b800 {
+		width := 1 << ((w >> 22) & 3)
+		n := 8
+		if w&(1<<30) != 0 {
+			n = 16
+		}
+		if width == 8 || (width == 4 && n == 8) {
+			return true, fmt.Errorf("reserved ADDV arrangement")
+		}
+		src := c.V[rn]
+		var sum uint64
+		for off := 0; off < n; off += width {
+			sum += readVectorLane(src, off, width)
+		}
+		var out Vector
+		writeVectorLane(&out, 0, width, sum)
+		c.V[rd] = out
+		return true, nil
+	}
 	// Widening horizontal sum. Godot uses CNT + UADDLV for a 64-bit popcount.
 	formReduction := w & 0xbf3ffc00
 	if formReduction == 0x2e303800 || formReduction == 0x0e303800 {

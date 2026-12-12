@@ -1,0 +1,161 @@
+--- a/previewinterprete.go
++++ b/previewinterprete.go
+@@ -1665,6 +1665,7 @@
+ 	choreographer *objetoDalvik
+ 	// N12: superficies con identidad por vista, solo adjuntas por el layout.
+ 	surfaceHoldersN12 []*objetoDalvik
++	defaultLocaleN13  *objetoDalvik // fixed to the guest preview configuration
+ 	// wallpaperVisible es el estado de visibilidad que informa el perfil al WallpaperService. No hay
+ 	// una pantalla ni un Surface real; por defecto el servicio empieza oculto.
+ 	wallpaperVisible bool
+@@ -14774,6 +14775,11 @@
+ 		}
+ 		return false
+ 	}
++	if es("Ljava/util/Locale;") {
++		if v, ok, err := m.localeCallN13(nombre, proto, vals, receptor); ok || err != nil {
++			return v, ok, err
++		}
++	}
+ 	if valor, atendido, err := m.intentaRuntimeUnsafe(candidatos, nombre, proto, vals, receptor); atendido || err != nil {
+ 		return valor, atendido, err
+ 	}
+@@ -27548,3 +27554,94 @@
+ 	}
+ 	return nil
+ }
++
++// localeCallN13 models the default locale of the preview, not the host's
++// locale. The preview currently supports language and optional region only.
++// The base profile uses en-US explicitly; no OS/environment access is needed.
++func (m *maquinaDalvik) localeCallN13(n, p string, vals []any, receiver any) (any, bool, error) {
++	const cls = "Ljava/util/Locale;"
++	if len(vals) != 0 {
++		return nil, false, nil
++	}
++	if n == "getDefault" && p == "()Ljava/util/Locale;" && receiver == nil {
++		if m.defaultLocaleN13 == nil {
++			tag := "en-US"
++			if m.tabla != nil && m.tabla.locale != "" {
++				tag = m.tabla.locale
++			} else if m.tablaInflado != nil && m.tablaInflado.locale != "" {
++				tag = m.tablaInflado.locale
++			}
++			parts := strings.Split(strings.ReplaceAll(strings.TrimSpace(tag), "_", "-"), "-")
++			lang := strings.ToLower(parts[0])
++			region := ""
++			isLetters := func(s string) bool {
++				for _, r := range s {
++					if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
++						return false
++					}
++				}
++				return true
++			}
++			if (len(lang) != 2 && len(lang) != 3) || !isLetters(lang) || len(parts) > 2 {
++				return nil, true, fmt.Errorf("unsupported preview locale %q (language/region only)", tag)
++			}
++			if len(parts) == 2 {
++				region = parts[1]
++				if len(region) == 3 && strings.HasPrefix(region, "r") && isLetters(region[1:]) {
++					region = region[1:]
++				}
++				if len(region) != 2 || !isLetters(region) {
++					return nil, true, fmt.Errorf("unsupported preview locale region %q", region)
++				}
++				region = strings.ToUpper(region)
++			}
++			// Preserve the Java legacy aliases returned by getLanguage/toString.
++			switch lang {
++			case "he":
++				lang = "iw"
++			case "id":
++				lang = "in"
++			case "yi":
++				lang = "ji"
++			}
++			m.defaultLocaleN13 = &objetoDalvik{clase: cls, campos: map[string]any{"n13.locale.language": lang, "n13.locale.region": region}}
++		}
++		return m.defaultLocaleN13, true, nil
++	}
++	obj, ok := receiver.(*objetoDalvik)
++	if !ok || obj == nil || obj.clase != cls || p != "()Ljava/lang/String;" {
++		return nil, false, nil
++	}
++	lang, ok := obj.campos["n13.locale.language"].(string)
++	if !ok {
++		return nil, false, nil
++	}
++	region, _ := obj.campos["n13.locale.region"].(string)
++	switch n {
++	case "getLanguage":
++		return cadenaObjeto(lang), true, nil
++	case "getCountry":
++		return cadenaObjeto(region), true, nil
++	case "getVariant":
++		return cadenaObjeto(""), true, nil
++	case "toString":
++		if region != "" {
++			lang += "_" + region
++		}
++		return cadenaObjeto(lang), true, nil
++	case "toLanguageTag":
++		switch lang {
++		case "iw":
++			lang = "he"
++		case "in":
++			lang = "id"
++		case "ji":
++			lang = "yi"
++		}
++		if region != "" {
++			lang += "-" + region
++		}
++		return cadenaObjeto(lang), true, nil
++	}
++	return nil, false, nil
++}
+--- a/preview_native_test.go
++++ b/preview_native_test.go
+@@ -7402,3 +7402,41 @@
+ 		t.Fatal("hidden surface", s.State(), e)
+ 	}
+ }
++
++func TestN13GuestDefaultLocale(t *testing.T) {
++	for _, tc := range []struct{ input, language, region, legacy, tag string }{
++		{"", "en", "US", "en_US", "en-US"},
++		{"es", "es", "", "es", "es"},
++		{"es-MX", "es", "MX", "es_MX", "es-MX"},
++		{"es-rMX", "es", "MX", "es_MX", "es-MX"},
++		{"ru-RU", "ru", "RU", "ru_RU", "ru-RU"},
++		{"he_IL", "iw", "IL", "iw_IL", "he-IL"},
++	} {
++		t.Run(tc.input, func(t *testing.T) {
++			m := nuevaMaquina(&programaDalvik{}, &tablaRecursos{locale: tc.input})
++			call := func(n, p string, receiver any) any {
++				t.Helper()
++				v, ok, e := m.intentaStub([]string{"Ljava/util/Locale;"}, n, p, nil, receiver)
++				if !ok || e != nil {
++					t.Fatalf("%s: %v %v", n, ok, e)
++				}
++				return v
++			}
++			first := call("getDefault", "()Ljava/util/Locale;", nil)
++			if first == nil || first != call("getDefault", "()Ljava/util/Locale;", nil) {
++				t.Fatal("default identity changed")
++			}
++			for _, x := range []struct{ method, want string }{{"getLanguage", tc.language}, {"getCountry", tc.region}, {"toString", tc.legacy}, {"toLanguageTag", tc.tag}} {
++				got, ok := call(x.method, "()Ljava/lang/String;", first).(*objetoDalvik)
++				if !ok || got.texto != x.want {
++					t.Fatalf("%s = %#v want %q", x.method, got, x.want)
++				}
++			}
++		})
++	}
++	// Fail explicitly rather than silently reinterpret script/variant tags.
++	m := nuevaMaquina(&programaDalvik{}, &tablaRecursos{locale: "zh-Hant-TW"})
++	if _, ok, e := m.intentaStub([]string{"Ljava/util/Locale;"}, "getDefault", "()Ljava/util/Locale;", nil, nil); !ok || e == nil {
++		t.Fatal("unsupported tag silently accepted")
++	}
++}

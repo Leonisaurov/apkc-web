@@ -66,6 +66,8 @@ jobs:
           git -C emulator-n1 apply "$PWD/tools/nativeprofile/n12-companion-surface.patch"
           git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n12-companion-xml-surface.patch"
           git -C emulator-n1 apply "$PWD/tools/nativeprofile/n12-companion-xml-surface.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n13-companion-locale.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n13-companion-locale.patch"
           sh tools/materializar-emulador.sh . emulator-n1
           mkdir -p studio/apkc-emulador evidence
           cp emulator-n1/rom.json studio/apkc-emulador/
@@ -126,7 +128,7 @@ jobs:
           set -o pipefail
           cd apkc
           go test -count=1 -v ./nativearm64 | tee ../evidence/native.log
-          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestN5|TestN6|TestN7|TestN8|TestN9|TestN10|TestN11|TestN12|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestN5|TestN6|TestN7|TestN8|TestN9|TestN10|TestN11|TestN12|TestN13|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
           go test -count=1 -v -run '^(TestN1NativeAPK|TestN5ROMReadlink)' . | tee ../evidence/extraction.log
       - name: Actual guest EGL frame (Mesa laboratory only)
         run: |
@@ -225,6 +227,8 @@ jobs:
           git -C emulator-n1 apply "$PWD/tools/nativeprofile/n12-companion-surface.patch"
           git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n12-companion-xml-surface.patch"
           git -C emulator-n1 apply "$PWD/tools/nativeprofile/n12-companion-xml-surface.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n13-companion-locale.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n13-companion-locale.patch"
           sh emulator-n1/laboratorio/preparar.sh "$PWD" "$PWD/dist"
           export ANDROID_HOME="$RUNNER_TEMP/apkc-sdk34"
           mkdir -p "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$RUNNER_TEMP/apkc-bt" evidence
@@ -323,7 +327,7 @@ jobs:
           set -o pipefail
           cd apkc
           export APKC_ANDROID_BIONIC_LIBC_FIXTURE="$RUNNER_TEMP/api26/extracted/lib64/libc.so"
-          go test -count=1 -v -run '^(TestN7.*|TestN8.*|TestN9.*|TestN10.*|TestN11.*|TestN12.*|TestN3ProfileFromSystemImage)$' ./nativearm64 | tee ../evidence/real-services.log
+          go test -count=1 -v -run '^(TestN7.*|TestN8.*|TestN9.*|TestN10.*|TestN11.*|TestN12.*|TestN13.*|TestN3ProfileFromSystemImage)$' ./nativearm64 | tee ../evidence/real-services.log
       - name: Original Godot APK with full profile and D20
         run: |
           set -euo pipefail
@@ -351,6 +355,8 @@ jobs:
           git -C emulator-d16 apply "$PWD/tools/nativeprofile/n12-companion-surface.patch"
           git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n12-companion-xml-surface.patch"
           git -C emulator-d16 apply "$PWD/tools/nativeprofile/n12-companion-xml-surface.patch"
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n13-companion-locale.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n13-companion-locale.patch"
           sh tools/materializar-emulador.sh . emulator-d16
           curl -fsSL --retry 3 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
           echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -
