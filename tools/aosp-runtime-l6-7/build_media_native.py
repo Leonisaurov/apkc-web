@@ -19,7 +19,7 @@ assert json.loads((C/"results.json").read_text())[-1]["status"]=="PASS"
 begin=[C/"crtbegin_so.c.o",C/"crtbrand.S.o"];end=[C/"crtend_so.S.o"]
 builtins=pathlib.Path(subprocess.check_output([CC,"-print-libgcc-file-name"],text=True).strip());assert builtins.is_file()
 inc=[
- T/"hidl-verified-l67/generated",T/"frameworks-native/include",T/"frameworks-native/libs/gui/include",T/"frameworks-native/libs/gui",
+ G,T/"frameworks-native/include",T/"frameworks-native/libs/gui/include",T/"frameworks-native/libs/gui",
  T/"frameworks-native/libs/ui/include",T/"frameworks-native/libs/nativewindow/include",T/"frameworks-native/libs/arect/include",
  T/"frameworks-native/libs/math/include",T/"frameworks-native/libs/input/include",T/"frameworks-native/libs/sensor/include",
  T/"frameworks-native/opengl/include",T/"frameworks-native/libs/binder/include",T/"frameworks-native/libs/gralloc/types/include",
