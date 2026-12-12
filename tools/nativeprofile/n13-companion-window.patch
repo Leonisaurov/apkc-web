@@ -1,0 +1,16 @@
+--- a/previewinterprete.go
++++ b/previewinterprete.go
+@@ -27645,3 +27645,13 @@
+ 	}
+ 	return nil, false, nil
+ }
++
++// JNIRenderSurface exposes the actual Java Surface produced by a holder.
++// Unrelated objects and detached surfaces cannot acquire a drawable window.
++func (o *objetoDalvik) JNIRenderSurface() *nativearm64.RenderSurface {
++	if o == nil || o.clase != "Landroid/view/Surface;" {
++		return nil
++	}
++	surface, _ := o.campos["n12.surface"].(*nativearm64.RenderSurface)
++	return surface
++}

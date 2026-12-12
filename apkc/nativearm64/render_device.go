@@ -101,13 +101,16 @@ func (r *Guest) SetRenderDevice(d *RenderDevice) error {
 	return nil
 }
 func renderLibrary(symbol, name string) bool {
+	if nativeWindowImport(symbol) {
+		return name == "libandroid.so"
+	}
 	if strings.HasPrefix(symbol, "egl") {
 		return name == "libEGL.so"
 	}
 	return strings.HasPrefix(symbol, "gl") && (name == "libGLESv2.so" || name == "libGLESv3.so")
 }
 func renderImport(name string) bool {
-	if renderGeometryImport(name) {
+	if renderGeometryImport(name) || nativeWindowImport(name) {
 		return true
 	}
 	switch name {
@@ -140,6 +143,9 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 	if c != r.cpu {
 		return fmt.Errorf("graphics calls require owning guest thread")
 	}
+	if nativeWindowImport(name) {
+		return r.callNativeWindow(c, name)
+	}
 	switch name {
 	case "eglGetCurrentDisplay", "eglGetCurrentContext":
 		c.X[0] = 0
@@ -157,7 +163,7 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = 0
-		if renderImport(n) {
+		if renderImport(n) && !nativeWindowImport(n) {
 			c.X[0] = r.stub(n)
 		}
 		return nil

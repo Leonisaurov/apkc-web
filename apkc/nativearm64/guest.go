@@ -580,6 +580,7 @@ type Guest struct {
 	renderDevice          *RenderDevice
 	renderBridge          bool
 	renderStrings         map[uint32]uint64
+	nativeWindows         map[uint64]*guestNativeWindow
 	image                 *Image
 	imageBytes            uint64
 	imageMemoryLimit      uint64
@@ -1652,6 +1653,17 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		return r.guestNativeTLSDescriptor(c)
 	case "dlopen":
 		return r.guestDlopen(c)
+	case "__loader_android_get_exported_namespace":
+		// Profiles currently inventory ELFs and access restrictions, but do not
+		// declare exported namespaces. Android returns NULL for an absent name.
+		// Never alias an unknown namespace to the default or relax checkAccess.
+		if x0 != 0 {
+			if _, err := readCStringLimit(c.Memory, x0, 4096); err != nil {
+				return fmt.Errorf("read exported namespace name: %w", err)
+			}
+		}
+		c.X[0] = 0
+		return nil
 	case "__loader_dlopen", "__loader_android_dlopen_ext":
 		// Android libdl forwards the real caller PC, not libdl's return address.
 		caller := c.X[2]
