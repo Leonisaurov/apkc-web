@@ -1,0 +1,509 @@
+name: AOSP L6.5 integrated source CRT and HIDL
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-5]
+    paths: ['.github/workflows/aosp-crt-integrated-l65.yml', 'tools/aosp-runtime-l4-3/**', 'tools/aosp-runtime-l5-1/**', 'tools/aosp-runtime-l6-5/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bionic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: hidl-gen-l63
+          run-id: 48900642647
+          github-token: ${{ github.token }}
+          path: hidl-verified
+      - name: Acquire source and pinned toolchain
+        shell: bash
+        run: |
+          set -euxo pipefail
+          E="$PWD/l65-integrated-evidence"; T="$RUNNER_TEMP/l43"; mkdir -p "$E" "$T"
+          echo "E=$E" >> "$GITHUB_ENV"; echo "T=$T" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/bionic "$T/bionic"
+          B="$T/bionic"; echo "B=$B" >> "$GITHUB_ENV"
+          git -C "$B" rev-parse HEAD > "$E/bionic-commit.txt"
+          grep -qx f711b078b9656f7dbb52a046a7f992a450e8fa13 "$E/bionic-commit.txt"
+          git -C "$B" ls-files --stage > "$E/bionic-git-index.txt"
+          (cd "$B"; git ls-files -z | while IFS= read -r -d '' p; do if test -L "$p"; then printf '%s' "$(readlink "$p")" | sha256sum | sed "s|  -$|  LINK:$p|"; else sha256sum "$p"; fi; done) > "$E/bionic-source.sha256"
+          (cd "$B"; find . -type f \( -name NOTICE -o -name LICENSE -o -name MODULE_LICENSE\* -o -name Android.bp -o -name '*.arm64.map' \) -not -path './.git/*' -exec cp --parents '{}' "$E/" \;)
+          du -sh "$B" > "$E/source-size.txt"
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          N="$T/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "N=$N" >> "$GITHUB_ENV"
+          "$N/aarch64-linux-android26-clang" --version > "$E/compiler.txt"
+          cp "$T/android-ndk-r27c/source.properties" "$E/"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > "$E/acquire.log" 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/"{source.sha256,source-url.txt,build.prop} "$E/"
+          mkdir -p "$T/root/system/bin" "$T/root/system/lib64" "$T/out"
+          O="$T/root/system/lib64"
+          cp -L "$T/api26/extracted/lib64/"{libc.so,libm.so,libdl.so,ld-android.so} "$O/"
+          debugfs -R "dump /bin/linker64 $T/root/system/bin/linker64" "$T/api26/system.raw.img"
+          if ! test -s "$T/root/system/bin/linker64"; then debugfs -R "dump /system/bin/linker64 $T/root/system/bin/linker64" "$T/api26/system.raw.img"; fi
+          chmod +x "$T/root/system/bin/linker64"
+          for f in "$O/"*.so "$T/root/system/bin/linker64"; do
+            n=$(basename "$f"); mkdir -p "$E/original"
+            sha256sum "$f" > "$E/original/$n.sha256"
+            readelf -h -lW -dW -rW --dyn-syms --version-info "$f" > "$E/original/$n.elf.txt"
+          done
+      - name: Acquire allocator and Android ID generator
+        shell: bash
+        run: |
+          set -euxo pipefail
+          for pair in "external/jemalloc jemalloc" "system/core system-core" "build build-make"; do
+            read -r path dest <<< "$pair"
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$path" "$T/$dest"
+            git -C "$T/$dest" rev-parse HEAD > "$E/$dest.commit.txt"
+            git -C "$T/$dest" ls-files --stage > "$E/$dest.git-index.txt"
+            mkdir -p "$E/$dest"
+            (cd "$T/$dest"; find . -maxdepth 3 -type f \( -name NOTICE -o -name LICENSE -o -name COPYING -o -name Android.bp -o -name Android.mk \) -not -path './.git/*' -exec cp --parents '{}' "$E/$dest/" \;)
+          done
+          mkdir -p "$T/generated"
+          grep -qx d5c1bf179a45738c221062c82f4544d48431547c "$E/jemalloc.commit.txt"
+          grep -qx f6a78079a81a177a3edebc9980829cbf39bf6655 "$E/system-core.commit.txt"
+          grep -qx fb692ad9395d793f95be5dc62fba73019f5e2aaa "$E/build-make.commit.txt"
+          GEN="$T/build-make/tools/fs_config/fs_config_generator.py"
+          test -f "$GEN"
+          readlink "$B/libc/fs_config_generator.py" > "$E/id-generator-link.txt"
+          HDR=$(find "$T/system-core" -name android_filesystem_config.h -type f -print -quit)
+          test -n "$GEN"; test -n "$HDR"
+          cp "$GEN" "$T/generated/fs_config_generator.py"
+          cp "$HDR" "$E/android_filesystem_config.h"
+          cp "$GEN" "$E/fs_config_generator.original.py"
+          set +e
+          /usr/bin/python3 "$T/generated/fs_config_generator.py" aidarray "$HDR" > "$T/generated/generated_android_ids.h" 2>"$E/id-generator-first.log"
+          rc=$?
+          if test "$rc" != 0; then
+            sudo apt-get install -y -qq python3-lib2to3 > "$E/id-generator-install.log" 2>&1
+            /usr/bin/python3 -m lib2to3 -w -n "$T/generated/fs_config_generator.py" > "$E/id-generator-2to3.log" 2>&1
+            # The old Python 2 generator compares a numeric string with integer OEM bounds.
+            # Preserve the intended numeric range validation, rather than dropping the check.
+            /usr/bin/python3 -c 'import pathlib,sys;p=pathlib.Path(sys.argv[1]);s=p.read_text();a="Utils.in_any_range(aid, self._oem_ranges)";b="(name, aid, str(self._oem_ranges))";assert s.count(a)==s.count(b)==1;p.write_text(s.replace(a,"Utils.in_any_range(int(aid, 10), self._oem_ranges)").replace(b,"(name, int(aid, 10), str(self._oem_ranges))"))' "$T/generated/fs_config_generator.py"
+            /usr/bin/python3 "$T/generated/fs_config_generator.py" aidarray "$HDR" > "$T/generated/generated_android_ids.h" 2>"$E/id-generator-second.log"
+            rc=$?
+          fi
+          set -e
+          echo "$rc" > "$E/id-generator.status"
+          if test "$rc" != 0 || ! test -s "$T/generated/generated_android_ids.h"; then
+            rm -f "$T/generated/generated_android_ids.h"
+            echo "Generator failed: dependent objects must fail, other module builds continue."
+          fi
+          cp "$T/generated/"* "$E/"
+          diff -u "$E/fs_config_generator.original.py" "$E/fs_config_generator.py" > "$E/id-generator-python3.patch" || test "$?" = 1
+          python3 - <<'PY'
+          import os,pathlib
+          p=pathlib.Path(os.environ["B"])/"libc/include/malloc.h"
+          s=p.read_text();old='#error "We should enable alloc_size for clang."'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          PY
+          git -C "$B" diff > "$E/compiler-compat.patch"
+      - name: Compile libc modules
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cp tools/aosp-runtime-l4-2/build_libc.py "$E/"
+          python3 tools/aosp-runtime-l4-2/build_libc.py | tee "$E/compile-summary.txt"
+          cp "$T/out/"*.a "$E/"
+          if test -s "$T/out/libc.so"; then cp "$T/out/libc.so" "$E/"; fi
+      - name: Execute freshly compiled errno TLS and syscall implementations
+        if: success()
+        shell: bash
+        run: |
+          set -eu
+          CC="$N/aarch64-linux-android26-clang"
+          python3 - <<'PY'
+          import os,json,pathlib,shutil
+          e=pathlib.Path(os.environ["E"]);t=pathlib.Path(os.environ["T"])
+          rs=json.loads((e/"module-results.json").read_text()); wanted={"bionic/__errno.cpp","bionic/__set_errno.cpp","arch-arm64/syscalls/read.S","arch-arm64/syscalls/write.S","bionic/pthread_attr.cpp"}
+          for r in rs:
+            for o in r["objects"]:
+              if o["source"] in wanted and o["status"]==0:
+                shutil.copyfile(o["object"],t/(pathlib.Path(o["source"]).name+".o"));wanted.remove(o["source"])
+          (e/"probe-missing.json").write_text(json.dumps(sorted(wanted)))
+          PY
+          cat > "$E/tls-probe.c" <<'C'
+          #include <errno.h>
+          #include <unistd.h>
+          #include <pthread.h>
+          #include <stdio.h>
+          #include <stdint.h>
+          #include <string.h>
+          extern int* candidate_errno(void);
+          extern ssize_t candidate_read(int,void*,size_t);
+          extern ssize_t candidate_write(int,const void*,size_t);
+          static int thread_ok;
+          static void* worker(void* p){
+            int* main_errno=p;
+            int* own=candidate_errno();
+            if(own==main_errno||own!=&errno)return NULL;
+            *own=0; char c;
+            if(candidate_read(-1,&c,1)!=-1||*own!=EBADF)return NULL;
+            thread_ok=1;return NULL;
+          }
+          int main(void){
+            int* e=candidate_errno();if(e!=&errno)return 1;
+            *e=0;char c;
+            if(candidate_read(-1,&c,1)!=-1||*e!=EBADF)return 2;
+            *e=0;int f[2];if(pipe(f))return 3;
+            if(candidate_write(f[1],"A",1)!=1||candidate_read(f[0],&c,1)!=1||c!='A')return 4;
+            close(f[0]);close(f[1]);*e=42;
+            pthread_t th;if(pthread_create(&th,NULL,worker,e)||pthread_join(th,NULL)||!thread_ok||*e!=42)return 5;
+            puts("errno address TLS, EBADF, pipe I/O, independent pthread errno PASS");return 0;
+          }
+          C
+          if test -s "$T/__errno.cpp.o" && test -s "$T/__set_errno.cpp.o" && test -s "$T/read.S.o" && test -s "$T/write.S.o"; then
+            OB="$N/llvm-objcopy"
+            "$OB" --redefine-sym __errno=candidate_errno "$T/__errno.cpp.o"
+            "$OB" --redefine-sym __errno=candidate_errno "$T/__set_errno.cpp.o"
+            "$OB" --redefine-sym read=candidate_read "$T/read.S.o"
+            "$OB" --redefine-sym write=candidate_write "$T/write.S.o"
+            "$CC" -O0 -fno-builtin "$E/tls-probe.c" "$T/"{__errno.cpp.o,__set_errno.cpp.o,read.S.o,write.S.o} -o "$T/tls-probe"
+            readelf -Ws "$T/tls-probe" > "$E/tls-probe.symbols"
+            set +e
+            timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$T/root/system/lib64" "$T/tls-probe" > "$E/tls-probe.stdout" 2>"$E/tls-probe.stderr"
+            rc=$?; set -e; echo "$rc" > "$E/tls-probe.status"
+          fi
+          cp tools/aosp-runtime-l4-2/runtime-probe.c "$E/"
+          O="$T/root/system/lib64"
+          set +e
+          "$CC" -O0 -D_GNU_SOURCE -DALLOCATOR_ONLY -fno-builtin -Wl,--gc-sections "$E/runtime-probe.c" -Wl,--start-group "$T/out/libjemalloc.a" "$T/out/libc_bionic_ndk.a" "$T/out/libc_syscalls.a" -Wl,--end-group -o "$T/allocator-probe" > "$E/allocator-probe.link.log" 2>&1
+          rc=$?
+          echo "$rc" > "$E/allocator-probe.link-status"
+          if test "$rc" = 0; then
+            readelf -Ws "$T/allocator-probe" > "$E/allocator-probe.symbols"
+            timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$O" "$T/allocator-probe" > "$E/allocator-probe.stdout" 2>"$E/allocator-probe.stderr"
+            echo "$?" > "$E/allocator-probe.status"
+          fi
+          "$CC" -O0 -D_GNU_SOURCE -fno-builtin "$E/runtime-probe.c" -ldl -o "$T/libc-probe" > "$E/libc-probe.link.log" 2>&1
+          rc=$?
+          echo "$rc" > "$E/libc-probe.link-status"
+          if test "$rc" = 0; then
+            timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$O" "$T/libc-probe" > "$E/libc-original.stdout" 2>"$E/libc-original.stderr"
+            echo "$?" > "$E/libc-original.status"
+            if test -s "$E/libc.so"; then
+              mkdir -p "$T/only-libc"; cp "$E/libc.so" "$T/only-libc/"
+              timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$T/only-libc:$O" "$T/libc-probe" only-libc > "$E/libc-probe.stdout" 2>"$E/libc-probe.stderr"
+              echo "$?" > "$E/libc-probe.status"
+              diff -u "$E/libc-original.stdout" "$E/libc-probe.stdout" > "$E/libc-probe.diff"
+              echo "$?" > "$E/libc-probe.diff-status"
+            fi
+          fi
+          set -e
+          # No green verdict until candidate actually runs, matches oracle, and provenance probe confirms replacement.
+          test -s "$E/libc.so" && grep -qx 0 "$E/tls-probe.status" && grep -qx 0 "$E/allocator-probe.status" && grep -qx 0 "$E/libc-original.status" && grep -qx 0 "$E/libc-probe.status" && grep -qx 0 "$E/libc-probe.diff-status"
+      - name: Rebuild libm and run a combined source Bionic profile under original linker
+        if: success()
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python3 tools/aosp-runtime-l4-3/build_libm.py | tee "$E/libm-summary.txt"
+          test -s "$T/out/libm.so"; test -s "$T/out/libm.a"
+          cp "$T/out/"{libm.so,libm.a} "$E/"
+          mkdir -p "$T/combined"
+          cp "$T/out/"{libc.so,libm.so,libdl.so} "$T/combined/"
+          # ld-android.so intentionally left original; it is a linker-provided placeholder, not implementation.
+          O="$T/root/system/lib64"
+          CC="$N/aarch64-linux-android26-clang"
+          "$CC" -O0 -D_GNU_SOURCE -fno-builtin tools/aosp-runtime-l4-2/runtime-probe.c -ldl -o "$T/core-probe"
+          timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$T/combined:$O" "$T/core-probe" combined > "$E/combined-runtime.stdout" 2>"$E/combined-runtime.stderr"
+          diff -u "$E/libc-original.stdout" "$E/combined-runtime.stdout"
+          cat > "$T/core-math.c" <<'C'
+          #include <stdio.h>
+          #include <math.h>
+          #include <dlfcn.h>
+          #include <stdint.h>
+          #include <string.h>
+          int main(int argc,char **argv){
+            double (*f[])(double)={sin,cos,exp,log,sqrt,cbrt,atan,log1p};
+            double v[]={-0.0,0.0,0.125,0.5,1.0,2.0,9.0,100.0};
+            for(unsigned i=0;i<sizeof(f)/sizeof(f[0]);i++)for(unsigned j=0;j<sizeof(v)/sizeof(v[0]);j++){double x=f[i](v[j]);uint64_t n;memcpy(&n,&x,8);if(isnan(x))n=0x7ff8000000000000ULL;printf("%016llx\n",(unsigned long long)n);}
+            Dl_info di; if(!dladdr((void*)sin,&di)||!di.dli_fname)return 1;
+            fprintf(stderr,"sin provider=%s\n",di.dli_fname);
+            if(argc==2&&!strstr(di.dli_fname,argv[1]))return 2;
+            void *h=dlopen("libm.so",RTLD_NOW);if(!h)return 3;
+            double(*p)(double)=(double(*)(double))dlsym(h,"sqrt");if(!p||p(49)!=7||dlclose(h))return 4;
+            if(!dladdr((void*)dlopen,&di)||!di.dli_fname)return 5;
+            fprintf(stderr,"dlopen provider=%s\n",di.dli_fname);
+            if(argc==2&&!strstr(di.dli_fname,argv[1]))return 6;
+            return 0;
+          }
+          C
+          cp "$T/core-math.c" "$E/"
+          "$CC" -O0 -D_GNU_SOURCE -fno-builtin "$T/core-math.c" -lm -ldl -o "$T/core-math"
+          timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$O" "$T/core-math" > "$E/original-math.stdout" 2>"$E/original-math.stderr"
+          timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$T/combined:$O" "$T/core-math" combined > "$E/combined-math.stdout" 2>"$E/combined-math.stderr"
+          diff -u "$E/original-math.stdout" "$E/combined-math.stdout"
+          sha256sum "$T/combined/"*.so > "$E/combined.sha256"
+          echo 0 > "$E/combined.status"
+      - name: Acquire linker and C++ dependency source trees
+        if: always()
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p "$E/deps"
+          for n in libcxx libcxxabi libunwind libunwind_llvm zlib lzma safe-iop; do
+            d="$E/deps/$n";mkdir -p "$d"
+            set +e
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/external/$n" "$T/$n" > "$d/clone.log" 2>&1
+            rc=$?;set -e;echo "$rc" > "$d/clone.status"
+            if test "$rc" = 0; then
+              git -C "$T/$n" rev-parse HEAD > "$d/commit.txt"
+              git -C "$T/$n" ls-files --stage > "$d/git-index.txt"
+              (cd "$T/$n"; find . -maxdepth 3 -type f \( -name NOTICE -o -name LICENSE -o -name LICENSE.TXT -o -name COPYING -o -name Android.bp -o -name Android.mk \) -not -path './.git/*' -exec cp --parents '{}' "$d/" \;)
+            fi
+          done
+          for pair in "libcxx d2ee63bf5067ac6deb314d0de69fa63d38796161" "libcxxabi 90e377618604643527257be33da65469282b19ed" "libunwind f4c419ec4240247ae75aa222293b2dbd2876849b" "libunwind_llvm 532752d2969febb959ebe77b00f78960bebfaf97" "zlib 92127dd26b3d617becd49d8a5789d9228a061275" "lzma 4e3bd2dd1745d1600a2975d9aca525bf1a564220" "safe-iop cd76f998688d145235de78ecd5b340d0eac9239d"; do read -r name commit <<< "$pair"; grep -qx "$commit" "$E/deps/$name/commit.txt"; done
+          cp "$B/linker/Android.bp" "$E/linker.Android.bp"
+          python3 tools/aosp-runtime-l4-3/build_linker.py | tee "$E/linker-build-summary.txt"
+      - name: Execute source C++ candidate with source Bionic
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          if ! test -s "$E/libc++.so"; then echo "libc++ not linked" > "$E/cxx-runtime.status"; exit 1; fi
+          CC="$N/aarch64-linux-android26-clang++"
+          cat > "$E/cxx-probe.cpp" <<'C'
+          #include <vector>
+          #include <string>
+          #include <algorithm>
+          #include <stdexcept>
+          #include <sstream>
+          #include <iostream>
+          #include <thread>
+          #include <atomic>
+          #include <dlfcn.h>
+          #include <cstring>
+          static std::atomic<int> cleaned(0);
+          struct Guard { ~Guard(){++cleaned;} };
+          static void f(){ Guard g; throw std::runtime_error("apkc"); }
+          int main(int argc,char **argv){
+            std::vector<int> v={9,2,7,1,5};std::sort(v.begin(),v.end());
+            std::stringstream ss;for(auto i:v)ss<<i<<",";
+            if(ss.str()!="1,2,5,7,9,")return 1;
+            try { f();return 2; } catch(const std::runtime_error& e){if(std::string(e.what())!="apkc")return 3;}
+            if(cleaned!=1)return 4;
+            std::atomic<int> n(0);std::thread a([&]{n+=3;}),b([&]{n+=4;});a.join();b.join();if(n!=7)return 5;
+            Dl_info di;if(!dladdr((void*)&std::cout,&di)||!di.dli_fname)return 6;
+            std::cerr<<"cout provider="<<di.dli_fname<<"\n";
+            if(argc==2&&!strstr(di.dli_fname,argv[1]))return 7;
+            std::cout<<ss.str()<<" exception=apkc cleanup="<<cleaned<<" threads="<<n<<"\n";
+            return 0;
+          }
+          C
+          O="$T/root/system/lib64"; A="$T/api26/extracted/lib64"
+          cp "$A/libc++.so" "$O/"
+          readelf -h -lW -dW -rW --dyn-syms --version-info "$O/libc++.so" > "$E/original/libc++.so.elf.txt"
+          sha256sum "$O/libc++.so" > "$E/original/libc++.so.sha256"
+          # Link consumer against original SDK C++ interface for unbiased differential.
+          # This does not copy or publish original binaries; it tests exact ABI requirements.
+          "$CC" -O0 -std=c++14 -fexceptions -frtti -nostdinc++ -I"$T/libcxx/include" -I"$B/libc/include" -U__ANDROID_API__ -D__ANDROID_API__=10000 "$E/cxx-probe.cpp" -nostdlib++ -L"$O" -l:libc++.so -lc -lm -ldl -o "$T/cxx-probe"
+          readelf -Ws "$T/cxx-probe" > "$E/cxx-probe.symbols"
+          mkdir -p "$T/cxx-combined"
+          cp "$T/out/"{libc.so,libm.so,libdl.so} "$T/cxx-combined/"
+          if test -s "$T/out/llvm-cxx/libc++.so"; then cp "$T/out/llvm-cxx/libc++.so" "$T/cxx-combined/"; else cp "$T/out/libc++.so" "$T/cxx-combined/"; fi
+          set +e
+          timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$O" "$T/cxx-probe" > "$E/cxx-original.stdout" 2>"$E/cxx-original.stderr"
+          o=$?
+          timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$T/cxx-combined:$O" "$T/cxx-probe" cxx-combined > "$E/cxx-candidate.stdout" 2>"$E/cxx-candidate.stderr"
+          c=$?
+          diff -u "$E/cxx-original.stdout" "$E/cxx-candidate.stdout" > "$E/cxx.diff"
+          d=$?
+          set -e
+          printf 'original=%s\ncandidate=%s\ndiff=%s\n' "$o" "$c" "$d" > "$E/cxx-runtime.status"
+          test "$o" = 0 && test "$c" = 0 && test "$d" = 0
+      - name: Execute actual linker candidate with source-built core
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          if ! test -s "$E/linker64"; then echo "linker not linked" > "$E/full-core.status"; exit 1; fi
+          mkdir -p "$T/free-root/system/bin" "$T/free-root/system/lib64"
+          cp "$T/out/linker64" "$T/free-root/system/bin/"
+          cp "$T/out/"{libc.so,libm.so,libdl.so,ld-android.so} "$T/free-root/system/lib64/"
+          chmod +x "$T/free-root/system/bin/linker64"
+          R="$T/free-root"
+          # QEMU's -L handles PT_INTERP; absolute Android filesystem paths use its prefix.
+          set +e
+          timeout 60 qemu-aarch64 -strace -L "$R" -E LD_LIBRARY_PATH="$R/system/lib64" "$T/core-probe" free-root > "$E/full-core.stdout" 2>"$E/full-core.strace"
+          rc=$?
+          echo "$rc" > "$E/full-core.status"
+          if test "$rc" != 0; then
+            timeout 10 qemu-aarch64 -d in_asm,cpu -D "$T/failed-startup.trace" -L "$R" -E LD_LIBRARY_PATH="$R/system/lib64" "$T/core-probe" free-root >/dev/null 2>&1
+            tail -180 "$T/failed-startup.trace" > "$E/failed-startup-tail.trace"
+          fi
+          timeout 60 qemu-aarch64 -L "$R" -E LD_LIBRARY_PATH="$R/system/lib64" "$T/core-math" free-root > "$E/full-math.stdout" 2>"$E/full-math.stderr"
+          mr=$?
+          echo "$mr" > "$E/full-math.status"
+          diff -u "$E/libc-original.stdout" "$E/full-core.stdout" > "$E/full-core.diff"; df=$?
+          diff -u "$E/original-math.stdout" "$E/full-math.stdout" > "$E/full-math.diff"; mf=$?
+          set -e
+          test "$rc" = 0 && test "$mr" = 0 && test "$df" = 0 && test "$mf" = 0
+      - name: Source system support library smoke tests (no services simulated)
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          D="$T/out/shared"; O="$T/root/system/lib64"; A="$T/api26/extracted/lib64"
+          for n in libz liblzma liblog libbase libvndksupport libcutils libunwind libbacktrace libutils libziparchive; do
+            cp "$A/$n.so" "$O/"
+            readelf -h -lW -dW -rW --dyn-syms --version-info "$O/$n.so" > "$E/original/$n.so.elf.txt"
+            sha256sum "$O/$n.so" > "$E/original/$n.so.sha256"
+          done
+          cp "$A/libc++.so" "$O/"
+          CC="$N/aarch64-linux-android26-clang++"
+          cat > "$E/system-probe.cpp" <<'C'
+          #include <stdio.h>
+          #include <string.h>
+          #include <dlfcn.h>
+          #include <cutils/str_parms.h>
+          #include <android-base/strings.h>
+          #include <android-base/stringprintf.h>
+          #include <utils/String8.h>
+          #include <utils/String16.h>
+          #include <ziparchive/zip_archive.h>
+          #include <vector>
+          #include <string>
+          int main(int argc,char**argv){
+            if(argc<2)return 1;
+            str_parms* p=str_parms_create_str("name=apkc;count=26");char b[32];
+            if(!p||str_parms_get_str(p,"name",b,sizeof(b))<0||strcmp(b,"apkc"))return 2;
+            int n=0;if(str_parms_get_int(p,"count",&n)<0||n!=26)return 3;
+            str_parms_destroy(p);
+            if(android::base::Trim("  AOSP \n")!="AOSP")return 4;
+            auto v=android::base::Split("a,b,c",",");if(v.size()!=3||v[1]!="b")return 5;
+            if(android::base::StringPrintf("%s-%d","api",26)!="api-26")return 6;
+            android::String16 u(u"Android");android::String8 s(u);
+            if(strcmp(s.string(),"Android"))return 7;
+            ZipArchiveHandle h=nullptr;if(OpenArchive(argv[1],&h))return 8;
+            ZipEntry z;ZipString key("test.txt");if(FindEntry(h,key,&z))return 9;
+            unsigned char out[32]={};if(z.uncompressed_length!=9||ExtractToMemory(h,&z,out,sizeof(out))||memcmp(out,"APKC-Oreo",9))return 10;
+            CloseArchive(h);
+            puts("str_parms, base string helpers, UTF16/UTF8, zip archive extraction PASS");
+            if(argc==3){const char* libs[]={"libcutils.so","libbase.so","libutils.so","libziparchive.so","liblog.so","libunwind.so"};for(auto l:libs){void* x=dlopen(l,RTLD_NOW);if(!x)return 11;dlclose(x);}}
+            return 0;
+          }
+          C
+          python3 - <<'PY'
+          import zipfile,os,pathlib
+          with zipfile.ZipFile(pathlib.Path(os.environ["T"])/"test.zip","w",zipfile.ZIP_DEFLATED) as z:z.writestr("test.txt","APKC-Oreo")
+          PY
+          set +e
+          "$CC" -O0 -std=c++14 -nostdinc++ -I"$T/libcxx/include" -I"$B/libc/include" -U__ANDROID_API__ -D__ANDROID_API__=10000 -I"$T/system-core/base/include" -I"$T/system-core/libcutils/include" -I"$T/system-core/libutils/include" -I"$T/system-core/libziparchive/include" -I"$T/system-core/liblog/include" -I"$T/system-core/include" -I"$T/system-core/libbacktrace/include" "$E/system-probe.cpp" -nostdlib++ -L"$O" -Wl,-rpath-link,"$O" -l:libcutils.so -l:libbase.so -l:libutils.so -l:libziparchive.so -l:libc++.so -ldl -o "$T/system-probe" > "$E/system-probe.link.log" 2>&1
+          r=$?;echo "$r" > "$E/system-probe.link.status"
+          if test "$r" = 0; then
+            timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$O" "$T/system-probe" "$T/test.zip" oracle > "$E/system-original.stdout" 2>"$E/system-original.stderr"
+            o=$?
+            timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$D:$O" "$T/system-probe" "$T/test.zip" candidate > "$E/system-candidate.stdout" 2>"$E/system-candidate.stderr"
+            c=$?
+            diff -u "$E/system-original.stdout" "$E/system-candidate.stdout" > "$E/system.diff"; d=$?
+            printf 'original=%s\ncandidate=%s\ndiff=%s\n' "$o" "$c" "$d" > "$E/system-runtime.status"
+          fi
+          set -e
+          test "$r" = 0 && grep -qx original=0 "$E/system-runtime.status" && grep -qx candidate=0 "$E/system-runtime.status" && grep -qx diff=0 "$E/system-runtime.status"
+      - name: Source-only extended root and provider audit
+        if: always()
+        shell: bash
+        run: |
+          set -eu
+          R="$T/free-root"; D="$R/system/lib64"
+          test -s "$T/out/llvm-cxx/libc++.so"
+          cp "$T/out/llvm-cxx/libc++.so" "$D/"
+          for n in libz liblzma liblog libbase libvndksupport libcutils libunwind libbacktrace libutils libziparchive; do
+            cp "$T/out/shared/$n.so" "$D/"
+          done
+          (cd "$R"; find system -type f -print0 | sort -z | xargs -0 sha256sum) > "$E/extended-root.sha256"
+          python3 - <<'PY'
+          import os, pathlib, subprocess, re
+          root=pathlib.Path(os.environ["T"])/"free-root/system/lib64"
+          for f in sorted(root.glob("*.so")):
+              out=subprocess.check_output(["readelf","-dW",str(f)],text=True)
+              for n in re.findall(r"\(NEEDED\).*?\[(.*?)\]",out):
+                  assert (root/n).is_file(),(f.name,n)
+          PY
+          set +e
+          timeout 60 qemu-aarch64 -L "$R" -E LD_LIBRARY_PATH="$D" "$T/cxx-probe" free-root > "$E/extended-cxx.stdout" 2>"$E/extended-cxx.stderr"
+          a=$?
+          timeout 60 qemu-aarch64 -strace -L "$R" -E LD_LIBRARY_PATH="$D" "$T/system-probe" "$T/test.zip" candidate > "$E/extended-system.stdout" 2>"$E/extended-system.strace"
+          b=$?
+          diff -u "$E/cxx-original.stdout" "$E/extended-cxx.stdout" > "$E/extended-cxx.diff"; c=$?
+          diff -u "$E/system-original.stdout" "$E/extended-system.stdout" > "$E/extended-system.diff"; d=$?
+          set -e
+          printf 'cxx=%s\nsystem=%s\ncxx_diff=%s\nsystem_diff=%s\n' "$a" "$b" "$c" "$d" > "$E/extended-root.status"
+          test "$a" = 0 && test "$b" = 0 && test "$c" = 0 && test "$d" = 0
+      - name: Reconstruct verified CRT and relink all ten support DSOs
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cp tools/aosp-runtime-l6-5/relink_support.py "$E/"
+          python3 tools/aosp-runtime-l6-4/diagnose_crt.py
+          python3 tools/aosp-runtime-l6-5/relink_support.py
+          echo "APKC_CRT=1" >> "$GITHUB_ENV"
+      - name: Cross-DSO C++ ABI differential (no SDK fallback)
+        if: always()
+        shell: bash
+        run: bash tools/aosp-runtime-l6-5/cross-dso.sh
+      - name: Acquire L6 upstream build definitions and license provenance
+        if: always()
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p "$E/l6"
+          for pair in 'frameworks/native frameworks-native' 'system/libhwbinder libhwbinder' 'system/libhidl libhidl' 'hardware/libhardware libhardware' 'hardware/interfaces hardware-interfaces' 'system/tools/hidl hidl-tools'; do
+            read -r src name <<< "$pair"
+            d="$E/l6/$name"; mkdir -p "$d"
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$src" "$T/$name" > "$d/clone.log" 2>&1
+            git -C "$T/$name" rev-parse HEAD > "$d/commit.txt"
+            git -C "$T/$name" ls-files --stage > "$d/git-index.txt"
+            (cd "$T/$name"; find . -type f \( -name Android.bp -o -name Android.mk -o -name NOTICE -o -name LICENSE -o -name COPYING -o -name 'MODULE_LICENSE*' \) -not -path './.git/*' -exec cp --parents '{}' "$d/" \;)
+          done
+          # Discovery only: record exact commits before using these repositories in a pinned build.
+      - name: Expat and PNG in autonomous source root
+        if: always()
+        shell: bash
+        run: bash tools/aosp-runtime-l5-1/expat-png.sh
+      - name: Compile actual pinned Binder HIDL HAL libraries and local tests
+        if: always()
+        shell: bash
+        run: |
+          cp tools/aosp-runtime-l6-5/build_services.py "$E/"
+          cp tools/aosp-runtime-l5-1/{cross-dso,expat-png}.sh "$E/"
+          python3 tools/aosp-runtime-l6-5/build_services.py
+      - name: Verify generated source hashes and compile actual HIDL transport
+        if: always()
+        shell: bash
+        run: |
+          set -euxo pipefail
+          export HIDL_GENERATED="$GITHUB_WORKSPACE/hidl-verified/generated"
+          test "$(cat "$GITHUB_WORKSPACE/hidl-verified/status")" = PASS
+          (cd "$HIDL_GENERATED"; sha256sum -c ../generated.sha256)
+          cp "$GITHUB_WORKSPACE/hidl-verified/generated.sha256" "$E/"
+          cp tools/aosp-runtime-l6-5/build_hidl_transport.py "$E/"
+          python3 tools/aosp-runtime-l6-5/build_hidl_transport.py
+      - name: Acquire pinned nativehelper and verify eight real dynamic loads and unloads
+        if: always()
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p "$E/nativehelper"
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/libnativehelper "$T/libnativehelper"
+          git -C "$T/libnativehelper" rev-parse HEAD > "$E/nativehelper/commit.txt"
+          git -C "$T/libnativehelper" ls-files --stage > "$E/nativehelper/index.txt"
+          (cd "$T/libnativehelper"; find . -type f \( -name Android.bp -o -name Android.mk -o -name NOTICE -o -name LICENSE \) -not -path './.git/*' -exec cp --parents '{}' "$E/nativehelper/" \;)
+          cp tools/aosp-runtime-l6-4/build_independent.py "$E/"
+          python3 tools/aosp-runtime-l6-4/build_independent.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l65-integrated-evidence
+          path: l65-integrated-evidence/
