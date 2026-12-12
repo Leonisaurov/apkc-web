@@ -30,6 +30,7 @@ def module(bp,name):
  return src,shared,static
 deps_base=["libc++","libc","libcutils","libdl","libhidlbase","libhwbinder","liblog","libm","libutils","libhidltransport"]
 specs=[
+ ("android.hidl.manager@1.0",H/"transport/manager/1.0/Android.bp"),
  ("android.hardware.media@1.0",I/"media/1.0/Android.bp"),
  ("android.hardware.graphics.bufferqueue@1.0",I/"graphics/bufferqueue/1.0/Android.bp")]
 results=[]
@@ -57,7 +58,7 @@ for name,bp in specs:
   staticlibs=[F/(x+".a") for x in static if (F/(x+".a")).is_file()]
   r["link"]=run([CXX,"-shared","-nostdlib","-Wl,-soname,"+out.name+",--no-undefined,-z,relro,-z,now,-z,noexecstack,--error-limit=0",*begin,*[x["object"] for x in r["objects"]],builtins,"-Wl,--exclude-libs,"+builtins.name,"-Wl,--no-as-needed",*staticlibs,*libs,"-Wl,-rpath-link,"+str(F),*end,"-o",out],d/"link.log")
   if r["link"]==0:
-   shutil.copyfile(out,F/out.name);shutil.copyfile(out,A.parent/"unused" if False else d/"candidate-copy.so")
+   shutil.copyfile(out,F/out.name);shutil.copyfile(out,d/"candidate-copy.so")
    (d/"candidate.elf.txt").write_text(subprocess.check_output(["readelf","-h","-dW","-rW","--dyn-syms","--version-info",out],text=True))
    (d/"original.elf.txt").write_text(subprocess.check_output(["readelf","-h","-dW","-rW","--dyn-syms","--version-info",O/out.name],text=True))
    r["bytes"]=out.stat().st_size;r["sha256"]=hashlib.sha256(out.read_bytes()).hexdigest()
@@ -66,6 +67,12 @@ for name,bp in specs:
 # Real descriptor probes: generated HIDL interface descriptors must be supplied by
 # the candidate DSO, not by a stub or by the SDK fallback.
 probes={
+"android.hidl.manager@1.0":(r'''#include <android/hidl/manager/1.0/IServiceNotification.h>
+using namespace android::hidl::manager::V1_0;
+''',r'''if(strcmp(IServiceNotification::descriptor,"android.hidl.manager@1.0::IServiceNotification"))return 2;
+if(!provider((void*)&IServiceNotification::descriptor,argv[1]))return 3;
+puts(IServiceNotification::descriptor);
+'''),
 "android.hardware.media@1.0":(r'''#include <android/hardware/media/1.0/IResourceManagerService.h>
 using namespace android::hardware::media::V1_0;
 ''',r'''if(strcmp(IResourceManagerService::descriptor,"android.hardware.media@1.0::IResourceManagerService"))return 2;
