@@ -1,0 +1,40 @@
+name: AOSP L6.5 ICU source discovery and host data build
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-5]
+    paths: ['.github/workflows/aosp-icu-l65.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  icu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect original ICU module and data inputs, build upstream host tools
+        shell: bash
+        run: |
+          set -euxo pipefail
+          E="$PWD/icu-evidence"; T="$RUNNER_TEMP/apkc-icu"; mkdir -p "$E" "$T"
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/external/icu "$T/icu"
+          git -C "$T/icu" rev-parse HEAD > "$E/commit.txt"
+          git -C "$T/icu" ls-files --stage > "$E/index.txt"
+          cd "$T/icu"
+          find . -type f \( -name Android.bp -o -name Android.mk -o -name LICENSE -o -name NOTICE -o -name 'MODULE_LICENSE*' \) -not -path './.git/*' -exec cp --parents '{}' "$E/" \;
+          find icu4c/source/data -type f -print0 | sort -z | xargs -0 sha256sum > "$E/data-source.sha256"
+          find icu4c -name '*.dat' -o -name '*.zip' > "$E/data-archives.txt"
+          grep -E '^#define U_ICU_VERSION' icu4c/source/common/unicode/uvernum.h > "$E/version.txt"
+          mkdir -p "$T/host"; cd "$T/host"
+          # This first build is only the host generator; target Android ABI remains unclaimed.
+          "$T/icu/icu4c/source/configure" --disable-tests --disable-samples --disable-extras --disable-icuio --disable-layout --disable-layoutex --with-data-packaging=archive > "$E/configure.log" 2>&1
+          /usr/bin/time -v -o "$E/host.time" make -j4 > "$E/host.log" 2>&1
+          find "$T/host" -type f -name 'icudt*.dat' -print0 | xargs -0 -r sha256sum > "$E/host-data.sha256"
+          test -s "$E/host-data.sha256"
+          find "$T/host" -type f -name 'icudt*.dat' -exec cp '{}' "$E/" \;
+          echo PASS > "$E/status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: icu-l65-evidence
+          path: icu-evidence/
