@@ -4299,7 +4299,11 @@ func (r *Guest) callInstanceMethod(c *CPU, variant string, receiverRef, methodRe
 			return value, err
 		}
 	}
-	return r.instanceMethodInvoker(method.class, method.name, method.signature, identity, arguments)
+	value, err := r.instanceMethodInvoker(method.class, method.name, method.signature, identity, arguments)
+	if err != nil {
+		return nil, fmt.Errorf("JNI %s callback %s.%s%s: %w", variant, method.class, method.name, method.signature, err)
+	}
+	return value, nil
 }
 
 func (r *Guest) newObject(c *CPU, variant string, classRef, methodRef, argumentPointer uint64) (uint64, error) {

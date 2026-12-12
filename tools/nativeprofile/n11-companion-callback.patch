@@ -1,0 +1,164 @@
+--- a/previewinterprete.go
++++ b/previewinterprete.go
+@@ -741,6 +741,51 @@
+ 	return value
+ }
+ 
++// argumentosDalvikDesdeJNI adapts native references at the JNI-to-DEX boundary.
++// Preserve aliases within one callback, including aliases of an adapted receiver.
++// The DEX interpreter only understands its own object representation, not raw
++// GuestString/GuestBitmap pointers. Reuse the existing field adapter.
++func argumentosDalvikDesdeJNI(values []any, receiver *objetoDalvik) []any {
++	out := make([]any, len(values))
++	strings := map[*nativearm64.GuestString]*objetoDalvik{}
++	bitmaps := map[*nativearm64.GuestBitmap]*objetoDalvik{}
++	if receiver != nil {
++		if receiver.nativeString != nil {
++			strings[receiver.nativeString] = receiver
++		}
++		if receiver.nativeBitmap != nil {
++			bitmaps[receiver.nativeBitmap] = receiver
++		}
++	}
++	for i, value := range values {
++		switch object := value.(type) {
++		case *nativearm64.GuestString:
++			if object == nil {
++				continue
++			}
++			wrapped := strings[object]
++			if wrapped == nil {
++				wrapped = valorDalvikDesdeJNI(object).(*objetoDalvik)
++				strings[object] = wrapped
++			}
++			out[i] = wrapped
++		case *nativearm64.GuestBitmap:
++			if object == nil {
++				continue
++			}
++			wrapped := bitmaps[object]
++			if wrapped == nil {
++				wrapped = valorDalvikDesdeJNI(object).(*objetoDalvik)
++				bitmaps[object] = wrapped
++			}
++			out[i] = wrapped
++		default:
++			out[i] = value
++		}
++	}
++	return out
++}
++
+ func arregloDalvikDesdeObjectArrayJNI(descriptor string, values []any) *arregloDalvik {
+ 	result := &arregloDalvik{tipo: descriptor, datos: make([]any, len(values))}
+ 	strings := map[*nativearm64.GuestString]*objetoDalvik{}
+@@ -4252,12 +4297,7 @@
+ 			if !ok {
+ 				return nil, fmt.Errorf("JNI callback %s.%s%s could not adapt its String receiver", owner, name, signature)
+ 			}
+-			arguments := append([]any(nil), values...)
+-			for i, value := range arguments {
+-				if argumentString, ok := value.(*nativearm64.GuestString); ok && argumentString != nil {
+-					arguments[i], _ = objetoDalvikDesdeStringJNI(argumentString)
+-				}
+-			}
++			arguments := argumentosDalvikDesdeJNI(values, stringObject)
+ 			result, handled, callErr := m.intentaStub([]string{"Ljava/lang/String;"}, name, signature,
+ 				arguments, stringObject)
+ 			if exception := excepcionDe(callErr); exception != nil {
+@@ -4322,7 +4362,7 @@
+ 		}
+ 		arguments := make([]any, 1, len(values)+1)
+ 		arguments[0] = object
+-		arguments = append(arguments, values...)
++		arguments = append(arguments, argumentosDalvikDesdeJNI(values, object)...)
+ 		types := make([]string, 1, len(parameters)+1)
+ 		types[0] = object.clase
+ 		types = append(types, parameters...)
+@@ -4383,7 +4423,7 @@
+ 		object := &objetoDalvik{clase: ownerDescriptor, claseConcreta: ownerDescriptor, campos: map[string]any{}}
+ 		arguments := make([]any, 1, len(values)+1)
+ 		arguments[0] = object
+-		arguments = append(arguments, values...)
++		arguments = append(arguments, argumentosDalvikDesdeJNI(values, object)...)
+ 		types := make([]string, 1, len(parameters)+1)
+ 		types[0] = ownerDescriptor
+ 		types = append(types, parameters...)
+@@ -4424,7 +4464,7 @@
+ 			callErr = m.inicializaParaAccesoEstatico(class)
+ 		}
+ 		if callErr == nil {
+-			result, callErr = m.ejecutaCuerpo(declaringClass, method, values, parameters)
++			result, callErr = m.ejecutaCuerpo(declaringClass, method, argumentosDalvikDesdeJNI(values, nil), parameters)
+ 		}
+ 		if exception := excepcionDe(callErr); exception != nil {
+ 			message := ""
+--- a/preview_native_test.go
++++ b/preview_native_test.go
+@@ -7231,3 +7231,66 @@
+ 	}
+ 	b.ReportMetric(float64(program.nativeGuest.InstructionCount()), "guest-insns/call")
+ }
++
++// The ARM64 fixture calls a real DEX body through CallBooleanMethodA. Its
++// two String handles must enter DEX as references, not raw Go pointers.
++func TestN114NativeStringCallbackIntoDEX(t *testing.T) {
++	words := []uint32{
++		0xa9bf53f3, 0xa9bf5bf5, 0xa9bf7bf7, 0xaa0003f3, 0xaa0103f4,
++		0xaa0203f5, 0xaa0303f6, 0xf9400008, 0xf9407d08, 0xd63f0100,
++		0xaa0003e1, 0xaa1303e0, 0x10000262, 0x50000263, 0xf9400008,
++		0xf9408508, 0xd63f0100, 0xaa0003e2, 0xaa1303e0, 0xaa1403e1,
++		0xd10043ff, 0xa9005bf5, 0x910003e3, 0xf9400008, 0xf9409d08,
++		0xd63f0100, 0x910043ff, 0xa8c17bf7, 0xa8c15bf5, 0xa8c153f3,
++		0xd65f03c0,
++	}
++	data := []byte("check\x00(Ljava/lang/String;Ljava/lang/String;)Z\x00")
++	code := make([]byte, len(words)*4+len(data))
++	for i, word := range words {
++		binary.LittleEndian.PutUint32(code[i*4:], word)
++	}
++	copy(code[len(words)*4:], data)
++	fixture := elfNativeSymbolFixtureCode("Java_fixture_Callback_probe", code)
++	const owner = "Lfixture/Callback;"
++	const signature = "(Ljava/lang/String;Ljava/lang/String;)Z"
++	// v0=local, v1=this, v2=a, v3=b. Return a != null && a == b.
++	insns := []uint16{0x0238, 0x0006, 0x3233, 0x0004, 0x1012, 0x000f, 0x0012, 0x000f}
++	callback := &metodoDalvik{nombre: "check", proto: signature, retorno: "Z", acceso: 1,
++		item: &codeItem{registersSize: 4, insSize: 3, insnsSize: uint32(len(insns)), insns: insns}}
++	method := &metodoDalvik{nombre: "probe", proto: signature, retorno: "Z", acceso: 0x0101}
++	program := &programaDalvik{dex: &dexFile{}, clases: map[string]*claseDalvik{owner: {nombre: owner, metodos: map[string]*metodoDalvik{"check" + signature: callback, "probe" + signature: method}}}, nativeLibrary: func(name string) ([]byte, error) {
++		if name != "libn114.so" {
++			return nil, os.ErrNotExist
++		}
++		return fixture, nil
++	}}
++	m := nuevaMaquina(program, nil)
++	if err := m.cargaBibliotecaNativa("loadLibrary", "n114"); err != nil {
++		t.Fatal(err)
++	}
++	obj := &objetoDalvik{clase: owner}
++	a := &nativearm64.GuestString{UTF16: []uint16{'A', 0, 0xd800}}
++	b := &nativearm64.GuestString{UTF16: []uint16{'A', 0, 0xd800}}
++	for _, tc := range []struct {
++		name string
++		a, b any
++		want int32
++	}{
++		{"alias", a, a, 1}, {"same contents different identities", a, b, 0}, {"null", nil, a, 0}, {"second null", a, nil, 0},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			got, err := m.ejecutaNativoARM64(owner, method, []any{obj, tc.a, tc.b})
++			if err != nil || got != tc.want {
++				t.Fatalf("callback=%#v err=%v want %d", got, err, tc.want)
++			}
++		})
++	}
++	wrapped := argumentosDalvikDesdeJNI([]any{a, a, b, (*nativearm64.GuestString)(nil), int64(9)}, nil)
++	if wrapped[0] != wrapped[1] || wrapped[0] == wrapped[2] || wrapped[3] != nil || wrapped[4] != int64(9) {
++		t.Fatalf("adapted values %#v", wrapped)
++	}
++	objString := wrapped[0].(*objetoDalvik)
++	if objString.nativeString != a || argumentosDalvikDesdeJNI([]any{a}, objString)[0] != objString {
++		t.Fatal("lost JNI String identity")
++	}
++}
