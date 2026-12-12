@@ -101,6 +101,26 @@ func (c *CPU) execSIMDPermute(w uint32, op string, rd, rn, rm int) (bool, error)
 	a, b := c.V[rn], c.V[rm]
 	var out Vector
 	switch op {
+	case "TBL", "TBX":
+		if w&0xbfe08c00 != 0x0e000000 {
+			return false, nil
+		}
+		count := int((w>>13)&3) + 1
+		var table [64]byte
+		for i := 0; i < count; i++ {
+			v := c.V[(rn+i)&31]
+			copy(table[i*16:(i+1)*16], v[:])
+		}
+		// All table registers and indices are snapshotted before overwriting rd.
+		old := c.V[rd]
+		for i := 0; i < n; i++ {
+			index := int(b[i])
+			if index < count*16 {
+				out[i] = table[index]
+			} else if op == "TBX" {
+				out[i] = old[i]
+			}
+		}
 	case "EXT":
 		if w&0xbfe08400 != 0x2e000000 {
 			return false, nil
