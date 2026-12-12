@@ -401,6 +401,7 @@ type processGuestFile struct {
 	socket        bool
 	socketDomain  uint64
 	socketType    uint64
+	binder        *guestBinderDevice
 }
 
 type processStatTimes struct {
@@ -1017,8 +1018,18 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 		fixed := flags&linuxMAPFixed != 0
 		noReplace := flags&linuxMAPFixedNoReplace != 0
 		allowedFlags := linuxMAPPrivate | linuxMAPAnonymous | linuxMAPNoReserve | linuxMAPFixed | linuxMAPFixedNoReplace
-		if cpu.X[2]&^uint64(guestAll) != 0 || length == 0 || flags&(linuxMAPPrivate|linuxMAPAnonymous) != (linuxMAPPrivate|linuxMAPAnonymous) ||
-			flags&^allowedFlags != 0 || fixed && noReplace {
+		fd := uint64(uint32(cpu.X[4]))
+		var binder *guestBinderDevice
+		if file := result.openFiles[fd]; file != nil {
+			binder = file.binder
+		}
+		anonymousMapping := flags&(linuxMAPPrivate|linuxMAPAnonymous) == (linuxMAPPrivate|linuxMAPAnonymous)
+		binderMapping := binder != nil &&
+			flags&(linuxMAPPrivate|linuxMAPNoReserve) == (linuxMAPPrivate|linuxMAPNoReserve) &&
+			flags&linuxMAPAnonymous == 0 && flags&^(linuxMAPPrivate|linuxMAPNoReserve) == 0 &&
+			cpu.X[2] == 1 && length == guestBinderVMSize && cpu.X[5] == 0 && !fixed && !noReplace
+		if cpu.X[2]&^uint64(guestAll) != 0 || length == 0 || flags&^allowedFlags != 0 ||
+			(!anonymousMapping && !binderMapping) || fixed && noReplace {
 			cpu.X[0] = ^uint64(21) // -EINVAL
 			return false, nil
 		}
@@ -1071,6 +1082,10 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 			result.mmapNext = alignUp(base+mappedSize+pageSize, pageSize)
 		}
 		result.trackMapping(base, mappedSize)
+		if binderMapping {
+			binder.mappedBase = base
+			binder.mappedSize = mappedSize
+		}
 		cpu.X[0] = base
 		return false, nil
 	case linuxSysOpenAt:

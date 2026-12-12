@@ -123,6 +123,7 @@ type guestFileDescriptor struct {
 	kind    string
 	pty     *guestPTY
 	ptySide guestPTYSide
+	binder  *guestBinderDevice
 }
 
 type guestProcess struct {
@@ -3565,6 +3566,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			break
 		}
 		delete(r.fileDescriptors, fd)
+		if file.binder != nil {
+			delete(r.guestProcessState.openFiles, uint64(fd))
+			delete(r.guestProcessState.fdCloseOnExec, uint64(fd))
+		}
 		if file.pty != nil {
 			if r.subprocessPTYMasterFD == fd {
 				r.subprocessPTYMasterFD = 0
@@ -3587,6 +3592,17 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			break
 		}
 		switch {
+		case path == "/dev/binder":
+			fd, errno := r.openGuestBinderDevice(path, x1)
+			if errno != 0 {
+				r.recordGuestDiagnostic(fmt.Sprintf("open path=%q flags=%#x errno=%d", path, x1, errno))
+				if writeErr := r.failGuestSyscall(c, errno); writeErr != nil {
+					return fmt.Errorf("open(%q): %w", path, writeErr)
+				}
+				break
+			}
+			r.recordGuestDiagnostic(fmt.Sprintf("open path=%q flags=%#x fd=%d result=0", path, x1, fd))
+			c.X[0] = uint64(uint32(fd))
 		case path == "/dev/ptmx":
 			if len(r.ptys) >= maxGuestPTYs || len(r.fileDescriptors)+2 > maxGuestFileDescriptors {
 				if err := r.failGuestSyscall(c, 24); err != nil { // EMFILE
@@ -3860,6 +3876,19 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			if err := r.failGuestSyscall(c, 9); err != nil { // EBADF
 				return fmt.Errorf("ioctl(%d): %w", fd, err)
 			}
+			break
+		}
+		if file.binder != nil {
+			errno := file.binder.ioctl(c.Memory, x1, x2)
+			if errno != 0 {
+				r.recordGuestDiagnostic(fmt.Sprintf("binder ioctl path=%q request=%#x errno=%d", file.binder.path, x1, errno))
+				if writeErr := r.failGuestSyscall(c, errno); writeErr != nil {
+					return fmt.Errorf("binder ioctl(%#x): %w", x1, writeErr)
+				}
+				break
+			}
+			r.recordGuestDiagnostic(fmt.Sprintf("binder ioctl path=%q request=%#x result=0", file.binder.path, x1))
+			c.X[0] = 0
 			break
 		}
 		if file.pty == nil {

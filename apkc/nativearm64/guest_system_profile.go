@@ -100,7 +100,15 @@ func (r *Guest) initializeBionicGuestState() error {
 		if handled, err := r.threadSyscall(cpu, immediate); handled {
 			return false, err
 		}
+		binderMmapFD := uint64(uint32(cpu.X[4]))
+		binderMmapFile := result.openFiles[binderMmapFD]
+		traceBinderMmap := cpu.X[8] == linuxSysMmap && binderMmapFile != nil && binderMmapFile.binder != nil
+		binderMmapLength, binderMmapProt, binderMmapFlags := cpu.X[1], cpu.X[2], cpu.X[3]
 		stop, err := runLinkedProcessSyscall(process, cpu, result, ids, 0, immediate)
+		if traceBinderMmap {
+			r.recordGuestDiagnostic(fmt.Sprintf("binder mmap fd=%d length=%d prot=%#x flags=%#x result=%#x",
+				binderMmapFD, binderMmapLength, binderMmapProt, binderMmapFlags, cpu.X[0]))
+		}
 		if err != nil {
 			return false, fmt.Errorf("API 26 Bionic JNI syscall %d: %w", cpu.X[8], err)
 		}
