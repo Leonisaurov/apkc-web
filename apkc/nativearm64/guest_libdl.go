@@ -153,6 +153,9 @@ func (r *Guest) guestDlsymFrom(cpu *CPU, caller uint64) error {
 		}
 		if image := r.loaded[library]; image != nil {
 			if address := image.ExportedSymbols[name]; address != 0 {
+				if r.renderBridge && renderImport(name) && renderLibrary(name, library) {
+					address = r.stub(name)
+				}
 				cpu.X[0] = address
 				return nil
 			}

@@ -101,3 +101,34 @@ func (b *webGL2Backend) Close() (err error) {
 	}
 	return nil
 }
+
+func (b *webGL2Backend) QueryString(p uint32) (value string, err error) {
+	defer func() {
+		if x := recover(); x != nil {
+			err = fmt.Errorf("WebGL2 query: %v", x)
+		}
+	}()
+	if b.closed || b.gl.Call("isContextLost").Bool() {
+		return "", fmt.Errorf("WebGL2 context lost")
+	}
+	v := b.gl.Call("getParameter", p)
+	if v.Type() != js.TypeString {
+		return "", fmt.Errorf("WebGL2 parameter %#x is not a string", p)
+	}
+	return v.String(), nil
+}
+func (b *webGL2Backend) QueryInteger(p uint32) (value int32, err error) {
+	defer func() {
+		if x := recover(); x != nil {
+			err = fmt.Errorf("WebGL2 query: %v", x)
+		}
+	}()
+	if b.closed || b.gl.Call("isContextLost").Bool() {
+		return 0, fmt.Errorf("WebGL2 context lost")
+	}
+	v := b.gl.Call("getParameter", p)
+	if v.Type() != js.TypeNumber {
+		return 0, fmt.Errorf("WebGL2 parameter %#x is not scalar", p)
+	}
+	return int32(v.Int()), nil
+}

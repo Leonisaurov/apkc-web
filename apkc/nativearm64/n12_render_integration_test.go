@@ -34,9 +34,40 @@ func TestN12ActualGuestRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	g.PrepareRenderBridge()
+	if v, e := g.Call(g.stub("eglGetCurrentContext"), nil, nil); e != nil || v != 0 {
+		t.Fatal("invented current context", v, e)
+	}
 	if err = g.SetRenderDevice(d); err != nil {
 		t.Fatal(err)
 	}
+	if v, e := g.Call(g.stub("eglGetCurrentContext"), nil, nil); e != nil || v == 0 {
+		t.Fatal("missing actual current context", v, e)
+	}
+	pVersion, e := g.Call(g.stub("glGetString"), []uint64{0x1f02}, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	version, e := readCStringLimit(g.memory, pVersion, 4096)
+	if e != nil || version == "" {
+		t.Fatal(version, e)
+	}
+	pAgain, e := g.Call(g.stub("glGetString"), []uint64{0x1f02}, nil)
+	if e != nil || pAgain != pVersion {
+		t.Fatal("unstable GL string", pAgain, e)
+	}
+	pInt, e := g.allocate(4)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = g.Call(g.stub("glGetIntegerv"), []uint64{0x0d33, pInt}, nil); e != nil {
+		t.Fatal(e)
+	}
+	maxTexture, e := g.memory.ReadUint(pInt, 4)
+	if e != nil || maxTexture < 2048 {
+		t.Fatal(maxTexture, e)
+	}
+	t.Logf("N12 actual driver version=%q max_texture=%d", version, maxTexture)
 	if err = d.Present(); err == nil {
 		t.Fatal("undrawn frame accepted")
 	}

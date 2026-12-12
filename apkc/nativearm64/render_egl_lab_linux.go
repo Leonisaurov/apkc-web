@@ -26,6 +26,8 @@ typedef struct {
  void (*disable)(unsigned int);
  void (*readPixels)(int,int,int,int,unsigned int,unsigned int,void*);
  unsigned int (*getError)(void);
+ const unsigned char *(*getString)(unsigned int);
+ void (*getIntegerv)(unsigned int,int*);
 } LabEGL;
 static void lab_close(LabEGL *g) {
  if(!g)return;
@@ -49,8 +51,8 @@ static LabEGL *lab_open(int w,int h) {
  EGLHandle config=0;int n=0;if(!choose(g->display,attrs,&config,1,&n)||n<1)goto fail;
  int ctx[]={0x3098,3,0x3038};g->context=createContext(g->display,config,0,ctx);if(!g->context)goto fail;
  int size[]={0x3057,w,0x3056,h,0x3038};g->surface=createSurface(g->display,config,size);if(!g->surface||!g->makeCurrent(g->display,g->surface,g->surface,g->context))goto fail;
- g->clearColor=proc("glClearColor");g->clear=proc("glClear");g->scissor=proc("glScissor");g->viewport=proc("glViewport");g->enable=proc("glEnable");g->disable=proc("glDisable");g->readPixels=proc("glReadPixels");g->getError=proc("glGetError");
- if(!g->clearColor||!g->clear||!g->scissor||!g->viewport||!g->enable||!g->disable||!g->readPixels||!g->getError)goto fail;
+ g->clearColor=proc("glClearColor");g->clear=proc("glClear");g->scissor=proc("glScissor");g->viewport=proc("glViewport");g->enable=proc("glEnable");g->disable=proc("glDisable");g->readPixels=proc("glReadPixels");g->getError=proc("glGetError");g->getString=proc("glGetString");g->getIntegerv=proc("glGetIntegerv");
+ if(!g->clearColor||!g->clear||!g->scissor||!g->viewport||!g->enable||!g->disable||!g->readPixels||!g->getError||!g->getString||!g->getIntegerv)goto fail;
  return g;
  fail:lab_close(g);return 0;
 }
@@ -60,6 +62,8 @@ static unsigned lab_scissor(LabEGL*g,int x,int y,int w,int h){g->scissor(x,y,w,h
 static unsigned lab_viewport(LabEGL*g,int x,int y,int w,int h){g->viewport(x,y,w,h);return g->getError();}
 static unsigned lab_enable(LabEGL*g,unsigned cap,int enabled){if(enabled)g->enable(cap);else g->disable(cap);return g->getError();}
 static unsigned lab_read(LabEGL*g,int w,int h,void*p){g->readPixels(0,0,w,h,0x1908,0x1401,p);return g->getError();}
+static const char* lab_get_string(LabEGL*g,unsigned p){return (const char*)g->getString(p);}
+static unsigned lab_get_int(LabEGL*g,unsigned p,int*v){g->getIntegerv(p,v);return g->getError();}
 */
 import "C"
 import (
@@ -127,4 +131,17 @@ func (b *labEGLBackend) Close() error {
 		runtime.UnlockOSThread()
 	}
 	return nil
+}
+
+func (b *labEGLBackend) QueryString(p uint32) (string, error) {
+	v := C.lab_get_string(b.g, C.uint(p))
+	if v == nil {
+		return "", fmt.Errorf("GL string %#x unavailable", p)
+	}
+	return C.GoString(v), nil
+}
+func (b *labEGLBackend) QueryInteger(p uint32) (int32, error) {
+	var v C.int
+	e := labError(C.lab_get_int(b.g, C.uint(p), &v))
+	return int32(v), e
 }

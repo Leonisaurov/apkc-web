@@ -578,6 +578,8 @@ type GuestLibraryResolver func(name string) ([]byte, error)
 // layer for native DSO work; callers still need to adapt their Java object model to JNI handles.
 type Guest struct {
 	renderDevice          *RenderDevice
+	renderBridge          bool
+	renderStrings         map[uint32]uint64
 	image                 *Image
 	imageBytes            uint64
 	imageMemoryLimit      uint64
@@ -1594,7 +1596,7 @@ func (r *Guest) failGuestSyscall(c *CPU, errno uint32) error {
 }
 
 func (r *Guest) callImport(c *CPU, name string) error {
-	if renderImport(name) && r.renderDevice != nil {
+	if renderImport(name) && r.renderBridge {
 		return r.callRenderImport(c, name)
 	}
 	x0, x1, x2, x3, x4 := c.X[0], c.X[1], c.X[2], c.X[3], c.X[4]

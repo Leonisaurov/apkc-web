@@ -17,6 +17,8 @@ type RenderBackend interface {
 	Viewport(x, y, w, h int32) error
 	Enable(cap uint32, enabled bool) error
 	ReadRGBA(width, height int) ([]byte, error) // GL bottom-left origin
+	QueryString(pname uint32) (string, error)
+	QueryInteger(pname uint32) (int32, error)
 	Close() error
 }
 
@@ -77,7 +79,12 @@ func (d *RenderDevice) Close() error {
 	return d.backend.Close()
 }
 
-// SetRenderDevice is opt-in and must run before resolving graphics imports.
+// PrepareRenderBridge opts into provider-scoped graphics imports before ELF
+// relocation. A Java window/context can arrive later. Calls before make-current
+// cannot fabricate an EGL context or report successful GL commands.
+func (r *Guest) PrepareRenderBridge() { r.renderBridge = true }
+
+// SetRenderDevice attaches a context which the host has actually made current.
 // Context replacement uses the same guest ABI stubs, never host pointers.
 func (r *Guest) SetRenderDevice(d *RenderDevice) error {
 	if d != nil && !d.valid() {
@@ -86,7 +93,11 @@ func (r *Guest) SetRenderDevice(d *RenderDevice) error {
 	if r.renderDevice != nil && r.renderDevice != d && !r.renderDevice.closed {
 		return fmt.Errorf("close previous render device first")
 	}
+	if r.renderDevice != d {
+		r.renderStrings = nil
+	}
 	r.renderDevice = d
+	r.PrepareRenderBridge()
 	return nil
 }
 func renderLibrary(symbol, name string) bool {
@@ -97,7 +108,7 @@ func renderLibrary(symbol, name string) bool {
 }
 func renderImport(name string) bool {
 	switch name {
-	case "glClearColor", "glClear", "glScissor", "glViewport", "glEnable", "glDisable", "eglGetCurrentDisplay", "eglGetCurrentContext", "eglGetProcAddress", "eglSwapBuffers":
+	case "glGetString", "glGetIntegerv", "glClearColor", "glClear", "glScissor", "glViewport", "glEnable", "glDisable", "eglGetCurrentDisplay", "eglGetCurrentContext", "eglGetProcAddress", "eglSwapBuffers":
 		return true
 	}
 	return false
@@ -108,7 +119,7 @@ const renderContext uint64 = 0x45474c02
 const renderWindow uint64 = 0x45474c03
 
 func (r *Guest) renderImportAddress(req ImportRequirement, needed []string) bool {
-	if r.renderDevice == nil || !renderImport(req.Name) {
+	if !r.renderBridge || !renderImport(req.Name) {
 		return false
 	}
 	if req.Library != "" {
@@ -143,7 +154,7 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = 0
-		if d.valid() && renderImport(n) {
+		if renderImport(n) {
 			c.X[0] = r.stub(n)
 		}
 		return nil
@@ -154,6 +165,49 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 	f := func(i int) float32 { return math.Float32frombits(binary.LittleEndian.Uint32(c.V[i][:4])) }
 	x := func(i int) int32 { return int32(c.X[i]) }
 	switch name {
+	case "glGetString":
+		pname := uint32(c.X[0])
+		if p := r.renderStrings[pname]; p != 0 {
+			c.X[0] = p
+			return nil
+		}
+		switch pname {
+		case 0x1f00, 0x1f01, 0x1f02, 0x8b8c:
+		default:
+			return fmt.Errorf("unsupported glGetString enum %#x", pname)
+		}
+		v, err := d.backend.QueryString(pname)
+		if err != nil {
+			return err
+		}
+		if len(v) == 0 || len(v) > 4096 || strings.ContainsRune(v, 0) {
+			return fmt.Errorf("invalid GL string")
+		}
+		p, err := r.allocate(uint64(len(v) + 1))
+		if err != nil {
+			return err
+		}
+		if err = c.Memory.Write(p, append([]byte(v), 0)); err != nil {
+			return err
+		}
+		if r.renderStrings == nil {
+			r.renderStrings = map[uint32]uint64{}
+		}
+		r.renderStrings[pname] = p
+		c.X[0] = p
+		return nil
+	case "glGetIntegerv":
+		pname := uint32(c.X[0])
+		switch pname {
+		case 0x0d33, 0x8872, 0x8b4d, 0x8869, 0x8dfb, 0x8dfd, 0x8cdf, 0x8824:
+		default:
+			return fmt.Errorf("unsupported scalar GL query %#x", pname)
+		}
+		v, err := d.backend.QueryInteger(pname)
+		if err != nil {
+			return err
+		}
+		return c.Memory.WriteUint(c.X[1], 4, uint64(uint32(v)))
 	case "glClearColor":
 		return d.backend.ClearColor(f(0), f(1), f(2), f(3))
 	case "glClear":
