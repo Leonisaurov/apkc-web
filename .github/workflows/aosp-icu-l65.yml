@@ -19,12 +19,25 @@ jobs:
           E="$PWD/icu-evidence"; T="$RUNNER_TEMP/apkc-icu"; mkdir -p "$E" "$T"
           git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/external/icu "$T/icu"
           git -C "$T/icu" rev-parse HEAD > "$E/commit.txt"
+          test "$(cat "$E/commit.txt")" = 5a7277ae7a36f0c1de69a3b9de55eec43f55265f
           git -C "$T/icu" ls-files --stage > "$E/index.txt"
           cd "$T/icu"
           find . -type f \( -name Android.bp -o -name Android.mk -o -name LICENSE -o -name NOTICE -o -name 'MODULE_LICENSE*' \) -not -path './.git/*' -exec cp --parents '{}' "$E/" \;
           find icu4c/source/data -type f -print0 | sort -z | xargs -0 sha256sum > "$E/data-source.sha256"
           find icu4c -name '*.dat' -o -name '*.zip' > "$E/data-archives.txt"
           grep -E '^#define U_ICU_VERSION' icu4c/source/common/unicode/uvernum.h > "$E/version.txt"
+          # On modern glibc locale_t and strtod_l are declared by locale.h.
+          # This changes only the host build, not the Android target source.
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p=Path("icu4c/source/i18n/digitlst.cpp")
+          s=p.read_text()
+          s,n=re.subn(r'(?m)^(\s*#\s*include\s*)<xlocale.h>',r'\1<locale.h>',s)
+          assert n==1
+          p.write_text(s)
+          PY
+          git diff -- icu4c/source/i18n/digitlst.cpp > "$E/host-locale.patch"
           mkdir -p "$T/host"; cd "$T/host"
           # This first build is only the host generator; target Android ABI remains unclaimed.
           "$T/icu/icu4c/source/configure" --disable-tests --disable-samples --disable-extras --disable-icuio --disable-layout --disable-layoutex --with-data-packaging=archive > "$E/configure.log" 2>&1
