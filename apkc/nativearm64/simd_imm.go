@@ -44,6 +44,35 @@ func (c *CPU) execSIMDImmediateLogic(w uint32, rd int) (bool, error) {
 // Integer lane arithmetic and comparisons. The encoding mask excludes scalar,
 // widening and saturating instructions, whose semantics are different.
 func (c *CPU) execSIMDInteger(w uint32, rd, rn, rm int) (bool, error) {
+	// USHR/SSHR immediate, including full-lane shifts. Q=0 clears upper half.
+	// The immediate field is twice the element width minus the shift amount.
+	if w&0x9f80fc00 == 0x0f000400 && w&0x00780000 != 0 {
+		imm := int((w >> 16) & 127)
+		width := 1 << (bits.Len32(uint32(imm>>3)) - 1)
+		laneBits := width * 8
+		shift := uint(2*laneBits - imm)
+		n := 8
+		if w&(1<<30) != 0 {
+			n = 16
+		}
+		if shift == 0 || shift > uint(laneBits) || (width == 8 && n == 8) {
+			return true, fmt.Errorf("reserved SIMD immediate right shift")
+		}
+		src := c.V[rn]
+		var out Vector
+		for off := 0; off < n; off += width {
+			v := readVectorLane(src, off, width)
+			if w&(1<<29) == 0 {
+				v = uint64(signExtend(v, uint(laneBits)) >> shift)
+			} else {
+				v >>= shift
+			}
+			writeVectorLane(&out, off, width, v)
+		}
+		c.V[rd] = out
+		return true, nil
+	}
+
 	// CNT counts set bits independently in each byte lane.
 	if w&0xbffffc00 == 0x0e205800 {
 		n := 8

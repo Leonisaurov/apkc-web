@@ -72,6 +72,9 @@ func (r *Guest) observeJNIExecution(entry uint64, value uint64, err error) {
 		boolean = &b
 	}
 	observer.ObserveJNIExecution(method, r.cpu.Steps, status, boolean)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "JNI-FAIL %s.%s%s: %v\n", method.Class, method.Name, method.Signature, err)
+	}
 	if s := &r.threads; s.created > 0 {
 		fmt.Fprintf(os.Stderr, "JNI-THREADS created=%d executed=%d exited=%d switches=%d waits=%d wakes=%d live=%d\n", s.created, s.executed, s.exited, s.switches, s.waits, s.wakes, len(s.workers))
 		fmt.Fprintf(os.Stderr, "JNI-THREAD-MAIN pc=%#x lr=%#x wait=%q\n", r.cpu.PC, r.cpu.X[30], s.mainWait.kind)

@@ -577,6 +577,7 @@ type GuestLibraryResolver func(name string) ([]byte, error)
 // Guest is a bounded Go-only ARM64 process with a small JNI/Bionic host surface. It is an execution
 // layer for native DSO work; callers still need to adapt their Java object model to JNI handles.
 type Guest struct {
+	renderDevice          *RenderDevice
 	image                 *Image
 	imageBytes            uint64
 	imageMemoryLimit      uint64
@@ -763,7 +764,7 @@ func (r *Guest) LoadELF(data []byte) (*Image, error) {
 		if address, ok := platformDataSymbolAddress(name); ok {
 			return address, true
 		}
-		if !resolvableGuestImport(name) {
+		if !resolvableGuestImport(name) && !r.renderImportAddress(requirement, nil) {
 			return 0, false
 		}
 		return r.stub(name), true
@@ -1198,6 +1199,9 @@ func legacyGuestPlatformLibrary(name string) bool {
 
 func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement ImportRequirement, pending map[string]*pendingGuestLibrary) (uint64, bool, error) {
 	symbol := requirement.Name
+	if r.renderImportAddress(requirement, current.needed) {
+		return r.stub(symbol), true, nil
+	}
 	if address, ok := platformDataSymbolAddress(symbol); ok {
 		return address, true, nil
 	}
@@ -1590,6 +1594,9 @@ func (r *Guest) failGuestSyscall(c *CPU, errno uint32) error {
 }
 
 func (r *Guest) callImport(c *CPU, name string) error {
+	if renderImport(name) && r.renderDevice != nil {
+		return r.callRenderImport(c, name)
+	}
 	x0, x1, x2, x3, x4 := c.X[0], c.X[1], c.X[2], c.X[3], c.X[4]
 	if c != r.cpu && (strings.HasPrefix(name, "JNIEnv.") || strings.HasPrefix(name, "JavaVM.") || name == "dlopen" || name == "dlclose" || name == "__loader_dlopen" || name == "__loader_android_dlopen_ext" || name == "__cxa_finalize" || name == "fork") {
 		return fmt.Errorf("guest worker import %s requires per-thread JNI/loader/process support", name)

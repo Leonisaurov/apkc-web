@@ -126,6 +126,245 @@ jobs:
           go test -count=1 -v ./nativearm64 | tee ../evidence/native.log
           GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestN5|TestN6|TestN7|TestN8|TestN9|TestN10|TestN11|TestN12|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
           go test -count=1 -v -run '^(TestN1NativeAPK|TestN5ROMReadlink)' . | tee ../evidence/extraction.log
+      - name: Actual guest EGL frame (Mesa laboratory only)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1 libegl-mesa0 libgl1-mesa-dri
+          sh apkc/nativearm64/testdata/n12/build.sh "$RUNNER_TEMP/n12"
+          APKC_N12_RENDER_ELF="$RUNNER_TEMP/n12/librenderprobe.so" APKC_N12_RENDER_PNG="$PWD/evidence/n12-frame.png" LIBGL_ALWAYS_SOFTWARE=1 go -C apkc test -tags apkc_egl_lab -count=1 -v -run '^TestN12ActualGuestRender        run: |
+          cd apkc
+          go build -o "$RUNNER_TEMP/apkc-native" .
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o "$RUNNER_TEMP/apkc.wasm" .
+          sha256sum "$RUNNER_TEMP/apkc-native" "$RUNNER_TEMP/apkc.wasm" | tee ../evidence/build.sha256
+      - name: Prepare SDK and generate the AOSP reference stub (existing android-jar workflow)
+        run: |
+          set -euo pipefail
+          SDK="$RUNNER_TEMP/apkc-sdk34"
+          mkdir -p "$SDK/platforms" "$RUNNER_TEMP/aosp" "$RUNNER_TEMP/stub"
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/platform-34-ext7_r03.zip -o "$RUNNER_TEMP/platform34.zip"
+          unzip -q "$RUNNER_TEMP/platform34.zip" -d "$SDK/platforms"
+          echo "APKC_ANDROID_JAR=$SDK/platforms/android-34/android.jar" >> "$GITHUB_ENV"
+          echo "JAVAC17=$JAVA_HOME/bin/javac" >> "$GITHUB_ENV"
+          base="https://android.googlesource.com/platform"
+          tag=android-14.0.0_r75
+          curl -fsSL --retry 3 "$base/frameworks/base/+/refs/tags/$tag/core/api/current.txt?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/current.txt"
+          curl -fsSL --retry 3 "$base/libcore/+/refs/tags/$tag/api/current.txt?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/libcore-current.txt"
+          for f in public-final.xml attrs.xml attrs_manifest.xml; do
+            curl -fsSL --retry 3 "$base/frameworks/base/+/refs/tags/$tag/core/res/res/values/$f?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/$f"
+          done
+          curl -fsSL --retry 3 "$base/frameworks/base/+/refs/tags/$tag/NOTICE?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/NOTICE-frameworks-base"
+          curl -fsSL --retry 3 https://www.apache.org/licenses/LICENSE-2.0.txt -o "$RUNNER_TEMP/aosp/LICENSE"
+          go -C tools/androidjar run . -in "$RUNNER_TEMP/aosp" -out "$RUNNER_TEMP/stub" -api 34 -tag "$tag" -notice "$RUNNER_TEMP/aosp/NOTICE-frameworks-base" -license "$RUNNER_TEMP/aosp/LICENSE"
+          test -s "$RUNNER_TEMP/stub/android-stub-34.jar"
+          sha256sum "$RUNNER_TEMP/stub/android-stub-34.jar" | tee evidence/reference-stub.sha256
+          echo "APKC_STUB_JAR=$RUNNER_TEMP/stub/android-stub-34.jar" >> "$GITHUB_ENV"
+      - name: Full Go suite (missing external fixture failures remain visible)
+        env:
+          LC_ALL: C.UTF-8
+          JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF-8
+        run: |
+          set -o pipefail
+          cd apkc
+          go test -count=1 -json ./... | tee ../evidence/full-suite.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-n12-evidence
+          path: evidence/
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: a10322045d188e8d5ea4b0cdbf7a0cd253e9a00f
+          path: emulator-n1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: 994b1ed570665b6f30d0649925182ba1c48cb35f
+          path: emulator-native-n1
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache-dependency-path: apkc/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build laboratory and DEX fixture using SDK 34
+        run: |
+          mkdir -p evidence
+          git -C emulator-native-n1 fetch --depth=1 origin c49a99e08766376a3670bec0cbc231a8d8e80cbe
+          git -C emulator-native-n1 fetch --depth=1 origin 173eea23c1f8fcd63cb7e4c029493189b108fe02
+          git -C emulator-native-n1 diff --no-ext-diff c49a99e08766376a3670bec0cbc231a8d8e80cbe 173eea23c1f8fcd63cb7e4c029493189b108fe02 -- preview.go previewvirtualfs.go > evidence/native-bridge.patch
+          test -s evidence/native-bridge.patch
+          git -C emulator-n1 apply --check "$PWD/evidence/native-bridge.patch"
+          git -C emulator-n1 apply "$PWD/evidence/native-bridge.patch"
+          git -C emulator-native-n1 show 173eea23c1f8fcd63cb7e4c029493189b108fe02:preview.go > "$RUNNER_TEMP/preview-native-before.go"
+          python3 -c 'import pathlib,sys; old=pathlib.Path(sys.argv[1]).read_bytes().rstrip(); new=pathlib.Path(sys.argv[2]).read_bytes(); assert new.startswith(old+b"\n\n// InvokeJNIClassLoaderMethod bridges"); extra=new[len(old):]; dst=pathlib.Path(sys.argv[3]); assert b"func (m *maquinaDalvik) InvokeJNIClassLoaderMethod" not in dst.read_bytes(); dst.write_bytes(dst.read_bytes().rstrip()+extra)' "$RUNNER_TEMP/preview-native-before.go" "emulator-native-n1/preview.go" "emulator-n1/preview.go"
+          grep -q aplicaColoresVistaD17 emulator-n1/preview.go
+          grep -q 'func (f filesystemVirtualDalvik) Readlink' emulator-n1/previewvirtualfs.go
+          git -C emulator-n1 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n11-companion-string.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n11-companion-string.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n11-companion-cwd.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n11-companion-cwd.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n11-companion-callback.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n11-companion-callback.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n12-companion-surface.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n12-companion-surface.patch"
+          sh emulator-n1/laboratorio/preparar.sh "$PWD" "$PWD/dist"
+          export ANDROID_HOME="$RUNNER_TEMP/apkc-sdk34"
+          mkdir -p "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$RUNNER_TEMP/apkc-bt" evidence
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/platform-34-ext7_r03.zip -o "$RUNNER_TEMP/platform34.zip"
+          unzip -q "$RUNNER_TEMP/platform34.zip" -d "$ANDROID_HOME/platforms"
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/build-tools_r34-linux.zip -o "$RUNNER_TEMP/bt34.zip"
+          unzip -q "$RUNNER_TEMP/bt34.zip" -d "$RUNNER_TEMP/apkc-bt"
+          mv "$RUNNER_TEMP/apkc-bt/android-14" "$ANDROID_HOME/build-tools/34.0.0"
+          chmod +x "$ANDROID_HOME/build-tools/34.0.0/"{aapt2,d8,apksigner}
+          bash emulator-n1/laboratorio/fixtures/contador/build.sh "$PWD/evidence/contador.apk"
+          bash emulator-n1/laboratorio/fixtures/d19/build.sh "$PWD/evidence/d19.apk"
+      - name: Existing Chromium and OPFS integration harness
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+          BROWSER=$(python3 -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          sudo ln -sf "$BROWSER" /usr/bin/chromium
+          python3 emulator-n1/laboratorio/servir.py dist --port 8765 >evidence/server.log 2>&1 &
+          SERVER=$!
+          trap 'kill "$SERVER" 2>/dev/null || true' EXIT
+          for i in {1..20}; do curl -fsS http://127.0.0.1:8765/ >/dev/null && break; sleep 1; done
+          set -o pipefail
+          python3 emulator-n1/laboratorio/fixtures/prueba-integrada.py dist evidence/contador.apk evidence/opfs contador --url http://127.0.0.1:8765/ | tee evidence/opfs.log
+          python3 emulator-n1/laboratorio/fixtures/prueba-integrada.py dist evidence/d19.apk evidence/d19 d19 --url http://127.0.0.1:8765/ | tee evidence/d19.log
+          python3 emulator-n1/laboratorio/fixtures/prueba-opfs.py dist evidence/contador.apk evidence/perfil http://127.0.0.1:8765/ | tee evidence/opfs-restart.log
+      - name: Actual guest ARM64 render through Chromium WebGL2
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/n12-browser"
+          sh apkc/nativearm64/testdata/n12/build.sh "$RUNNER_TEMP/n12-browser"
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -c -o "$RUNNER_TEMP/n12-browser/n12.test.wasm" ./nativearm64
+          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$RUNNER_TEMP/n12-browser/"
+          python3 apkc/nativearm64/testdata/n12/browser.py "$RUNNER_TEMP/n12-browser" evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-n12-browser
+          path: evidence/
+  system-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache-dependency-path: apkc/go.sum
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: a10322045d188e8d5ea4b0cdbf7a0cd253e9a00f
+          path: emulator-d16
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: 994b1ed570665b6f30d0649925182ba1c48cb35f
+          path: emulator-native-n2
+          persist-credentials: false
+      - name: Recover official API 26 ARM64 system image and inventory closure
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user
+          bash tools/nativeprofile/acquire-api26.sh "$RUNNER_TEMP/api26" 2>&1 | tee evidence/acquire.log
+          cp "$RUNNER_TEMP/api26/"{source-url.txt,source.sha256,build.prop,debugfs.log} evidence/
+          python3 tools/nativeprofile/pack.py "$RUNNER_TEMP/api26/extracted/lib64" "$RUNNER_TEMP/profile.zip" --source "$(cat evidence/source-url.txt)" --inventory evidence/profile-inventory.json
+          echo "APKC_N3_REAL_PROFILE=$RUNNER_TEMP/profile.zip" >> "$GITHUB_ENV"
+      - name: Compile SIMD corpus and compare with independent QEMU
+        run: |
+          set -euo pipefail
+          sh apkc/nativearm64/testdata/n7-build.sh "$RUNNER_TEMP/n7"
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n7-oracle" apkc/nativearm64/testdata/n7-oracle.S apkc/nativearm64/testdata/n7-vectors.S
+          qemu-aarch64 "$RUNNER_TEMP/n7-oracle" > evidence/qemu-simd.bin
+          test "$(wc -c < evidence/qemu-simd.bin)" = 432
+          sha256sum evidence/qemu-simd.bin | tee evidence/qemu-simd.sha256
+          echo "APKC_N7_QEMU_ORACLE=$PWD/evidence/qemu-simd.bin" >> "$GITHUB_ENV"
+          echo "APKC_N7_FIXTURES=$RUNNER_TEMP/n7" >> "$GITHUB_ENV"
+      - name: Compile N8 SIMD corpus and independent QEMU oracle
+        run: |
+          set -euo pipefail
+          sh apkc/nativearm64/testdata/n8-build.sh "$RUNNER_TEMP/n8"
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n8-oracle" apkc/nativearm64/testdata/n8-oracle.S apkc/nativearm64/testdata/n8-vectors.S
+          qemu-aarch64 "$RUNNER_TEMP/n8-oracle" > evidence/qemu-n8.bin
+          test "$(wc -c < evidence/qemu-n8.bin)" = 512
+          sha256sum evidence/qemu-n8.bin | tee evidence/qemu-n8.sha256
+          echo "APKC_N8_QEMU_ORACLE=$PWD/evidence/qemu-n8.bin" >> "$GITHUB_ENV"
+          echo "APKC_N8_FIXTURES=$RUNNER_TEMP/n8" >> "$GITHUB_ENV"
+      - name: Compile N10 AArch64 pthread fixture
+        run: |
+          bash apkc/nativearm64/testdata/n10-build.sh "$RUNNER_TEMP/n10"
+          echo "APKC_N10_FIXTURE=$RUNNER_TEMP/n10/libn10.so" >> "$GITHUB_ENV"
+      - name: Diagnostic real service linkage (does not assert service functions)
+        run: |
+          set -o pipefail
+          cd apkc
+          export APKC_ANDROID_BIONIC_LIBC_FIXTURE="$RUNNER_TEMP/api26/extracted/lib64/libc.so"
+          go test -count=1 -v -run '^(TestN7.*|TestN8.*|TestN9.*|TestN10.*|TestN11.*|TestN12.*|TestN3ProfileFromSystemImage)$' ./nativearm64 | tee ../evidence/real-services.log
+      - name: Original Godot APK with full profile and D20
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          git -C emulator-native-n2 fetch --depth=1 origin c49a99e08766376a3670bec0cbc231a8d8e80cbe
+          git -C emulator-native-n2 fetch --depth=1 origin 173eea23c1f8fcd63cb7e4c029493189b108fe02
+          git -C emulator-native-n2 diff --no-ext-diff c49a99e08766376a3670bec0cbc231a8d8e80cbe 173eea23c1f8fcd63cb7e4c029493189b108fe02 -- preview.go previewvirtualfs.go > evidence/native-bridge.patch
+          test -s evidence/native-bridge.patch
+          git -C emulator-d16 apply --check "$PWD/evidence/native-bridge.patch"
+          git -C emulator-d16 apply "$PWD/evidence/native-bridge.patch"
+          git -C emulator-native-n2 show 173eea23c1f8fcd63cb7e4c029493189b108fe02:preview.go > "$RUNNER_TEMP/preview-native-before.go"
+          python3 -c 'import pathlib,sys; old=pathlib.Path(sys.argv[1]).read_bytes().rstrip(); new=pathlib.Path(sys.argv[2]).read_bytes(); assert new.startswith(old+b"\n\n// InvokeJNIClassLoaderMethod bridges"); extra=new[len(old):]; dst=pathlib.Path(sys.argv[3]); assert b"func (m *maquinaDalvik) InvokeJNIClassLoaderMethod" not in dst.read_bytes(); dst.write_bytes(dst.read_bytes().rstrip()+extra)' "$RUNNER_TEMP/preview-native-before.go" "emulator-native-n2/preview.go" "emulator-d16/preview.go"
+          grep -q aplicaColoresVistaD17 emulator-d16/preview.go
+          grep -q 'func (f filesystemVirtualDalvik) Readlink' emulator-d16/previewvirtualfs.go
+          git -C emulator-d16 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n10-companion-test.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n10-companion-test.patch"
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n11-companion-string.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n11-companion-string.patch"
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n11-companion-cwd.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n11-companion-cwd.patch"
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n11-companion-callback.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n11-companion-callback.patch"
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n12-companion-surface.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n12-companion-surface.patch"
+          sh tools/materializar-emulador.sh . emulator-d16
+          curl -fsSL --retry 3 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
+          echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -
+          APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^TestN8OriginalGodotNativeLoad$' ./nativearm64 | tee evidence/godot-native-gate.log
+          APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^(TestN8DEXClassLoaderBridge|TestN9JNIInternalClassNames|TestN9APKAssetProvider|TestN9OriginalGodotAssets)$' . | tee evidence/classbridge.log
+          go -C apkc build -o "$RUNNER_TEMP/apkc" .
+          set +e
+          APKC_JNI_DIAGNOSTICS=1 APKC_JNI_INSTRUCTION_BUDGET=100000000 /usr/bin/time -v -o evidence/godot.time timeout 300 "$RUNNER_TEMP/apkc" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/godot.json 2> evidence/godot.stderr
+          rc=$?
+          set -e
+          echo "$rc" > evidence/godot.exit
+          python3 -c 'import json; d=json.load(open("evidence/godot.json")); e=d.get("ejecucion",{}); print("GODOT STEPS",e.get("pasos"),"NATIVE",e.get("intentosNativos"),"ERROR",e.get("error"))' | tee evidence/godot-summary.log
+          python3 -c 'import json; e=json.load(open("evidence/godot.json"))["ejecucion"]; assert any(x.get("biblioteca")=="libgodot_android.so" and x.get("estado")=="cargada" for x in e.get("intentosNativos",[])), "Godot native load regression"'
+          python3 -c 'import pathlib,re; lines=pathlib.Path("evidence/godot.stderr").read_text().splitlines(); traces=[x for x in lines if x.startswith("JNI-TRACE ")]; print(*traces,sep="\n"); print(*[x for x in lines if x.startswith("JNI-FAIL ")],sep="\n"); assert any(re.search(r"GodotLib\.initialize\(.*\)Z returned steps=[0-9]+ boolean=true$",x) for x in traces), "Godot initialize regression"' | tee evidence/godot-jni-calls.log
+          python3 -c 'import pathlib,re; s=pathlib.Path("evidence/godot.stderr").read_text(); assert re.search(r"JNI-THREADS created=[1-9][0-9]* executed=[1-9][0-9]*",s), "No Godot guest thread executed"; print(*[l for l in s.splitlines() if l.startswith("JNI-THREADS")],sep="\n")' | tee evidence/godot-threads.log
+          python3 -c 'import pathlib,re,json; s=pathlib.Path("evidence/godot.stderr").read_text(); m=re.search(r"^JNI-TRACE .*GodotLib\.setup\(.*\)Z (returned|failed|exception) steps=([0-9]+)(?: boolean=(true|false))?$",s,re.M); assert m, "Godot setup trace missing"; e=json.load(open("evidence/godot.json"))["ejecucion"]; err=str(e.get("error","")); assert "worker syscall 167 not implemented" not in err and "unsupported AArch64 instruction FCSEL" not in err and "JNI string function expected java/lang/String, got java/lang/String" not in err and "unimplemented guest import "+chr(34)+"chdir"+chr(34) not in err and "el registro guarda *nativearm64.GuestString y se esperaba un long" not in err and "unsupported AArch64 instruction CNT" not in err and "unsupported AArch64 instruction UADDLV" not in err and "unterminated guest string at 0x13c0183b within 3 bytes" not in err, "Previously reached barrier regressed"; assert m[1]=="returned" and m[3]=="true", "Godot setup must return true"; assert "android.view.SurfaceHolder.addCallback sobre un objeto nulo" not in err, "SurfaceHolder regression"; print("SETUP STATUS",m[1],"STEPS",m[2],"BOOLEAN",m[3])' | tee evidence/godot-setup-progress.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-n12-system-image
+          path: evidence/
+ ./nativearm64 | tee evidence/n12-egl.log
       - name: Compile native and WASM
         run: |
           cd apkc

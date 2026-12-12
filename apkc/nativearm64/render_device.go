@@ -1,0 +1,184 @@
+package nativearm64
+
+import (
+	"encoding/binary"
+	"fmt"
+	"math"
+	"strings"
+)
+
+// RenderBackend is the narrow host graphics contract. Calls are serialized by
+// the guest. Implementations must use a real graphics context, not synthesize
+// pixel buffers. The backend dimensions match its attached surface generation.
+type RenderBackend interface {
+	ClearColor(r, g, b, a float32) error
+	Clear(mask uint32) error
+	Scissor(x, y, w, h int32) error
+	Viewport(x, y, w, h int32) error
+	Enable(cap uint32, enabled bool) error
+	ReadRGBA(width, height int) ([]byte, error) // GL bottom-left origin
+	Close() error
+}
+
+// RenderDevice is an explicitly attached graphics context. No implicit context
+// creation occurs on eglGetCurrentContext, and no swap occurs before drawing.
+// This is the initial raster subset, not a complete EGL/GLES implementation.
+type RenderDevice struct {
+	surface       *RenderSurface
+	backend       RenderBackend
+	generation    uint64
+	dirty, closed bool
+}
+
+func NewRenderDevice(surface *RenderSurface, backend RenderBackend) (*RenderDevice, error) {
+	if surface == nil || backend == nil || !surface.State().Attached {
+		return nil, fmt.Errorf("graphics requires attached surface and backend")
+	}
+	return &RenderDevice{surface: surface, backend: backend, generation: surface.State().Generation}, nil
+}
+func (d *RenderDevice) valid() bool {
+	return d != nil && !d.closed && d.surface.State().Attached && d.generation == d.surface.State().Generation
+}
+func (d *RenderDevice) Present() error {
+	if !d.valid() {
+		return fmt.Errorf("graphics context is stale or closed")
+	}
+	if !d.dirty {
+		return fmt.Errorf("no guest draw since previous presentation")
+	}
+	s := d.surface.State()
+	pixels, err := d.backend.ReadRGBA(s.Width, s.Height)
+	if err != nil {
+		return err
+	}
+	if len(pixels) != s.Width*s.Height*4 {
+		return fmt.Errorf("backend returned incorrect pixel length")
+	}
+	// GL readback begins at the bottom row; Android/Canvas presentation at top.
+	stride := s.Width * 4
+	tmp := make([]byte, stride)
+	for i, j := 0, s.Height-1; i < j; i, j = i+1, j-1 {
+		a, b := pixels[i*stride:(i+1)*stride], pixels[j*stride:(j+1)*stride]
+		copy(tmp, a)
+		copy(a, b)
+		copy(b, tmp)
+	}
+	if err = d.surface.PresentRGBA(d.generation, pixels); err != nil {
+		return err
+	}
+	d.dirty = false
+	return nil
+}
+func (d *RenderDevice) Close() error {
+	if d == nil || d.closed {
+		return nil
+	}
+	d.closed = true
+	return d.backend.Close()
+}
+
+// SetRenderDevice is opt-in and must run before resolving graphics imports.
+// Context replacement uses the same guest ABI stubs, never host pointers.
+func (r *Guest) SetRenderDevice(d *RenderDevice) error {
+	if d != nil && !d.valid() {
+		return fmt.Errorf("invalid render device")
+	}
+	if r.renderDevice != nil && r.renderDevice != d && !r.renderDevice.closed {
+		return fmt.Errorf("close previous render device first")
+	}
+	r.renderDevice = d
+	return nil
+}
+func renderLibrary(symbol, name string) bool {
+	if strings.HasPrefix(symbol, "egl") {
+		return name == "libEGL.so"
+	}
+	return strings.HasPrefix(symbol, "gl") && (name == "libGLESv2.so" || name == "libGLESv3.so")
+}
+func renderImport(name string) bool {
+	switch name {
+	case "glClearColor", "glClear", "glScissor", "glViewport", "glEnable", "glDisable", "eglGetCurrentDisplay", "eglGetCurrentContext", "eglGetProcAddress", "eglSwapBuffers":
+		return true
+	}
+	return false
+}
+
+const renderDisplay uint64 = 0x45474c01
+const renderContext uint64 = 0x45474c02
+const renderWindow uint64 = 0x45474c03
+
+func (r *Guest) renderImportAddress(req ImportRequirement, needed []string) bool {
+	if r.renderDevice == nil || !renderImport(req.Name) {
+		return false
+	}
+	if req.Library != "" {
+		return renderLibrary(req.Name, req.Library)
+	}
+	for _, n := range needed {
+		if renderLibrary(req.Name, n) {
+			return true
+		}
+	}
+	return false
+}
+func (r *Guest) callRenderImport(c *CPU, name string) error {
+	d := r.renderDevice
+	if c != r.cpu {
+		return fmt.Errorf("graphics calls require owning guest thread")
+	}
+	switch name {
+	case "eglGetCurrentDisplay", "eglGetCurrentContext":
+		c.X[0] = 0
+		if d.valid() {
+			if name == "eglGetCurrentDisplay" {
+				c.X[0] = renderDisplay
+			} else {
+				c.X[0] = renderContext
+			}
+		}
+		return nil
+	case "eglGetProcAddress":
+		n, err := readCStringLimit(c.Memory, c.X[0], 256)
+		if err != nil {
+			return err
+		}
+		c.X[0] = 0
+		if d.valid() && renderImport(n) {
+			c.X[0] = r.stub(n)
+		}
+		return nil
+	}
+	if !d.valid() {
+		return fmt.Errorf("%s requires current attached graphics context", name)
+	}
+	f := func(i int) float32 { return math.Float32frombits(binary.LittleEndian.Uint32(c.V[i][:4])) }
+	x := func(i int) int32 { return int32(c.X[i]) }
+	switch name {
+	case "glClearColor":
+		return d.backend.ClearColor(f(0), f(1), f(2), f(3))
+	case "glClear":
+		if err := d.backend.Clear(uint32(c.X[0])); err != nil {
+			return err
+		}
+		if c.X[0]&0x4000 != 0 {
+			d.dirty = true
+		}
+		return nil
+	case "glScissor":
+		return d.backend.Scissor(x(0), x(1), x(2), x(3))
+	case "glViewport":
+		return d.backend.Viewport(x(0), x(1), x(2), x(3))
+	case "glEnable", "glDisable":
+		return d.backend.Enable(uint32(c.X[0]), name == "glEnable")
+	case "eglSwapBuffers":
+		if c.X[0] != renderDisplay || c.X[1] != renderWindow {
+			return fmt.Errorf("eglSwapBuffers invalid display/surface")
+		}
+		if err := d.Present(); err != nil {
+			return err
+		}
+		c.X[0] = 1
+		return nil
+	}
+	return fmt.Errorf("unsupported graphics import %s", name)
+}
