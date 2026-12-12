@@ -659,6 +659,7 @@ type Guest struct {
 	subprocessPTYMasterFD int
 	registered            []NativeMethod
 	logs                  []GuestLog
+	guestDiagnostics      []string
 	assets                guestAssets
 	nextRef               uint64
 	freeRefs              []uint64
@@ -1594,6 +1595,17 @@ func (r *Guest) failGuestSyscall(c *CPU, errno uint32) error {
 	}
 	c.X[0] = uint64(uint32(0xffffffff))
 	return nil
+}
+
+// recordGuestDiagnostic retains bounded, opt-in failure context without changing guest results.
+func (r *Guest) recordGuestDiagnostic(message string) {
+	if r == nil || message == "" || len(r.guestDiagnostics) >= 32 {
+		return
+	}
+	if len(message) > 512 {
+		message = message[:512] + "..."
+	}
+	r.guestDiagnostics = append(r.guestDiagnostics, message)
 }
 
 func (r *Guest) callImport(c *CPU, name string) error {
@@ -3620,6 +3632,9 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			r.fileDescriptors[fd] = guestFileDescriptor{kind: "pty-slave", pty: pty, ptySide: guestPTYSlave}
 			c.X[0] = uint64(uint32(fd))
 		default:
+			if strings.HasPrefix(path, "/dev/") {
+				r.recordGuestDiagnostic(fmt.Sprintf("open path=%q flags=%#x result=-ENOENT", path, x1))
+			}
 			if err := r.failGuestSyscall(c, 2); err != nil { // ENOENT: filesystem is not mounted
 				return fmt.Errorf("open(%q): %w", path, err)
 			}
@@ -3841,12 +3856,14 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		fd := int(int32(x0))
 		file, open := r.fileDescriptors[fd]
 		if !open {
+			r.recordGuestDiagnostic(fmt.Sprintf("ioctl fd=%d request=%#x result=-EBADF", fd, x1))
 			if err := r.failGuestSyscall(c, 9); err != nil { // EBADF
 				return fmt.Errorf("ioctl(%d): %w", fd, err)
 			}
 			break
 		}
 		if file.pty == nil {
+			r.recordGuestDiagnostic(fmt.Sprintf("ioctl fd=%d request=%#x kind=%q result=-ENOTTY", fd, x1, file.kind))
 			if err := r.failGuestSyscall(c, 25); err != nil { // ENOTTY
 				return fmt.Errorf("ioctl(%d, %#x): %w", fd, x1, err)
 			}

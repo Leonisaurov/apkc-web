@@ -110,6 +110,9 @@ func (r *Guest) writeJNIFailureDetails(w io.Writer) {
 		return s
 	}
 	fmt.Fprintf(w, "JNI-LOCATION pc=%#x image=%q lr=%#x image=%q\n", r.cpu.PC, r.jniFailureLocation(r.cpu.PC), r.cpu.X[30], r.jniFailureLocation(r.cpu.X[30]))
+	fmt.Fprintf(w, "JNI-REGISTERS x0=%#x x1=%#x x2=%#x x3=%#x x4=%#x fp=%#x sp=%#x\n",
+		r.cpu.X[0], r.cpu.X[1], r.cpu.X[2], r.cpu.X[3], r.cpu.X[4], r.cpu.X[29], r.cpu.SP)
+	r.writeJNIFrameChain(w)
 	if e := r.guestProcessState.FailedSyscall; e.Errno != 0 {
 		fmt.Fprintf(w, "JNI-LAST-SYSCALL number=%d errno=%d path=%q\n", e.Number, e.Errno, clip(e.Path, 512))
 	}
@@ -122,11 +125,46 @@ func (r *Guest) writeJNIFailureDetails(w io.Writer) {
 		}
 		fmt.Fprintf(w, "JNI-GUEST-STDERR %q\n", string(b))
 	}
+	startDiagnostics := len(r.guestDiagnostics) - 32
+	if startDiagnostics < 0 {
+		startDiagnostics = 0
+	}
+	for _, diagnostic := range r.guestDiagnostics[startDiagnostics:] {
+		fmt.Fprintf(w, "JNI-GUEST-DIAG %q\n", clip(diagnostic, 512))
+	}
 	start := len(r.logs) - 16
 	if start < 0 {
 		start = 0
 	}
 	for _, e := range r.logs[start:] {
 		fmt.Fprintf(w, "JNI-GUEST-LOG priority=%d tag=%q format-only=%q\n", e.Priority, clip(e.Tag, 128), clip(e.Format, 512))
+	}
+}
+
+// writeJNIFrameChain follows bounded AArch64 frame records in guest memory.
+// It never reads host memory and stops on malformed, non-monotonic, or unmapped links.
+func (r *Guest) writeJNIFrameChain(w io.Writer) {
+	if r == nil || r.cpu == nil || r.cpu.Memory == nil {
+		return
+	}
+	fp := r.cpu.X[29]
+	for depth := 0; depth < 12; depth++ {
+		if fp == 0 || fp&15 != 0 {
+			return
+		}
+		previous, err := r.cpu.Memory.ReadUint(fp, 8)
+		if err != nil {
+			return
+		}
+		lr, err := r.cpu.Memory.ReadUint(fp+8, 8)
+		if err != nil || lr == 0 {
+			return
+		}
+		fmt.Fprintf(w, "JNI-FRAME depth=%d fp=%#x lr=%#x image=%q\n",
+			depth, fp, lr, r.jniFailureLocation(lr))
+		if previous <= fp || previous-fp > 1<<20 {
+			return
+		}
+		fp = previous
 	}
 }
