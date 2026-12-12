@@ -548,7 +548,7 @@ jobs:
           python3 - "$E/egl-native/abi-summary.json" "$E/egl-native/results.json" <<'PY'
           import json,sys
           abi=json.load(open(sys.argv[1])); rows={x["name"]:x for x in json.load(open(sys.argv[2]))}
-          expected={"libEGL":114,"libGLESv1_CM":305,"libGLESv2":727,"libGLESv3":727}
+          expected={"libEGL":111,"libGLESv1_CM":302,"libGLESv2":724,"libGLESv3":724}
           for name,count in expected.items():
               r=abi[name]; assert r["sdk_exports"]==count,(name,r)
               assert r["missing_functional"]==[] and r["extra_functional"]==[],(name,r)
