@@ -142,7 +142,13 @@ jobs:
           set -o pipefail
           cd apkc
           go test -count=1 -v ./nativearm64 | tee ../evidence/native.log
-          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestN5|TestN6|TestN7|TestN8|TestN9|TestN10|TestN11|TestN12|TestN13|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
+          env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" GOROOT="$(go env GOROOT)" GOPATH="$(go env GOPATH)" GOCACHE="$(go env GOCACHE)" \
+  APKC_LARGE_ELF_FIXTURE="$APKC_LARGE_ELF_FIXTURE" APKC_N2_FIXTURES="$APKC_N2_FIXTURES" APKC_N3_FIXTURES="$APKC_N3_FIXTURES" \
+  APKC_ANDROID_BIONIC_LIBC_FIXTURE="$APKC_ANDROID_BIONIC_LIBC_FIXTURE" APKC_N3_LIBM_FIXTURE="$APKC_N3_LIBM_FIXTURE" \
+  APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE="$APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE" APKC_TERMUX_ELF_FIXTURE="$APKC_TERMUX_ELF_FIXTURE" \
+  APKC_N4_FIXTURES="$APKC_N4_FIXTURES" APKC_N5_FIXTURES="$APKC_N5_FIXTURES" APKC_N6_FIXTURES="$APKC_N6_FIXTURES" \
+  APKC_N7_FIXTURES="$APKC_N7_FIXTURES" APKC_N8_FIXTURES="$APKC_N8_FIXTURES" APKC_N10_FIXTURE="$APKC_N10_FIXTURE" \
+  GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestN5|TestN6|TestN7|TestN8|TestN9|TestN10|TestN11|TestN12|TestN13|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
           go test -count=1 -v -run '^(TestN1NativeAPK|TestN5ROMReadlink)' . | tee ../evidence/extraction.log
       - name: Actual guest EGL frame (Mesa laboratory only)
         run: |
@@ -190,7 +196,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n12-evidence
+          name: aosp-l66-n135-native-evidence
           path: evidence/
   system-image:
     runs-on: ubuntu-latest
