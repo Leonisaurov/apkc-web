@@ -5,7 +5,20 @@ import os,pathlib,subprocess,shutil,json,shlex,hashlib,re
 T=pathlib.Path(os.environ["T"]); E=pathlib.Path(os.environ["E"])/"crt-l64"; E.mkdir(exist_ok=True)
 B=pathlib.Path(os.environ["B"]); N=pathlib.Path(os.environ["N"]); F=T/"free-root/system/lib64"; O=T/"root/system/lib64"
 CC=str(N/"aarch64-linux-android26-clang"); CXX=CC+"++"
-assert subprocess.check_output(["git","-C",str(B),"rev-parse","HEAD"],text=True).strip()=="f711b078b9656f7fdbb52a046a7f992a450e8fa13"
+expected="f711b078b9656f7dbb52a046a7f992a450e8fa13"
+record=pathlib.Path(os.environ["E"])
+actual=subprocess.check_output(["git","-C",str(B),"rev-parse","HEAD"],text=True).strip()
+(E/"source-head.txt").write_text("actual="+actual+"\nexpected="+expected+"\n")
+assert (record/"bionic-commit.txt").read_text().strip()==expected
+# The earlier build can modify the source checkout. Verify the exact original
+# tracked blob for every CRT source and its build definition, not merely the directory.
+index={}
+for line in (record/"bionic-git-index.txt").read_text().splitlines():
+    meta,p=line.split("\t",1);index[p]=meta.split()[1]
+for p in ["libc/Android.bp",*["libc/arch-common/bionic/"+s for s in ("crtbegin_so.c","crtbrand.S","crtend_so.S")]]:
+    actual_blob=subprocess.check_output(["git","-C",str(B),"hash-object",str(B/p)],text=True).strip()
+    assert actual_blob==index[p],(p,actual_blob,index[p])
+
 def run(cmd,log):
     p=subprocess.run(list(map(str,cmd)),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
     log.write_text(shlex.join(list(map(str,cmd)))+"\n"+p.stdout);return p.returncode
