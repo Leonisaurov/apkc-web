@@ -50,6 +50,7 @@ specs=[
  ("libusbhost",S/"libusbhost",lambda:mk_literal(S/"libusbhost","libusbhost",["usbhost.c"]),cxx+["libcutils","liblog"],["-DUSE_LIBLOG","-I"+str(S/"libusbhost/include")]),
  ("libdebuggerd_client",S/"debuggerd",lambda:bp_literal(S/"debuggerd","libdebuggerd_client",["client/debuggerd_client.cpp","util.cpp"]),cxx+["libbase","libcutils"],["-I"+str(S/"debuggerd"),"-I"+str(S/"debuggerd/include")]),
  ("libnativehelper",H,lambda:nativehelper_sources(),cxx+["liblog"],["-fvisibility=protected","-I"+str(H/"include"),"-I"+str(H/"include/nativehelper"),"-I"+str(H/"platform_include")]),
+ ("libnativebridge",S/"libnativebridge",lambda:bp_literal(S/"libnativebridge","libnativebridge",["native_bridge.cc"]),cxx+["liblog"],["-fvisibility=protected","-I"+str(S/"libnativebridge/include")]),
  ("libnativeloader",S/"libnativeloader",lambda:bp_literal(S/"libnativeloader","libnativeloader",["native_loader.cpp"]),cxx+["libnativehelper","libnativebridge","liblog","libcutils","libbase"],["-fvisibility=hidden","-I"+str(S/"libnativeloader/include"),"-I"+str(S/"libnativebridge/include")]),
 ]
 results=[]
