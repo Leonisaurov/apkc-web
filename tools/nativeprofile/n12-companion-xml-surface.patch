@@ -29,7 +29,7 @@
  	if tipo == "TableRow" {
  		n.declAncho = medidaMatch
  		n.orientacion = "horizontal"
-@@ -6764,3 +6770,52 @@
+@@ -6764,3 +6770,59 @@
  	// Explicit CLI laboratory trace is independent of the bounded UI warnings.
  	fmt.Fprintf(os.Stderr, "JNI-TRACE %s.%s%s %s steps=%d%s\n", method.Class, method.Name, method.Signature, status, steps, result)
  }
@@ -82,19 +82,24 @@
 +	walk(root, true)
 +	return m.syncSurfacesN12(measured)
 +}
++
++// Keep host diagnostic output behind the existing laboratory consent boundary.
++func (m *maquinaDalvik) observeSurfaceDiagnosticN12(text string) {
++	if m.JNIExecutionDiagnosticsEnabled() && (strings.Contains(text, "la tarea de Thread.start falló") || strings.Contains(text, "EGL") || strings.Contains(text, "SurfaceHolder")) {
++		fmt.Fprintln(os.Stderr, "SURFACE-DIAG", text)
++	}
++}
 --- a/previewinterprete.go
 +++ b/previewinterprete.go
-@@ -3811,6 +3811,9 @@
+@@ -3811,6 +3811,7 @@
  		}
  		return false
  	}
-+	if os.Getenv("APKC_JNI_DIAGNOSTICS") == "1" && (strings.Contains(texto, "la tarea de Thread.start falló") || strings.Contains(texto, "EGL") || strings.Contains(texto, "SurfaceHolder")) {
-+		fmt.Fprintln(os.Stderr, "SURFACE-DIAG", texto)
-+	}
++	m.observeSurfaceDiagnosticN12(texto)
  	if len(m.avisos) >= avisosMaximos {
  		// marcar también aquí: un aviso distinto que no cupo sigue siendo un aviso YA VISTO. Sin
  		// esto, cada repetición suya volvía a entrar por el recorte y contaba como uno nuevo.
-@@ -18818,7 +18821,7 @@
+@@ -18818,7 +18819,7 @@
  				}
  				restaura(hijo)
  				// El tamaño de SurfaceView sale del LayoutParams que recibió addView.
