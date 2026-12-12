@@ -2,6 +2,7 @@ package nativearm64
 
 import (
 	"fmt"
+	"io"
 	"os"
 )
 
@@ -74,6 +75,7 @@ func (r *Guest) observeJNIExecution(entry uint64, value uint64, err error) {
 	observer.ObserveJNIExecution(method, r.cpu.Steps, status, boolean)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "JNI-FAIL %s.%s%s: %v\n", method.Class, method.Name, method.Signature, err)
+		r.writeJNIFailureDetails(os.Stderr)
 	}
 	if s := &r.threads; s.created > 0 {
 		fmt.Fprintf(os.Stderr, "JNI-THREADS created=%d executed=%d exited=%d switches=%d waits=%d wakes=%d live=%d\n", s.created, s.executed, s.exited, s.switches, s.waits, s.wakes, len(s.workers))
@@ -81,5 +83,50 @@ func (r *Guest) observeJNIExecution(entry uint64, value uint64, err error) {
 		for _, t := range s.workers {
 			fmt.Fprintf(os.Stderr, "JNI-THREAD-WORKER id=%#x pc=%#x state=%d wait=%q steps=%d\n", t.id, t.cpu.PC, t.state, t.wait.kind, t.cpu.Steps)
 		}
+	}
+}
+
+// Resolve an address against the loaded guest images, not the host address space.
+func (r *Guest) jniFailureLocation(address uint64) string {
+	for name, img := range r.loaded {
+		if img == nil || address < img.Base {
+			continue
+		}
+		offset := address - img.Base
+		if offset >= img.MinVAddr && offset < img.MaxVAddr {
+			return fmt.Sprintf("%s+%#x", name, offset)
+		}
+	}
+	return "unmapped-image"
+}
+
+// Called only on an opted-in JNI failure. These are bounded, quoted guest
+// diagnostic records; no variadic format arguments or host data are read.
+func (r *Guest) writeJNIFailureDetails(w io.Writer) {
+	clip := func(s string, limit int) string {
+		if len(s) > limit {
+			return s[:limit] + "..."
+		}
+		return s
+	}
+	fmt.Fprintf(w, "JNI-LOCATION pc=%#x image=%q lr=%#x image=%q\n", r.cpu.PC, r.jniFailureLocation(r.cpu.PC), r.cpu.X[30], r.jniFailureLocation(r.cpu.X[30]))
+	if e := r.guestProcessState.FailedSyscall; e.Errno != 0 {
+		fmt.Fprintf(w, "JNI-LAST-SYSCALL number=%d errno=%d path=%q\n", e.Number, e.Errno, clip(e.Path, 512))
+	}
+	if r.dlopenError != "" {
+		fmt.Fprintf(w, "JNI-LAST-DLERROR %q\n", clip(r.dlopenError, 512))
+	}
+	if b := r.guestProcessState.Stderr; len(b) != 0 {
+		if len(b) > 1024 {
+			b = b[len(b)-1024:]
+		}
+		fmt.Fprintf(w, "JNI-GUEST-STDERR %q\n", string(b))
+	}
+	start := len(r.logs) - 16
+	if start < 0 {
+		start = 0
+	}
+	for _, e := range r.logs[start:] {
+		fmt.Fprintf(w, "JNI-GUEST-LOG priority=%d tag=%q format-only=%q\n", e.Priority, clip(e.Tag, 128), clip(e.Format, 512))
 	}
 }
