@@ -1,6 +1,9 @@
 package nativearm64
 
-import "fmt"
+import (
+	"fmt"
+	"math/bits"
+)
 
 // AdvSIMD modified-immediate logical forms. Only odd cmodes below 12
 // encode read-modify-write ORR/BIC, other forms are handled by MOVI/MVNI/FMOV.
@@ -41,6 +44,45 @@ func (c *CPU) execSIMDImmediateLogic(w uint32, rd int) (bool, error) {
 // Integer lane arithmetic and comparisons. The encoding mask excludes scalar,
 // widening and saturating instructions, whose semantics are different.
 func (c *CPU) execSIMDInteger(w uint32, rd, rn, rm int) (bool, error) {
+	// CNT counts set bits independently in each byte lane.
+	if w&0xbffffc00 == 0x0e205800 {
+		n := 8
+		if w&(1<<30) != 0 {
+			n = 16
+		}
+		src := c.V[rn]
+		var out Vector
+		for i := 0; i < n; i++ {
+			out[i] = byte(bits.OnesCount8(src[i]))
+		}
+		c.V[rd] = out
+		return true, nil
+	}
+	// Widening horizontal sum. Godot uses CNT + UADDLV for a 64-bit popcount.
+	formReduction := w & 0xbf3ffc00
+	if formReduction == 0x2e303800 || formReduction == 0x0e303800 {
+		width := 1 << ((w >> 22) & 3)
+		n := 8
+		if w&(1<<30) != 0 {
+			n = 16
+		}
+		if width == 8 || (width == 4 && n == 8) {
+			return true, fmt.Errorf("reserved ADDLV arrangement")
+		}
+		src := c.V[rn]
+		var sum uint64
+		for off := 0; off < n; off += width {
+			v := readVectorLane(src, off, width)
+			if formReduction == 0x0e303800 {
+				v = uint64(signExtend(v, uint(width*8)))
+			}
+			sum += v
+		}
+		var out Vector
+		writeVectorLane(&out, 0, width*2, sum)
+		c.V[rd] = out
+		return true, nil
+	}
 	// SSHLL/USHLL and upper-half variants, including SXTL/UXTL aliases.
 	// Each source lane is sign/zero extended before shifting into twice its width.
 	if w&0x9f80fc00 == 0x0f00a400 && w&0x00780000 != 0 {
