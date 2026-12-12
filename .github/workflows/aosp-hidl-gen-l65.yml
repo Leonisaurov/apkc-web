@@ -1,0 +1,130 @@
+name: AOSP L6.5 historical HIDL graphics and services generator
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-5]
+    paths: ['.github/workflows/aosp-hidl-gen-l65.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build actual Oreo hidl-gen and generate base and manager bindings
+        shell: bash
+        run: |
+          set -euxo pipefail
+          E="$PWD/hidl-gen-evidence"; T="$RUNNER_TEMP/hidl"; mkdir -p "$E" "$T"
+          echo "E=$E" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/system/tools/hidl "$T/gen"
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/system/libhidl "$T/libhidl"
+          test "$(git -C "$T/gen" rev-parse HEAD)" = bb165f573fa9e69ee9c517e9ccc7f93c816cc9ea
+          test "$(git -C "$T/libhidl" rev-parse HEAD)" = 9e74e9d823a701c87f2f7376e85463c2fee3a0b6
+          for n in gen libhidl; do
+            mkdir -p "$E/$n"
+            git -C "$T/$n" rev-parse HEAD > "$E/$n/commit.txt"
+            git -C "$T/$n" ls-files --stage > "$E/$n/index.txt"
+            (cd "$T/$n"; find . -type f \( -name Android.bp -o -name NOTICE -o -name LICENSE -o -name '*.hal' \) -not -path './.git/*' -exec cp --parents '{}' "$E/$n/" \;)
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bison flex libssl-dev android-libbase-dev android-liblog-dev android-libutils-dev gdb
+          dpkg-query -W bison flex libssl-dev android-libbase-dev android-liblog-dev android-libutils-dev g++ > "$E/host-packages.txt"
+          g++ --version > "$E/compiler.txt"
+          # Host-only dependencies, not Android runtime implementations. Record exact installed versions and ELF dependencies.
+          cd "$T/gen"
+          mkdir -p "$T/generated"
+          # C++ skeletons are intrinsically pure; modern Bison rejects the legacy directive.
+          grep -E '^%(skeleton|language|pure-parser)' hidl-gen_y.yy > "$E/grammar-config.txt"
+          grep -Eq '^%skeleton[[:space:]]+"(lalr1|glr)\.cc"|^%language[[:space:]]+"c\+\+"' hidl-gen_y.yy
+          test "$(grep -c '^%pure-parser[[:space:]]*$' hidl-gen_y.yy)" = 1
+          sed -i '/^%pure-parser[[:space:]]*$/d' hidl-gen_y.yy
+          git diff -- hidl-gen_y.yy > "$E/bison-compat.patch"
+          bison --defines="$T/generated/hidl-gen_y.h" -o "$T/generated/hidl-gen_y.cpp" hidl-gen_y.yy > "$E/bison.log" 2>&1
+          # The historical libc++ accepted const keys; std::set<FQName> also exposes immutable keys.
+          python3 - <<'PY'
+          import pathlib, re
+          changed=0
+          for p in pathlib.Path('.').rglob('*'):
+              if p.suffix not in ('.h','.cpp'): continue
+              s=p.read_text(); t,n=re.subn(r'\bstd::set<\s*const\s+FQName\s*>','std::set<FQName>',s)
+              if n:p.write_text(t);changed+=n
+          assert changed>0
+          p=pathlib.Path('hidl-gen_l.ll');s=p.read_text()
+          anchor='#include "hidl-gen_y.h"'
+          assert s.count(anchor)==1
+          # Flex's reentrant Bison bridge requires these names; they refer to the actual generated C++ parser types.
+          p.write_text(s.replace(anchor,anchor+'\n#ifndef YYSTYPE\n#define YYSTYPE yy::parser::semantic_type\n#endif\n#ifndef YYLTYPE\n#define YYLTYPE yy::parser::location_type\n#endif'))
+          PY
+          # FQName's namespace-scope regexes were initialized after gIBaseFqName in the monolithic host link.
+          # Function-local static construction preserves the exact patterns and removes cross-TU initialization order.
+          python3 - <<'PY'
+          import pathlib,re
+          p=pathlib.Path("utils/FQName.cpp")
+          s=p.read_text()
+          pattern=r'^static const std::regex (kRE(?:[1-8]|Ver))\((.*)\);$'
+          names=re.findall(pattern,s,re.M)
+          assert len(names)==9
+          s=re.sub(pattern,lambda m:"static const std::regex& "+m[1]+"() { static const std::regex value("+m[2]+"); return value; }",s,flags=re.M)
+          s,n=re.subn(r'(\bstd::regex_match\([^\n]*,\s*)(kRE(?:[1-8]|Ver))(\))',r'\1\2()\3',s)
+          assert n==9
+          p.write_text(s)
+          PY
+          # Calling a non-static member on nullptr is C++ UB even when its body tests this.
+          # The root interface has an empty supertype chain, not a synthetic parent.
+          python3 - <<'PY'
+          import pathlib,re
+          p=pathlib.Path("Interface.cpp")
+          s=p.read_text()
+          s,n=re.subn(r'return superType\(\)->typeChain\(\);[^\n]*', 'const Interface* parent = superType();\n    return parent == nullptr ? std::vector<const Interface*>() : parent->typeChain();',s)
+          assert n==1
+          p.write_text(s)
+          PY
+          git diff -- Interface.cpp > "$E/interface-null.patch"
+          git diff -- utils/FQName.cpp > "$E/fqname-init.patch"
+          git diff > "$E/host-compat.patch"
+          flex --header-file="$T/generated/hidl-gen_l.h" -o "$T/generated/hidl-gen_l.cpp" hidl-gen_l.ll > "$E/flex.log" 2>&1
+          files=(Annotation.cpp ArrayType.cpp CompoundType.cpp ConstantExpression.cpp DeathRecipientType.cpp EnumType.cpp HandleType.cpp HidlTypeAssertion.cpp Interface.cpp MemoryType.cpp Method.cpp NamedType.cpp PointerType.cpp FmqType.cpp RefType.cpp ScalarType.cpp Scope.cpp StringType.cpp Type.cpp TypeDef.cpp VectorType.cpp Coordinator.cpp generateCpp.cpp generateCppImpl.cpp generateJava.cpp generateVts.cpp AST.cpp Hash.cpp main.cpp utils/FQName.cpp utils/Formatter.cpp utils/StringHelper.cpp "$T/generated/hidl-gen_y.cpp" "$T/generated/hidl-gen_l.cpp")
+          printf '%s\n' "${files[@]}" > "$E/sources.txt"
+          /usr/bin/time -v -o "$E/build.time" g++ -std=gnu++17 -include algorithm -include cstdint -include functional -include cstring -O1 -g -I. -I"$T/generated" -Iinclude_hash -Iinclude_hash/hidl-hash -Iutils/include -Iutils/include/hidl-util -I/usr/include/android "${files[@]}" -L/usr/lib/x86_64-linux-gnu/android -Wl,-rpath,/usr/lib/x86_64-linux-gnu/android -Wl,--no-undefined -lbase -llog -lutils -lcrypto -lssl -pthread -o "$T/hidl-gen" > "$E/build.log" 2>&1
+          sha256sum "$T/hidl-gen" > "$E/hidl-gen.sha256"
+          ldd "$T/hidl-gen" > "$E/host-ldd.txt"
+          "$T/hidl-gen" -h > "$E/help.txt" 2>&1 || true
+          # Retain exact implementation for diagnosing old parser assumptions.
+          cp utils/FQName.cpp Interface.cpp main.cpp Coordinator.cpp "$E/"
+          find utils -name FQName.h -exec cp {} "$E/" \;
+          nl -ba utils/FQName.cpp | sed -n '230,285p'
+          git diff > "$E/host-compat.patch"
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/hardware/interfaces "$T/interfaces"
+          test "$(git -C "$T/interfaces" rev-parse HEAD)" = 92fc53371e9160bcc09eb1af4fe71c4309f5ed91
+          mkdir -p "$T/tree/system/libhidl" "$T/tree/hardware" "$E/generated" "$E/interfaces"
+          ln -s "$T/libhidl/transport" "$T/tree/system/libhidl/transport"
+          ln -s "$T/interfaces" "$T/tree/hardware/interfaces"
+          git -C "$T/interfaces" ls-files --stage > "$E/interfaces/index.txt"
+          git -C "$T/interfaces" rev-parse HEAD > "$E/interfaces/commit.txt"
+          (cd "$T/interfaces"; find . -type f \( -name Android.bp -o -name '*.hal' -o -name NOTICE -o -name LICENSE \) -not -path './.git/*' -exec cp --parents '{}' "$E/interfaces/" \;)
+          cd "$T/tree"
+          ulimit -c 0
+          roots=(-r android.hidl:system/libhidl/transport -r android.hardware:hardware/interfaces)
+          packages=(android.hidl.base@1.0 android.hidl.manager@1.0 android.hardware.graphics.common@1.0 android.hardware.configstore@1.0 android.hidl.token@1.0 android.hidl.memory@1.0)
+          set +e
+          for pkg in "${packages[@]}"; do
+            for lang in c++-sources c++-headers; do
+              "$T/hidl-gen" -o "$E/generated" -L "$lang" "${roots[@]}" "$pkg" > "$E/$pkg.$lang.log" 2>&1
+              rc=$?
+              printf '%s %s %s\n' "$pkg" "$lang" "$rc" >> "$E/generation-status.txt"
+            done
+          done
+          set -e
+          cat "$E/generation-status.txt"
+          (cd "$E/generated"; find . -type f -print0 | sort -z | xargs -0 -r sha256sum) > "$E/generated.sha256"
+          test -s "$E/generated.sha256"
+          awk '$3 != 0 { bad=1 } END {exit bad}' "$E/generation-status.txt"
+          if "$T/hidl-gen" -o "$E/invalid" -L c++-headers "${roots[@]}" 'android.hidl.base@x.0' > "$E/negative-fqname.log" 2>&1; then exit 1; fi
+          echo PASS > "$E/status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hidl-gen-l65
+          path: hidl-gen-evidence/
