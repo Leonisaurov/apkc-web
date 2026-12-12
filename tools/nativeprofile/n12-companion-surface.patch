@@ -1,0 +1,323 @@
+--- a/previewinterprete.go
++++ b/previewinterprete.go
+@@ -1663,6 +1663,8 @@
+ 	// choreographer conserva la instancia del callback de frame del perfil. Sus cuadros entran en
+ 	// la misma cola de tiempo lógico que los Handler; no hay reloj ni pantalla del host.
+ 	choreographer *objetoDalvik
++	// N12: superficies con identidad por vista, solo adjuntas por el layout.
++	surfaceHoldersN12 []*objetoDalvik
+ 	// wallpaperVisible es el estado de visibilidad que informa el perfil al WallpaperService. No hay
+ 	// una pantalla ni un Surface real; por defecto el servicio empieza oculto.
+ 	wallpaperVisible bool
+@@ -6847,6 +6849,9 @@
+ 	if err := m.cicloDe("onStop", "()V"); err != nil {
+ 		m.avisa("onStop de %s falló: %v", claseCorta(m.claseActividad()), err)
+ 	}
++	if err := m.syncSurfacesN12(nil); err != nil {
++		m.avisa("surfaceDestroyed: %v", err)
++	}
+ 	m.arrancada = false
+ }
+ 
+@@ -14823,6 +14828,9 @@
+ 			"Landroid/widget/CompoundButton;", "Landroid/widget/CheckedTextView;")
+ 	}
+ 	obj, _ := receptor.(*objetoDalvik)
++	if v, ok, err := m.surfaceCallN12(obj, nombre, proto, vals); ok || err != nil {
++		return v, ok, err
++	}
+ 	if obj != nil && es("Landroid/view/MotionEvent;") && obj.campos["motion.actionD20"] != nil && len(vals) == 0 {
+ 		switch nombre {
+ 		case "getAction", "getActionMasked":
+@@ -18809,6 +18817,12 @@
+ 					return nil, true, nuevaExcepcion("Ljava/lang/IllegalStateException;", "child already has a parent")
+ 				}
+ 				restaura(hijo)
++				// El tamaño de SurfaceView sale del LayoutParams que recibió addView.
++				if hijo.campos["n12.holder"] != nil && strings.HasSuffix(proto, "Landroid/view/ViewGroup$LayoutParams;)V") {
++					if params, ok := vals[len(vals)-1].(*objetoDalvik); ok && params != nil {
++						hijo.campos["vista.layoutParams"] = params
++					}
++				}
+ 				hijo.campos[clavePadreVista] = obj
+ 				obj.hijosCodigo = slices.Insert(obj.hijosCodigo, idx, hijo)
+ 				if hijo.id != 0 {
+@@ -27376,3 +27390,160 @@
+ 	}
+ 	return makeObj(anim+"AnimatedContentScopeImpl;", "("+anim+"AnimatedVisibilityScope;)V", []any{delegate}, []string{anim + "AnimatedVisibilityScope;"})
+ }
++
++// N12: el puente de superficie no crea un contexto EGL ni un fotograma por
++// sí solo. El holder y la ventana tienen identidad estable; únicamente el
++// layout adjunta una superficie a la ventana lógica de la actividad.
++func (m *maquinaDalvik) holderN12(view *objetoDalvik) *objetoDalvik {
++	if view.campos == nil {
++		view.campos = map[string]any{}
++	}
++	if holder, ok := view.campos["n12.holder"].(*objetoDalvik); ok {
++		return holder
++	}
++	surface := new(nativearm64.RenderSurface)
++	window := &objetoDalvik{clase: "Landroid/view/Surface;", campos: map[string]any{"n12.surface": surface}}
++	holder := &objetoDalvik{clase: "Landroid/view/SurfaceHolder;", campos: map[string]any{"n12.surface": surface, "n12.window": window, "n12.view": view, "n12.format": int32(-1)}}
++	view.campos["n12.holder"] = holder
++	m.surfaceHoldersN12 = append(m.surfaceHoldersN12, holder)
++	return holder
++}
++
++func (m *maquinaDalvik) surfaceCallN12(obj *objetoDalvik, n, p string, a []any) (any, bool, error) {
++	if obj == nil {
++		return nil, false, nil
++	}
++	if n == "getHolder" && p == "()Landroid/view/SurfaceHolder;" && len(a) == 0 && m.esDe(obj, "Landroid/view/SurfaceView;") {
++		return m.holderN12(obj), true, nil
++	}
++	surface, ok := obj.campos["n12.surface"].(*nativearm64.RenderSurface)
++	if !ok || surface == nil {
++		return nil, false, nil
++	}
++	if obj.clase == "Landroid/view/Surface;" && n == "isValid" && p == "()Z" && len(a) == 0 {
++		return boolAInt(surface.State().Attached), true, nil
++	}
++	if obj.clase != "Landroid/view/SurfaceHolder;" {
++		return nil, false, nil
++	}
++	st := surface.State()
++	switch n + p {
++	case "getSurface()Landroid/view/Surface;":
++		return obj.campos["n12.window"], true, nil
++	case "getSurfaceFrame()Landroid/graphics/Rect;":
++		return &objetoDalvik{clase: "Landroid/graphics/Rect;", campos: map[string]any{"Landroid/graphics/Rect;.left": int32(0), "Landroid/graphics/Rect;.top": int32(0), "Landroid/graphics/Rect;.right": int32(st.Width), "Landroid/graphics/Rect;.bottom": int32(st.Height)}}, true, nil
++	case "isCreating()Z":
++		return boolAInt(obj.campos["n12.creating"] == true), true, nil
++	case "setFormat(I)V":
++		if len(a) != 1 {
++			break
++		}
++		v, e := aInt32(a[0])
++		if e != nil {
++			return nil, true, e
++		}
++		obj.campos["n12.format"] = v
++		return nil, true, nil
++	case "setFixedSize(II)V":
++		if len(a) != 2 {
++			break
++		}
++		w, e := aInt32(a[0])
++		if e != nil {
++			return nil, true, e
++		}
++		h, e := aInt32(a[1])
++		if e != nil {
++			return nil, true, e
++		}
++		if w <= 0 || h <= 0 || int64(w)*int64(h) > nativearm64.MaxRenderPixels {
++			return nil, true, nuevaExcepcion("Ljava/lang/IllegalArgumentException;", "surface size %dx%d", w, h)
++		}
++		obj.campos["n12.fixed"] = [2]int{int(w), int(h)}
++		return nil, true, nil
++	case "setSizeFromLayout()V":
++		delete(obj.campos, "n12.fixed")
++		return nil, true, nil
++	case "setKeepScreenOn(Z)V":
++		if len(a) != 1 {
++			break
++		}
++		obj.campos["n12.keepScreenOn"] = boolDe(a[0])
++		return nil, true, nil
++	case "setType(I)V":
++		// Deprecated SurfaceHolder setting; Android ignores the surface type.
++		if len(a) == 1 {
++			return nil, true, nil
++		}
++	}
++	return nil, false, nil
++}
++
++// Callbacks run in the actual DEX implementation, not in an app-specific
++// substitute. Snapshot the list because callbacks may unregister themselves.
++func (m *maquinaDalvik) surfaceCallbackN12(holder *objetoDalvik, n, p string, args []any, types []string) error {
++	callbacks, _ := holder.campos["surface.callbacks"].([]*objetoDalvik)
++	for _, cb := range append([]*objetoDalvik(nil), callbacks...) {
++		desc := cb.clase
++		if cb.claseConcreta != "" {
++			desc = cb.claseConcreta
++		}
++		met := m.buscaMetodo(desc, n, p)
++		if met == nil {
++			return fmt.Errorf("SurfaceHolder callback %s.%s%s has no DEX body", desc, n, p)
++		}
++		if _, e := m.ejecutaCuerpo(desc, met, append([]any{cb, holder}, args...), append([]string{desc, "Landroid/view/SurfaceHolder;"}, types...)); e != nil {
++			return fmt.Errorf("SurfaceHolder %s: %w", n, e)
++		}
++	}
++	return nil
++}
++
++// measured contains the visible SurfaceView instances actually in the current
++// view tree, with dimensions in pixels. A holder registered but never measured
++// stays invalid. A lost or hidden view destroys its surface once.
++func (m *maquinaDalvik) syncSurfacesN12(measured map[*objetoDalvik][2]int) error {
++	for _, holder := range m.surfaceHoldersN12 {
++		view := holder.campos["n12.view"].(*objetoDalvik)
++		s := holder.campos["n12.surface"].(*nativearm64.RenderSurface)
++		old := s.State()
++		sz, visible := measured[view]
++		if !visible || sz[0] <= 0 || sz[1] <= 0 {
++			if old.Attached {
++				err := m.surfaceCallbackN12(holder, "surfaceDestroyed", "(Landroid/view/SurfaceHolder;)V", nil, nil)
++				s.Detach()
++				delete(holder.campos, "n12.deliveredFormat")
++				if err != nil {
++					return err
++				}
++			}
++			continue
++		}
++		if fixed, ok := holder.campos["n12.fixed"].([2]int); ok {
++			sz = fixed
++		}
++		if err := s.Attach(sz[0], sz[1]); err != nil {
++			return err
++		}
++		f := holder.campos["n12.format"].(int32)
++		if f == -1 {
++			f = 4
++		} // default opaque RGB_565, matching SurfaceView's default request
++		if !old.Attached {
++			holder.campos["n12.creating"] = true
++			err := m.surfaceCallbackN12(holder, "surfaceCreated", "(Landroid/view/SurfaceHolder;)V", nil, nil)
++			delete(holder.campos, "n12.creating")
++			if err != nil {
++				s.Detach()
++				return err
++			}
++		}
++		if !old.Attached || old.Width != sz[0] || old.Height != sz[1] || holder.campos["n12.deliveredFormat"] != f {
++			if err := m.surfaceCallbackN12(holder, "surfaceChanged", "(Landroid/view/SurfaceHolder;III)V", []any{f, int32(sz[0]), int32(sz[1])}, []string{"I", "I", "I"}); err != nil {
++				return err
++			}
++			holder.campos["n12.deliveredFormat"] = f
++		}
++	}
++	return nil
++}
+--- a/preview.go
++++ b/preview.go
+@@ -4090,6 +4090,23 @@
+ 	raiz.declAncho = medidaMatch
+ 	raiz.declAlto = medidaMatch
+ 	coloca(raiz, 0, 0, dpPantallaAncho, dpPantallaAlto)
++	if m.arrancada && len(m.surfaceHoldersN12) > 0 {
++		measured := map[*objetoDalvik][2]int{}
++		var measure func(*nodoVista, bool)
++		measure = func(n *nodoVista, parentVisible bool) {
++			visible := parentVisible && n.Visible && n.visibilidad == vistaVisible
++			if visible {
++				measured[objetos[n]] = [2]int{n.Rect.Ancho * dpiPantalla / 160, n.Rect.Alto * dpiPantalla / 160}
++			}
++			for _, h := range n.Hijos {
++				measure(h, visible)
++			}
++		}
++		measure(raiz, true)
++		if e := m.syncSurfacesN12(measured); e != nil {
++			modelo.Ejecucion.falla(e)
++		}
++	}
+ 	var dibuja func(*nodoVista)
+ 	dibuja = func(n *nodoVista) {
+ 		if !n.Visible {
+@@ -6607,6 +6624,7 @@
+ 	}
+ 	return len(pending) > 0, nil
+ }
++
+ // InvokeJNIClassLoaderMethod bridges the two class-loader callbacks used by native
+ // engines to the existing DEX reflection implementation. It never loads host code.
+ func (m *maquinaDalvik) InvokeJNIClassLoaderMethod(owner, name, signature string, receiver any, args []any) (any, bool, error) {
+--- a/preview_native_test.go
++++ b/preview_native_test.go
+@@ -7294,3 +7294,81 @@
+ 		t.Fatal("lost JNI String identity")
+ 	}
+ }
++
++func TestN12SurfaceHolderMeasuredCallbacks(t *testing.T) {
++	const owner = "Lfixture/Surface;"
++	const hdesc = "Landroid/view/SurfaceHolder;"
++	const sd = "Landroid/view/Surface;"
++	// These actual DEX bodies write their arguments into the receiver fields.
++	fields := []dexField{{owner: owner, name: "created", typeOf: "I"}, {owner: owner, name: "width", typeOf: "I"}, {owner: owner, name: "height", typeOf: "I"}, {owner: owner, name: "destroyed", typeOf: "I"}}
++	d := &dexFile{fields: fields}
++	method := func(name, proto string, regs, in uint32, ins []uint16) *metodoDalvik {
++		return &metodoDalvik{nombre: name, proto: proto, retorno: "V", acceso: 1, item: &codeItem{registersSize: regs, insSize: in, insnsSize: uint32(len(ins)), insns: ins}}
++	}
++	created := method("surfaceCreated", "("+hdesc+")V", 3, 2, []uint16{0x1012, 0x1059, 0, 0x000e})
++	changed := method("surfaceChanged", "("+hdesc+"III)V", 5, 5, []uint16{0x0359, 1, 0x0459, 2, 0x000e})
++	destroyed := method("surfaceDestroyed", "("+hdesc+")V", 3, 2, []uint16{0x1012, 0x1059, 3, 0x000e})
++	cl := &claseDalvik{nombre: owner, super: "Landroid/view/SurfaceView;", metodos: map[string]*metodoDalvik{created.nombre + created.proto: created, changed.nombre + changed.proto: changed, destroyed.nombre + destroyed.proto: destroyed}}
++	m := nuevaMaquina(&programaDalvik{dex: d, clases: map[string]*claseDalvik{owner: cl}}, nil)
++	view := &objetoDalvik{clase: owner, campos: map[string]any{}}
++	call := func(o *objetoDalvik, n, p string, a ...any) any {
++		t.Helper()
++		v, ok, e := m.intentaStub([]string{o.clase}, n, p, a, o)
++		if !ok || e != nil {
++			t.Fatalf("%s%s: handled=%v err=%v", n, p, ok, e)
++		}
++		return v
++	}
++	h := call(view, "getHolder", "()"+hdesc).(*objetoDalvik)
++	if call(view, "getHolder", "()"+hdesc) != h {
++		t.Fatal("unstable holder")
++	}
++	win := call(h, "getSurface", "()"+sd).(*objetoDalvik)
++	if call(h, "getSurface", "()"+sd) != win || call(win, "isValid", "()Z") != int32(0) {
++		t.Fatal("surface before layout")
++	}
++	cb := view
++	call(h, "addCallback", "(Landroid/view/SurfaceHolder$Callback;)V", cb)
++	call(h, "addCallback", "(Landroid/view/SurfaceHolder$Callback;)V", cb)
++	if len(h.campos["surface.callbacks"].([]*objetoDalvik)) != 1 {
++		t.Fatal("callback duplicated")
++	}
++	if e := m.syncSurfacesN12(nil); e != nil || view.campos[owner+".created"] != nil {
++		t.Fatal("premature callback", e)
++	}
++	if e := m.syncSurfacesN12(map[*objetoDalvik][2]int{view: {20, 30}}); e != nil {
++		t.Fatal(e)
++	}
++	if view.campos[owner+".created"] != int32(1) || view.campos[owner+".width"] != int32(20) || view.campos[owner+".height"] != int32(30) || call(win, "isValid", "()Z") != int32(1) {
++		t.Fatal(view.campos)
++	}
++	before := m.pasos
++	if e := m.syncSurfacesN12(map[*objetoDalvik][2]int{view: {20, 30}}); e != nil || m.pasos != before {
++		t.Fatal("duplicate callback", e)
++	}
++	call(h, "setFixedSize", "(II)V", int32(10), int32(12))
++	if e := m.syncSurfacesN12(map[*objetoDalvik][2]int{view: {20, 30}}); e != nil {
++		t.Fatal(e)
++	}
++	if view.campos[owner+".width"] != int32(10) || view.campos[owner+".height"] != int32(12) {
++		t.Fatal(view.campos)
++	}
++	if e := m.syncSurfacesN12(nil); e != nil {
++		t.Fatal(e)
++	}
++	if view.campos[owner+".destroyed"] != int32(1) || call(win, "isValid", "()Z") != int32(0) {
++		t.Fatal("destroy", view.campos)
++	}
++	before = m.pasos
++	if e := m.syncSurfacesN12(nil); e != nil || m.pasos != before {
++		t.Fatal("duplicate destruction", e)
++	}
++	call(h, "removeCallback", "(Landroid/view/SurfaceHolder$Callback;)V", cb)
++	if e := m.syncSurfacesN12(map[*objetoDalvik][2]int{view: {40, 50}}); e != nil || m.pasos != before {
++		t.Fatal("removed callback ran", e)
++	}
++	state, pixels := h.campos["n12.surface"].(*nativearm64.RenderSurface).Snapshot()
++	if !state.Attached || state.Sequence != 0 || len(pixels) != 0 {
++		t.Fatal("surface invented frame", state)
++	}
++}

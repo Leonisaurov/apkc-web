@@ -1,4 +1,4 @@
-name: Native ARM64 N11
+name: Native ARM64 N12
 on:
   push:
     branches: [chatgpt/native-n10-godot]
@@ -62,6 +62,8 @@ jobs:
           git -C emulator-n1 apply "$PWD/tools/nativeprofile/n11-companion-cwd.patch"
           git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n11-companion-callback.patch"
           git -C emulator-n1 apply "$PWD/tools/nativeprofile/n11-companion-callback.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n12-companion-surface.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n12-companion-surface.patch"
           sh tools/materializar-emulador.sh . emulator-n1
           mkdir -p studio/apkc-emulador evidence
           cp emulator-n1/rom.json studio/apkc-emulador/
@@ -122,7 +124,7 @@ jobs:
           set -o pipefail
           cd apkc
           go test -count=1 -v ./nativearm64 | tee ../evidence/native.log
-          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestN5|TestN6|TestN7|TestN8|TestN9|TestN10|TestN11|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestN5|TestN6|TestN7|TestN8|TestN9|TestN10|TestN11|TestN12|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
           go test -count=1 -v -run '^(TestN1NativeAPK|TestN5ROMReadlink)' . | tee ../evidence/extraction.log
       - name: Compile native and WASM
         run: |
@@ -163,7 +165,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n11-evidence
+          name: native-n12-evidence
           path: evidence/
   browser:
     runs-on: ubuntu-latest
@@ -210,6 +212,8 @@ jobs:
           git -C emulator-n1 apply "$PWD/tools/nativeprofile/n11-companion-cwd.patch"
           git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n11-companion-callback.patch"
           git -C emulator-n1 apply "$PWD/tools/nativeprofile/n11-companion-callback.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n12-companion-surface.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n12-companion-surface.patch"
           sh emulator-n1/laboratorio/preparar.sh "$PWD" "$PWD/dist"
           export ANDROID_HOME="$RUNNER_TEMP/apkc-sdk34"
           mkdir -p "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$RUNNER_TEMP/apkc-bt" evidence
@@ -238,7 +242,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n11-browser
+          name: native-n12-browser
           path: evidence/
   system-image:
     runs-on: ubuntu-latest
@@ -300,7 +304,7 @@ jobs:
           set -o pipefail
           cd apkc
           export APKC_ANDROID_BIONIC_LIBC_FIXTURE="$RUNNER_TEMP/api26/extracted/lib64/libc.so"
-          go test -count=1 -v -run '^(TestN7.*|TestN8.*|TestN9.*|TestN10.*|TestN11.*|TestN3ProfileFromSystemImage)$' ./nativearm64 | tee ../evidence/real-services.log
+          go test -count=1 -v -run '^(TestN7.*|TestN8.*|TestN9.*|TestN10.*|TestN11.*|TestN12.*|TestN3ProfileFromSystemImage)$' ./nativearm64 | tee ../evidence/real-services.log
       - name: Original Godot APK with full profile and D20
         run: |
           set -euo pipefail
@@ -324,6 +328,8 @@ jobs:
           git -C emulator-d16 apply "$PWD/tools/nativeprofile/n11-companion-cwd.patch"
           git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n11-companion-callback.patch"
           git -C emulator-d16 apply "$PWD/tools/nativeprofile/n11-companion-callback.patch"
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n12-companion-surface.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n12-companion-surface.patch"
           sh tools/materializar-emulador.sh . emulator-d16
           curl -fsSL --retry 3 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
           echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -
@@ -339,9 +345,9 @@ jobs:
           python3 -c 'import json; e=json.load(open("evidence/godot.json"))["ejecucion"]; assert any(x.get("biblioteca")=="libgodot_android.so" and x.get("estado")=="cargada" for x in e.get("intentosNativos",[])), "Godot native load regression"'
           python3 -c 'import pathlib,re; lines=pathlib.Path("evidence/godot.stderr").read_text().splitlines(); traces=[x for x in lines if x.startswith("JNI-TRACE ")]; print(*traces,sep="\n"); assert any(re.search(r"GodotLib\.initialize\(.*\)Z returned steps=[0-9]+ boolean=true$",x) for x in traces), "Godot initialize regression"' | tee evidence/godot-jni-calls.log
           python3 -c 'import pathlib,re; s=pathlib.Path("evidence/godot.stderr").read_text(); assert re.search(r"JNI-THREADS created=[1-9][0-9]* executed=[1-9][0-9]*",s), "No Godot guest thread executed"; print(*[l for l in s.splitlines() if l.startswith("JNI-THREADS")],sep="\n")' | tee evidence/godot-threads.log
-          python3 -c 'import pathlib,re,json; s=pathlib.Path("evidence/godot.stderr").read_text(); m=re.search(r"^JNI-TRACE .*GodotLib\.setup\(.*\)Z (returned|failed|exception) steps=([0-9]+)(?: boolean=(true|false))?$",s,re.M); assert m, "Godot setup trace missing"; e=json.load(open("evidence/godot.json"))["ejecucion"]; err=str(e.get("error","")); assert "worker syscall 167 not implemented" not in err and "unsupported AArch64 instruction FCSEL" not in err and "JNI string function expected java/lang/String, got java/lang/String" not in err and "unimplemented guest import "+chr(34)+"chdir"+chr(34) not in err and "el registro guarda *nativearm64.GuestString y se esperaba un long" not in err and "unsupported AArch64 instruction CNT" not in err and "unsupported AArch64 instruction UADDLV" not in err and "unterminated guest string at 0x13c0183b within 3 bytes" not in err, "Previously reached barrier regressed"; assert (m[1]=="returned" and m[3]=="true") or (m[1]=="failed" and int(m[2])>=24464411), "Setup regressed or returned false"; print("SETUP STATUS",m[1],"STEPS",m[2],"BOOLEAN",m[3])' | tee evidence/godot-setup-progress.log
+          python3 -c 'import pathlib,re,json; s=pathlib.Path("evidence/godot.stderr").read_text(); m=re.search(r"^JNI-TRACE .*GodotLib\.setup\(.*\)Z (returned|failed|exception) steps=([0-9]+)(?: boolean=(true|false))?$",s,re.M); assert m, "Godot setup trace missing"; e=json.load(open("evidence/godot.json"))["ejecucion"]; err=str(e.get("error","")); assert "worker syscall 167 not implemented" not in err and "unsupported AArch64 instruction FCSEL" not in err and "JNI string function expected java/lang/String, got java/lang/String" not in err and "unimplemented guest import "+chr(34)+"chdir"+chr(34) not in err and "el registro guarda *nativearm64.GuestString y se esperaba un long" not in err and "unsupported AArch64 instruction CNT" not in err and "unsupported AArch64 instruction UADDLV" not in err and "unterminated guest string at 0x13c0183b within 3 bytes" not in err, "Previously reached barrier regressed"; assert m[1]=="returned" and m[3]=="true", "Godot setup must return true"; assert "android.view.SurfaceHolder.addCallback sobre un objeto nulo" not in err, "SurfaceHolder regression"; print("SETUP STATUS",m[1],"STEPS",m[2],"BOOLEAN",m[3])' | tee evidence/godot-setup-progress.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-n11-system-image
+          name: native-n12-system-image
           path: evidence/
