@@ -39,7 +39,7 @@ def dyn(path):
  raw=subprocess.check_output(["readelf","--dyn-syms","--wide",str(path)],text=True);defs=set()
  for line in raw.splitlines():
   m=re.match(r'\s*\d+:\s+[0-9a-fA-F]+\s+\d+\s+\S+\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)',line)
-  if m and m.group(2)!="UND":defs.add(m.group(3).split("@",1)[0])
+  if m and m.group(3)!="UND":defs.add(m.group(4).split("@",1)[0])
  return defs
 sdk=dyn(A/"libnativebridge.so");candidate=dyn(out);metadata={"__bss_start","_edata","_end"}
 missing=sorted(sdk-candidate-metadata);extra=sorted(candidate-sdk)
