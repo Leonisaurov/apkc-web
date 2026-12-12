@@ -600,6 +600,9 @@ func (r *Guest) threadSyscall(c *CPU, immediate uint16) (bool, error) {
 		return false, nil
 	}
 	switch c.X[8] {
+	case linuxSysChdir, linuxSysGetcwd:
+		_, err := handleProcessSyscallWithFilesystem(c, &r.guestProcessState, r.workingDirectoryFS, "/")
+		return true, err
 	case 167: // prctl: preserve the existing main process handler for other options.
 		if c.X[0] == 15 || c.X[0] == 16 {
 			return true, r.threadPrctl(c)

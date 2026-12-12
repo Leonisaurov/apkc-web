@@ -931,7 +931,7 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 		stat, ok := filesystem.(VirtualStatFileSystem)
 		if !ok {
 			appendMissingProcessPath(result, resolvedPath)
-			cpu.X[0] = ^uint64(2) // -ENOENT
+			cpu.X[0] = ^uint64(1) // -ENOENT
 			return false, nil
 		}
 		info, err := stat.Stat(resolvedPath)

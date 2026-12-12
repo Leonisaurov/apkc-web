@@ -85,10 +85,15 @@ func (r *Guest) initializeBionicGuestState() error {
 	process := &LinkedProcess{Memory: r.memory, StackPointer: stackPointer, TLS: processTLSBase,
 		GuestUID: 10000, GuestGID: 10000, GuestPID: 1000, GuestPPID: 1,
 		WorkingDirectory: "/", linkOptions: ProcessLinkOptions{WorkingDirectory: "/"}}
-	result := &ProcessResult{WorkingDirectory: "/", GuestUID: 10000, GuestGID: 10000,
+	cwd := r.guestProcessState.WorkingDirectory
+	if cwd == "" {
+		cwd = "/"
+	}
+	r.guestProcessState = ProcessResult{WorkingDirectory: cwd, GuestUID: 10000, GuestGID: 10000,
 		GuestPID: 1000, GuestPPID: 1, clearTIDAddress: processThreadBase + processThreadTIDOffset,
 		signalStack: processSignalStack{sp: processAltSignalStackBase + processAltSignalStackGuard,
 			size: processAltSignalStackSize - processAltSignalStackGuard}}
+	result := &r.guestProcessState
 	ids := &guestProcessIDAllocator{next: 1001, count: 1}
 	r.cpu.linkedProcess = process
 	r.cpu.syscallHandler = func(cpu *CPU, immediate uint16) (bool, error) {

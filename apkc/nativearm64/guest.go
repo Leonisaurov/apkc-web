@@ -592,6 +592,8 @@ type Guest struct {
 	finiProgress          map[string]guestFiniProgress
 	libraryResolver       GuestLibraryResolver
 	systemProfile         *AndroidGuestSystemProfile
+	workingDirectoryFS    VirtualFileSystem
+	guestProcessState     ProcessResult
 	targetSDK             uint32
 	errnoAddress          uint64
 	bionicStackPointer    uint64
@@ -837,7 +839,7 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.GetFloatArrayRegion", "JNIEnv.SetFloatArrayRegion",
 		"pthread_getspecific", "pthread_key_create", "pthread_key_delete", "pthread_setspecific",
 		"dlopen", "dlsym", "dlclose", "dlerror",
-		"__errno", "__system_property_get", "atoi", "malloc", "free", "close", "ioctl", "read", "write", "waitpid", "fork", "strdup", "__open_2", "grantpt", "ptsname_r", "unlockpt", "__cxa_atexit",
+		"chdir", "__errno", "__system_property_get", "atoi", "malloc", "free", "close", "ioctl", "read", "write", "waitpid", "fork", "strdup", "__open_2", "grantpt", "ptsname_r", "unlockpt", "__cxa_atexit",
 		"__cxa_finalize", "__stack_chk_fail":
 		return true
 	default:
@@ -852,7 +854,7 @@ func deferredGuestImport(name string) bool {
 	switch name {
 	case "__google_potentially_blocking_region_begin",
 		"__google_potentially_blocking_region_end", "__register_atfork", "__sF", "_exit",
-		"abort", "asprintf", "chdir", "clearenv", "closedir", "dirfd",
+		"abort", "asprintf", "clearenv", "closedir", "dirfd",
 		"dl_iterate_phdr", "dup2", "execvp", "exit", "fflush", "fputc", "fputs",
 		"fwrite", "opendir", "perror", "putenv", "readdir",
 		"setsid", "sigfillset", "sigprocmask", "pthread_cond_destroy",
@@ -3517,6 +3519,8 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = uint64(len(value))
+	case "chdir":
+		return r.guestChdir(c)
 	case "__errno":
 		c.X[0] = r.threadErrno(c)
 	case "close":
