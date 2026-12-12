@@ -1919,19 +1919,18 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = uint64(len(value))
-	case "strcmp", "strncmp":
-		if name == "strncmp" && x2 == 0 {
-			c.X[0] = 0
-			return nil
+	case "strncmp":
+		limit, err := guestMemorySize(x2)
+		if err != nil {
+			return fmt.Errorf("guest strncmp: %w", err)
 		}
+		result, err := compareBoundedGuestStrings(c.Memory, x0, x1, limit)
+		if err != nil {
+			return err
+		}
+		c.X[0] = uint64(int64(result))
+	case "strcmp":
 		limit := int(probeHeapSize)
-		if name == "strncmp" {
-			var err error
-			limit, err = guestMemorySize(x2)
-			if err != nil {
-				return fmt.Errorf("guest strncmp: %w", err)
-			}
-		}
 		left, err := readCStringLimit(c.Memory, x0, limit)
 		if err != nil {
 			return err
@@ -4988,6 +4987,26 @@ func readCStringLimit(m *Memory, addr uint64, limit int) (string, error) {
 		data = append(data, byte(v))
 	}
 	return "", fmt.Errorf("unterminated guest string at %#x within %d bytes", addr, limit)
+}
+
+// strncmp compares at most n unsigned bytes. Neither argument needs a NUL
+// inside those n bytes, and a mismatch/NUL terminates the read immediately.
+// Keep strict readCStringLimit for APIs that actually require a C string.
+func compareBoundedGuestStrings(m *Memory, left, right uint64, n int) (int, error) {
+	for i := 0; i < n; i++ {
+		a, err := m.ReadUint(left+uint64(i), 1)
+		if err != nil {
+			return 0, fmt.Errorf("guest strncmp left byte %d: %w", i, err)
+		}
+		b, err := m.ReadUint(right+uint64(i), 1)
+		if err != nil {
+			return 0, fmt.Errorf("guest strncmp right byte %d: %w", i, err)
+		}
+		if a != b || a == 0 {
+			return int(a) - int(b), nil
+		}
+	}
+	return 0, nil
 }
 
 func compareGuestStrings(left, right string, limit int) int {
