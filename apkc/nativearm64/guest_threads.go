@@ -11,6 +11,8 @@ const (
 	guestThreadRegion    = uint64(0x80000000)
 	guestThreadStride    = uint64(0x200000)
 	guestThreadStackSize = uint64(1 << 20)
+	guestPthreadPageSize = uint64(4096)
+	guestPthreadStackMin = uint64(2 * 4096)
 )
 
 type guestThreadState uint8
@@ -35,6 +37,8 @@ type guestThreadWait struct {
 }
 type guestThread struct {
 	id, base, stack, result uint64
+	stackSize               uint64
+	mappedStack             bool
 	cpu                     *CPU
 	state                   guestThreadState
 	wait                    guestThreadWait
@@ -121,40 +125,179 @@ func (r *Guest) unblockThread(c *CPU) {
 		r.threadByID(r.threadID(c)).state = guestThreadReady
 	}
 }
+type guestPthreadAttributes struct {
+	flags        uint32
+	stackBase    uint64
+	stackSize    uint64
+	guardSize    uint64
+	schedPolicy  int32
+	schedPriority int32
+}
+
+const (
+	guestPthreadAttrDetached uint32 = 1 << 0
+	guestPthreadAttrUserStack uint32 = 1 << 1
+	guestPthreadAttrKnownFlags      = guestPthreadAttrDetached | guestPthreadAttrUserStack
+)
+
+func (r *Guest) readPthreadAttributes(address uint64) (guestPthreadAttributes, uint32) {
+	attributes := guestPthreadAttributes{
+		stackSize: guestThreadStackSize,
+		guardSize: guestPthreadPageSize,
+	}
+	if address == 0 {
+		return attributes, 0
+	}
+	if address&7 != 0 {
+		return guestPthreadAttributes{}, 14 // EFAULT
+	}
+	read := func(offset uint64, size int) (uint64, bool) {
+		value, err := r.memory.ReadUint(address+offset, size)
+		return value, err == nil
+	}
+	flags, ok := read(0, 4)
+	if !ok {
+		return guestPthreadAttributes{}, 14
+	}
+	stackBase, ok := read(8, 8)
+	if !ok {
+		return guestPthreadAttributes{}, 14
+	}
+	stackSize, ok := read(16, 8)
+	if !ok {
+		return guestPthreadAttributes{}, 14
+	}
+	guardSize, ok := read(24, 8)
+	if !ok {
+		return guestPthreadAttributes{}, 14
+	}
+	schedPolicy, ok := read(32, 4)
+	if !ok {
+		return guestPthreadAttributes{}, 14
+	}
+	schedPriority, ok := read(36, 4)
+	if !ok {
+		return guestPthreadAttributes{}, 14
+	}
+	attributes.flags = uint32(flags)
+	attributes.stackBase = stackBase
+	attributes.stackSize = stackSize
+	attributes.guardSize = guardSize
+	attributes.schedPolicy = int32(uint32(schedPolicy))
+	attributes.schedPriority = int32(uint32(schedPriority))
+	return attributes, 0
+}
+
+func alignGuestPthreadSize(value uint64) (uint64, bool) {
+	if value > ^uint64(0)-(guestPthreadPageSize-1) {
+		return 0, false
+	}
+	return (value + guestPthreadPageSize - 1) &^ (guestPthreadPageSize - 1), true
+}
+
 func (r *Guest) threadCreate(c *CPU) error {
 	out, attr, entry, arg := c.X[0], c.X[1], c.X[2], c.X[3]
 	if out == 0 || entry == 0 {
-		c.X[0] = 22
+		c.X[0] = 22 // EINVAL
+		return nil
+	}
+	attributes, errno := r.readPthreadAttributes(attr)
+	if errno != 0 {
+		c.X[0] = uint64(errno)
 		return nil
 	}
 	if attr != 0 {
-		return fmt.Errorf("pthread_create non-default attributes not supported")
+		r.recordGuestDiagnostic(fmt.Sprintf(
+			"pthread_create attr=%#x flags=%#x stack_base=%#x stack_size=%#x guard_size=%#x sched_policy=%d sched_priority=%d",
+			attr, attributes.flags, attributes.stackBase, attributes.stackSize, attributes.guardSize,
+			attributes.schedPolicy, attributes.schedPriority))
+	}
+	if attributes.flags &^ guestPthreadAttrKnownFlags != 0 ||
+		attributes.flags&guestPthreadAttrUserStack != 0 && attributes.stackBase == 0 ||
+		attributes.stackSize < guestPthreadStackMin {
+		c.X[0] = 22 // EINVAL
+		return nil
+	}
+	if attributes.schedPolicy != 0 || attributes.schedPriority != 0 {
+		c.X[0] = 95 // ENOTSUP: deterministic guest scheduler only models SCHED_NORMAL.
+		return nil
 	}
 	var opcode [4]byte
 	if err := r.memory.readWithProtection(entry, opcode[:], guestExecute); err != nil {
 		return fmt.Errorf("pthread entry: %w", err)
 	}
 	if len(r.threads.workers) >= guestMaxWorkers || r.threads.next >= guestMaxThreadIDs {
+		c.X[0] = 11 // EAGAIN
+		return nil
+	}
+
+	userStack := attributes.stackBase != 0
+	stackSize := attributes.stackSize
+	guardSize := attributes.guardSize
+	if !userStack {
+		var ok bool
+		stackSize, ok = alignGuestPthreadSize(stackSize)
+		if !ok {
+			c.X[0] = 11
+			return nil
+		}
+		guardSize, ok = alignGuestPthreadSize(guardSize)
+		if !ok || guardSize > guestThreadStride-0x5000 || stackSize > guestThreadStride-0x5000-guardSize {
+			c.X[0] = 11
+			return nil
+		}
+	} else {
+		if attributes.stackBase&15 != 0 || attributes.stackBase > ^uint64(0)-stackSize {
+			c.X[0] = 22
+			return nil
+		}
+		if err := r.memory.Protect(attributes.stackBase, stackSize, guestRead|guestWrite); err != nil {
+			c.X[0] = 22
+			return nil
+		}
+	}
+
+	r.threads.next++
+	base := guestThreadRegion + (r.threads.next-1)*guestThreadStride
+	stack := attributes.stackBase
+	mappedStack := !userStack
+	if mappedStack {
+		stack = base + 0x5000 + guardSize
+	}
+	if userStack && stack < base+0x5000 && stack+stackSize > base {
+		c.X[0] = 22
+		return nil
+	}
+	if err := r.memory.Map(base, make([]byte, 0x5000)); err != nil {
 		c.X[0] = 11
 		return nil
 	}
-	r.threads.next++
-	base := guestThreadRegion + (r.threads.next-1)*guestThreadStride
-	stack := base + 0x10000 // preceding page is an unmapped guard
-	if err := r.memory.Map(base, make([]byte, 0x5000)); err != nil {
-		return err
-	}
-	if err := r.memory.Map(stack, make([]byte, guestThreadStackSize)); err != nil {
-		_ = r.memory.Unmap(base, 0x5000)
-		return err
-	}
-	cleanup := func() { _ = r.memory.Unmap(base, 0x5000); _ = r.memory.Unmap(stack, guestThreadStackSize) }
-	for _, m := range [][2]uint64{{base, 0x5000}, {stack, guestThreadStackSize}} {
-		if err := r.memory.Protect(m[0], m[1], guestRead|guestWrite); err != nil {
-			cleanup()
-			return err
+	if mappedStack {
+		if err := r.memory.Map(stack, make([]byte, stackSize)); err != nil {
+			_ = r.memory.Unmap(base, 0x5000)
+			c.X[0] = 11
+			return nil
 		}
 	}
+	cleanup := func() {
+		_ = r.memory.Unmap(base, 0x5000)
+		if mappedStack {
+			_ = r.memory.Unmap(stack, stackSize)
+		}
+	}
+	if err := r.memory.Protect(base, 0x5000, guestRead|guestWrite); err != nil {
+		cleanup()
+		c.X[0] = 11
+		return nil
+	}
+	if mappedStack {
+		if err := r.memory.Protect(stack, stackSize, guestRead|guestWrite); err != nil {
+			cleanup()
+			c.X[0] = 11
+			return nil
+		}
+	}
+
 	child := NewCPU(r.memory)
 	child.Imports = r.cpu.Imports
 	child.traceInstruction = r.cpu.traceInstruction
@@ -177,7 +320,7 @@ func (r *Guest) threadCreate(c *CPU) error {
 		cleanup()
 		return err
 	}
-	child.SP = stack + guestThreadStackSize - 0x100
+	child.SP = stack + stackSize - 0x100
 	child.PC = entry
 	child.X[0] = arg
 	child.X[30] = probeStop
@@ -191,7 +334,11 @@ func (r *Guest) threadCreate(c *CPU) error {
 		cleanup()
 		return err
 	}
-	r.threads.workers = append(r.threads.workers, &guestThread{id: base, base: base, stack: stack, cpu: child, state: guestThreadReady, values: map[uint32]uint64{}, name: *r.threadName(c)})
+	r.threads.workers = append(r.threads.workers, &guestThread{
+		id: base, base: base, stack: stack, stackSize: stackSize, mappedStack: mappedStack,
+		cpu: child, state: guestThreadReady, detached: attributes.flags&guestPthreadAttrDetached != 0,
+		values: map[uint32]uint64{}, name: *r.threadName(c),
+	})
 	r.threads.created++
 	c.X[0] = 0
 	return nil
@@ -205,7 +352,9 @@ func (r *Guest) reapThread(t *guestThread) {
 		}
 	}
 	_ = r.memory.Unmap(t.base, 0x5000)
-	_ = r.memory.Unmap(t.stack, guestThreadStackSize)
+	if t.mappedStack {
+		_ = r.memory.Unmap(t.stack, t.stackSize)
+	}
 	for i, v := range r.threads.workers {
 		if v == t {
 			r.threads.workers = append(r.threads.workers[:i], r.threads.workers[i+1:]...)
