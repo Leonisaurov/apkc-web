@@ -11,7 +11,7 @@ import (
 type JNIExecutionPolicy interface{ JNIInstructionBudget() uint64 }
 
 // Laboratory cap only: the default CPU budget remains unchanged.
-const maxJNIInstructionBudget = uint64(100_000_000)
+const maxJNIInstructionBudget = uint64(300_000_000)
 
 func (r *Guest) jniCallBudget() (uint64, error) {
 	limit := r.cpu.MaxSteps

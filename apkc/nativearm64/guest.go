@@ -1233,13 +1233,13 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 		return r.stub(symbol), true, nil
 	}
 	profileLibdl := r.usesRealProfileLibdl(current, requirement, pending)
-	// Use actual API26 Bionic for the nonblocking condition-variable and once
-	// operations. Blocking wait and creation use the cooperative guest scheduler.
-	realThreadImport := r.systemProfile.strict() && requirement.Library == "libc.so" &&
-		r.systemProfile.HasLibrary("libc.so") && guestRealBionicThreadImport(symbol)
+	// Use actual API26 Bionic for nonblocking thread helpers and strerror.
+	// Blocking wait and creation use the cooperative guest scheduler.
+	realBionicImport := r.systemProfile.strict() && requirement.Library == "libc.so" &&
+		r.systemProfile.HasLibrary("libc.so") && (guestRealBionicThreadImport(symbol) || symbol == "strerror")
 	if requirement.Library != "" && r.systemProfile != nil &&
 		r.systemProfile.HasLibrary(requirement.Library) && resolvableGuestImport(symbol) &&
-		!profileLibdl && !realThreadImport {
+		!profileLibdl && !realBionicImport {
 		return r.stub(symbol), true, nil
 	}
 	// Android API 23+ searches the local group breadth-first in DT_NEEDED order.
@@ -1272,7 +1272,7 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 				return definition.Address, true, nil
 			}
 		}
-		if resolvableGuestImport(symbol) && !profileLibdl && !realThreadImport {
+		if resolvableGuestImport(symbol) && !profileLibdl && !realBionicImport {
 			return r.stub(symbol), true, nil
 		}
 		if requirement.Binding == elf.STB_WEAK {
