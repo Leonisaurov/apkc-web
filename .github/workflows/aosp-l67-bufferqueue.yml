@@ -484,10 +484,10 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          export HIDL_GENERATED="$GITHUB_WORKSPACE/hidl-verified-l67-l67/generated"
+          export HIDL_GENERATED="$GITHUB_WORKSPACE/hidl-verified-l67/generated"
           test "$(cat "$GITHUB_WORKSPACE/hidl-verified-l67/status")" = PASS
           (cd "$HIDL_GENERATED"; sha256sum -c ../generated.sha256)
-          cp "$GITHUB_WORKSPACE/hidl-verified-l67-l67/generated.sha256" "$E/"
+          cp "$GITHUB_WORKSPACE/hidl-verified-l67/generated.sha256" "$E/"
           cp tools/aosp-runtime-l6-5/build_hidl_transport.py "$E/"
           python3 tools/aosp-runtime-l6-5/build_hidl_transport.py
       - name: Compile additional authentic HIDL packages and compare actual values and descriptors
@@ -495,7 +495,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          export HIDL_GENERATED="$GITHUB_WORKSPACE/hidl-verified-l67-l67/generated"
+          export HIDL_GENERATED="$GITHUB_WORKSPACE/hidl-verified-l67/generated"
           cp tools/aosp-runtime-l6-6/build_hidl_graphics.py "$E/"
           python3 tools/aosp-runtime-l6-6/build_hidl_graphics.py
       - name: Build real nativehelper and nativeloader with CRT
@@ -514,7 +514,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          export HIDL_GENERATED="$GITHUB_WORKSPACE/hidl-verified-l67-l67/generated"
+          export HIDL_GENERATED="$GITHUB_WORKSPACE/hidl-verified-l67/generated"
           cp tools/aosp-runtime-l6-6/build_graphics_native.py "$E/"
           python3 tools/aosp-runtime-l6-6/build_graphics_native.py
       - name: Repeat full system probe after CRT relink
@@ -542,7 +542,7 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
-          export HIDL_GENERATED="$GITHUB_WORKSPACE/hidl-verified-l67-l67/generated"
+          export HIDL_GENERATED="$GITHUB_WORKSPACE/hidl-verified-l67/generated"
           cp tools/aosp-runtime-l6-6e/build_egl.py "$E/"
           python3 tools/aosp-runtime-l6-6e/build_egl.py
           python3 - "$E/egl-native/abi-summary.json" "$E/egl-native/results.json" <<'PY'
