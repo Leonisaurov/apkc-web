@@ -81,7 +81,9 @@ func (r *Guest) observeJNIExecution(entry uint64, value uint64, err error) {
 		fmt.Fprintf(os.Stderr, "JNI-THREADS created=%d executed=%d exited=%d switches=%d waits=%d wakes=%d live=%d\n", s.created, s.executed, s.exited, s.switches, s.waits, s.wakes, len(s.workers))
 		fmt.Fprintf(os.Stderr, "JNI-THREAD-MAIN pc=%#x lr=%#x wait=%q\n", r.cpu.PC, r.cpu.X[30], s.mainWait.kind)
 		for _, t := range s.workers {
-			fmt.Fprintf(os.Stderr, "JNI-THREAD-WORKER id=%#x pc=%#x state=%d wait=%q steps=%d\n", t.id, t.cpu.PC, t.state, t.wait.kind, t.cpu.Steps)
+			fmt.Fprintf(os.Stderr, "JNI-THREAD-WORKER id=%#x pc=%#x image=%q lr=%#x image=%q x0=%#x x1=%#x x2=%#x x8=%d state=%d wait=%q steps=%d\n",
+				t.id, t.cpu.PC, r.jniFailureLocation(t.cpu.PC), t.cpu.X[30], r.jniFailureLocation(t.cpu.X[30]),
+				t.cpu.X[0], t.cpu.X[1], t.cpu.X[2], t.cpu.X[8], t.state, t.wait.kind, t.cpu.Steps)
 		}
 	}
 }

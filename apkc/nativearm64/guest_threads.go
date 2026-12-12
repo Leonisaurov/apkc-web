@@ -12,7 +12,8 @@ const (
 	guestThreadStride    = uint64(0x200000)
 	guestThreadStackSize = uint64(1 << 20)
 	guestPthreadPageSize = uint64(4096)
-	guestPthreadStackMin = uint64(2 * 4096)
+	guestPthreadStackMin = uint64(4 * 4096) // Bionic LP64 PTHREAD_STACK_MIN.
+	guestPthreadDefaultStackSize = uint64((1 << 20) - (16 << 10))
 )
 
 type guestThreadState uint8
@@ -136,13 +137,12 @@ type guestPthreadAttributes struct {
 
 const (
 	guestPthreadAttrDetached uint32 = 1 << 0
-	guestPthreadAttrUserStack uint32 = 1 << 1
-	guestPthreadAttrKnownFlags      = guestPthreadAttrDetached | guestPthreadAttrUserStack
+	guestPthreadAttrKnownFlags      = guestPthreadAttrDetached
 )
 
 func (r *Guest) readPthreadAttributes(address uint64) (guestPthreadAttributes, uint32) {
 	attributes := guestPthreadAttributes{
-		stackSize: guestThreadStackSize,
+		stackSize: guestPthreadDefaultStackSize,
 		guardSize: guestPthreadPageSize,
 	}
 	if address == 0 {
@@ -212,9 +212,7 @@ func (r *Guest) threadCreate(c *CPU) error {
 			attr, attributes.flags, attributes.stackBase, attributes.stackSize, attributes.guardSize,
 			attributes.schedPolicy, attributes.schedPriority))
 	}
-	if attributes.flags &^ guestPthreadAttrKnownFlags != 0 ||
-		attributes.flags&guestPthreadAttrUserStack != 0 && attributes.stackBase == 0 ||
-		attributes.stackSize < guestPthreadStackMin {
+	if attributes.flags &^ guestPthreadAttrKnownFlags != 0 || attributes.stackSize < guestPthreadStackMin {
 		c.X[0] = 22 // EINVAL
 		return nil
 	}
@@ -247,7 +245,7 @@ func (r *Guest) threadCreate(c *CPU) error {
 			return nil
 		}
 	} else {
-		if attributes.stackBase&15 != 0 || attributes.stackBase > ^uint64(0)-stackSize {
+		if attributes.stackBase&(guestPthreadPageSize-1) != 0 || stackSize&(guestPthreadPageSize-1) != 0 || attributes.stackBase > ^uint64(0)-stackSize {
 			c.X[0] = 22
 			return nil
 		}
@@ -328,6 +326,9 @@ func (r *Guest) threadCreate(c *CPU) error {
 		if ok, err := r.threadSyscall(cpu, imm); ok {
 			return false, err
 		}
+		r.recordGuestDiagnostic(fmt.Sprintf("worker syscall number=%d args=%#x,%#x,%#x,%#x,%#x,%#x pc=%#x image=%q lr=%#x image=%q",
+			cpu.X[8], cpu.X[0], cpu.X[1], cpu.X[2], cpu.X[3], cpu.X[4], cpu.X[5],
+			cpu.PC, r.jniFailureLocation(cpu.PC), cpu.X[30], r.jniFailureLocation(cpu.X[30])))
 		return false, fmt.Errorf("worker syscall %d not implemented", cpu.X[8])
 	}
 	if err = r.memory.WriteUint(out, 8, base); err != nil {
@@ -783,6 +784,17 @@ func (r *Guest) threadSyscall(c *CPU, immediate uint16) (bool, error) {
 			return false, nil
 		}
 		c.X[0] = 1000
+	case 140: // getpriority: the Linux syscall returns 20 - nice, unlike libc's wrapper.
+		which, who := c.X[0], c.X[1]
+		if which > 2 {
+			c.X[0] = ^uint64(21) // -EINVAL
+			break
+		}
+		if who != 0 && who != 1000 {
+			c.X[0] = ^uint64(2) // -ESRCH
+			break
+		}
+		c.X[0] = 20 // default nice=0, kernel ABI encoding
 	case 124:
 		r.yieldThread(c)
 		c.X[0] = 0

@@ -136,3 +136,40 @@ func TestN13PthreadCreateRejectsUnsupportedPolicyAndInvalidStack(t *testing.T) {
 		})
 	}
 }
+
+func TestN13WorkerGetPrioritySyscallKernelEncoding(t *testing.T) {
+	g, err := NewGuest(26)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewCPU(g.memory)
+	c.X[8], c.X[0], c.X[1] = 140, 0, 0 // getpriority(PRIO_PROCESS, 0)
+	handled, err := g.threadSyscall(c, 0)
+	if !handled || err != nil || c.X[0] != 20 {
+		t.Fatalf("getpriority handled=%v err=%v result=%d, want kernel value 20", handled, err, c.X[0])
+	}
+	c.X[0], c.X[1] = 3, 0
+	handled, err = g.threadSyscall(c, 0)
+	if !handled || err != nil || c.X[0] != ^uint64(21) {
+		t.Fatalf("invalid getpriority which result=%#x, want -EINVAL", c.X[0])
+	}
+	c.X[0], c.X[1] = 0, 99999
+	handled, err = g.threadSyscall(c, 0)
+	if !handled || err != nil || c.X[0] != ^uint64(2) {
+		t.Fatalf("unknown getpriority target result=%#x, want -ESRCH", c.X[0])
+	}
+}
+
+func TestN13PthreadDefaultsMatchAndroid26Bionic(t *testing.T) {
+	g, err := NewGuest(26)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attr, errno := g.readPthreadAttributes(0)
+	if errno != 0 {
+		t.Fatalf("default attr errno=%d", errno)
+	}
+	if attr.stackSize != (1<<20)-(16<<10) || attr.guardSize != 4096 || guestPthreadStackMin != 4*4096 {
+		t.Fatalf("Bionic defaults stack=%#x guard=%#x min=%#x", attr.stackSize, attr.guardSize, guestPthreadStackMin)
+	}
+}
