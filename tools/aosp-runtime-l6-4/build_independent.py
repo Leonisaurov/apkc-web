@@ -12,6 +12,15 @@ pins={"system/core":rev(S),"libnativehelper":rev(H)}
 CC=str(N/"aarch64-linux-android26-clang");CXX=CC+"++"
 inc=[B/"libc",B/"libc/include",B/"libc/arch-arm64/include",B/"libc/kernel/uapi",B/"libc/kernel/uapi/asm-arm64",B/"libc/kernel/android/uapi",S/"include",S/"base/include",S/"libutils/include",S/"libcutils/include",S/"liblog/include",S/"libbacktrace/include",S/"libsystem/include",S/"libvndksupport/include",S/"debuggerd/include",H/"include",H/"include/nativehelper",H/"include_jni",H/"include_jni/jni",H/"platform_include",H]
 flags=["-O2","-g0","-fPIC","-march=armv8-a","-mno-outline-atomics","-fcommon","-ffunction-sections","-fdata-sections","-D_GNU_SOURCE","-DPLATFORM_SDK_VERSION=26","-D__STDC_CONSTANT_MACROS","-D__STDC_FORMAT_MACROS","-D__STDC_LIMIT_MACROS","-ffile-prefix-map="+str(T)+"=/apkc/aosp","-Wno-error"]+["-I"+str(p) for p in inc]
+# Opt-in verified CRT experimental root; default remains historical differential.
+crt_enabled=os.environ.get("APKC_CRT")=="1"
+crt_dir=pathlib.Path(os.environ["E"])/"crt-l64"
+crt_begin=[crt_dir/"crtbegin_so.c.o",crt_dir/"crtbrand.S.o"] if crt_enabled else []
+crt_end=[crt_dir/"crtend_so.S.o"] if crt_enabled else []
+if crt_enabled:
+    assert json.loads((crt_dir/"results.json").read_text())[-1]["status"]=="PASS"
+    assert hashlib.sha256((F/"libc++.so").read_bytes()).hexdigest()==hashlib.sha256((crt_dir/"fixed-libc++.so").read_bytes()).hexdigest()
+    assert all(p.is_file() for p in crt_begin+crt_end)
 def run(cmd,log):
     p=subprocess.run(list(map(str,cmd)),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
     log.write_text(shlex.join(list(map(str,cmd)))+"\n"+p.stdout);return p.returncode
@@ -70,7 +79,7 @@ for name,root,select,deps,extra in specs:
         r["objects"]=rr;r["compiled"]=sum(x["status"]==0 for x in rr)
         if r["compiled"]==r["expected"]:
             out=d/(name+".so")
-            r["link"]=run([CXX,"-shared","-nostdlib","-Wl,-soname,"+out.name+",--no-undefined,-z,relro,-z,now,-z,noexecstack,--error-limit=0",*[x["object"] for x in rr],"-Wl,--no-as-needed",*[F/(x+".so") for x in deps],"-Wl,-rpath-link,"+str(F),"-o",out],d/"link.log")
+            r["link"]=run([CXX,"-shared","-nostdlib","-Wl,-soname,"+out.name+",--no-undefined,-z,relro,-z,now,-z,noexecstack,--error-limit=0",*crt_begin,*[x["object"] for x in rr],"-Wl,--no-as-needed",*[F/(x+".so") for x in deps],"-Wl,-rpath-link,"+str(F),*crt_end,"-o",out],d/"link.log")
             if r["link"]==0:
                 shutil.copyfile(out,F/out.name);shutil.copyfile(A/out.name,O/out.name)
                 for p,label in [(out,"candidate"),(O/out.name,"original")]:
