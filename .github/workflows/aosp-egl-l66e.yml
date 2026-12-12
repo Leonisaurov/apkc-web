@@ -2,7 +2,7 @@ name: AOSP L6.6e EGL GLES SDK export policy
 on:
   push:
     branches: [chatgpt/aosp-runtime-l6-6]
-    paths: ['.github/workflows/aosp-egl-l66e.yml', 'tools/aosp-runtime-l4-3/**', 'tools/aosp-runtime-l5-1/**', 'tools/aosp-runtime-l6-6e/build_egl.py', 'tools/aosp-runtime-l6-6b/graphics_operations.py']
+    paths: ['.github/workflows/aosp-egl-l66e.yml', 'tools/aosp-runtime-l4-3/**', 'tools/aosp-runtime-l5-1/**', 'tools/aosp-runtime-l6-6e/build_egl.py', 'tools/aosp-runtime-l6-6e/relink_nativebridge.py', 'tools/aosp-runtime-l6-6b/graphics_operations.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -556,6 +556,13 @@ jobs:
               print(name,"SDK functional exports preserved",count,"no extra public exports","metadata missing",r["missing_metadata"])
           print("EGL/GLES allowlist audit PASS; required helper imports resolved by strict --no-undefined link")
           PY
+      - name: Re-link NativeBridge with the exact SDK dependency order
+        if: always()
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cp tools/aosp-runtime-l6-6e/relink_nativebridge.py "$E/"
+          python3 tools/aosp-runtime-l6-6e/relink_nativebridge.py
       - name: Compare real geometry window ABI ETC1 and no-context EGL
         if: always()
         shell: bash
