@@ -229,14 +229,6 @@
  	var dibuja func(*nodoVista)
  	dibuja = func(n *nodoVista) {
  		if !n.Visible {
-@@ -6607,6 +6624,7 @@
- 	}
- 	return len(pending) > 0, nil
- }
-+
- // InvokeJNIClassLoaderMethod bridges the two class-loader callbacks used by native
- // engines to the existing DEX reflection implementation. It never loads host code.
- func (m *maquinaDalvik) InvokeJNIClassLoaderMethod(owner, name, signature string, receiver any, args []any) (any, bool, error) {
 --- a/preview_native_test.go
 +++ b/preview_native_test.go
 @@ -7294,3 +7294,81 @@
