@@ -21,13 +21,19 @@ func TestN14ActualEGLSession(t *testing.T) {
 	win,code:=e.CreateWindow(s);if win==0||code!=EGLSuccess{t.Fatal(win,code)}
 	if code,err=e.MakeCurrent(win,win,ctx);code!=EGLSuccess||err!=nil{t.Fatal(code,err)}
 	if v,err:=g.Call(g.stub("eglGetCurrentContext"),nil,nil);err!=nil||v==0{t.Fatal(v,err)}
-	if code,err=e.Swap(win);code==EGLSuccess||err==nil{t.Fatal("blank frame accepted")}
+	if code,err=e.Swap(win);code!=EGLSuccess||err!=nil{t.Fatal("valid empty Java swap rejected",code,err)}
+	if v,err:=g.Call(g.stub("eglSwapBuffers"),[]uint64{renderDisplay,renderWindow},nil);v!=1||err!=nil{t.Fatal("valid empty native swap rejected",v,err)}
+	if st,p:=s.Snapshot();st.Sequence!=0||len(p)!=0{t.Fatal("empty swap fabricated a frame",st,len(p))}
+	if code,err=e.Swap(win+99);code!=EGLBadSurface||err!=nil{t.Fatal("invalid window accepted",code,err)}
 	img,err:=g.LoadELF(elf);if err!=nil{t.Fatal(err)}
 	// Render real ARM64 fixture through the same device; its native swap
 	// publishes the first actual frame. Then exercise a Java-side swap.
 	args:=[]uint64{g.stub("glClearColor"),g.stub("glClear"),g.stub("glEnable"),g.stub("glScissor"),g.stub("glDisable"),g.stub("eglSwapBuffers"),renderDisplay,renderWindow}
 	if v,err:=g.Call(img.ExportedSymbols["render_probe"],args,nil);v!=1||err!=nil{t.Fatal(v,err)}
 	st,p:=s.Snapshot();if st.Sequence!=1||len(p)!=192{t.Fatal(st,len(p))}
+	if code,err=e.Swap(win);code!=EGLSuccess||err!=nil{t.Fatal(code,err)}
+	if v,err:=g.Call(g.stub("eglSwapBuffers"),[]uint64{renderDisplay,renderWindow},nil);v!=1||err!=nil{t.Fatal(v,err)}
+	if st2,p2:=s.Snapshot();st2.Sequence!=1||string(p2)!=string(p){t.Fatal("empty swap changed previous evidence",st2,len(p2))}
 	if code,err=e.MakeCurrent(0,0,0);code!=EGLSuccess||err!=nil{t.Fatal(code,err)}
 	if v,err:=g.Call(g.stub("eglGetCurrentContext"),nil,nil);v!=0||err!=nil{t.Fatal(v,err)}
 	if code,err=e.MakeCurrent(win,win,ctx);code!=EGLSuccess||err!=nil{t.Fatal(code,err)}
@@ -39,5 +45,5 @@ func TestN14ActualEGLSession(t *testing.T) {
 	if code,err=e.MakeCurrent(0,0,0);code!=EGLSuccess||err!=nil{t.Fatal(code,err)}
 	if code,err=e.DestroyContext(ctx);code!=EGLSuccess||err!=nil{t.Fatal(code,err)}
 	if code,err=e.DestroyWindow(win);code!=EGLSuccess||err!=nil{t.Fatal(code,err)}
-	t.Log("N14 real EGL lifecycle: 48 pixels; actual config, make-current, unbind/rebind, native draw, Java swap, destruction")
+	t.Log("N14 real EGL lifecycle: 48 pixels; actual config, make-current, unbind/rebind, native draw, Java swap, destruction; empty swaps preserve sequence and evidence")
 }

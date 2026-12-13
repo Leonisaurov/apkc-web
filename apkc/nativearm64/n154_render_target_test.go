@@ -20,6 +20,8 @@ func TestN154ActualRenderTarget(t *testing.T){
     if _,e=g.Call(g.stub("glClearColor"),nil,[]float32{0,1,0,1});e!=nil{t.Fatal(e)}
     call("glClear",0x4000)
     if e=g.PresentRenderSurface(s);e==nil{t.Fatal("offscreen clear became window frame")}
+    if v,e:=g.SwapRenderSurface(s);e!=nil||v{t.Fatal("offscreen swap",v,e)}
+    if st,p:=s.Snapshot();st.Sequence!=0||len(p)!=0{t.Fatal("offscreen swap produced evidence",st,len(p))}
     call("glBindFramebuffer",0x8ca9,0);call("glReadBuffer",0x8ce0)
     call("glBlitFramebuffer",0,0,8,6,0,0,8,6,0x4000,0x2600)
     call("eglSwapBuffers",renderDisplay,renderWindow)

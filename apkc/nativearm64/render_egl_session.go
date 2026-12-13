@@ -121,8 +121,12 @@ func (e *EGLSession) MakeCurrent(draw,read,context uint64)(int32,error) {
 }
 func (e *EGLSession) Swap(window uint64)(int32,error) {
 	if !e.current||!e.validWindow(window){return EGLBadSurface,nil}
-	if err:=e.guest.PresentRenderSurface(e.surface);err!=nil{return EGLBadAccess,err}
-	e.guest.recordGuestDiagnostic(fmt.Sprintf("EGL actual guest swap sequence=%d",e.surface.State().Sequence))
+	presented,err:=e.guest.SwapRenderSurface(e.surface);if err!=nil{return EGLBadAccess,err}
+	if presented {
+		e.guest.recordGuestDiagnostic(fmt.Sprintf("EGL actual guest swap sequence=%d",e.surface.State().Sequence))
+	} else {
+		e.guest.recordGuestDiagnostic(fmt.Sprintf("EGL empty swap (no new window frame) sequence=%d",e.surface.State().Sequence))
+	}
 	return EGLSuccess,nil
 }
 func (e *EGLSession) closeBound() error {

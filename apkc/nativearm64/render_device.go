@@ -24,7 +24,7 @@ type RenderBackend interface {
 }
 
 // RenderDevice is an explicitly attached graphics context. No implicit context
-// creation occurs on eglGetCurrentContext, and no swap occurs before drawing.
+// creation occurs on eglGetCurrentContext. A valid empty swap does not publish a frame.
 // This is the initial raster subset, not a complete EGL/GLES implementation.
 type RenderDevice struct {
 	surface       *RenderSurface
@@ -42,6 +42,21 @@ func NewRenderDevice(surface *RenderSurface, backend RenderBackend) (*RenderDevi
 }
 func (d *RenderDevice) valid() bool {
 	return d != nil && !d.closed && d.surface.State().Attached && d.generation == d.surface.State().Generation
+}
+// Swap accepts a valid EGL swap even when the guest has not drawn to the
+// window. It must not invent pixels or increment the presentation sequence.
+// Present remains the stricter explicit evidence/readback boundary.
+func (d *RenderDevice) Swap() (bool, error) {
+	if !d.valid() {
+		return false, fmt.Errorf("graphics context is stale or closed")
+	}
+	if !d.dirty {
+		return false, nil
+	}
+	if err := d.Present(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 func (d *RenderDevice) Present() error {
 	if !d.valid() {
@@ -265,7 +280,7 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 		if c.X[0] != renderDisplay || c.X[1] != renderWindow {
 			return fmt.Errorf("eglSwapBuffers invalid display/surface")
 		}
-		if err := d.Present(); err != nil {
+		if _, err := d.Swap(); err != nil {
 			return err
 		}
 		c.X[0] = 1

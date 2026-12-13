@@ -151,8 +151,17 @@ func (r *Guest) OpenRenderSurface(s *RenderSurface, factory RenderBackendFactory
 	return nil
 }
 
-// PresentRenderSurface is the Java EGL swap boundary. The exact attached
-// surface must own the context, and a draw must have happened since last swap.
+// SwapRenderSurface is the EGL swap boundary. A successful empty swap
+// is distinct from an authentic new readback.
+func (r *Guest) SwapRenderSurface(s *RenderSurface) (bool,error) {
+	if r.renderDevice == nil || r.renderDevice.surface != s || r.renderBindingSuspended {
+		return false, fmt.Errorf("surface does not own current context")
+	}
+	return r.renderDevice.Swap()
+}
+
+// PresentRenderSurface is the strict explicit readback boundary. The exact
+// attached surface must own the context and have new window drawing.
 func (r *Guest) PresentRenderSurface(s *RenderSurface) error {
 	if r.renderDevice == nil || r.renderDevice.surface != s {
 		return fmt.Errorf("surface does not own current context")
