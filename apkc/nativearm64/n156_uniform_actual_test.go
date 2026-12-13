@@ -184,5 +184,71 @@ void main(){frag=vec4((color.rgb+vec3(pair.x,uv.y,f)+v+vv.rgb+vec3(m3[0][0],m4[0
 	if idx := lookup("glGetUniformBlockIndex", blockProgram, "MissingBlock"); uint32(idx) != 0xffffffff {
 		t.Fatal("missing block index", idx)
 	}
+	// Bind the real block to actual storage. Two records use the backend's
+	// UBO alignment, not a guessed fixed offset. Verify both presented frames.
+	call("glUseProgram", blockProgram)
+	call("glGetIntegerv", 0x8a34, p)
+	align := read(p)
+	if align == 0 || align > 65536 {
+		t.Fatal("unexpected UBO alignment", align)
+	}
+	off := (16 + align - 1) / align * align
+	bufData, e := g.allocate(off + 16)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for i, v := range []float32{1, 0, 0, 1} {
+		store(bufData+uint64(i*4), uint64(math.Float32bits(v)), 4)
+	}
+	for i, v := range []float32{0, 1, 0, 1} {
+		store(bufData+off+uint64(i*4), uint64(math.Float32bits(v)), 4)
+	}
+	call("glGenBuffers", 1, p)
+	buffer := read(p)
+	call("glBindBuffer", 0x8a11, buffer)
+	call("glBufferData", 0x8a11, off+16, bufData, 0x88e4)
+	assertColor := func(seq uint64, want [4]byte) {
+		t.Helper()
+		call("glDrawArrays", 4, 0, 3)
+		call("eglSwapBuffers", renderDisplay, renderWindow)
+		st, rgba := s.Snapshot()
+		if st.Sequence != seq || len(rgba) != 24 {
+			t.Fatal(st, len(rgba))
+		}
+		for i := 0; i < len(rgba); i += 4 {
+			if [4]byte(rgba[i:i+4]) != want {
+				t.Fatal("uniform block pixel", i, rgba, want)
+			}
+		}
+	}
+	call("glBindBufferBase", 0x8a11, 1, buffer)
+	assertColor(2, [4]byte{255, 0, 0, 255})
+	call("glBindBufferRange", 0x8a11, 1, buffer, off, 16)
+	assertColor(3, [4]byte{0, 255, 0, 255})
+	for _, args := range [][]uint64{{0x8a11, 1, buffer, ^uint64(0), 16}, {0x8a11, 1, buffer, 0, 0}, {0x8a11, 1, buffer, off + 16, 16}, {0x8892, 1, buffer, 0, 16}} {
+		if _, e := g.Call(g.stub("glBindBufferRange"), args, nil); e == nil {
+			t.Fatal("invalid range accepted", args)
+		}
+	}
+	// Prove the range-capacity query restores the generic UBO binding when it fails.
+	call("glGenBuffers", 1, p+4)
+	other := read(p + 4)
+	call("glBindBuffer", 0x8a11, other)
+	for i, v := range []float32{0, 0, 1, 1} {
+		store(p+128+uint64(i*4), uint64(math.Float32bits(v)), 4)
+	}
+	call("glBufferData", 0x8a11, 16, p+128, 0x88e4)
+	if _, e := g.Call(g.stub("glBindBufferRange"), []uint64{0x8a11, 1, buffer, off + 16, 16}, nil); e == nil {
+		t.Fatal("out of bounds storage accepted")
+	}
+	for i, v := range []float32{1, 1, 0, 1} {
+		store(p+128+uint64(i*4), uint64(math.Float32bits(v)), 4)
+	}
+	call("glBufferSubData", 0x8a11, 0, 16, p+128)
+	call("glBindBufferBase", 0x8a11, 1, other)
+	assertColor(4, [4]byte{255, 255, 0, 255})
+	call("glBindBufferRange", 0x8a11, 1, 0, ^uint64(0), 0)
+	call("glDeleteBuffers", 2, p)
+	t.Log("N156 UBO: 6 red base-bound, 6 green range-bound, 6 yellow restored-binding pixels, actual alignment and invalid ranges verified")
 	t.Log("N156 uniforms: 6 exact shader pixels, scalar/vector/matrix values, signed and unsigned arrays, block lookup and binding, guard checks passed")
 }

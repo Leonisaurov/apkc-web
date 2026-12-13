@@ -379,3 +379,15 @@ func (b *webGL2Backend) DeleteQuery(id uint32) error {
  if o,ok:=b.objects[id];!ok||o.kind!="Query" { return nil }
  return b.deleteObject("Query",id)
 }
+
+func(b *webGL2Backend)BindBufferBase(target,index,buffer uint32)error{v,e:=b.object("Buffer",buffer,true);if e!=nil{return e};return b.invoke("bindBufferBase",target,index,v)}
+func(b *webGL2Backend)BindBufferRange(target,index,buffer uint32,offset,size uint64)error{v,e:=b.object("Buffer",buffer,true);if e!=nil{return e};return b.invoke("bindBufferRange",target,index,v,int(offset),int(size))}
+
+func(b *webGL2Backend)IndexedBufferSize(target,buffer uint32)(size uint64,err error){
+ v,e:=b.object("Buffer",buffer,false);if e!=nil{return 0,e}
+ pname:=uint32(0x8c8f);if target==0x8a11{pname=0x8a28}
+ old,e:=b.result("getParameter",pname);if e!=nil{return 0,e}
+ if e=b.invoke("bindBuffer",target,v);e!=nil{return 0,e}
+ defer func(){if e:=b.invoke("bindBuffer",target,old);e!=nil&&err==nil{size=0;err=e}}()
+ n,e:=b.result("getBufferParameter",target,0x8764);if e!=nil{return 0,e};if n.Type()!=js.TypeNumber||n.Float()<0||n.Float()>float64(maxGuestMemoryOperation){return 0,fmt.Errorf("invalid buffer size")};return uint64(n.Float()),nil
+}

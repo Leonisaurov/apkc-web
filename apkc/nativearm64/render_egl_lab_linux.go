@@ -82,6 +82,16 @@ static unsigned lab_vertex_attrib(LabEGL*g,unsigned i,int size,unsigned kind,uns
 static unsigned lab_draw_arrays(LabEGL*g,unsigned mode,int first,int count){void (*f)(unsigned,int,int)=g->proc("glDrawArrays");if(!f)return 0x0502;f(mode,first,count);return g->getError();}
 static unsigned lab_gen_vao(LabEGL*g,unsigned *id){void(*f)(int,unsigned*)=g->proc("glGenVertexArrays");if(!f)return 0x0502;f(1,id);return g->getError();}
 static unsigned lab_del_vao(LabEGL*g,unsigned id){void(*f)(int,const unsigned*)=g->proc("glDeleteVertexArrays");if(!f)return 0x0502;f(1,&id);return g->getError();}
+static unsigned lab_bind_buffer_base(LabEGL*g,unsigned target,unsigned index,unsigned buffer){void(*f)(unsigned,unsigned,unsigned)=g->proc("glBindBufferBase");if(!f)return 0x0502;f(target,index,buffer);return g->getError();}
+static unsigned lab_indexed_buffer_size(LabEGL*g,unsigned target,unsigned buffer,int*out){
+ unsigned pname=target==0x8a11?0x8a28:0x8c8f;int old=0;
+ void(*bind)(unsigned,unsigned)=g->proc("glBindBuffer");void(*get)(unsigned,unsigned,int*)=g->proc("glGetBufferParameteriv");unsigned char(*is)(unsigned)=g->proc("glIsBuffer");
+ if(!bind||!get||!is||!is(buffer))return 0x0502;
+ g->getIntegerv(pname,&old);unsigned e=g->getError();if(e)return e;
+ bind(target,buffer);e=g->getError();if(e)return e;
+ get(target,0x8764,out);e=g->getError();bind(target,(unsigned)old);unsigned restore=g->getError();return e?e:restore;
+}
+static unsigned lab_bind_buffer_range(LabEGL*g,unsigned target,unsigned index,unsigned buffer,intptr_t offset,intptr_t size){void(*f)(unsigned,unsigned,unsigned,intptr_t,intptr_t)=g->proc("glBindBufferRange");if(!f)return 0x0502;f(target,index,buffer,offset,size);return g->getError();}
 static unsigned lab_buffer_sub(LabEGL*g,unsigned t,intptr_t off,intptr_t n,const void *p){void(*f)(unsigned,intptr_t,intptr_t,const void*)=g->proc("glBufferSubData");if(!f)return 0x0502;f(t,off,n,p);return g->getError();}
 static unsigned lab_draw_elements(LabEGL*g,unsigned m,int n,unsigned k,unsigned off){int ebo=0;g->getIntegerv(0x8895,&ebo);if(!ebo)return 0x0502;void(*f)(unsigned,int,unsigned,const void*)=g->proc("glDrawElements");if(!f)return 0x0502;f(m,n,k,(const void*)(uintptr_t)off);return g->getError();}
 static unsigned lab_draw_arrays_inst(LabEGL*g,unsigned m,int f0,int n,int i){void(*f)(unsigned,int,int,int)=g->proc("glDrawArraysInstanced");if(!f)return 0x0502;f(m,f0,n,i);return g->getError();}
@@ -361,3 +371,8 @@ func (b *labEGLBackend) UniformBlockBinding(program,index,binding uint32)error{r
 func (b *labEGLBackend) SetUniform(loc int32,s uniformSpec,count int32,data []uint32)error{
  p:=C.CString(s.vectorName());defer C.free(unsafe.Pointer(p));var ptr unsafe.Pointer;if len(data)>0{ptr=unsafe.Pointer(&data[0])};matrix:=C.int(0);if s.matrix{matrix=1};return labError(C.lab_uniform(b.g,p,C.int(loc),C.int(count),C.int(s.kind),matrix,ptr))
 }
+
+func(b *labEGLBackend)BindBufferBase(target,index,buffer uint32)error{return labError(C.lab_bind_buffer_base(b.g,C.uint(target),C.uint(index),C.uint(buffer)))}
+func(b *labEGLBackend)BindBufferRange(target,index,buffer uint32,offset,size uint64)error{return labError(C.lab_bind_buffer_range(b.g,C.uint(target),C.uint(index),C.uint(buffer),C.intptr_t(offset),C.intptr_t(size)))}
+
+func(b *labEGLBackend) IndexedBufferSize(target,buffer uint32)(uint64,error){var size C.int;e:=labError(C.lab_indexed_buffer_size(b.g,C.uint(target),C.uint(buffer),&size));if e!=nil{return 0,e};if size<0{return 0,fmt.Errorf("negative buffer size")};return uint64(size),nil}
