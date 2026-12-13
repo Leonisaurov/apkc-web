@@ -2769,7 +2769,7 @@ func processFaccessAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSys
 			}
 			guestPath = file.path
 			if guestPath == "" {
-				return ^uint64(2) // -ENOENT
+				return ^uint64(1) // -ENOENT
 			}
 		}
 	}
@@ -2786,7 +2786,7 @@ func processFaccessAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSys
 	if flags&linuxATSymlinkNoFollow != 0 {
 		lstat, ok := filesystem.(VirtualLstatFileSystem)
 		if !ok {
-			return ^uint64(95) // -EOPNOTSUPP
+			return ^uint64(94) // -EOPNOTSUPP
 		}
 		info, err = lstat.Lstat(resolvedPath)
 	} else if stat, ok := filesystem.(VirtualStatFileSystem); ok {
@@ -2810,7 +2810,7 @@ func processFaccessAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSys
 		if mode&(linuxROK|linuxWOK) != 0 || permissions&0o111 != 0 {
 			return 0
 		}
-		return ^uint64(13) // -EACCES
+		return ^uint64(12) // -EACCES
 	}
 	shift := uint(6)
 	if result == nil || processResultUID(result) != info.UID {
@@ -2823,7 +2823,7 @@ func processFaccessAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSys
 	available := (permissions >> shift) & 0o7
 	wanted := uint32(mode)
 	if available&wanted != wanted {
-		return ^uint64(13) // -EACCES
+		return ^uint64(12) // -EACCES
 	}
 	return 0
 }

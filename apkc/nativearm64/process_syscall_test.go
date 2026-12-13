@@ -772,7 +772,7 @@ func TestProcessSyscallFaccessatChecksGuestModeAndOwnership(t *testing.T) {
 		{name: "owner execute", path: "/app/owner-executable", number: linuxSysFaccessat, mode: 1, want: 0},
 		{name: "group read", path: "/app/group-readable", number: linuxSysFaccessat, mode: 4, want: 0},
 		{name: "other read", path: "/app/other-readable", number: linuxSysFaccessat2, mode: 4, want: 0},
-		{name: "permission denied", path: "/app/group-readable", number: linuxSysFaccessat, mode: 1, want: ^uint64(13)},
+		{name: "permission denied", path: "/app/group-readable", number: linuxSysFaccessat, mode: 1, want: ^uint64(12)},
 		{name: "missing path", path: "/app/missing", number: linuxSysFaccessat, mode: 1, want: ^uint64(1)},
 		{name: "invalid flags", path: "/app/group-readable", number: linuxSysFaccessat2, mode: 4, flags: 1, want: ^uint64(21)},
 	} {
