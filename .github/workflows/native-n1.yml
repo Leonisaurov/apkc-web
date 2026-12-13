@@ -407,11 +407,27 @@ jobs:
           set -e
           echo "$rc" > evidence/egl/godot.exit
           grep -E 'EGL14-DIAG|JNI-TRACE|JNI-FAIL|SURFACE-DIAG' evidence/egl/godot.stderr | tee evidence/egl/godot-trace.log || true
+      - name: Original Godot APK in Chromium — actual framebuffer gate
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/chromium "$RUNNER_TEMP/godot-browser"
+          cp tools/nativeprofile/n14-browser-godot_test.go.in apkc/preview_n14_browser_test.go
+          gofmt -w apkc/preview_n14_browser_test.go
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -c -o "$RUNNER_TEMP/godot-browser/apkc.test.wasm" .
+          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$RUNNER_TEMP/godot-browser/"
+          cp "$RUNNER_TEMP/godot.apk" "$RUNNER_TEMP/godot-browser/"
+          cp "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot-browser/profile.zip"
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+          python3 tools/nativeprofile/n14-browser-godot.py "$RUNNER_TEMP/godot-browser" evidence/chromium
       - name: Preserve exact N14 source delta
         if: always()
         run: |
           mkdir -p evidence/source
           git rev-parse HEAD > evidence/source/commit.txt
+          git cat-file -e 7274f15c07e31b1cbc2c6570f7751b2e7d11ab45^{commit} || git fetch --depth=1 origin 7274f15c07e31b1cbc2c6570f7751b2e7d11ab45
           git diff 7274f15c07e31b1cbc2c6570f7751b2e7d11ab45 HEAD -- apkc/nativearm64 tools/nativeprofile .github/workflows/native-n1.yml > evidence/source/N14.patch
           if [ -f emulator-d16/previewinterprete.go ]; then cp emulator-d16/previewinterprete.go evidence/source/previewinterprete.go; fi
           (cd evidence/source && sha256sum * > SHA256SUMS)

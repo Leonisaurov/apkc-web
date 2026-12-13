@@ -1,0 +1,61 @@
+//go:build js && wasm
+
+package main
+
+import (
+    "crypto/sha256"
+    "encoding/json"
+    "fmt"
+    "syscall/js"
+    "testing"
+    "github.com/ajinasokan/apkc/nativearm64"
+)
+
+func TestN14OriginalGodotChromium(t *testing.T) {
+    t.Setenv("APKC_NATIVE_EGL_BRIDGE","1")
+    t.Setenv("APKC_NATIVE_AUDIO_UNAVAILABLE","1")
+    t.Setenv("APKC_JNI_DIAGNOSTICS","1")
+    t.Setenv("APKC_JNI_INSTRUCTION_BUDGET","300000000")
+    read:=func(name string)[]byte {
+        v:=js.Global().Get(name);if v.IsUndefined(){t.Fatal("missing browser input "+name)}
+        b:=make([]byte,v.Get("byteLength").Int())
+        if js.CopyBytesToGo(b,v)!=len(b){t.Fatal("truncated "+name)}
+        return b
+    }
+    apk,profile:=read("n14OriginalAPK"),read("n14SystemProfile")
+    digest:=fmt.Sprintf("%x",sha256.Sum256(apk))
+    if digest!="74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9"{t.Fatal("original APK checksum "+digest)}
+    report:=map[string]any{"apkSha256":digest,"profileSha256":fmt.Sprintf("%x",sha256.Sum256(profile)),"frame":false,"audioUnavailable":true,"backend":"Chromium WebGL2"}
+    defer func(){data,_:=json.Marshal(report);js.Global().Set("n14Report",string(data));t.Log("N14-GODOT-BROWSER",string(data))}()
+    model,e:=modeloVistaDeAPKConOpciones(apk,opcionesPreview{perfilSistemaBytesN14:profile})
+    if e!=nil{report["error"]=e.Error();t.Fatal(e)}
+    report["activity"]=model.Actividad
+    report["nodes"]=model.Nodos
+    data,_:=json.Marshal(model);js.Global().Set("n14Model",string(data))
+    if model.Ejecucion==nil||model.Ejecucion.maquina==nil{t.Fatal("no original DEX execution")}
+    m:=model.Ejecucion.maquina
+    if m.eglSessionN14==nil{t.Fatal("no native EGL session")}
+    defer m.eglSessionN14.Terminate()
+    report["eglCurrent"]=m.eglSessionN14.IsCurrent()
+    var states []map[string]any
+    for _,h:=range m.surfaceHoldersN12 {
+        surface,ok:=h.campos["n12.surface"].(*nativearm64.RenderSurface);if !ok||surface==nil{continue}
+        st,rgba:=surface.Snapshot()
+        row:=map[string]any{"width":st.Width,"height":st.Height,"attached":st.Attached,"sequence":st.Sequence,"bytes":len(rgba)}
+        states=append(states,row)
+        if st.Sequence==0||!st.Attached||st.Width<=0||st.Height<=0||len(rgba)!=st.Width*st.Height*4{continue}
+        row["sha256"]=fmt.Sprintf("%x",sha256.Sum256(rgba))
+        nonuniform:=false
+        for i:=4;i<len(rgba);i+=4{if rgba[i]!=rgba[0]||rgba[i+1]!=rgba[1]||rgba[i+2]!=rgba[2]||rgba[i+3]!=rgba[3]{nonuniform=true;break}}
+        row["nonuniform"]=nonuniform
+        // Display the actual framebuffer read back by the guest's swap.
+        pixels:=js.Global().Get("Uint8Array").New(len(rgba));js.CopyBytesToJS(pixels,rgba)
+        js.Global().Get("n14PublishFrame").Invoke(st.Width,st.Height,pixels)
+        report["frame"]=true
+        report["frameNonuniform"]=nonuniform
+        report["frameSequence"]=st.Sequence
+        break
+    }
+    report["surfaces"]=states
+    if report["frame"]!=true{t.Error("original Godot APK has no real presented framebuffer")}
+}
