@@ -31,6 +31,7 @@ inc=[
  T/"frameworks-av/media/libmedia/include",T/"frameworks-av/media/libaudioclient/include",T/"system-media/camera/include",
  T/"system-media/audio/include",T/"speex/include",T/"libhidl/base/include",T/"libhidl/transport/include",
  T/"libhidl/transport/token/1.0/utils/include",
+ T/"hardware-interfaces/configstore/utils/include",
  T/"libhwbinder/include",T/"libhardware/include",T/"system-core/include",T/"system-core/base/include",
  T/"system-core/libutils/include",T/"system-core/libcutils/include",T/"system-core/liblog/include",
  T/"system-core/libsystem/include",T/"system-core/libvndksupport/include",T/"system-core/libsync/include",
