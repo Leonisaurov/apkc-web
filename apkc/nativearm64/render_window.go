@@ -163,7 +163,7 @@ func (r *Guest) SwapRenderSurface(s *RenderSurface) (bool,error) {
 // PresentRenderSurface is the strict explicit readback boundary. The exact
 // attached surface must own the context and have new window drawing.
 func (r *Guest) PresentRenderSurface(s *RenderSurface) error {
-	if r.renderDevice == nil || r.renderDevice.surface != s {
+	if r.renderDevice == nil || r.renderDevice.surface != s || r.renderBindingSuspended {
 		return fmt.Errorf("surface does not own current context")
 	}
 	return r.renderDevice.Present()

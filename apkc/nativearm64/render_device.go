@@ -14,6 +14,7 @@ import (
 type RenderBackend interface {
 	ClearColor(r, g, b, a float32) error
 	Clear(mask uint32) error
+	Flush() error // submit real graphics commands and detect a lost context
 	Scissor(x, y, w, h int32) error
 	Viewport(x, y, w, h int32) error
 	Enable(cap uint32, enabled bool) error
@@ -49,6 +50,11 @@ func (d *RenderDevice) valid() bool {
 func (d *RenderDevice) Swap() (bool, error) {
 	if !d.valid() {
 		return false, fmt.Errorf("graphics context is stale or closed")
+	}
+	// EGL swap has an implicit client API flush even if nothing changed.
+	// This also detects context loss before acknowledging an empty swap.
+	if err := d.backend.Flush(); err != nil {
+		return false, err
 	}
 	if !d.dirty {
 		return false, nil

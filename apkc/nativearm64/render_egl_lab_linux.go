@@ -137,6 +137,7 @@ static unsigned lab_fence_sync(LabEGL*g,unsigned condition,unsigned flags,void**
 static unsigned lab_delete_sync(LabEGL*g,void*sync){void(*f)(void*)=g->proc("glDeleteSync");if(!f)return 0x0502;f(sync);return g->getError();}
 static unsigned lab_client_wait_sync(LabEGL*g,void*sync,unsigned flags,uint64_t timeout,unsigned*out){unsigned(*f)(void*,unsigned,uint64_t)=g->proc("glClientWaitSync");if(!f)return 0x0502;*out=f(sync,flags,timeout);return g->getError();}
 static unsigned lab_sync_parameter(LabEGL*g,void*sync,unsigned pname,int*out){void(*f)(void*,unsigned,int,int*,int*)=g->proc("glGetSynciv");if(!f)return 0x0502;int n=0;f(sync,pname,1,&n,out);unsigned e=g->getError();return e?e:(n==1?0:0x0502);}
+static unsigned lab_flush(LabEGL*g){void(*f)(void)=g->proc("glFlush");if(!f)return 0x0502;f();return g->getError();}
 static unsigned lab_finish(LabEGL*g){void(*f)(void)=g->proc("glFinish");if(!f)return 0x0502;f();return g->getError();}
 static unsigned lab_gen_query(LabEGL*g,unsigned*id){void(*f)(int,unsigned*)=g->proc("glGenQueries");if(!f)return 0x0502;f(1,id);return g->getError();}
 static unsigned lab_del_query(LabEGL*g,unsigned id){void(*f)(int,const unsigned*)=g->proc("glDeleteQueries");if(!f)return 0x0502;f(1,&id);return g->getError();}
@@ -426,6 +427,7 @@ func(b *labEGLBackend)DeleteSync(id uint32)error{p,ok:=b.syncs[id];if !ok{return
 func(b *labEGLBackend)ClientWaitSync(id,flags uint32,timeout uint64)(uint32,error){p,ok:=b.syncs[id];if !ok{return syncWaitFailed,fmt.Errorf("invalid sync handle")};var v C.uint;e:=labError(C.lab_client_wait_sync(b.g,p,C.uint(flags),C.uint64_t(timeout),&v));return uint32(v),e}
 func(b *labEGLBackend)SyncParameter(id,pname uint32)(int32,error){p,ok:=b.syncs[id];if !ok{return 0,fmt.Errorf("invalid sync handle")};var v C.int;e:=labError(C.lab_sync_parameter(b.g,p,C.uint(pname),&v));return int32(v),e}
 func(b *labEGLBackend)Finish()error{return labError(C.lab_finish(b.g))}
+func(b *labEGLBackend)Flush()error{if b.g==nil{return fmt.Errorf("closed EGL backend")};return labError(C.lab_flush(b.g))}
 
 func (b *labEGLBackend) RasterState(name string, x [4]uint32, f [4]float32) error {
  var op C.uint

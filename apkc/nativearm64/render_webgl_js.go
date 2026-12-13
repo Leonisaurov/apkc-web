@@ -62,6 +62,7 @@ func (b *webGL2Backend) ClearColor(r, g, bl, a float32) error {
 	return b.invoke("clearColor", r, g, bl, a)
 }
 func (b *webGL2Backend) Clear(m uint32) error            { return b.invoke("clear", m) }
+func (b *webGL2Backend) Flush() error {return b.invoke("flush")}
 func (b *webGL2Backend) Scissor(x, y, w, h int32) error  { return b.invoke("scissor", x, y, w, h) }
 func (b *webGL2Backend) Viewport(x, y, w, h int32) error { return b.invoke("viewport", x, y, w, h) }
 func (b *webGL2Backend) Enable(c uint32, e bool) error {
