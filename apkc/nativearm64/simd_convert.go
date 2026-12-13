@@ -99,6 +99,14 @@ func (c *CPU) execSIMDExtendedFP(w uint32, op string, rd, rn, rm int) (bool, err
 	}
 	// Two-register miscellaneous vector conversions, with exact encoding guard.
 	form := w & 0x9fbffc00
+	// Scalar AdvSIMD uses the same conversion function field but writes
+	// one S/D element, zeroing the remainder of Vd. Do not confuse this
+	// with scalar FP-to-GPR (which writes Wd/Xd instead).
+	scalar := w&0xdf000000 == 0x5e000000
+	if scalar {
+		form &^= 0x10000000
+		n = width
+	}
 	toInt := false
 	toFP := false
 	switch form {
@@ -110,7 +118,7 @@ func (c *CPU) execSIMDExtendedFP(w uint32, op string, rd, rn, rm int) (bool, err
 	if !toInt && !toFP {
 		return false, nil
 	}
-	if width == 8 && n == 8 {
+	if !scalar && width == 8 && n == 8 {
 		return true, fmt.Errorf("reserved SIMD conversion arrangement")
 	}
 	a := c.V[rn]
