@@ -153,7 +153,9 @@ func (r *Guest) guestDlsymFrom(cpu *CPU, caller uint64) error {
 		}
 		if image := r.loaded[library]; image != nil {
 			if address := image.ExportedSymbols[name]; address != 0 {
-				if r.renderBridge && renderImport(name) && renderLibrary(name, library) {
+				if r.audioUnavailableImport(ImportRequirement{Name:name, Library:library}, nil) {
+					address = r.stub("audio-unavailable:slCreateEngine")
+				} else if r.renderBridge && renderImport(name) && renderLibrary(name, library) {
 					address = r.stub(name)
 				}
 				cpu.X[0] = address

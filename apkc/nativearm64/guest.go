@@ -580,6 +580,7 @@ type GuestLibraryResolver func(name string) ([]byte, error)
 type Guest struct {
 	renderDevice          *RenderDevice
 	renderBridge          bool
+	audioUnavailable      bool // explicitly selected no-device diagnostic
 	renderStrings         map[uint32]uint64
 	nativeWindows         map[uint64]*guestNativeWindow
 	image                 *Image
@@ -721,6 +722,7 @@ func NewGuest(api int) (*Guest, error) {
 			return nil, err
 		}
 	}
+	r.audioUnavailable = guestAudioUnavailablePolicy()
 	r.cpu = NewCPU(r.memory)
 	r.cpu.TLS = probeTLS
 	r.cpu.guestSafePoint = r.threadSafePoint
@@ -1204,6 +1206,9 @@ func legacyGuestPlatformLibrary(name string) bool {
 
 func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement ImportRequirement, pending map[string]*pendingGuestLibrary) (uint64, bool, error) {
 	symbol := requirement.Name
+	if r.audioUnavailableImport(requirement, current.needed) {
+		return r.stub("audio-unavailable:slCreateEngine"), true, nil
+	}
 	if r.renderImportAddress(requirement, current.needed) {
 		return r.stub(symbol), true, nil
 	}
@@ -1610,6 +1615,9 @@ func (r *Guest) recordGuestDiagnostic(message string) {
 }
 
 func (r *Guest) callImport(c *CPU, name string) error {
+	if name == "audio-unavailable:slCreateEngine" {
+		return r.rejectUnavailableAudio(c)
+	}
 	if renderImport(name) && r.renderBridge {
 		return r.callRenderImport(c, name)
 	}
