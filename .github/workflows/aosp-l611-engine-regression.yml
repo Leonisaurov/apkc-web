@@ -58,6 +58,28 @@ jobs:
           cp directory/integrated.zip directory/isolated-engine.patch libdl/libl610dlprobe.so profile/libl2probe.so "$E/"
           git -C engine apply --check "$E/isolated-engine.patch"
           git -C engine apply "$E/isolated-engine.patch"
+          # The old test itself expected -21 although it labelled the result ENOTDIR.
+          # Independently reproduce actual Linux openat(O_DIRECTORY) on an existing
+          # regular file, then correct only that erroneous expected numeric value.
+          python3 - <<'PY'
+          import pathlib,tempfile,os,errno,json
+          with tempfile.TemporaryDirectory() as d:
+              f=pathlib.Path(d)/'regular';f.write_bytes(b'x')
+              try:
+                  fd=os.open(f,os.O_DIRECTORY|os.O_RDONLY)
+              except OSError as ex:
+                  assert ex.errno==errno.ENOTDIR==20
+                  pathlib.Path('evidence/linux-errno-oracle.json').write_text(json.dumps({'operation':'open regular file O_DIRECTORY','errno':ex.errno,'symbol':'ENOTDIR','kernel':os.uname().release},indent=2))
+              else:
+                  os.close(fd)
+                  raise AssertionError('unexpected successful open')
+          p=pathlib.Path('engine/apkc/nativearm64/process_write_test.go')
+          s=p.read_text()
+          old='call(linuxSysOpenAt, linuxATFDCWD, pathAddress+128, linuxODirectory, 0); got != ^uint64(20)'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,old.replace('^uint64(20)','^uint64(19)')))
+          PY
+          git -C engine diff -- apkc/nativearm64/process_write_test.go > "$E/isolated-test-oracle-correction.patch"
           cp tools/aosp-runtime-l6-9/source-directory-test.go.txt engine/apkc/nativearm64/l611_source_directory_test.go
           cp tools/aosp-runtime-l6-9/source-libdl-test.go.txt engine/apkc/nativearm64/l610_source_libdl_test.go
           cp tools/aosp-runtime-l6-9/bfxil-test.go.txt engine/apkc/nativearm64/l69_bfxil_test.go
