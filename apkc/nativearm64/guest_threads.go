@@ -797,6 +797,14 @@ func (r *Guest) threadSyscall(c *CPU, immediate uint16) (bool, error) {
 			return true, e
 		}
 		c.X[0] = (t.base-guestThreadRegion)/guestThreadStride + 1001
+	case linuxSysGetUID, linuxSysGetEUID, linuxSysGetGID, linuxSysGetEGID:
+		// Bionic's threads share the process credential record. Do not query
+		// host IDs or assign the worker a separate Android identity.
+		if c == r.cpu || r.bionicStackPointer == 0 {
+			return false, nil
+		}
+		_, err := handleProcessSyscallWithFilesystem(c, &r.guestProcessState, r.workingDirectoryFS, "/")
+		return true, err
 	case 172:
 		if c == r.cpu {
 			return false, nil
