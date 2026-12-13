@@ -1,0 +1,141 @@
+name: AOSP L6.10 source hwservicemanager compile and ELF gate
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l610-hwservicemanager.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: hidl-gen-l67
+          run-id: 48943940368
+          github-token: ${{ github.token }}
+          path: generated-hidl
+      - name: Verify exact generated HIDL headers
+        run: |
+          set -euxo pipefail
+          test "$(cat generated-hidl/status)" = PASS
+          (cd generated-hidl/generated; sha256sum -c ../generated.sha256)
+      - name: Acquire pinned Oreo sources and Android toolchain
+        run: |
+          set -euxo pipefail
+          T="$RUNNER_TEMP/l69"; mkdir -p "$T" evidence
+          echo "T=$T" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/source.sha256" evidence/
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          for pair in 'frameworks/native frameworks-native' 'system/core system-core' 'bionic bionic' 'external/libcxx libcxx' 'system/libhwbinder libhwbinder' 'system/libhidl libhidl' 'system/hwservicemanager hwservicemanager' 'system/libvintf libvintf' 'external/selinux selinux'; do
+            read -r path name <<< "$pair"
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$path" "$T/$name"
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+          done
+          grep -qx 7d951867416234a6f3228eb9d888009184b1d0b7 evidence/frameworks-native.commit
+          grep -qx f6a78079a81a177a3edebc9980829cbf39bf6655 evidence/system-core.commit
+          grep -qx f711b078b9656f7dbb52a046a7f992a450e8fa13 evidence/bionic.commit
+          grep -qx d2ee63bf5067ac6deb314d0de69fa63d38796161 evidence/libcxx.commit
+          grep -qx 7f83fa4a214e893ca9cfb2baf50ff73bd7d52e64 evidence/libhwbinder.commit
+          grep -qx 9e74e9d823a701c87f2f7376e85463c2fee3a0b6 evidence/libhidl.commit
+          # Same source-preserving attribute fix as the pinned L6 runtime.
+          python3 - "$T/bionic/libc/include/malloc.h" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path(sys.argv[1]);s=p.read_text();a='#error "We should enable alloc_size for clang."'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          PY
+          git -C "$T/bionic" diff -- libc/include/malloc.h > evidence/compiler-compat.patch
+      - name: Build authentic hwservicemanager from its Oreo module definition
+        run: |
+          set -euxo pipefail
+          cp "$T/hwservicemanager/Android.bp" evidence/hwservicemanager.Android.bp
+          git -C "$T/hwservicemanager" ls-files -z | (cd "$T/hwservicemanager"; xargs -0 sha256sum) > evidence/hwservicemanager-source.sha256
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,re,shlex,subprocess
+          T=pathlib.Path(os.environ['T']); E=pathlib.Path('evidence'); root=T/'hwservicemanager'
+          A=T/'api26/extracted/lib64'; N=T/'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin'
+          G=pathlib.Path('generated-hidl/generated').resolve()
+          bp=(root/'Android.bp').read_text()
+          m=re.search(r'\bcc_binary\s*\{(?:(?!\n\}).)*?\bname:\s*"hwservicemanager"',bp,re.S)
+          assert m,'hwservicemanager module not found'
+          block=bp[m.start():].split('\n}',1)[0]
+          def arr(key):
+              m=re.search(r'(?m)^\s{4}'+key+r':\s*\[(.*?)\]',block,re.S)
+              return re.findall(r'"([^"]+)"',m.group(1)) if m else []
+          sources=[]
+          for pattern in arr('srcs'):
+              fs=sorted(root.glob(pattern))
+              assert fs and all(f.is_file() for f in fs),pattern
+              sources.extend(fs)
+          excludes=set(arr('exclude_srcs'))
+          sources=[f for f in sources if str(f.relative_to(root)) not in excludes]
+          assert sources and any(f.name=='service.cpp' for f in sources),sources
+          shared=list(dict.fromkeys(arr('shared_libs')+['libc++','libc','libm','libdl']))
+          static=arr('static_libs')
+          inc=[G,T/'libcxx/include',T/'frameworks-native/include',T/'libhwbinder/include',
+               T/'libhidl/base/include',T/'libhidl/transport/include',
+               T/'libvintf/include',T/'selinux/libselinux/include',
+               T/'system-core/include',T/'system-core/base/include',T/'system-core/libutils/include',
+               T/'system-core/liblog/include',T/'system-core/libcutils/include',T/'system-core/libsystem/include',
+               T/'bionic/libc',T/'bionic/libc/include',T/'bionic/libc/arch-arm64/include',
+               T/'bionic/libc/kernel/uapi',T/'bionic/libc/kernel/uapi/asm-arm64',T/'bionic/libc/kernel/android/uapi']
+          inc.extend(root/n for n in arr('local_include_dirs'))
+          report={'source_commit':(E/'hwservicemanager.commit').read_text().strip(),'sources':[str(f.relative_to(root)) for f in sources],
+                  'declared_shared':shared,'declared_static':static,'module_defaults':arr('defaults'),
+                  'missing_shared':[n for n in shared if not (A/(n+'.so')).is_file()],
+                  'objects':[],'link':'NOT_TESTED','runtime':'NOT_TESTED',
+                  'classification':'AOSP service executable linked against SDK dependencies; not a source-only service stack'}
+          def save(): (E/'manager-build.json').write_text(json.dumps(report,indent=2))
+          save()
+          assert not report['missing_shared'] and not static, report
+          cc=str(N/'aarch64-linux-android26-clang++')
+          flags=['-std=gnu++14','-O2','-fPIE','-nostdinc++','-fno-rtti','-fno-exceptions',
+                 '-U__ANDROID_API__','-D__ANDROID_API__=10000','-DPLATFORM_SDK_VERSION=26',
+                 '-include','atomic','-include','memory','-Wno-error']+['-I'+str(p) for p in inc]
+          flags += [f for f in arr('cflags')+arr('cppflags') if not f.startswith('-Werror')]
+          objs=[]
+          for i,src in enumerate(sources):
+              out=E/('manager-%02d.o'%i)
+              cmd=[cc,*flags,'-c',str(src),'-o',str(out)]
+              p=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              (E/('manager-%02d.log'%i)).write_text(shlex.join(cmd)+'\n'+p.stdout)
+              report['objects'].append({'source':str(src.relative_to(root)),'exit':p.returncode})
+              objs.append(out);save()
+          assert all(x['exit']==0 for x in report['objects']),report
+          out=E/'hwservicemanager'
+          cmd=[cc,'-pie','-nostdlib++',*map(str,objs),'-L'+str(A),'-Wl,-rpath-link,'+str(A)+',--no-undefined',
+               '-Wl,--no-as-needed',*['-l:'+n+'.so' for n in shared],'-o',str(out)]
+          p=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+          (E/'manager-link.log').write_text(shlex.join(cmd)+'\n'+p.stdout)
+          report['link']=p.returncode;save()
+          assert p.returncode==0,report
+          elf=subprocess.check_output(['readelf','-h','-lW','-dW',str(out)],text=True)
+          (E/'manager-candidate.elf.txt').write_text(elf)
+          assert 'AArch64' in elf and '/system/bin/linker64' in elf
+          report['sha256']=hashlib.sha256(out.read_bytes()).hexdigest()
+          report['bytes']=out.stat().st_size;report['needed']=re.findall(r'\(NEEDED\).*?\[(.*?)\]',elf);save()
+          PY
+          # Reference executable for ELF comparison only; do not upload the SDK binary.
+          debugfs -R "dump /bin/hwservicemanager $T/hwservicemanager-sdk" "$T/api26/system.raw.img" > evidence/manager-sdk-extract.log 2>&1
+          if ! test -s "$T/hwservicemanager-sdk"; then
+            debugfs -R "dump /system/bin/hwservicemanager $T/hwservicemanager-sdk" "$T/api26/system.raw.img" >> evidence/manager-sdk-extract.log 2>&1
+          fi
+          test -s "$T/hwservicemanager-sdk"
+          readelf -h -lW -dW "$T/hwservicemanager-sdk" > evidence/manager-sdk.elf.txt
+          sha256sum "$T/hwservicemanager-sdk" > evidence/manager-sdk.sha256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l610-hwservicemanager-build
+          path: evidence/
