@@ -74,6 +74,8 @@ jobs:
               assert a['strict_abi_pass'] and a['sdk_count']==a['candidate_count']==1410
               assert q['abi_pass'] and q['load']==q['local_queue']=='PASS'
               assert q['abi']['sdk_needed']==q['abi']['candidate_needed'] and len(q['abi']['sdk_needed'])==20
+              for name in ('load_evidence','queue_evidence'):
+                  assert q[name]['exits']=={'original':0,'candidate':0} and q[name]['outputs_equal'] and q[name]['providers_verified']
               shutil.copy(G/'abi-detail.json',E)
               shutil.copy(G/'bufferqueue-native/bufferqueue-functional.json',E)
               stage='sdk'
@@ -105,11 +107,11 @@ jobs:
               home=T/'user/avd'; d=home/'APKC26.avd'; d.mkdir(parents=True)
               os.environ.update(ANDROID_USER_HOME=str(T/'user'),ANDROID_AVD_HOME=str(home),PATH=str(sdk/'platform-tools')+':'+os.environ['PATH'])
               (home/'APKC26.ini').write_text(f'avd.ini.encoding=UTF-8\npath={d}\npath.rel=avd/APKC26.avd\ntarget=android-26\n')
-              config='\n'.join(['AvdId=APKC26','avd.ini.displayname=APKC26','image.sysdir.1=system-images/android-26/default/arm64-v8a/','target=android-26','tag.id=default','abi.type=arm64-v8a','hw.cpu.arch=arm64','hw.ramSize=2048','disk.dataPartition.size=2G','hw.lcd.width=480','hw.lcd.height=800','hw.lcd.density=160','hw.gpu.enabled=yes','hw.keyboard=yes'])+'\n'
+              config='\n'.join(['AvdId=APKC26','avd.ini.displayname=APKC26','image.sysdir.1=system-images/android-26/default/arm64-v8a/','target=android-26','tag.id=default','abi.type=arm64-v8a','hw.cpu.arch=arm64','hw.ramSize=4096','disk.dataPartition.size=2G','hw.lcd.width=480','hw.lcd.height=800','hw.lcd.density=160','hw.gpu.enabled=yes','hw.keyboard=yes'])+'\n'
               (d/'config.ini').write_text(config); save('avd-config.ini',config)
               run([ADB,'start-server'],'adb-start.txt')
               stage='boot'
-              args=[em,'-avd','APKC26','-port','5554','-accel','off','-gpu','lavapipe','-no-window','-no-audio','-no-boot-anim','-no-snapshot','-wipe-data','-cores','2','-memory','2048','-verbose','-show-kernel']
+              args=[em,'-avd','APKC26','-port','5554','-accel','off','-feature','-HVF','-gpu','lavapipe','-no-window','-no-audio','-no-boot-anim','-no-snapshot','-wipe-data','-cores','3','-memory','4096','-verbose','-show-kernel','-qemu','-accel','tcg']
               save('emulator-command.txt',' '.join(map(str,args)))
               with (E/'emulator.log').open('wb') as log:
                   proc=subprocess.Popen(list(map(str,args)),stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
