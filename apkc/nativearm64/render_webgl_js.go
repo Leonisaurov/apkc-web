@@ -337,3 +337,16 @@ func (b *webGL2Backend) QueryInteger64(p uint32)(value int64,err error) {
     if n<0||n>9007199254740991||float64(int64(n))!=n{return 0,fmt.Errorf("GL integer64 outside exact JS range")}
     return int64(n),nil
 }
+
+func(b *webGL2Backend) CreateVertexArray()(uint32,error){return b.newObject("VertexArray")}
+func(b *webGL2Backend) BindVertexArray(id uint32)error{return b.objectCall("VertexArray","bindVertexArray",id,true)}
+func(b *webGL2Backend) DeleteVertexArray(id uint32)error{if _,ok:=b.objects[id];!ok{return nil};return b.deleteObject("VertexArray",id)}
+func(b *webGL2Backend) BufferSubData(target uint32,off int,data []byte)(err error){
+    defer func(){if p:=recover();p!=nil{err=fmt.Errorf("WebGL2 bufferSubData: %v",p)}}()
+    a:=js.Global().Get("Uint8Array").New(len(data));if js.CopyBytesToJS(a,data)!=len(data){return fmt.Errorf("short subdata transfer")}
+    return b.invoke("bufferSubData",target,off,a)
+}
+func(b *webGL2Backend) VertexAttribDivisor(i,d uint32)error{return b.invoke("vertexAttribDivisor",i,d)}
+func(b *webGL2Backend) DrawElements(m uint32,n int32,k,o uint32)error{return b.invoke("drawElements",m,n,k,o)}
+func(b *webGL2Backend) DrawArraysInstanced(m uint32,f,n,i int32)error{return b.invoke("drawArraysInstanced",m,f,n,i)}
+func(b *webGL2Backend) DrawElementsInstanced(m uint32,n int32,k,o uint32,i int32)error{return b.invoke("drawElementsInstanced",m,n,k,o,i)}

@@ -80,6 +80,12 @@ static unsigned lab_delete_buffer(LabEGL*g,unsigned id){void (*f)(int,const unsi
 static unsigned lab_buffer_data(LabEGL*g,unsigned target,intptr_t size,const void *data,unsigned usage){void (*f)(unsigned,intptr_t,const void*,unsigned)=g->proc("glBufferData");if(!f)return 0x0502;f(target,size,data,usage);return g->getError();}
 static unsigned lab_vertex_attrib(LabEGL*g,unsigned i,int size,unsigned kind,unsigned char normalized,int stride,unsigned offset){void (*f)(unsigned,int,unsigned,unsigned char,int,const void*)=g->proc("glVertexAttribPointer");if(!f)return 0x0502;f(i,size,kind,normalized,stride,(const void*)(uintptr_t)offset);return g->getError();}
 static unsigned lab_draw_arrays(LabEGL*g,unsigned mode,int first,int count){void (*f)(unsigned,int,int)=g->proc("glDrawArrays");if(!f)return 0x0502;f(mode,first,count);return g->getError();}
+static unsigned lab_gen_vao(LabEGL*g,unsigned *id){void(*f)(int,unsigned*)=g->proc("glGenVertexArrays");if(!f)return 0x0502;f(1,id);return g->getError();}
+static unsigned lab_del_vao(LabEGL*g,unsigned id){void(*f)(int,const unsigned*)=g->proc("glDeleteVertexArrays");if(!f)return 0x0502;f(1,&id);return g->getError();}
+static unsigned lab_buffer_sub(LabEGL*g,unsigned t,intptr_t off,intptr_t n,const void *p){void(*f)(unsigned,intptr_t,intptr_t,const void*)=g->proc("glBufferSubData");if(!f)return 0x0502;f(t,off,n,p);return g->getError();}
+static unsigned lab_draw_elements(LabEGL*g,unsigned m,int n,unsigned k,unsigned off){int ebo=0;g->getIntegerv(0x8895,&ebo);if(!ebo)return 0x0502;void(*f)(unsigned,int,unsigned,const void*)=g->proc("glDrawElements");if(!f)return 0x0502;f(m,n,k,(const void*)(uintptr_t)off);return g->getError();}
+static unsigned lab_draw_arrays_inst(LabEGL*g,unsigned m,int f0,int n,int i){void(*f)(unsigned,int,int,int)=g->proc("glDrawArraysInstanced");if(!f)return 0x0502;f(m,f0,n,i);return g->getError();}
+static unsigned lab_draw_elements_inst(LabEGL*g,unsigned m,int n,unsigned k,unsigned off,int i){int ebo=0;g->getIntegerv(0x8895,&ebo);if(!ebo)return 0x0502;void(*f)(unsigned,int,unsigned,const void*,int)=g->proc("glDrawElementsInstanced");if(!f)return 0x0502;f(m,n,k,(const void*)(uintptr_t)off,i);return g->getError();}
 */
 import "C"
 import (
@@ -278,3 +284,15 @@ func(b *labEGLBackend) QueryInteger64(p uint32)(int64,error){
     e:=labError(C.lab_get_int64(b.g,C.uint(p),&v))
     return int64(v),e
 }
+
+func(b *labEGLBackend) CreateVertexArray()(uint32,error){var id C.uint;e:=labError(C.lab_gen_vao(b.g,&id));return uint32(id),e}
+func(b *labEGLBackend) BindVertexArray(id uint32)error{return b.one("glBindVertexArray",id)}
+func(b *labEGLBackend) DeleteVertexArray(id uint32)error{return labError(C.lab_del_vao(b.g,C.uint(id)))}
+func(b *labEGLBackend) BufferSubData(t uint32,off int,data []byte)error{
+    var p unsafe.Pointer;if len(data)>0{p=unsafe.Pointer(&data[0])}
+    return labError(C.lab_buffer_sub(b.g,C.uint(t),C.intptr_t(off),C.intptr_t(len(data)),p))
+}
+func(b *labEGLBackend) VertexAttribDivisor(i,d uint32)error{return b.two("glVertexAttribDivisor",i,d)}
+func(b *labEGLBackend) DrawElements(m uint32,n int32,k,o uint32)error{return labError(C.lab_draw_elements(b.g,C.uint(m),C.int(n),C.uint(k),C.uint(o)))}
+func(b *labEGLBackend) DrawArraysInstanced(m uint32,f,n,i int32)error{return labError(C.lab_draw_arrays_inst(b.g,C.uint(m),C.int(f),C.int(n),C.int(i)))}
+func(b *labEGLBackend) DrawElementsInstanced(m uint32,n int32,k,o uint32,i int32)error{return labError(C.lab_draw_elements_inst(b.g,C.uint(m),C.int(n),C.uint(k),C.uint(o),C.int(i)))}
