@@ -29,6 +29,19 @@ one('obj.campos["vista.visibilidad"] = vals[0]\n\t\t\treturn nil, true, nil','''
 one('v := obj.lista[i]\n\t\t\t\tobj.lista = slices.Delete(obj.lista, int(i), int(i)+1)','''v := obj.lista[i]
                 if os.Getenv("APKC_JNI_DIAGNOSTICS")=="1" && m.eglSessionN14!=nil && strings.Contains(m.metodoActual,"GLThread") {fmt.Fprintf(os.Stderr,"EGL15-EVENT remove index=%d remaining=%d type=%T\\n",i,len(obj.lista)-1,v)}
                 obj.lista = slices.Delete(obj.lista, int(i), int(i)+1)''')
+# D21.7b's strict addAll exposes an earlier missing standard collection API.
+# A real empty list is not null; retain immutability and never hide NPEs.
+one('\tcase "singletonList":\n','''    case "emptyList":
+        if len(vals)==0&&es("Ljava/util/Collections;")&&proto=="()Ljava/util/List;" {
+            return &objetoDalvik{clase:"Ljava/util/ArrayList;",campos:map[string]any{"lista.inmutable":true},lista:[]any{}},true,nil
+        }
+    case "singletonList":
+''')
+one('src := vals[len(vals)-1]\n\t\t\tif esNuloDalvikRef(src) {','''src := vals[len(vals)-1]
+            if os.Getenv("APKC_JNI_DIAGNOSTICS")=="1"&&m.eglSessionN14!=nil{
+                fmt.Fprintf(os.Stderr,"EGL15-ADDALL method=%s src=%T null=%t dest=%s size=%d\\n",m.metodoActual,src,esNuloDalvikRef(src),obj.clase,len(obj.lista))
+            }
+            if esNuloDalvikRef(src) {''')
 p.write_text(s)
 p=p.with_name("preview_native_test.go")
 s=p.read_text()
@@ -45,6 +58,8 @@ func TestN155D217ViewAndQueue(t *testing.T){
     invoke("Landroid/view/View;","setVisibility","(I)V",[]any{int32(4)},view)
     if got:=invoke("Landroid/view/View;","getVisibility","()I",nil,view);got!=int32(4){t.Fatal(got)}
     list:=&objetoDalvik{clase:"Ljava/util/ArrayList;",campos:map[string]any{},lista:[]any{}}
+    emptyCollections:=invoke("Ljava/util/Collections;","emptyList","()Ljava/util/List;",nil,nil)
+    if got:=invoke(list.clase,"addAll","(Ljava/util/Collection;)Z",[]any{emptyCollections},list);got!=int32(0){t.Fatal(got)}
     arr:=&arregloDalvik{tipo:"[Ljava/lang/Object;",datos:[]any{}}
     empty:=invoke("Ljava/util/Arrays;","asList","([Ljava/lang/Object;)Ljava/util/List;",[]any{arr},nil)
     if got:=invoke(list.clase,"addAll","(Ljava/util/Collection;)Z",[]any{empty},list);got!=int32(0){t.Fatal(got)}
