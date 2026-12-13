@@ -75,7 +75,7 @@ PY
  set +e
  sudo timeout 30 strace -f -o "$E/$profile-parcel.strace" -e trace=openat,ioctl,mmap,exit_group chroot "$R" /local-probe >"$E/$profile-parcel.stdout" 2>"$E/$profile-parcel.stderr"; p=$?
  sudo timeout 30 strace -f -o "$E/$profile-local.strace" -e trace=openat,ioctl,mmap,exit_group chroot "$R" /local-probe transaction >"$E/$profile-local.stdout" 2>"$E/$profile-local.stderr"; l=$?
- sudo timeout --foreground 90 strace -f -o "$E/$profile-server.strace" -e trace=execve,openat,ioctl,mmap,exit_group chroot "$R" /ipc-probe server >"$E/$profile-server.stdout" 2>"$E/$profile-server.stderr" &
+ sudo -n setsid --wait bash -c 'printf "%s\n" "$$" > "$1"; shift; exec "$@"' _ "$E/$profile-server.pid" timeout --kill-after=5s 75s strace -f -o "$E/$profile-server.strace" -e trace=execve,openat,ioctl,mmap,exit_group chroot "$R" /ipc-probe server >"$E/$profile-server.stdout" 2>"$E/$profile-server.stderr" &
  server=$!
  ready=0
  for i in $(seq 1 300); do
@@ -85,7 +85,19 @@ PY
  if [ "$ready" = 1 ]; then
   sudo timeout 30 strace -f -o "$E/$profile-client.strace" -e trace=openat,ioctl,mmap,exit_group chroot "$R" /ipc-probe client >"$E/$profile-client.stdout" 2>"$E/$profile-client.stderr"; c=$?
  else c=125;fi
- sudo kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; sr=$?; set -e
+ # Terminate only the dedicated server process group, not the host/sudo
+ # wrapper. Avoid orphaned tracees holding /proc or binderfs mounted.
+ if [ -s "$E/$profile-server.pid" ]; then
+  pgid=$(cat "$E/$profile-server.pid")
+  if [[ "$pgid" =~ ^[0-9]+$ ]] && [ "$pgid" -gt 1 ]; then
+   sudo kill -TERM -- "-$pgid" 2>/dev/null
+   for i in $(seq 1 30); do sudo kill -0 -- "-$pgid" 2>/dev/null || break; sleep .1; done
+   sudo kill -KILL -- "-$pgid" 2>/dev/null
+  fi
+ fi
+ for i in $(seq 1 50); do kill -0 "$server" 2>/dev/null || break; sleep .1; done
+ kill -KILL "$server" 2>/dev/null
+ wait "$server" 2>/dev/null; sr=$?; set -e
  printf 'parcel=%s\nlocal=%s\nserver_ready=%s\nclient=%s\nserver_wait=%s\n' "$p" "$l" "$ready" "$c" "$sr" >"$E/$profile.status"
  sudo chmod -R a+rX "$E"
  sudo umount "$R/proc"; sudo umount "$R/dev/binderfs"; sudo umount "$R/dev"
