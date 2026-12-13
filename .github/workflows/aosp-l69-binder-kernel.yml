@@ -2,7 +2,7 @@ name: AOSP L6.9 native ARM64 Binder differential
 on:
   push:
     branches: [chatgpt/aosp-runtime-l6-6]
-    paths: ['.github/workflows/aosp-l69-binder-kernel.yml','tools/aosp-runtime-l6-9/**']
+    paths: ['.github/workflows/aosp-l69-binder-kernel.yml','tools/aosp-runtime-l6-9/ipc.cpp','tools/aosp-runtime-l6-9/binder-kernel.sh']
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,6 +34,15 @@ jobs:
           grep -qx 7d951867416234a6f3228eb9d888009184b1d0b7 evidence/frameworks-native.commit
           grep -qx f6a78079a81a177a3edebc9980829cbf39bf6655 evidence/system-core.commit
           grep -qx f711b078b9656f7dbb52a046a7f992a450e8fa13 evidence/bionic.commit
+          grep -qx d2ee63bf5067ac6deb314d0de69fa63d38796161 evidence/libcxx.commit
+          # Same source-preserving attribute fix as the pinned L6 runtime.
+          python3 - "$T/bionic/libc/include/malloc.h" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path(sys.argv[1]);s=p.read_text();a='#error "We should enable alloc_size for clang."'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          PY
+          git -C "$T/bionic" diff -- libc/include/malloc.h > evidence/compiler-compat.patch
       - name: Link cross-process diagnostic against original API26 libraries
         run: |
           set -euxo pipefail
