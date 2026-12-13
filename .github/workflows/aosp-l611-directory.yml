@@ -62,8 +62,14 @@ jobs:
           old='stop, err := runLinkedProcessSyscall(process, cpu, result, ids, 0, immediate)'
           assert s.count(old)==1
           p.write_text(s.replace(old,'process.Filesystem = r.workingDirectoryFS\n\t\t'+old))
+          # Linux ENOTDIR is 20; the existing complement encoded -21.
+          p=pathlib.Path('engine/apkc/nativearm64/process.go')
+          s=p.read_text()
+          old='return ^uint64(20) // -ENOTDIR'
+          assert s.count(old)==2
+          p.write_text(s.replace(old,'return ^uint64(19) // -ENOTDIR'))
           PY
-          gofmt -w engine/apkc/nativearm64/cpu.go engine/apkc/nativearm64/guest.go engine/apkc/nativearm64/guest_system_profile.go
+          gofmt -w engine/apkc/nativearm64/cpu.go engine/apkc/nativearm64/guest.go engine/apkc/nativearm64/guest_system_profile.go engine/apkc/nativearm64/process.go
           git -C engine diff > "$E/isolated-engine.patch"
           sha256sum "$E/isolated-engine.patch" > "$E/isolated-engine.sha256"
           cp tools/aosp-runtime-l6-9/source-directory-test.go.txt engine/apkc/nativearm64/l611_source_directory_test.go
@@ -82,8 +88,19 @@ jobs:
             cat "$E/Directory-$mode.log" "$E/EGL-$mode.log"
             test "$(cat "$E/Directory-$mode.exit")" = 0
             grep -q SOURCE_DIRECTORY_PASS "$E/Directory-$mode.log"
-            test "$(cat "$E/EGL-$mode.exit")" = 0
-            grep -q 'SOURCE_EGL_NO_CONTEXT_PASS 6/6' "$E/EGL-$mode.log"
+            # This profile deliberately has no vendor driver. Preserve the EGL failure
+            # as BLOCKED_DRIVER rather than treating a trap as successful rendering.
+            test "$(cat "$E/EGL-$mode.exit")" != 0
+            grep -q EGL_FRONTIER_NOT_CLOSED "$E/EGL-$mode.log"
+            grep -q 'unimplemented guest import "abort"' "$E/EGL-$mode.log"
+            grep -q 'stat /vendor/lib64/egl' "$E/EGL-$mode.log"
+            grep -q 'stat /system/lib64/egl' "$E/EGL-$mode.log"
+          done
+          printf '%s\n' '{"directory":"PASS","eglQueryAPI":"BLOCKED_DRIVER_NOT_PRESENT","render":"NOT_TESTED"}' > "$E/result.json"
+          # Keep the EGL smoke test's strict success requirement in the original
+          # aosp-l610-egl-guest workflow; this gate certifies only the directory fix.
+          for mode in go wasm; do
+            test "$(cat "$E/Directory-$mode.exit")" = 0
           done
       - uses: actions/upload-artifact@v4
         if: always()
