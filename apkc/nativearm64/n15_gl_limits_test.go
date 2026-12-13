@@ -22,5 +22,14 @@ func TestN15ActualGLLimits(t *testing.T){
     call("glGetInteger64v",0x8a30,p);v:=get(p,8)
     if v<16384||get(p+8,8)!=0x8877665544332211{t.Fatal(v)}
     for _,enum:=range []uint64{0x8b4c,0x8872,0x0d33,0x8d57}{call("glGetIntegerv",enum,p);t.Logf("GL limit %#x = %d",enum,get(p,4))}
+    // Shader interface limits are core GLES3/WebGL2 values. The guest must
+    // receive the real backend's scalar GLint, without overwriting neighbors.
+    for _,enum:=range []uint64{0x9122,0x9125}{
+        direct,e:=g.renderDevice.backend.QueryInteger(uint32(enum));if e!=nil||direct<=0{t.Fatal(enum,direct,e)}
+        if e=g.memory.WriteUint(p+4,4,0x44332211);e!=nil{t.Fatal(e)}
+        call("glGetIntegerv",enum,p);got:=get(p,4)
+        if got!=uint64(uint32(direct))||get(p+4,4)!=0x44332211||get(p+8,8)!=0x8877665544332211{t.Fatal(enum,got,direct,"scalar width corruption")}
+        t.Logf("N156 shader-interface limit %#x guest=%d backend=%d",enum,got,direct)
+    }
     t.Logf("N15 actual GL limits: viewport %dx%d uniform block %d",x,y,v)
 }
