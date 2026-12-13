@@ -72,6 +72,22 @@ jobs:
           p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
           PY
           git -C "$T/bionic" diff -- libc/include/malloc.h > evidence/compiler-compat.patch
+      - uses: actions/download-artifact@v4
+        with:
+          name: l612-tinyxml2-build
+          run-id: 49171410129
+          github-token: ${{ github.token }}
+          path: xml
+      - name: Recover exact historical compiler previously verified for libgui
+        run: |
+          set -euxo pipefail
+          repo=https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86
+          mkdir -p "$T/old-clang"
+          curl -fL --retry 1 --max-time 240 "$repo/+archive/1188dcf30923cb444143ffa4b83dc951037e76a5/clang-3859424.tar.gz" -o "$T/old-clang.tar.gz"
+          echo "0eea281143a846c255f10cc7eee77d0286fa87b1ebf78d48a47eddb588ecbeb8  $T/old-clang.tar.gz" | sha256sum -c -
+          tar -xzf "$T/old-clang.tar.gz" -C "$T/old-clang"
+          echo "8a28b5dfc2e72242635213e4e8eec596326c8928fca7142299f19891f8abe2e4  $T/old-clang/bin/clang" | sha256sum -c -
+          "$T/old-clang/bin/clang" --version | tee evidence/historical-clang.txt
       - name: Build exact Android libvintf target with documented SDK dependency frontier
         run: |
           set -euxo pipefail
@@ -111,7 +127,12 @@ jobs:
               (L/n).symlink_to(p)
               frontier[n]=sha(p)
               for dep in elf(p)[2]:include(dep)
+          xml=pathlib.Path('xml/libtinyxml2.so').resolve()
+          xr=json.loads(pathlib.Path('xml/build-result.json').read_text())
+          assert xr['abi']==xr['functional']=='PASS' and sha(xml)=='d3cb44bd8d43a636dcad64677bd45f9b861f487527136e5189a0a6556ccc9594'==xr['sha256']
+          (L/xml.name).symlink_to(xml)
           for n in missing:include(n)
+          assert 'libtinyxml2.so' not in frontier
           (E/'sdk-frontier.json').write_text(json.dumps(frontier,indent=2))
           assert oa and all(re.fullmatch(r'[A-Za-z0-9_.$]+',n) for n in oa)
           exp=E/'sdk-exports.map';exp.write_text('{ global:\n'+''.join('  "'+n+'";\n' for n in sorted(oa))+' local: *;\n};\n')
@@ -123,15 +144,17 @@ jobs:
           flags=['-std=gnu++14','-O2','-fPIC','-nostdinc++','-fno-rtti','-fno-exceptions','-mno-outline-atomics',
                  '-U__ANDROID_API__','-D__ANDROID_API__=10000','-DPLATFORM_SDK_VERSION=26','-DLIBVINTF_TARGET',
                  '-include','atomic','-include','memory','-Wno-error']+['-I'+str(p) for p in inc]
-          r={'source_commit':(E/'libvintf.commit').read_text().strip(),'sources':src,'declared_shared':declared,'sdk_frontier':frontier,'objects':[],'link':'NOT_TESTED','abi':'NOT_TESTED','functional':'NOT_TESTED','classification':'MIXED - SDK libselinux and libtinyxml2 and their missing transitive dependencies'}
+          r={'source_commit':(E/'libvintf.commit').read_text().strip(),'sources':src,'declared_shared':declared,'sdk_frontier':frontier,'objects':[],'link':'NOT_TESTED','abi':'NOT_TESTED','functional':'NOT_TESTED','classification':'MIXED - SDK libselinux and its missing transitive dependencies; source TinyXML2'}
           def save():(E/'build-result.json').write_text(json.dumps(r,indent=2))
           save()
           def run(cmd,n):
               p=subprocess.run(list(map(str,cmd)),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
               (E/n).write_text(shlex.join(list(map(str,cmd)))+'\n'+p.stdout);return p.returncode
+          old=str(T/'old-clang/bin/clang++')
+          oldflags=['--target=aarch64-linux-android','--sysroot='+str(N.parent/'sysroot'),*[f for f in flags if f!='-mno-outline-atomics'],'-fno-inline-functions']
           def one(item):
               i,n=item;p=root/n;o=E/('%02d.o'%i)
-              return {'source':n,'sha256':sha(p),'exit':run([cc,*flags,'-c',p,'-o',o],'%02d.compile.log'%i),'object':str(o)}
+              return {'source':n,'sha256':sha(p),'exit':run([old,*oldflags,'-c',p,'-o',o],'%02d.compile.log'%i),'object':str(o)}
           with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
               for v in ex.map(one,enumerate(src)):r['objects'].append(v);save()
           assert all(v['exit']==0 for v in r['objects']),[v for v in r['objects'] if v['exit']]
