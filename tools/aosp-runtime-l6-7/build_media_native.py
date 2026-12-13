@@ -2,6 +2,10 @@
 """Compile Oreo media/GUI modules from Android.bp; exercise real in-process BufferQueue."""
 import os,pathlib,subprocess,re,json,hashlib,shlex,time,concurrent.futures,shutil,glob
 T=pathlib.Path(os.environ["T"]);E=pathlib.Path(os.environ["E"])/"bufferqueue-native";E.mkdir(exist_ok=True)
+G=pathlib.Path(os.environ["HIDL_GENERATED"])
+assert (G.parent/"status").read_text().strip()=="PASS"
+for line in (G.parent/"generated.sha256").read_text().splitlines():
+ sha,p=line.split(maxsplit=1);assert hashlib.sha256((G/p.lstrip("*").removeprefix("./")).read_bytes()).hexdigest()==sha
 B=pathlib.Path(os.environ["B"]);N=pathlib.Path(os.environ["N"]);F=T/"free-root/system/lib64";O=T/"root/system/lib64";A=T/"api26/extracted/lib64"
 roots={
  "frameworks-native":T/"frameworks-native",
@@ -39,7 +43,9 @@ def run(cmd,log):
  p=subprocess.run(list(map(str,cmd)),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
  log.write_text(shlex.join(list(map(str,cmd)))+"\n"+p.stdout);return p.returncode
 def parse_array(block,key):
- m=re.search(r'\b'+key+r':\s*\[(.*?)\]',block,re.S)
+ # Match direct properties only. In Oreo libgui, product_variables.brillo
+ # otherwise injects HAVE_NO_SURFACE_FLINGER into the ordinary Android build.
+ m=re.search(r'(?m)^    '+key+r':\s*\[(.*?)\]',block,re.S)
  return re.findall(r'"([^"]+)"',m.group(1)) if m else []
 def get_module(bp,name):
  s=bp.read_text(errors="replace")
@@ -69,6 +75,9 @@ specs=[
  ("libgui","frameworks-native","libs/gui/Android.bp"),
  ("libmedia","frameworks-av","media/libmedia/Android.bp"),
 ]
+if os.environ.get("APKC_LIBGUI_ONLY")=="1":
+ specs=[x for x in specs if x[0]=="libgui"]
+assert subprocess.check_output(["git","-C",str(roots["frameworks-native"]),"rev-parse","HEAD"],text=True).strip()=="7d951867416234a6f3228eb9d888009184b1d0b7"
 built=[];reports=[];modules={}
 for name,rootkey,bprel in specs:
  root=roots[rootkey];bp=root/bprel;d=E/name;d.mkdir(exist_ok=True);start=time.monotonic()
@@ -80,7 +89,8 @@ for name,rootkey,bprel in specs:
  modules[name]=m;r["status"]="PARSED";r["source_count"]=len(m["sources"]);r["unresolved_source_patterns"]=m["unresolved"]
  r["sources"]=[{"path":str(p.relative_to(root)),"sha256":hashlib.sha256(p.read_bytes()).hexdigest()} for p in m["sources"]]
  r["shared_libs"]=m["shared"];r["static_libs"]=m["static"]
- r["local_include_dirs"]=m["local_include"];r["export_include_dirs"]=m["export_include"];r["cpp_std"]=m["cpp_std"]
+ r["local_include_dirs"]=m["local_include"];r["export_include_dirs"]=m["export_include"];r["cpp_std"]=m["cpp_std"];r["module_cflags"]=m["cflags"]
+ if name=="libgui":assert len(m["sources"])==31 and "-DHAVE_NO_SURFACE_FLINGER" not in m["cflags"] and "-DDEBUG_ONLY_CODE=0" in m["cflags"],m
  module_inc=["-I"+str(bp.parent/x) for x in m["local_include"]+m["export_include"]]
  module_flags=[x for x in m["cflags"] if not x.startswith("-Werror")]+["-Wno-error","-std="+m["cpp_std"]]
  def one(item):
@@ -93,18 +103,19 @@ for name,rootkey,bprel in specs:
  r["objects"]=objs;r["compiled"]=sum(x["status"]==0 for x in objs)
  deps=list(dict.fromkeys(m["shared"]+["libc++","libc","libm","libdl"]))
  missing=[x for x in deps if not (F/(x+".so")).is_file()]
- missing_static=[x for x in m["static"] if not (F/(x+".a")).is_file() and not (F/(x+".so")).is_file()]
+ missing_static=[x for x in m["static"] if not (F/(x+".a")).is_file()]
  r["dependencies"]=deps;r["missing_dependencies"]=missing;r["missing_static_dependencies"]=missing_static
  if r["compiled"]==len(objs) and not m["unresolved"] and not missing and not missing_static:
   out=d/(name+".so");link=[CXX,"-shared","-nostdlib","-Wl,-soname,"+out.name+",--no-undefined,-z,relro,-z,now,-z,noexecstack,--error-limit=0",
     *begin,*[x["object"] for x in objs],builtins,"-Wl,--exclude-libs,"+builtins.name,"-Wl,--no-as-needed",
-    *[F/(x+".so") for x in deps],"-Wl,-rpath-link,"+str(F),*end,"-o",out]
+    *[F/(x+".a") for x in m["static"]],*[F/(x+".so") for x in deps],"-Wl,-rpath-link,"+str(F),*end,"-o",out]
   r["link"]=run(link,d/"link.log")
   if r["link"]==0:
    shutil.copyfile(out,F/out.name)
    r["bytes"]=out.stat().st_size;r["sha256"]=hashlib.sha256(out.read_bytes()).hexdigest();r["status"]="LINKED"
    r["candidate_elf"]=subprocess.check_output(["readelf","-h","-dW","-rW","--dyn-syms","--version-info",out],text=True)
    (d/"candidate.elf.txt").write_text(r["candidate_elf"])
+   if (A/out.name).is_file() and not (O/out.name).is_file():shutil.copyfile(A/out.name,O/out.name)
    if (O/out.name).is_file():
     r["original_elf"]=subprocess.check_output(["readelf","-h","-dW","-rW","--dyn-syms","--version-info",O/out.name],text=True)
     (d/"original.elf.txt").write_text(r["original_elf"])
@@ -122,20 +133,53 @@ for key,root in roots.items():
    notices.append({"path":str(p.relative_to(root)),"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"bytes":p.stat().st_size})
  manifest[key]={"commit":commit,"notices":notices}
 (E/"source-license-manifest.json").write_text(json.dumps(manifest,indent=2))
-# A true BufferQueue probe. It exercises only local queue metadata/state; it does not
-# claim a gralloc allocation, Binder transaction, SurfaceFlinger connection or frame.
+# The actual local queue probe is independent of IPC or graphics allocation.
+# A separate RTLD_NOW run proves loading even when createBufferQueue needs Binder.
 gui=next((x for x in reports if x["name"]=="libgui" and x.get("status")=="LINKED"),None)
+def elf(path,flag):
+ return subprocess.check_output(["readelf",flag,str(path)],text=True)
+def needed(p):
+ return re.findall(r'\(NEEDED\).*?\[(.*?)\]',elf(p,"-dW"))
+def dyn(p):
+ rx=r'\s*\d+:\s+[0-9a-fA-F]+\s+\d+\s+\S+\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)'
+ return {m.group(4).split("@",1)[0] for line in elf(p,"--dyn-syms").splitlines() if (m:=re.match(rx,line)) and m.group(3)!="UND"}
+oracle_missing=[];seen=set()
+def oracle_closure(n):
+ if n in seen:return
+ seen.add(n)
+ p=O/n
+ if not p.is_file():
+  if not (A/n).is_file():oracle_missing.append(n);return
+  shutil.copyfile(A/n,p)
+ for dep in needed(p):oracle_closure(dep)
+result={"compile_and_link":"NOT_COMPLETED","load":"NOT_TESTED","local_queue":"NOT_TESTED","binder_ipc":"NOT_TESTED","graphic_buffer_allocation":"NOT_TESTED","surfaceflinger":"NOT_TESTED","gpu_render":"NOT_TESTED"}
 if gui:
- d=E/"libgui";probe=d/"bufferqueue_probe.cpp"
- probe.write_text(r'''#include <gui/BufferQueue.h>
+ d=E/"libgui";result["compile_and_link"]="PASS"
+ oracle_closure("libgui.so");result["oracle_missing_dependencies"]=oracle_missing
+ result["oracle_closure"]=sorted(seen)
+ if not oracle_missing:
+  sdk=dyn(O/"libgui.so");cand=dyn(F/"libgui.so");metadata={"__bss_start","_edata","_end"}
+  result["abi"]={"sdk_exports":len(sdk-metadata),"candidate_exports":len(cand-metadata),"missing_functional":sorted(sdk-cand-metadata),"extra_functional":sorted(cand-sdk-metadata),"sdk_needed":needed(O/"libgui.so"),"candidate_needed":needed(F/"libgui.so")}
+  result["abi_pass"]=not result["abi"]["missing_functional"] and not result["abi"]["extra_functional"]
+  probe=d/"bufferqueue_probe.cpp"
+  probe.write_text(r'''#include <gui/BufferQueue.h>
 #include <gui/IGraphicBufferProducer.h>
 #include <gui/IGraphicBufferConsumer.h>
 #include <utils/StrongPointer.h>
-#include <utils/String8.h>
 #include <system/window.h>
 #include <cstdio>
+#include <cstdint>
+#include <cstring>
+#include <dlfcn.h>
 using namespace android;
-int main(){
+int main(int argc,char**argv){
+ if(argc!=3)return 1;
+ void*h=dlopen("libgui.so",RTLD_NOW|RTLD_LOCAL);
+ if(!h){fprintf(stderr,"dlopen: %s\n",dlerror());return 4;}
+ Dl_info info{};
+ if(!dladdr(reinterpret_cast<void*>(&BufferQueue::createBufferQueue),&info)||!info.dli_fname||strcmp(info.dli_fname,argv[1]))return 5;
+ fprintf(stderr,"provider=%s\n",info.dli_fname);
+ if(!strcmp(argv[2],"load")){puts("libgui RTLD_NOW and provider PASS");return dlclose(h)?6:0;}
  sp<IGraphicBufferProducer> producer;sp<IGraphicBufferConsumer> consumer;
  BufferQueue::createBufferQueue(&producer,&consumer);
  if(producer==nullptr||consumer==nullptr){puts("createBufferQueue returned null");return 2;}
@@ -144,25 +188,33 @@ int main(){
  status_t acquired=consumer->setMaxAcquiredBufferCount(1);
  status_t dequeued=producer->setMaxDequeuedBufferCount(2);
  status_t async=producer->setAsyncMode(false);
- uint32_t released=0;status_t releasedStatus=consumer->getReleasedBuffers(&released);
- printf("queue=created size=%d format=%d max_acquired=%d max_dequeued=%d async=%d released=%d mask=%u\n",
-  size,format,acquired,dequeued,async,releasedStatus,released);
+ uint64_t released=0;status_t releasedStatus=consumer->getReleasedBuffers(&released);
+ printf("queue=created size=%d format=%d max_acquired=%d max_dequeued=%d async=%d released=%d mask=%llu\n",
+ size,format,acquired,dequeued,async,releasedStatus,static_cast<unsigned long long>(released));
  return (size==NO_ERROR&&format==NO_ERROR&&acquired==NO_ERROR&&dequeued==NO_ERROR&&async==NO_ERROR&&releasedStatus==NO_ERROR)?0:3;
 }''')
- cmd=[CXX,*baseflags,"-std=gnu++14",probe,"-L"+str(O),"-Wl,-rpath-link,"+str(O),"-l:libgui.so","-l:libutils.so","-l:libui.so","-l:libnativewindow.so","-l:libbinder.so","-l:libhidlbase.so","-l:libhwbinder.so","-l:libhidltransport.so","-l:libcutils.so","-l:libbase.so","-l:liblog.so","-l:libsync.so","-l:libEGL.so","-l:libGLESv2.so","-l:libpowermanager.so","-l:libcamera_metadata.so","-l:libinput.so","-l:libsensor.so","-l:libc++.so","-ldl","-o",d/"bufferqueue-probe"]
- rc=run(cmd,d/"bufferqueue-probe.link.log")
- if rc==0:
-  runs={}
-  for root,lib,label in [(T/"root",O,"original"),(T/"free-root",F,"candidate")]:
-   with (d/(label+".stdout")).open("w") as so,(d/(label+".stderr")).open("w") as se:
-    runs[label]=subprocess.run(["timeout","30","qemu-aarch64","-strace","-L",str(root),"-E","LD_LIBRARY_PATH="+str(lib),str(d/"bufferqueue-probe")],stdout=so,stderr=se).returncode
-  o=(d/"original.stdout").read_bytes();c=(d/"candidate.stdout").read_bytes()
-  (E/"bufferqueue-functional.json").write_text(json.dumps({"probe_link":rc,"original_exit":runs["original"],"candidate_exit":runs["candidate"],"outputs_equal":o==c,"original_output":o.decode(errors="replace"),"candidate_output":c.decode(errors="replace"),"binder_device_available":pathlib.Path("/dev/binder").exists(),"claims":{"local_queue_state":runs["original"]==runs["candidate"]==0 and o==c,"graphic_buffer_allocation":"NOT_TESTED","binder_ipc":"NOT_TESTED","surfaceflinger":"NOT_TESTED","gpu_render":"NOT_TESTED"}},indent=2))
- else:
-  (E/"bufferqueue-functional.json").write_text(json.dumps({"probe_link":rc,"local_queue_state":"NOT_TESTED","graphic_buffer_allocation":"NOT_TESTED","binder_ipc":"NOT_TESTED","surfaceflinger":"NOT_TESTED","gpu_render":"NOT_TESTED"},indent=2))
-if not gui:
- print("BufferQueue local probe blocked: libgui did not link; exact missing sources/dependencies are in modules.json",flush=True)
-(E/"summary.json").write_text(json.dumps({"modules":reports,"bufferqueue_probe":json.loads((E/"bufferqueue-functional.json").read_text()) if (E/"bufferqueue-functional.json").exists() else None,"source_license_manifest":manifest},indent=2))
-# Keep this exploratory stage red when libgui or its real state probe is not usable.
-if not gui or not (E/"bufferqueue-functional.json").exists() or not json.loads((E/"bufferqueue-functional.json").read_text()).get("claims",{}).get("local_queue_state",False):
+  # Only the direct probe dependencies, not unrelated media modules.
+  cmd=[CXX,*baseflags,"-std=gnu++14",probe,"-nostdlib++","-L"+str(O),"-Wl,-rpath-link,"+str(O),"-l:libgui.so","-l:libutils.so","-l:libbinder.so","-l:libui.so","-l:libnativewindow.so","-l:libc++.so","-ldl","-o",d/"bufferqueue-probe"]
+  rc=run(cmd,d/"bufferqueue-probe.link.log");result["probe_link"]=rc
+  if rc==0:
+   result["binder_device_exists"]=pathlib.Path("/dev/binder").exists()
+   def blocked(t):return bool(re.search(r'openat\([^\n]*"/dev/binder"[^\n]*errno=2\b',t)) and "Binder driver could not be opened" in t
+   for mode,key in [("load","load"),("queue","local_queue")]:
+    rows={};outs={};traces={}
+    for root,lib,label in [(T/"root",O,"original"),(T/"free-root",F,"candidate")]:
+     so=d/(label+"."+mode+".stdout");se=d/(label+"."+mode+".stderr")
+     with so.open("w") as stdout,se.open("w") as stderr:
+      rows[label]=subprocess.run(["timeout","30","qemu-aarch64","-strace","-L",str(root),"-E","LD_LIBRARY_PATH="+str(lib),str(d/"bufferqueue-probe"),str(lib/"libgui.so"),mode],stdout=stdout,stderr=stderr).returncode
+     outs[label]=so.read_bytes();traces[label]=se.read_text()
+    providers=("provider="+str(O/"libgui.so") in traces["original"] and "provider="+str(F/"libgui.so") in traces["candidate"] and str(O)+"/" not in traces["candidate"])
+    state="PASS" if rows=={"original":0,"candidate":0} and outs["original"]==outs["candidate"] and providers else "FAIL"
+    if mode=="queue" and not result["binder_device_exists"] and result["load"]=="PASS" and all(rows[x]!=0 and blocked(traces[x]) for x in rows) and str(O)+"/" not in traces["candidate"]:state="BLOCKED_KERNEL_DEVICE"
+    result[key]=state;result[mode+"_evidence"]={"exits":rows,"outputs_equal":outs["original"]==outs["candidate"],"providers_verified":providers,"stdout":{k:v.decode(errors="replace") for k,v in outs.items()}}
+  else:result["load"]="PROBE_LINK_FAILED"
+ else:result["load"]="ORACLE_MISSING"
+(E/"bufferqueue-functional.json").write_text(json.dumps(result,indent=2))
+(E/"summary.json").write_text(json.dumps({"modules":reports,"bufferqueue_probe":result,"source_license_manifest":manifest},indent=2))
+print(json.dumps(result,indent=2),flush=True)
+# Do not mark missing services, missing symbols, an abort, or a mere ELF link as a functional pass.
+if not gui or result["load"]!="PASS" or result["local_queue"]!="PASS" or not result.get("abi_pass",False):
  raise SystemExit(1)
