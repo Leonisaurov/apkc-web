@@ -78,7 +78,10 @@ static unsigned lab_object_log(LabEGL*g,int shader,unsigned id,int size,int *n,c
 static unsigned lab_gen_buffer(LabEGL*g,unsigned *id){void (*f)(int,unsigned*)=g->proc("glGenBuffers");if(!f)return 0x0502;f(1,id);return g->getError();}
 static unsigned lab_delete_buffer(LabEGL*g,unsigned id){void (*f)(int,const unsigned*)=g->proc("glDeleteBuffers");if(!f)return 0x0502;f(1,&id);return g->getError();}
 static unsigned lab_buffer_data(LabEGL*g,unsigned target,intptr_t size,const void *data,unsigned usage){void (*f)(unsigned,intptr_t,const void*,unsigned)=g->proc("glBufferData");if(!f)return 0x0502;f(target,size,data,usage);return g->getError();}
-static unsigned lab_vertex_attrib(LabEGL*g,unsigned i,int size,unsigned kind,unsigned char normalized,int stride,unsigned offset){void (*f)(unsigned,int,unsigned,unsigned char,int,const void*)=g->proc("glVertexAttribPointer");if(!f)return 0x0502;f(i,size,kind,normalized,stride,(const void*)(uintptr_t)offset);return g->getError();}
+static unsigned lab_vertex_attrib_4f(LabEGL*g,unsigned index,float x,float y,float z,float w){void(*f)(unsigned,float,float,float,float)=g->proc("glVertexAttrib4f");if(!f)return 0x0502;f(index,x,y,z,w);return g->getError();}
+static unsigned lab_vertex_attrib_i4ui(LabEGL*g,unsigned index,unsigned x,unsigned y,unsigned z,unsigned w){void(*f)(unsigned,unsigned,unsigned,unsigned,unsigned)=g->proc("glVertexAttribI4ui");if(!f)return 0x0502;f(index,x,y,z,w);return g->getError();}
+static unsigned lab_vertex_attrib_i(LabEGL*g,unsigned i,int size,unsigned kind,int stride,unsigned offset){int buffer=0;g->getIntegerv(0x8894,&buffer);if(!buffer)return 0x0502;void(*f)(unsigned,int,unsigned,int,const void*)=g->proc("glVertexAttribIPointer");if(!f)return 0x0502;f(i,size,kind,stride,(const void*)(uintptr_t)offset);return g->getError();}
+static unsigned lab_vertex_attrib(LabEGL*g,unsigned i,int size,unsigned kind,unsigned char normalized,int stride,unsigned offset){int buffer=0;g->getIntegerv(0x8894,&buffer);if(!buffer)return 0x0502;void (*f)(unsigned,int,unsigned,unsigned char,int,const void*)=g->proc("glVertexAttribPointer");if(!f)return 0x0502;f(i,size,kind,normalized,stride,(const void*)(uintptr_t)offset);return g->getError();}
 static unsigned lab_draw_arrays(LabEGL*g,unsigned mode,int first,int count){void (*f)(unsigned,int,int)=g->proc("glDrawArrays");if(!f)return 0x0502;f(mode,first,count);return g->getError();}
 static unsigned lab_gen_vao(LabEGL*g,unsigned *id){void(*f)(int,unsigned*)=g->proc("glGenVertexArrays");if(!f)return 0x0502;f(1,id);return g->getError();}
 static unsigned lab_del_vao(LabEGL*g,unsigned id){void(*f)(int,const unsigned*)=g->proc("glDeleteVertexArrays");if(!f)return 0x0502;f(1,&id);return g->getError();}
@@ -376,3 +379,7 @@ func(b *labEGLBackend)BindBufferBase(target,index,buffer uint32)error{return lab
 func(b *labEGLBackend)BindBufferRange(target,index,buffer uint32,offset,size uint64)error{return labError(C.lab_bind_buffer_range(b.g,C.uint(target),C.uint(index),C.uint(buffer),C.intptr_t(offset),C.intptr_t(size)))}
 
 func(b *labEGLBackend) IndexedBufferSize(target,buffer uint32)(uint64,error){var size C.int;e:=labError(C.lab_indexed_buffer_size(b.g,C.uint(target),C.uint(buffer),&size));if e!=nil{return 0,e};if size<0{return 0,fmt.Errorf("negative buffer size")};return uint64(size),nil}
+
+func(b *labEGLBackend)VertexAttrib4f(index uint32,v [4]float32)error{return labError(C.lab_vertex_attrib_4f(b.g,C.uint(index),C.float(v[0]),C.float(v[1]),C.float(v[2]),C.float(v[3])))}
+func(b *labEGLBackend)VertexAttribI4ui(index uint32,v [4]uint32)error{return labError(C.lab_vertex_attrib_i4ui(b.g,C.uint(index),C.uint(v[0]),C.uint(v[1]),C.uint(v[2]),C.uint(v[3])))}
+func(b *labEGLBackend)VertexAttribIPointer(index uint32,size int32,kind uint32,stride int32,offset uint32)error{return labError(C.lab_vertex_attrib_i(b.g,C.uint(index),C.int(size),C.uint(kind),C.int(stride),C.uint(offset)))}

@@ -338,7 +338,7 @@ func (b *webGL2Backend) EnableVertexAttrib(i uint32, e bool) error {
 	return b.invoke("disableVertexAttribArray", i)
 }
 func (b *webGL2Backend) VertexAttribPointer(i uint32, n int32, k uint32, normalized bool, stride int32, offset uint32) error {
-	return b.invoke("vertexAttribPointer", i, n, k, normalized, stride, offset)
+	if e:=b.requireArrayBuffer();e!=nil{return e};return b.invoke("vertexAttribPointer", i, n, k, normalized, stride, offset)
 }
 func (b *webGL2Backend) DrawArrays(m uint32, f, n int32) error {
 	return b.invoke("drawArrays", m, f, n)
@@ -391,3 +391,8 @@ func(b *webGL2Backend)IndexedBufferSize(target,buffer uint32)(size uint64,err er
  defer func(){if e:=b.invoke("bindBuffer",target,old);e!=nil&&err==nil{size=0;err=e}}()
  n,e:=b.result("getBufferParameter",target,0x8764);if e!=nil{return 0,e};if n.Type()!=js.TypeNumber||n.Float()<0||n.Float()>float64(maxGuestMemoryOperation){return 0,fmt.Errorf("invalid buffer size")};return uint64(n.Float()),nil
 }
+
+func(b *webGL2Backend)requireArrayBuffer()error{v,e:=b.result("getParameter",0x8894);if e!=nil{return e};if v.IsNull()||v.IsUndefined(){return fmt.Errorf("vertex pointer requires bound array buffer")};return nil}
+func(b *webGL2Backend)VertexAttrib4f(index uint32,v [4]float32)error{return b.invoke("vertexAttrib4f",index,v[0],v[1],v[2],v[3])}
+func(b *webGL2Backend)VertexAttribI4ui(index uint32,v [4]uint32)error{return b.invoke("vertexAttribI4ui",index,v[0],v[1],v[2],v[3])}
+func(b *webGL2Backend)VertexAttribIPointer(index uint32,size int32,kind uint32,stride int32,offset uint32)error{if e:=b.requireArrayBuffer();e!=nil{return e};return b.invoke("vertexAttribIPointer",index,size,kind,stride,offset)}
