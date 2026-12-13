@@ -13,7 +13,9 @@ import (
 // anonymous reservations use zero-filled pages allocated on first write. It never exposes guest
 // pointers to the host process.
 type Memory struct {
-	regions     []memoryRegion
+	regions []memoryRegion
+	// Hint only: a cached index is always checked against the live mapping.
+	regionCache [16]int
 	sparseBytes uint64
 	sparseLimit uint64
 }
@@ -195,6 +197,23 @@ func (m *Memory) region(addr uint64, size int) (*memoryRegion, uint64, error) {
 	}
 	// Android AArch64 enables top-byte-ignore for tagged user pointers.
 	addr &= 0x00ffffffffffffff
+	// Positive-length nonoverlapping mappings have a unique direct match.
+	// Never cache zero-length boundary choices or the Bionic alias fallback.
+	// Indices (not pointers) tolerate append, unmap, remap and clone; every
+	// hit validates the complete requested range against the current slice.
+	slot := (addr>>12 ^ addr>>20) & 15
+	if size > 0 {
+		i := m.regionCache[slot] - 1
+		if i >= 0 && i < len(m.regions) {
+			r := &m.regions[i]
+			if addr >= r.base {
+				off := addr - r.base
+				if off <= r.size && uint64(size) <= r.size-off {
+					return r, off, nil
+				}
+			}
+		}
+	}
 	for i := range m.regions {
 		r := &m.regions[i]
 		if addr < r.base {
@@ -202,6 +221,9 @@ func (m *Memory) region(addr uint64, size int) (*memoryRegion, uint64, error) {
 		}
 		off := addr - r.base
 		if off <= r.size && uint64(size) <= r.size-off {
+			if size > 0 {
+				m.regionCache[slot] = i + 1
+			}
 			return r, off, nil
 		}
 	}
