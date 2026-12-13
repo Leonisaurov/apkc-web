@@ -1,0 +1,86 @@
+name: AOSP L6.9 native ARM64 Binder differential
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l69-binder-kernel.yml','tools/aosp-runtime-l6-9/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Acquire pinned Oreo sources and Android toolchain
+        run: |
+          set -euxo pipefail
+          T="$RUNNER_TEMP/l69"; mkdir -p "$T" evidence
+          echo "T=$T" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/source.sha256" evidence/
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          for pair in 'frameworks/native frameworks-native' 'system/core system-core' 'bionic bionic' 'external/libcxx libcxx'; do
+            read -r path name <<< "$pair"
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$path" "$T/$name"
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+          done
+          grep -qx 7d951867416234a6f3228eb9d888009184b1d0b7 evidence/frameworks-native.commit
+          grep -qx f6a78079a81a177a3edebc9980829cbf39bf6655 evidence/system-core.commit
+          grep -qx f711b078b9656f7dbb52a046a7f992a450e8fa13 evidence/bionic.commit
+      - name: Link cross-process diagnostic against original API26 libraries
+        run: |
+          set -euxo pipefail
+          N="$T/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          B="$T/bionic"; S="$T/system-core"; V="$T/frameworks-native"; A="$T/api26/extracted/lib64"
+          "$N/aarch64-linux-android26-clang++" -std=gnu++14 -O0 -fno-rtti -fno-exceptions -nostdinc++ -I"$T/libcxx/include" -include atomic -include memory -I"$V/include" -I"$V/libs/binder/include" -I"$S/include" -I"$S/libutils/include" -I"$S/libcutils/include" -I"$S/liblog/include" -I"$S/base/include" -I"$S/libsystem/include" -I"$B/libc" -I"$B/libc/include" -I"$B/libc/arch-arm64/include" -I"$B/libc/kernel/uapi" -I"$B/libc/kernel/uapi/asm-arm64" -I"$B/libc/kernel/android/uapi" -U__ANDROID_API__ -D__ANDROID_API__=10000 tools/aosp-runtime-l6-9/ipc.cpp -nostdlib++ -L"$A" -Wl,-rpath-link,"$A",--no-undefined -l:libbinder.so -l:libutils.so -l:libc++.so -ldl -o evidence/ipc-probe
+          readelf -h -dW -lW evidence/ipc-probe > evidence/probe.elf
+          sha256sum evidence/ipc-probe > evidence/probe.sha256
+          cp tools/aosp-runtime-l6-9/ipc.cpp evidence/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l69-ipc-probe
+          path: evidence/
+  kernel:
+    needs: compile
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l69-ipc-probe
+          path: probe
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49076248029
+          github-token: ${{ github.token }}
+          path: source-artifact
+      - name: Recover same SDK reference and identify kernel
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence
+          uname -a | tee evidence/host.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils strace
+          bash tools/nativeprofile/acquire-api26.sh "$RUNNER_TEMP/api26" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$RUNNER_TEMP/api26/source.sha256"
+          cp "$RUNNER_TEMP/api26/source.sha256" evidence/
+          printf '%s\n' 'e9aae347add4dbf1e6851aed6d05d00b85fc56c1' '49076248029' '16660501960' '1bab93e6b57d7b2a5e4d21d7cae74804f758d50895029262868225cab0b142d1' > evidence/candidate-provenance.txt
+          (cd source-artifact/nativebridge-order/candidate-lib64; sha256sum *.so) > evidence/candidate-libraries.sha256
+      - name: Actual Binder kernel and inter-process differential
+        run: |
+          bash tools/aosp-runtime-l6-9/binder-kernel.sh evidence source-artifact "$RUNNER_TEMP/api26" probe/ipc-probe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l69-binder-kernel-evidence
+          path: evidence/
