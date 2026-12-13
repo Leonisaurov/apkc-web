@@ -5317,6 +5317,7 @@ func (r *Guest) callWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgu
 		return 0, 0, r.threads.fatal
 	}
 	r.threads.budget = r.cpu.MaxSteps
+	r.threads.idleAdvanceNS = 0
 	integer, fp, err := r.cpu.CallWithFP(entry, probeStop, stackTop, registerArgs, fpArgs)
 	if err != nil && len(r.threads.workers) != 0 {
 		r.threads.fatal = err

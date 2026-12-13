@@ -35,6 +35,7 @@ type guestMutex struct {
 type guestThreadWait struct {
 	kind                   string
 	address, result, mutex uint64
+	deadlineNS uint64 // zero means an untimed wait
 }
 type guestThread struct {
 	id, base, stack, result uint64
@@ -53,6 +54,7 @@ type guestThreadScheduler struct {
 	mainWait                                          guestThreadWait
 	mainName                                          guestThreadName
 	next, ticks, cursor, budget                       uint64
+	virtualNS, idleAdvanceNS, mainCPUNS, workerCPUNS uint64
 	created, executed, exited, switches, waits, wakes uint64
 	fatal                                             error
 	scheduling                                        bool
@@ -398,6 +400,13 @@ func (r *Guest) refreshThreads() error {
 	var failure error
 	r.eachWaiting(func(c *CPU, w *guestThreadWait) bool {
 		switch w.kind {
+		case "sleep", "futex":
+			if w.deadlineNS != 0 && r.threads.virtualNS >= w.deadlineNS {
+				kind := w.kind
+				r.unblockThread(c)
+				c.X[0] = 0
+				if kind == "futex" { c.X[0] = ^uint64(109) } // -ETIMEDOUT
+			}
 		case "join":
 			t := r.threadByID(w.address)
 			if t == nil {
@@ -477,6 +486,8 @@ func (r *Guest) runThreadSlice() (bool, error) {
 				}
 			}
 			c.Steps++
+			r.threads.virtualNS += guestInstructionNS
+			r.threads.workerCPUNS += guestInstructionNS
 			r.threads.executed++
 			if t.state == guestThreadBlocked || t.state == guestThreadReady {
 				return true, nil
@@ -493,6 +504,8 @@ func (r *Guest) runThreadSlice() (bool, error) {
 }
 func (r *Guest) threadSafePoint(c *CPU) error {
 	s := &r.threads
+	s.virtualNS += guestInstructionNS
+	s.mainCPUNS += guestInstructionNS
 	if s.fatal != nil {
 		return s.fatal
 	}
@@ -519,6 +532,9 @@ func (r *Guest) threadSafePoint(c *CPU) error {
 			return nil
 		}
 		if !progress {
+			advanced, err := r.advanceIdleClock()
+			if err != nil { s.fatal = err; return err }
+			if advanced { continue }
 			s.fatal = fmt.Errorf("guest thread deadlock: main waiting on %s %#x, no runnable worker", s.mainWait.kind, s.mainWait.address)
 			return s.fatal
 		}
@@ -750,6 +766,10 @@ func (r *Guest) threadSyscall(c *CPU, immediate uint16) (bool, error) {
 		return false, nil
 	}
 	switch c.X[8] {
+	case 101, 115: // nanosleep / clock_nanosleep
+		return true, r.threadSleep(c)
+	case linuxSysClockGetTime, linuxSysGetTimeOfDay:
+		return true, r.threadClock(c)
 	case linuxSysIoctl:
 		file, ok := r.fileDescriptors[int(int32(c.X[0]))]
 		if !ok || file.binder == nil || c.X[1] != guestBinderIoctlWriteRead {
@@ -846,12 +866,16 @@ func (r *Guest) threadSyscall(c *CPU, immediate uint16) (bool, error) {
 				c.X[0] = ^uint64(10)
 				break
 			}
+			wait := guestThreadWait{kind: "futex", address: addr}
 			if timeout != 0 {
-				c.X[0] = ^uint64(37)
-				break
+				duration, errno := readGuestTimespecNS(c.Memory, timeout)
+				if errno != 0 { c.X[0] = uint64(-int64(errno)); break }
+				if duration == 0 { c.X[0] = ^uint64(109); break }
+				if duration > ^uint64(0)-r.threads.virtualNS { c.X[0] = ^uint64(21); break }
+				wait.deadlineNS = r.threads.virtualNS + duration
 			}
 			c.X[0] = 0
-			return true, r.blockThread(c, guestThreadWait{kind: "futex", address: addr})
+			return true, r.blockThread(c, wait)
 		}
 		c.X[0] = r.wakeThreads(addr, val)
 	default:
