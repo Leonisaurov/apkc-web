@@ -43,7 +43,8 @@ showDeviceFrame=no
 fastboot.forceColdBoot=yes
 EOF
 EMU="$SDK/emulator/emulator"
-if ! test -x "$EMU"; then yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools > "$E/sdkmanager.log" 2>&1;fi
+if ! test -x "$EMU"; then (set +o pipefail; yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools > "$E/sdkmanager.log" 2>&1);fi
+test -x "$EMU"
 adb start-server
 "$EMU" -version >"$E/emulator-current.version" 2>&1 || true
 find "$SDK/emulator" -name '*aarch64*' >"$E/emulator-arm64-files.txt" || true
