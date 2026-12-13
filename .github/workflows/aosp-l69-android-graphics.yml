@@ -104,11 +104,7 @@ jobs:
             if test -f "$f"; then tail -n 80 "$f"; fi
           done
           if test -f evidence/candidate.sha256; then
-            grep -E '^9dfe3d2b61006e0e8adbd5e27958799363b9e86dff471d83f81ff48f9910eaf0  libgui\.so        if: always()
-        with:
-          name: l69-android-graphics
-          path: evidence/
- evidence/candidate.sha256
+            grep -Fx '9dfe3d2b61006e0e8adbd5e27958799363b9e86dff471d83f81ff48f9910eaf0  libgui.so' evidence/candidate.sha256
           fi
       - uses: actions/upload-artifact@v4
         if: always()
