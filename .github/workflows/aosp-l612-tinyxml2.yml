@@ -62,6 +62,7 @@ jobs:
           grep -qx 9e74e9d823a701c87f2f7376e85463c2fee3a0b6 evidence/libhidl.commit
           grep -qx bb165f573fa9e69ee9c517e9ccc7f93c816cc9ea evidence/hidl-tools.commit
           grep -qx 9bbf288ab95ced1328d7b09c537e0b8e42b7882c evidence/libvintf.commit
+          grep -qx 57ad9c9edf5f99f5d7fa5aeac6bee840254c6153 evidence/tinyxml2.commit
           # Same source-preserving attribute fix as the pinned L6 runtime.
           python3 - "$T/bionic/libc/include/malloc.h" <<'PY'
           import pathlib,sys
@@ -107,7 +108,7 @@ jobs:
           cc=str(N/'aarch64-linux-android26-clang++')
           flags=['-std=gnu++14','-O2','-fPIC','-nostdinc++','-fno-rtti','-fno-exceptions','-mno-outline-atomics',
                  '-U__ANDROID_API__','-D__ANDROID_API__=10000','-DPLATFORM_SDK_VERSION=26',
-                 '-include','atomic','-include','memory','-Wno-error']+['-I'+str(p) for p in inc]
+                 '-include','atomic','-include','memory','-Wno-error','-DDEBUG','-DANDROID_NDK','-I'+str(T/'system-core/liblog/include'),'-I'+str(T/'system-core/include')]+['-I'+str(p) for p in inc]
           p=root/'tinyxml2.cpp'; o=E/'tinyxml2.o'
           r={'source_commit':(E/'tinyxml2.commit').read_text().strip(),'source_sha256':sha(p),'header_sha256':sha(root/'tinyxml2.h'),
              'compile':'NOT_TESTED','link':'NOT_TESTED','abi':'NOT_TESTED','functional':'NOT_TESTED'}
@@ -136,7 +137,7 @@ jobs:
             if(argc!=2)return 1;
             void*h=dlopen("libtinyxml2.so",RTLD_NOW|RTLD_LOCAL);
             if(!h){fprintf(stderr,"%s\n",dlerror());return 2;}
-            void*f=dlsym(h,"_ZN8tinyxml211XMLDocument5ParseEPKcm");Dl_info info{};
+            void*f=dlsym(h,"_ZN8tinyxml211XMLDocument5ParseEPKc");Dl_info info{};
             if(!f||!dladdr(f,&info)||strcmp(info.dli_fname,argv[1]))return 3;
             fprintf(stderr,"provider=%s\n",info.dli_fname);
             XMLDocument doc;
