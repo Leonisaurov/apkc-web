@@ -32,7 +32,7 @@ jobs:
           export HIDL_GENERATED="$PWD/verified/generated"
           echo "T=$T" >> "$GITHUB_ENV"; echo "B=$T/bionic" >> "$GITHUB_ENV"; echo "HIDL_GENERATED=$HIDL_GENERATED" >> "$GITHUB_ENV"
           sudo apt-get update -qq
-          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user libtinfo5
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user libtinfo5 libncurses5
           bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk.log 2>&1
           grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
           cp "$T/api26/source.sha256" "$T/api26/build.prop" evidence/
