@@ -74,6 +74,30 @@ func (c *CPU) execSIMDInteger(w uint32, rd, rn, rm int) (bool, error) {
 		c.V[rd]=out
 		return true,nil
 	}
+	// USRA/SSRA accumulate a shifted source into the old destination, modulo
+	// the element width. Vector and scalar D use separate encodings.
+	vectorAcc := w&0x9f80fc00 == 0x0f001400
+	scalarAcc := w&0xdf80fc00 == 0x5f001400
+	if vectorAcc || scalarAcc {
+		imm := int((w >> 16) & 127)
+		if imm < 8 { return true,fmt.Errorf("reserved SIMD shift accumulate immediate") }
+		width := 1 << (bits.Len32(uint32(imm>>3))-1)
+		laneBits := width*8
+		shift := uint(2*laneBits-imm)
+		n := 8
+		if w&(1<<30)!=0 { n=16 }
+		if scalarAcc { if width!=8 { return true,fmt.Errorf("reserved scalar shift accumulate") }; n=8 }
+		if !scalarAcc && width==8 && n==8 { return true,fmt.Errorf("reserved vector shift accumulate") }
+		old,src:=c.V[rd],c.V[rn]
+		var out Vector
+		for off:=0;off<n;off+=width {
+			v:=readVectorLane(src,off,width)
+			if w&(1<<29)==0 { v=uint64(signExtend(v,uint(laneBits))>>shift) } else { v>>=shift }
+			writeVectorLane(&out,off,width,readVectorLane(old,off,width)+v)
+		}
+		c.V[rd]=out
+		return true,nil
+	}
 	// USHR/SSHR immediate, including full-lane shifts. Q=0 clears upper half.
 	// The immediate field is twice the element width minus the shift amount.
 	if w&0x9f80fc00 == 0x0f000400 && w&0x00780000 != 0 {

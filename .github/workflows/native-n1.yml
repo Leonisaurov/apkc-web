@@ -473,6 +473,18 @@ jobs:
           test "$(wc -c < evidence/qemu-n156-not.bin)" = 64
           APKC_N156_NOT_ORACLE="$PWD/evidence/qemu-n156-not.bin" go -C apkc test -count=1 -v -run '^TestN156SIMDNot$' ./nativearm64 | tee evidence/n156-not-compare.log
           APKC_N156_NOT_ORACLE="$PWD/evidence/qemu-n156-not.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156SIMDNot$' ./nativearm64 | tee evidence/n156-not-wasm-compare.log
+      - name: Independent QEMU oracle for shift accumulate and original tables
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-shiftacc-oracle" apkc/nativearm64/testdata/n156-shiftacc-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n156-shiftacc-oracle" > evidence/qemu-n156-shiftacc.bin
+          test "$(wc -c < evidence/qemu-n156-shiftacc.bin)" = 560
+          APKC_N156_SHIFTACC_ORACLE="$PWD/evidence/qemu-n156-shiftacc.bin" go -C apkc test -count=1 -v -run '^TestN156SIMDShiftAccumulate' ./nativearm64 | tee evidence/n156-shiftacc-compare.log
+          APKC_N156_SHIFTACC_ORACLE="$PWD/evidence/qemu-n156-shiftacc.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156SIMDShiftAccumulate' ./nativearm64 | tee evidence/n156-shiftacc-wasm-compare.log
+          python3 tools/nativeprofile/n156-tables-oracle.py "$RUNNER_TEMP/godot.apk" "$RUNNER_TEMP/n156-tables" | tee evidence/n156-tables-oracle.log
+          cp "$RUNNER_TEMP/n156-tables/"{partition-oracle.bin,weight-oracle.bin} evidence/
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_PARTITION_ORACLE="$PWD/evidence/partition-oracle.bin" APKC_N156_WEIGHT_ORACLE="$PWD/evidence/weight-oracle.bin" go -C apkc test -count=1 -v -run '^TestN156Original(PartitionTables|WeightTable)$' ./nativearm64 | tee evidence/n156-tables-compare.log
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_PARTITION_ORACLE="$PWD/evidence/partition-oracle.bin" APKC_N156_WEIGHT_ORACLE="$PWD/evidence/weight-oracle.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156Original(PartitionTables|WeightTable)$' ./nativearm64 | tee evidence/n156-tables-wasm-compare.log
       - name: Compare isolated original Godot quantization with QEMU
         run: |
           set -euo pipefail
