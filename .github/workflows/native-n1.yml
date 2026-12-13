@@ -121,6 +121,14 @@ jobs:
           set -o pipefail
           sh apkc/nativearm64/testdata/n8-build.sh "$RUNNER_TEMP/n8-fixtures" | tee evidence/n8-fixture.log
           echo "APKC_N8_FIXTURES=$RUNNER_TEMP/n8-fixtures" >> "$GITHUB_ENV"
+      - name: Independent QEMU oracle for NEG ABS SLI SRI
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n14-oracle" apkc/nativearm64/testdata/n14-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n14-oracle" > evidence/qemu-n14.bin
+          test "$(wc -c < evidence/qemu-n14.bin)" = 176
+          sha256sum evidence/qemu-n14.bin | tee evidence/qemu-n14.sha256
+          echo "APKC_N14_QEMU_ORACLE=$PWD/evidence/qemu-n14.bin" >> "$GITHUB_ENV"
       - name: Compile N10 AArch64 pthread fixture
         run: |
           bash apkc/nativearm64/testdata/n10-build.sh "$RUNNER_TEMP/n10"
@@ -271,6 +279,24 @@ jobs:
         with:
           name: native-n12-browser
           path: evidence/
+  source-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exact native source and cumulative patch
+        run: |
+          set -euo pipefail
+          mkdir -p source
+          git rev-parse HEAD > source/commit.txt
+          git fetch --depth=1 origin 7274f15c07e31b1cbc2c6570f7751b2e7d11ab45
+          git diff 7274f15c07e31b1cbc2c6570f7751b2e7d11ab45 HEAD -- apkc/nativearm64 tools/nativeprofile .github/workflows/native-n1.yml > source/N14.patch
+          git archive --format=zip --output=source/native-source.zip HEAD apkc/nativearm64 tools/nativeprofile .github/workflows/native-n1.yml
+          (cd source && sha256sum commit.txt N14.patch native-source.zip > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-n14-source
+          path: source/
   system-image:
     runs-on: ubuntu-latest
     timeout-minutes: 20
