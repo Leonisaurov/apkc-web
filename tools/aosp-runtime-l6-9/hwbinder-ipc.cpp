@@ -13,12 +13,14 @@
 #include <initializer_list>
 using namespace android;
 using namespace android::hardware;
+// HIDL generated transaction IDs start at 1; HWBinder does not expose Java Binder's enum.
+static constexpr uint32_t kTransaction = 1;
 class Echo final : public BHwBinder {
  public:
  explicit Echo(bool local):local_(local){}
  protected:
  status_t onTransact(uint32_t code,const Parcel& in,Parcel* out,uint32_t flags,TransactCallback callback) override {
-  if(code!=IBinder::FIRST_CALL_TRANSACTION)return BHwBinder::onTransact(code,in,out,flags,callback);
+  if(code!=kTransaction)return BHwBinder::onTransact(code,in,out,flags,callback);
   if(!out)return BAD_VALUE;
   int32_t n=0;
   if(in.readInt32(&n)!=NO_ERROR || n < -10000000 || n > 10000000)return BAD_VALUE;
@@ -45,7 +47,7 @@ int main(int argc,char**argv){
   sp<BHwBinder> local=new Echo(true);
   Parcel in,out;
   if(in.writeInt32(41)!=NO_ERROR)return 11;
-  if(local->transact(IBinder::FIRST_CALL_TRANSACTION,in,&out)!=NO_ERROR)return 12;
+  if(local->transact(kTransaction,in,&out)!=NO_ERROR)return 12;
   int32_t value=0,pid=0;
   if(out.readInt32(&value)!=NO_ERROR||out.readInt32(&pid)!=NO_ERROR||value!=42||pid!=getpid())return 13;
   puts("BHwBinder local transaction PASS");return 0;
@@ -66,7 +68,7 @@ int main(int argc,char**argv){
  for(int n: {0,41,1234567,-19}){
   Parcel in,out;
   if(in.writeInt32(n)!=NO_ERROR)return 8;
-  status_t rc=remote->transact(IBinder::FIRST_CALL_TRANSACTION,in,&out);
+  status_t rc=remote->transact(kTransaction,in,&out);
   if(rc!=NO_ERROR){fprintf(stderr,"TRANSACT status=%d\n",rc);return 9;}
   int32_t value=0,pid=0;
   if(out.readInt32(&value)!=NO_ERROR||out.readInt32(&pid)!=NO_ERROR||value!=n+1||pid<=0||pid==getpid())return 10;
