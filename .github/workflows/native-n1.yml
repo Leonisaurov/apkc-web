@@ -390,12 +390,14 @@ jobs:
           git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n13-companion-window.patch"
           git -C emulator-d16 apply "$PWD/tools/nativeprofile/n13-companion-window.patch"
           python3 tools/nativeprofile/n14-companion-egl.py emulator-d16
+          python3 tools/nativeprofile/n15-companion-layout.py emulator-d16
+          gofmt -w emulator-d16/preview.go emulator-d16/preview_native_test.go
           gofmt -w emulator-d16/previewinterprete.go
           sh tools/materializar-emulador.sh . emulator-d16
           curl -fsSL --retry 3 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
           echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -
           APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^TestN8OriginalGodotNativeLoad$' ./nativearm64 | tee evidence/godot-native-gate.log
-          APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^(TestN8DEXClassLoaderBridge|TestN9JNIInternalClassNames|TestN9APKAssetProvider|TestN9OriginalGodotAssets)$' . | tee evidence/classbridge.log
+          APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^(TestN8DEXClassLoaderBridge|TestN9JNIInternalClassNames|TestN9APKAssetProvider|TestN9OriginalGodotAssets|TestN15RenderTreeMeasurement)$' . | tee evidence/classbridge.log
           go -C apkc build -o "$RUNNER_TEMP/apkc" .
           set +e
           APKC_JNI_DIAGNOSTICS=1 APKC_JNI_INSTRUCTION_BUDGET=300000000 /usr/bin/time -v -o evidence/godot.time timeout 600 "$RUNNER_TEMP/apkc" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/godot.json 2> evidence/godot.stderr
@@ -432,7 +434,7 @@ jobs:
           rc=$?
           set -e
           echo "$rc" > evidence/egl/godot.exit
-          grep -E 'EGL14-DIAG|EGL14-HOLDER|JNI-TRACE|JNI-FAIL|SURFACE-DIAG' evidence/egl/godot.stderr | tee evidence/egl/godot-trace.log || true
+          grep -E 'EGL14-DIAG|EGL14-HOLDER|EGL15-MEASURE|JNI-TRACE|JNI-FAIL|SURFACE-DIAG' evidence/egl/godot.stderr | tee evidence/egl/godot-trace.log || true
       - name: Original Godot APK in Chromium — actual framebuffer gate
         continue-on-error: true
         timeout-minutes: 10
