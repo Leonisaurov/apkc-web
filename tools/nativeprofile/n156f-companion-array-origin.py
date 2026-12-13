@@ -4,13 +4,13 @@
 from pathlib import Path
 import sys
 p=Path(sys.argv[1])/'previewinterprete.go';s=p.read_text()
-a='\ttraceN156Count := 0\n';assert s.count(a)==1
-s=s.replace(a,'''\ttraceN156Count := 0
+a='    traceN156Count := 0\n';assert s.count(a)==1
+s=s.replace(a,'''    traceN156Count := 0
     traceArrayN156 := os.Getenv("APKC_JNI_DIAGNOSTICS") == "1"
     var recentArrayN156 [16]int
     recentCountN156 := 0
 ''',1)
-a='\t\t\tpcEnCurso, opEnCurso = pc, op\n';assert s.count(a)==1
+a='            pcEnCurso, opEnCurso = pc, op\n';assert s.count(a)==1
 s=s.replace(a,'''            if traceArrayN156 { recentArrayN156[recentCountN156%len(recentArrayN156)] = pc; recentCountN156++ }
 '''+a,1)
 a='\t\t\t\t\treturn nil, nuevaExcepcion("Ljava/lang/NullPointerException;", "array-length sobre null")\n';assert s.count(a)==1
