@@ -75,19 +75,18 @@ PY
  set +e
  sudo timeout 30 strace -f -o "$E/$profile-parcel.strace" -e trace=openat,ioctl,mmap,exit_group chroot "$R" /local-probe >"$E/$profile-parcel.stdout" 2>"$E/$profile-parcel.stderr"; p=$?
  sudo timeout 30 strace -f -o "$E/$profile-local.strace" -e trace=openat,ioctl,mmap,exit_group chroot "$R" /local-probe transaction >"$E/$profile-local.stdout" 2>"$E/$profile-local.stderr"; l=$?
- sudo timeout 60 strace -f -o "$E/$profile-server.strace" -e trace=openat,ioctl,mmap,exit_group chroot "$R" /ipc-probe server >"$E/$profile-server.stdout" 2>"$E/$profile-server.stderr" &
+ sudo timeout --foreground 90 strace -f -o "$E/$profile-server.strace" -e trace=execve,openat,ioctl,mmap,exit_group chroot "$R" /ipc-probe server >"$E/$profile-server.stdout" 2>"$E/$profile-server.stderr" &
  server=$!
  ready=0
- for i in $(seq 1 100); do
+ for i in $(seq 1 300); do
   if grep -qx READY "$E/$profile-server.stdout"; then ready=1;break;fi
-  kill -0 "$server" 2>/dev/null || break
   sleep .1
  done
  if [ "$ready" = 1 ]; then
   sudo timeout 30 strace -f -o "$E/$profile-client.strace" -e trace=openat,ioctl,mmap,exit_group chroot "$R" /ipc-probe client >"$E/$profile-client.stdout" 2>"$E/$profile-client.stderr"; c=$?
  else c=125;fi
- sudo kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; set -e
- printf 'parcel=%s\nlocal=%s\nserver_ready=%s\nclient=%s\n' "$p" "$l" "$ready" "$c" >"$E/$profile.status"
+ sudo kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; sr=$?; set -e
+ printf 'parcel=%s\nlocal=%s\nserver_ready=%s\nclient=%s\nserver_wait=%s\n' "$p" "$l" "$ready" "$c" "$sr" >"$E/$profile.status"
  sudo chmod -R a+rX "$E"
  sudo umount "$R/proc"; sudo umount "$R/dev/binderfs"; sudo umount "$R/dev"
 done

@@ -117,7 +117,7 @@ jobs:
           import json,re,pathlib,sys
           e=pathlib.Path(sys.argv[1]); fields=['compress_rc','compressed_size','compressed_digest','trailer','uncompress_rc','output_size','output_digest','first_mismatch','inflate_init','inflate_rc','total_in','total_out','adler','avail_in','avail_out','inflate_end','expected_digest','expected_adler','reserved','dictionary_rc','dictionary_adler','dictionary_requested','inflate_finish_rc','dict_output_size','dict_digest','compile_flags','deflate_init','deflate_dict','deflate_finish','deflate_end','direct_digest','final_adler']
           def read(p):
-           return {(m[1],m[2]):[int(x,16) for x in m[3].split()] for m in re.findall(r'TRACE (\S+) (\S+) ((?:[0-9a-f]{16} ?){32})',p.read_text())}
+           return {(m[0],m[1]):[int(x,16) for x in m[2].split()] for m in re.findall(r'TRACE (\S+) (\S+) ((?:[0-9a-f]{16} ?){32})',p.read_text())}
           oracle={}
           for p in e.glob('qemu-*.log'):oracle.update(read(p))
           report={'oracle_cases':len(oracle),'engines':{}}

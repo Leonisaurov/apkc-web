@@ -29,7 +29,8 @@ jobs:
         run: |
           set -euxo pipefail
           T="$RUNNER_TEMP/l69gui"; mkdir -p "$T" evidence
-          echo "T=$T" >> "$GITHUB_ENV"; echo "B=$T/bionic" >> "$GITHUB_ENV"; echo "HIDL_GENERATED=$PWD/verified/generated" >> "$GITHUB_ENV"
+          export HIDL_GENERATED="$PWD/verified/generated"
+          echo "T=$T" >> "$GITHUB_ENV"; echo "B=$T/bionic" >> "$GITHUB_ENV"; echo "HIDL_GENERATED=$HIDL_GENERATED" >> "$GITHUB_ENV"
           sudo apt-get update -qq
           sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user libtinfo5
           bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk.log 2>&1
@@ -74,7 +75,7 @@ jobs:
           set -euxo pipefail
           version=$(python3 - "$T/soong/cc/config/global.go" <<'PY'
           import sys,re
-          s=open(sys.argv[1]).read();m=re.search(r'ClangDefaultVersion\s*=\s*"(clang-[^"]+)"',s)
+          s=open(sys.argv[1]).read();m=re.search(r'return\s+"(clang-[0-9]+)"\s*,\s*nil',s)
           assert m,s
           print(m[1])
           PY
