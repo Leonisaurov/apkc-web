@@ -135,6 +135,58 @@ jobs:
           assert len(oracle)==15 and all((e/('qemu-'+n+'.exit')).read_text().strip()=='0' for n in ('original','candidate','source-core'))
           assert all(row['trace_cases']==15 and len(row['corpus'])==3 and row['exit']=='0' and all(not d for d in row['differences'].values()) for v in report['engines'].values() for row in v['results'].values()),'real differential not closed'
           PY
+      - name: Isolated BFXIL correction experiment (no changes to native branch)
+        if: always()
+        run: |
+          set -euxo pipefail
+          E="$PWD/evidence"
+          test -f "$E/differential.json"
+          engine="$PWD/engine-current"
+          test "$(git -C "$engine" rev-parse HEAD)" = 7274f15c07e31b1cbc2c6570f7751b2e7d11ab45
+          python3 - "$engine/apkc/nativearm64/cpu.go" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path(sys.argv[1])
+          s=p.read_text()
+          a='result = (readX(rd) &^ fieldMask) | ((a << lsb) & fieldMask)'
+          assert s.count(a)==1
+          b='if imms >= immr {\n\t\t\t\tresult = (readX(rd) &^ fieldMask) | ((a >> immr) & fieldMask)\n\t\t\t} else {\n\t\t\t\t'+a+'\n\t\t\t}'
+          p.write_text(s.replace(a,b))
+          PY
+          gofmt -w "$engine/apkc/nativearm64/cpu.go"
+          git -C "$engine" diff -- apkc/nativearm64/cpu.go > "$E/isolated-bfxil.patch"
+          cp tools/aosp-runtime-l6-9/bfxil-test.go.txt "$engine/apkc/nativearm64/l69_bfxil_test.go"
+          sha256sum "$E/isolated-bfxil.patch" > "$E/isolated-bfxil.sha256"
+          set +e
+          (cd "$engine/apkc"; go test -count=1 -v -run '^(TestL69BFXILDictionaryByte|TestL69ZlibTrace|TestL2AOSPZlib)        if: always()
+        with:
+          name: l69-zlib-trace
+          path: evidence/
+ ./nativearm64) > "$E/patched-go.log" 2>&1
+          echo $? > "$E/patched-go.exit"
+          (cd "$engine/apkc"; GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestL69BFXILDictionaryByte|TestL69ZlibTrace|TestL2AOSPZlib)        if: always()
+        with:
+          name: l69-zlib-trace
+          path: evidence/
+ ./nativearm64) > "$E/patched-wasm.log" 2>&1
+          echo $? > "$E/patched-wasm.exit"
+          set -e
+          python3 - "$E" <<'PY'
+          import json,re,pathlib,sys
+          e=pathlib.Path(sys.argv[1])
+          pattern=r'TRACE (\S+) (\S+) ((?:[0-9a-f]{16} ?){32})'
+          def read(p):return {(a,b):c.split() for a,b,c in re.findall(pattern,p.read_text())}
+          oracle={}
+          for p in e.glob('qemu-*.log'):oracle.update(read(p))
+          assert len(oracle)==15
+          out={}
+          for platform in ['go','wasm']:
+           p=e/('patched-'+platform+'.log');data=read(p)
+           rows=re.findall(r'SPLIT_RESULT (original|candidate|source-core) (\d+)/(\d+)',p.read_text())
+           out[platform]={'trace_cases':len(data),'matching':sum(data.get(k)==v for k,v in oracle.items()),'corpus':rows,'exit':(e/('patched-'+platform+'.exit')).read_text().strip()}
+          (e/'isolated-patch-result.json').write_text(json.dumps(out,indent=2))
+          print(json.dumps(out,indent=2))
+          assert all(v['matching']==15 and len(v['corpus'])==3 and all(a==b=='46' for _,a,b in v['corpus']) and v['exit']=='0' for v in out.values())
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
