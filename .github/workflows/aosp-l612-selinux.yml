@@ -95,7 +95,8 @@ jobs:
           flags=re.findall(r'"(-D[^"]+)"',common)
           assert '-DUSE_PCRE2' in flags and '-DNO_PERSISTENTLY_STORED_PATTERNS' in flags
           assert '-DAUDITD_LOG_TAG=1003' in android
-          flags+=['-DAUDITD_LOG_TAG=1003','-Wno-pointer-bool-conversion']
+          # The Oreo C sources distinguish Android with ANDROID, not only __ANDROID__.
+          flags+=['-DANDROID','-DAUDITD_LOG_TAG=1003','-Wno-pointer-bool-conversion']
           L=T/'link-lib64'; L.mkdir()
           for f in F.glob('*.so'):(L/f.name).symlink_to(f)
           for n,d,h in [('libpcre2.so','pcre','ecc0836c470d98d1411c22782582b297e246847b82b9e0a928ca87764a64c9bb'),('libcrypto.so','crypto','699b3146a7a0d88337ce4c76cdf3dc9c3466ac568420740f802a30b425769ba5')]:
