@@ -80,6 +80,17 @@ jobs:
             test -s "evidence/gcc-${f##*/}"
           done
           sha256sum evidence/gcc-* > evidence/gcc-source.sha256
+      - name: Recover upstream compiler-rt division helper definitions
+        run: |
+          set -euxo pipefail
+          commit=3b5b5c1ec4a3095ab096dd780e84d7ab81f3d7ff
+          printf '%s\n' "$commit" > evidence/compiler-rt.commit
+          mkdir -p evidence/compiler-rt
+          for f in udivti3.c umodti3.c int_lib.h int_types.h int_util.h int_endianness.h; do
+            curl -fL --retry 2 --max-time 60 "https://raw.githubusercontent.com/llvm/llvm-project/$commit/compiler-rt/lib/builtins/$f" -o "evidence/compiler-rt/$f"
+          done
+          curl -fL --retry 2 --max-time 60 "https://raw.githubusercontent.com/llvm/llvm-project/$commit/compiler-rt/LICENSE.TXT" -o evidence/compiler-rt/LICENSE.TXT
+          (cd evidence/compiler-rt; sha256sum *) > evidence/compiler-rt-source.sha256
       - name: Compile exact Android ARM64 crypto sources and compare SDK ABI
         run: |
           set -euxo pipefail
@@ -206,7 +217,7 @@ jobs:
           table=E/'gcc-clz-table.c'
           header=raw[:raw.index('#include')] if '#include' in raw else ''
           # Only retain the actual license comment and exact initializer from upstream.
-          lic=re.match(r'\s*/\*.*?\*/',raw,re.S)
+          lic=re.search(r'/\* Copyright.*?\*/',raw,re.S)
           assert lic
           table.write_text(lic.group()+'\n/* Original GCC libgcc2.c L_clz definition; isolated to avoid unrelated compiler helpers. */\ntypedef unsigned char UQItype;\n'+m.group()+'\n')
           obj=E/'gcc-clz-table.o'
@@ -216,10 +227,22 @@ jobs:
           r['gcc_table']={'source_commit':(E/'gcc-source.commit').read_text().strip(),'source_sha256':sha(E/'gcc-libgcc2.c'),'object_sha256':sha(obj),'table_sha256':hashlib.sha256(values).hexdigest(),'sdk_bytes_equal':True}
           save()
           builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
+          # NDK compiler-rt archive definitions are intentionally hidden by
+          # --exclude-libs. Compile the genuine upstream exported wrappers separately;
+          # their implementation still uses the real compiler-rt __udivmodti4.
+          helpers=[]
+          for n in ('udivti3','umodti3'):
+              h=E/'compiler-rt'/(n+'.c');o=E/(n+'.o')
+              cmd=[cc,'-O2','-fPIC','-fvisibility=default','-c',str(h),'-o',str(o)]
+              q=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              (E/(n+'.compile.log')).write_text(shlex.join(cmd)+'\n'+q.stdout)
+              assert q.returncode==0
+              helpers.append(o)
+          r['compiler_rt_helpers']={'commit':(E/'compiler-rt.commit').read_text().strip(),'objects':{x.name:sha(x) for x in helpers}};save()
           out=E/'libcrypto.so'
           cmd=[cc,'-shared','-nostdlib','-Wl,-soname,libcrypto.so,--no-undefined,-z,relro,-z,now,-z,noexecstack',
                '-Wl,--version-script='+str(exp)+',--no-undefined-version',C/'crtbegin_so.c.o',C/'crtbrand.S.o',
-               *[x['object'] for x in r['objects']],obj,builtins,'-Wl,--exclude-libs,'+builtins.name,
+               *[x['object'] for x in r['objects']],obj,*helpers,builtins,'-Wl,--exclude-libs,'+builtins.name,
                '-Wl,--no-as-needed',*[F/n for n in od],'-Wl,-rpath-link,'+str(F),C/'crtend_so.S.o','-o',out]
           def run(cmd,n):
               p=subprocess.run(list(map(str,cmd)),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
@@ -239,6 +262,9 @@ jobs:
           #include <dlfcn.h>
           #include <stdio.h>
           #include <string.h>
+          typedef unsigned __int128 u128;
+          extern u128 __udivti3(u128,u128);
+          extern u128 __umodti3(u128,u128);
           static void hex(const unsigned char *v,unsigned n){for(unsigned i=0;i<n;i++)printf("%02x",v[i]);puts("");}
           int main(int argc,char**argv){
            if(argc!=2)return 1;
@@ -248,6 +274,11 @@ jobs:
            unsigned char o[64];unsigned n=0;
            if(!SHA256((const unsigned char*)"abc",3,o))return 4;hex(o,32);
            if(!HMAC(EVP_sha256(),"key",3,(const unsigned char*)"The quick brown fox jumps over the lazy dog",43,o,&n)||n!=32)return 5;hex(o,n);
+           volatile u128 num=((u128)0x123456789abcdef0ULL<<64)|0xfedcba9876543210ULL;
+           volatile u128 den=((u128)0x1234ULL<<64)|0x56789abcdef01234ULL;
+           u128 quo=__udivti3(num,den),rem=__umodti3(num,den);
+           printf("%016llx%016llx\\n",(unsigned long long)(quo>>64),(unsigned long long)quo);
+           printf("%016llx%016llx\\n",(unsigned long long)(rem>>64),(unsigned long long)rem);
            return 0;
           }
           ''')
@@ -272,6 +303,9 @@ jobs:
           import pathlib,json,os,hashlib,hmac
           e=pathlib.Path('evidence');r=json.loads((e/'build-result.json').read_text());t=pathlib.Path(os.environ['T'])
           expected=hashlib.sha256(b'abc').hexdigest()+'\n'+hmac.new(b'key',b'The quick brown fox jumps over the lazy dog',hashlib.sha256).hexdigest()+'\n'
+          num=(0x123456789abcdef0<<64)|0xfedcba9876543210
+          den=(0x1234<<64)|0x56789abcdef01234
+          expected+=f'{num//den:032x}\n{num%den:032x}\n'
           r['exits']={m:int((e/(m+'.exit')).read_text()) for m in ('original','candidate')}
           r['providers_verified']=all('provider='+str(t/m/'system/lib64/libcrypto.so') in (e/(m+'.stderr')).read_text() for m in r['exits'])
           r['functional']='PASS' if r['exits']=={'original':0,'candidate':0} and all((e/(m+'.stdout')).read_text()==expected for m in r['exits']) and r['providers_verified'] and str(t/'original') not in (e/'candidate.stderr').read_text() else 'FAIL'
