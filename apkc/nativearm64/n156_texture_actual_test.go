@@ -79,7 +79,11 @@ func TestN15ActualTextureTransfers(t *testing.T) {
 	call("glBindFramebuffer", 0x8ca9, 0)
 	call("glReadBuffer", 0x8ce0)
 	call("glBlitFramebuffer", 0, 0, 3, 2, 0, 0, 3, 2, 0x4000, 0x2600)
+	call("glPixelStorei", 0x0d05, 8)
 	call("eglSwapBuffers", renderDisplay, renderWindow)
+	if v, e := g.renderDevice.backend.QueryInteger(0x0d05); e != nil || v != 8 {
+		t.Fatal("pack alignment not restored", v, e)
+	}
 	st, rgba := s.Snapshot()
 	want := []byte{0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 255, 0, 0, 255, 0, 0, 255, 255, 255, 0, 0, 255}
 	if st.Sequence != 1 || string(rgba) != string(want) {

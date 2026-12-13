@@ -77,6 +77,26 @@ func (b *webGL2Backend) ReadRGBA(w, h int) (pixels []byte, err error) {
 	if w != b.w || h != b.h || !validRenderSize(w, h) {
 		return nil, fmt.Errorf("WebGL2 readback dimensions mismatch")
 	}
+	pack, e := b.result("getParameter", 0x88ed)
+	if e != nil {
+		return nil, e
+	}
+	if !pack.IsNull() && !pack.IsUndefined() {
+		return nil, fmt.Errorf("readback with pixel pack buffer unsupported")
+	}
+	alignment, e := b.QueryInteger(0x0d05)
+	if e != nil {
+		return nil, e
+	}
+	if e = b.PixelStore(0x0d05, 1); e != nil {
+		return nil, e
+	}
+	defer func() {
+		if e := b.PixelStore(0x0d05, alignment); e != nil && err == nil {
+			pixels = nil
+			err = e
+		}
+	}()
 	a := js.Global().Get("Uint8Array").New(w * h * 4)
 	if err = b.invoke("readPixels", 0, 0, w, h, 0x1908, 0x1401, a); err != nil {
 		return nil, err

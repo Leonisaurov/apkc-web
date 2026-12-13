@@ -149,10 +149,16 @@ func (b *labEGLBackend) Enable(c uint32, e bool) error {
 	}
 	return labError(C.lab_enable(b.g, C.uint(c), C.int(v)))
 }
-func (b *labEGLBackend) ReadRGBA(w, h int) ([]byte, error) {
+func (b *labEGLBackend) ReadRGBA(w, h int) (pixels []byte, err error) {
 	if w != b.w || h != b.h {
 		return nil, fmt.Errorf("EGL dimensions mismatch")
 	}
+	pack, e := b.QueryInteger(0x88ed)
+	if e != nil { return nil, e }; if pack != 0 { return nil, fmt.Errorf("readback with pixel pack buffer unsupported") }
+	alignment, e := b.QueryInteger(0x0d05)
+	if e != nil { return nil, e }
+	if e = b.PixelStore(0x0d05, 1); e != nil { return nil, e }
+	defer func(){ if e := b.PixelStore(0x0d05, alignment); e != nil && err == nil { pixels = nil; err = e } }()
 	p := make([]byte, w*h*4)
 	if e := labError(C.lab_read(b.g, C.int(w), C.int(h), unsafe.Pointer(&p[0]))); e != nil {
 		return nil, e
