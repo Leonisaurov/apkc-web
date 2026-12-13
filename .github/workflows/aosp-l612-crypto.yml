@@ -70,6 +70,16 @@ jobs:
           p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
           PY
           git -C "$T/bionic" diff -- libc/include/malloc.h > evidence/compiler-compat.patch
+      - name: Recover genuine historical GCC clz table source and license
+        run: |
+          set -euxo pipefail
+          commit=38a8aecfb882072900434499696b5c32a2274515
+          printf '%s\n' "$commit" > evidence/gcc-source.commit
+          for f in libgcc/libgcc2.c COPYING3 COPYING.RUNTIME; do
+            curl -fL --retry 2 --max-time 60 "https://android.googlesource.com/toolchain/gcc/+/$commit/gcc-4.9/$f?format=TEXT" | base64 -d > "evidence/gcc-${f##*/}"
+            test -s "evidence/gcc-${f##*/}"
+          done
+          sha256sum evidence/gcc-* > evidence/gcc-source.sha256
       - name: Compile exact Android ARM64 crypto sources and compare SDK ABI
         run: |
           set -euxo pipefail
@@ -172,17 +182,51 @@ jobs:
           with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
               for v in ex.map(one,enumerate(src)):r['objects'].append(v);save()
           assert all(x['exit']==0 for x in r['objects']),[x for x in r['objects'] if x['exit']]
+          # Original libgcc2.c L_clz table is a real 256-byte OBJECT in the SDK,
+          # not a missing function. Compile only its authentic definition, retaining
+          # the upstream source/license; compare its exact bytes to the SDK.
+          import struct
+          raw=(E/'gcc-libgcc2.c').read_text()
+          m=re.search(r'const\s+UQItype\s+__clz_tab\s*\[\s*256\s*\]\s*=\s*\{[^}]+\}\s*;',raw,re.S)
+          assert m,'GCC source definition not found'
+          values=bytes(int(x) for x in re.findall(r'\d+',m.group().split('{',1)[1].split('}',1)[0]))
+          assert len(values)==256 and values==bytes(i.bit_length() for i in range(256))
+          def symbol_bytes(p,symbol):
+              data=p.read_bytes()
+              assert data[:6]==b'\x7fELF\x02\x01'
+              shoff=struct.unpack_from('<Q',data,40)[0];size,num=struct.unpack_from('<HH',data,58)
+              dyn=subprocess.check_output(['readelf','--dyn-syms','--wide',str(p)],text=True)
+              line=next(l for l in dyn.splitlines() if l.split() and l.split()[-1]==symbol)
+              fields=line.split();addr=int(fields[1],16);n=int(fields[2]);idx=int(fields[6])
+              assert fields[3]=='OBJECT' and n==256 and idx<num
+              sec=struct.unpack_from('<IIQQQQIIQQ',data,shoff+idx*size)
+              pos=sec[4]+addr-sec[3];assert pos>=sec[4] and pos+n<=sec[4]+sec[5]
+              return data[pos:pos+n]
+          assert symbol_bytes(A/'libcrypto.so','__clz_tab')==values
+          table=E/'gcc-clz-table.c'
+          header=raw[:raw.index('#include')] if '#include' in raw else ''
+          # Only retain the actual license comment and exact initializer from upstream.
+          lic=re.match(r'\s*/\*.*?\*/',raw,re.S)
+          assert lic
+          table.write_text(lic.group()+'\n/* Original GCC libgcc2.c L_clz definition; isolated to avoid unrelated compiler helpers. */\ntypedef unsigned char UQItype;\n'+m.group()+'\n')
+          obj=E/'gcc-clz-table.o'
+          cmd=[cc,'-O2','-fPIC','-c',str(table),'-o',str(obj)]
+          q=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+          (E/'gcc-clz-table.compile.log').write_text(shlex.join(cmd)+'\n'+q.stdout);assert q.returncode==0
+          r['gcc_table']={'source_commit':(E/'gcc-source.commit').read_text().strip(),'source_sha256':sha(E/'gcc-libgcc2.c'),'object_sha256':sha(obj),'table_sha256':hashlib.sha256(values).hexdigest(),'sdk_bytes_equal':True}
+          save()
           builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
           out=E/'libcrypto.so'
           cmd=[cc,'-shared','-nostdlib','-Wl,-soname,libcrypto.so,--no-undefined,-z,relro,-z,now,-z,noexecstack',
                '-Wl,--version-script='+str(exp)+',--no-undefined-version',C/'crtbegin_so.c.o',C/'crtbrand.S.o',
-               *[x['object'] for x in r['objects']],builtins,'-Wl,--exclude-libs,'+builtins.name,
+               *[x['object'] for x in r['objects']],obj,builtins,'-Wl,--exclude-libs,'+builtins.name,
                '-Wl,--no-as-needed',*[F/n for n in od],'-Wl,-rpath-link,'+str(F),C/'crtend_so.S.o','-o',out]
           def run(cmd,n):
               p=subprocess.run(list(map(str,cmd)),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
               (E/n).write_text(shlex.join(list(map(str,cmd)))+'\n'+p.stdout)
               return p.returncode
           r['link']=run(cmd,'link.log');save();assert r['link']==0
+          assert symbol_bytes(out,'__clz_tab')==values
           b,ca,cd=elf(out);(E/'candidate.elf.txt').write_text(b)
           r.update(sha256=sha(out),bytes=out.stat().st_size,sdk_exports=len(oa),candidate_exports=len(ca),missing=sorted(oa-ca),extra=sorted(ca-oa),sdk_needed=od,candidate_needed=cd)
           r['abi']='PASS' if oa==ca and od==cd else 'FAIL';save();assert r['abi']=='PASS'
