@@ -1,0 +1,41 @@
+package nativearm64
+
+import (
+    "crypto/sha256"
+    "fmt"
+    "os"
+    "path/filepath"
+    "testing"
+)
+
+func TestL610SourceLibdl(t *testing.T) {
+    dir:=os.Getenv("APKC_L2_PROFILES")
+    if dir=="" {t.Fatal("APKC_L2_PROFILES required")}
+    raw,e:=os.ReadFile(filepath.Join(dir,"integrated.zip"));if e!=nil{t.Fatal(e)}
+    profile,e:=NewAndroidGuestSystemProfileFromArchive(raw);if e!=nil{t.Fatal(e)}
+    if got:=fmt.Sprintf("%x",sha256.Sum256(profile.libraries["ld-android.so"]));got!="5a28116b326a0f91c53f2a6b3170429b403fc6a207afc5d37cdd986c77f5597e"{t.Fatal(got)}
+    g,e:=NewGuest(26);if e!=nil{t.Fatal(e)}
+    if e=g.SetAndroidSystemProfile(profile);e!=nil{t.Fatal(e)}
+    data,e:=os.ReadFile(filepath.Join(dir,"libl610dlprobe.so"));if e!=nil{t.Fatal(e)}
+    calls:=0
+    img,_,e:=g.LoadLibraryWithResolver("libl610dlprobe.so",data,func(n string)([]byte,error){calls++;return nil,fmt.Errorf("unexpected external resolver %s",n)})
+    if e!=nil{t.Fatal(e)}
+    if _,ok:=g.LoadedImage("libz.so");ok{t.Fatal("zlib was preloaded, dynamic test invalid")}
+    dl,ok:=g.LoadedImage("libdl.so");if !ok || dl.ExportedSymbols["dlopen"]==0 || dl.ExportedSymbols["dlsym"]==0 {t.Fatal("source libdl not mapped")}
+    marker,ok:=g.LoadedImage("ld-android.so");if !ok{t.Fatal("source marker not mapped")}
+    if marker.ExportedSymbols["__loader_dlopen"]!=0{t.Fatal("marker must not provide executable loader")}
+    call:=func(name string)uint64{
+        addr:=img.ExportedSymbols[name];if addr==0{t.Fatal("missing "+name)}
+        got,e:=g.Call(addr,nil,nil);if e!=nil{t.Fatalf("%s: %#x %v",name,got,e)}
+        return got
+    }
+    addr:=call("l610_open_crc")
+    z,ok:=g.LoadedImage("libz.so")
+    if !ok||addr==0||addr!=z.ExportedSymbols["crc32"]{t.Fatalf("dynamic provider mismatch: addr %#x loaded %v",addr,ok)}
+    if got:=call("l610_crc");got!=0xcbf43926{t.Fatalf("real crc32 %#x",got)}
+    if got:=call("l610_errors");got!=0{t.Fatalf("dlsym/dlerror check %d",got)}
+    if got:=call("l610_noload");got!=0{t.Fatalf("RTLD_NOLOAD/refcount check %d",got)}
+    if got:=call("l610_close");got!=0{t.Fatalf("dlclose check %d",got)}
+    if calls!=0{t.Fatalf("external resolver called %d times",calls)}
+    t.Log("SOURCE_LIBDL_PASS real wrappers, marker without exports, guest loader adapters, real source CRC32, error and reference checks; no external resolver")
+}
