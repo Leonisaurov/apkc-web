@@ -114,7 +114,7 @@ func renderImport(name string) bool {
 		return true
 	}
 	switch name {
-	case "glGetString", "glGetIntegerv", "glClearColor", "glClear", "glScissor", "glViewport", "glEnable", "glDisable", "eglGetCurrentDisplay", "eglGetCurrentContext", "eglGetProcAddress", "eglSwapBuffers":
+	case "glGetString", "glGetStringi", "glGetIntegerv", "glGetInteger64v", "glClearColor", "glClear", "glScissor", "glViewport", "glEnable", "glDisable", "eglGetCurrentDisplay", "eglGetCurrentContext", "eglGetProcAddress", "eglSwapBuffers":
 		return true
 	}
 	return false
@@ -177,6 +177,10 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 	f := func(i int) float32 { return math.Float32frombits(binary.LittleEndian.Uint32(c.V[i][:4])) }
 	x := func(i int) int32 { return int32(c.X[i]) }
 	switch name {
+	case "glGetStringi":
+		// The implemented bridge advertises no optional GLES extensions.
+		// Do not offer Mesa extensions that cannot be called through WebGL.
+		return fmt.Errorf("GL extension index %#x not available in bridge", c.X[1])
 	case "glGetString":
 		pname := uint32(c.X[0])
 		if p := r.renderStrings[pname]; p != 0 {
@@ -184,15 +188,17 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 			return nil
 		}
 		switch pname {
-		case 0x1f00, 0x1f01, 0x1f02, 0x8b8c:
+		case 0x1f00, 0x1f01, 0x1f02, 0x8b8c, 0x1f03:
 		default:
 			return fmt.Errorf("unsupported glGetString enum %#x", pname)
 		}
-		v, err := d.backend.QueryString(pname)
+		var v string
+		var err error
+		if pname != 0x1f03 {v,err=d.backend.QueryString(pname)}
 		if err != nil {
 			return err
 		}
-		if len(v) == 0 || len(v) > 4096 || strings.ContainsRune(v, 0) {
+		if (len(v) == 0 && pname != 0x1f03) || len(v) > 4096 || strings.ContainsRune(v, 0) {
 			return fmt.Errorf("invalid GL string")
 		}
 		p, err := r.allocate(uint64(len(v) + 1))
@@ -208,18 +214,8 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 		r.renderStrings[pname] = p
 		c.X[0] = p
 		return nil
-	case "glGetIntegerv":
-		pname := uint32(c.X[0])
-		switch pname {
-		case 0x0d33, 0x8872, 0x8b4d, 0x8869, 0x8dfb, 0x8dfd, 0x8cdf, 0x8824:
-		default:
-			return fmt.Errorf("unsupported scalar GL query %#x", pname)
-		}
-		v, err := d.backend.QueryInteger(pname)
-		if err != nil {
-			return err
-		}
-		return c.Memory.WriteUint(c.X[1], 4, uint64(uint32(v)))
+	case "glGetIntegerv", "glGetInteger64v":
+		return d.queryLimits(c,name=="glGetInteger64v")
 	case "glClearColor":
 		return d.backend.ClearColor(f(0), f(1), f(2), f(3))
 	case "glClear":

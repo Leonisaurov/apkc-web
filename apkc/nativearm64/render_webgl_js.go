@@ -320,3 +320,20 @@ func (b *webGL2Backend) VertexAttribPointer(i uint32, n int32, k uint32, normali
 func (b *webGL2Backend) DrawArrays(m uint32, f, n int32) error {
 	return b.invoke("drawArrays", m, f, n)
 }
+
+func (b *webGL2Backend) QueryIntegerPair(p uint32)(value [2]int32,err error) {
+    defer func(){if x:=recover();x!=nil{err=fmt.Errorf("WebGL2 integer pair: %v",x)}}()
+    if b.closed||b.gl.Call("isContextLost").Bool(){return value,fmt.Errorf("WebGL2 context lost")}
+    v:=b.gl.Call("getParameter",p)
+    if v.IsNull()||v.IsUndefined()||v.Get("length").Int()!=2{return value,fmt.Errorf("GL pair %#x unavailable",p)}
+    return [2]int32{int32(v.Index(0).Int()),int32(v.Index(1).Int())},nil
+}
+func (b *webGL2Backend) QueryInteger64(p uint32)(value int64,err error) {
+    defer func(){if x:=recover();x!=nil{err=fmt.Errorf("WebGL2 integer64: %v",x)}}()
+    if b.closed||b.gl.Call("isContextLost").Bool(){return 0,fmt.Errorf("WebGL2 context lost")}
+    v:=b.gl.Call("getParameter",p)
+    if v.Type()!=js.TypeNumber{return 0,fmt.Errorf("GL integer64 %#x unavailable",p)}
+    n:=v.Float()
+    if n<0||n>9007199254740991||float64(int64(n))!=n{return 0,fmt.Errorf("GL integer64 outside exact JS range")}
+    return int64(n),nil
+}
