@@ -27,6 +27,27 @@ def select(root,name,kind):
     assert all((root/x).is_file() for x in files)
     return [root/x for x in files],field("shared_libs"),field("static_libs")
 P=V/"opengl/libs"
+# L6.9x: API26 SDK emulation drivers live in /vendor, not /system.
+# Preserve the pinned Oreo implementation and the legacy search as fallback.
+# This only changes real driver discovery, not exported ABI or EGL operations.
+loader=P/"EGL/Loader.cpp"
+original=loader.read_text()
+modified=original
+for arch in ("lib64","lib"):
+    old='result = std::string("/system/'+arch+'/egl/lib") + kind + "_emulation.so";'
+    assert modified.count(old)==1, (arch,"unexpected upstream Loader.cpp")
+    new=('result = std::string("/vendor/'+arch+'/egl/lib") + kind + "_emulation.so";\n'
+         '        if (access(result.c_str(), R_OK) != 0) {\n'
+         '            '+old+'\n'
+         '        }')
+    modified=modified.replace(old,new)
+loader.write_text(modified)
+(E/"loader-vendor-search.patch").write_text(subprocess.check_output(
+    ["git","-C",str(V),"diff","--","opengl/libs/EGL/Loader.cpp"],text=True))
+assert modified!=original
+(E/"loader-source.sha256").write_text(
+    hashlib.sha256(original.encode()).hexdigest()+"  original Loader.cpp\n"+
+    hashlib.sha256(modified.encode()).hexdigest()+"  patched Loader.cpp\n")
 specs=[("libhidlmemory",H/"libhidlmemory","cc_library_shared",1,"gnu++14"),("libETC1",P,"cc_library",1,"gnu++14"),("libEGL",P,"cc_library_shared",8,"gnu++14"),("libGLESv1_CM",P,"cc_library_shared",1,"gnu++14"),("libGLESv2",P,"cc_library_shared",1,"gnu++14"),("libGLESv3",P,"cc_library_shared",1,"gnu++14")]
 # These defaults are literal in the original pinned Android.bp. No added driver implementation.
 bp=(P/"Android.bp").read_text()
