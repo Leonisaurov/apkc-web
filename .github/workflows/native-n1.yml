@@ -121,14 +121,6 @@ jobs:
           set -o pipefail
           sh apkc/nativearm64/testdata/n8-build.sh "$RUNNER_TEMP/n8-fixtures" | tee evidence/n8-fixture.log
           echo "APKC_N8_FIXTURES=$RUNNER_TEMP/n8-fixtures" >> "$GITHUB_ENV"
-      - name: Independent QEMU oracle for NEG ABS SLI SRI
-        run: |
-          set -euo pipefail
-          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n14-oracle" apkc/nativearm64/testdata/n14-oracle.S
-          qemu-aarch64 "$RUNNER_TEMP/n14-oracle" > evidence/qemu-n14.bin
-          test "$(wc -c < evidence/qemu-n14.bin)" = 176
-          sha256sum evidence/qemu-n14.bin | tee evidence/qemu-n14.sha256
-          echo "APKC_N14_QEMU_ORACLE=$PWD/evidence/qemu-n14.bin" >> "$GITHUB_ENV"
       - name: Compile N10 AArch64 pthread fixture
         run: |
           bash apkc/nativearm64/testdata/n10-build.sh "$RUNNER_TEMP/n10"
@@ -352,6 +344,14 @@ jobs:
         run: |
           bash apkc/nativearm64/testdata/n10-build.sh "$RUNNER_TEMP/n10"
           echo "APKC_N10_FIXTURE=$RUNNER_TEMP/n10/libn10.so" >> "$GITHUB_ENV"
+      - name: Independent QEMU oracle for NEG ABS SLI SRI
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n14-oracle" apkc/nativearm64/testdata/n14-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n14-oracle" > evidence/qemu-n14.bin
+          test "$(wc -c < evidence/qemu-n14.bin)" = 176
+          sha256sum evidence/qemu-n14.bin | tee evidence/qemu-n14.sha256
+          echo "APKC_N14_QEMU_ORACLE=$PWD/evidence/qemu-n14.bin" >> "$GITHUB_ENV"
       - name: Diagnostic real service linkage (does not assert service functions)
         run: |
           set -o pipefail
@@ -432,7 +432,7 @@ jobs:
           rc=$?
           set -e
           echo "$rc" > evidence/egl/godot.exit
-          grep -E 'EGL14-DIAG|JNI-TRACE|JNI-FAIL|SURFACE-DIAG' evidence/egl/godot.stderr | tee evidence/egl/godot-trace.log || true
+          grep -E 'EGL14-DIAG|EGL14-HOLDER|JNI-TRACE|JNI-FAIL|SURFACE-DIAG' evidence/egl/godot.stderr | tee evidence/egl/godot-trace.log || true
       - name: Original Godot APK in Chromium — actual framebuffer gate
         continue-on-error: true
         timeout-minutes: 10

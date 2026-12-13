@@ -40,3 +40,11 @@ new="""\tif o.perfilSistema != "" || len(o.perfilSistemaBytesN14)>0 {
 \t\tperfilSistema, err = nativearm64.NewAndroidGuestSystemProfileFromArchive(perfilBytes)"""
 once(old,new)
 p.write_text(s)
+
+# Keep native evidence of the holder's real attachment and parent chain.
+p=Path(sys.argv[1])/"previewinterprete.go"
+s=p.read_text()
+old="fmt.Fprintf(os.Stderr,\"EGL14-DIAG step current=%t holders=%d\\n\",m.eglSessionN14.IsCurrent(),len(m.surfaceHoldersN12))"
+once(old,'m.eglTraceSurfacesN14()')
+s += "\nfunc (m *maquinaDalvik) eglTraceSurfacesN14() {\n    fmt.Fprintf(os.Stderr,\"EGL14-DIAG step current=%t holders=%d\\n\",m.eglSessionN14.IsCurrent(),len(m.surfaceHoldersN12))\n    for i,h:=range m.surfaceHoldersN12 {\n        if i>=16||h==nil {break}\n        s,_:=h.campos[\"n12.surface\"].(*nativearm64.RenderSurface)\n        view,_:=h.campos[\"n12.view\"].(*objetoDalvik)\n        if s==nil||view==nil{fmt.Fprintf(os.Stderr,\"EGL14-HOLDER index=%d invalid backing\\n\",i);continue}\n        chain:=[]string{}\n        seen:=map[*objetoDalvik]bool{}\n        for v:=view;v!=nil&&len(chain)<16; {\n            if seen[v] {chain=append(chain,\"<cycle>\");break};seen[v]=true\n            chain=append(chain,fmt.Sprintf(\"%s#%x(children=%d)\",v.clase,v.id,len(v.hijosCodigo)))\n            p,_:=v.campos[clavePadreVista].(*objetoDalvik)\n            v=p\n        }\n        fmt.Fprintf(os.Stderr,\"EGL14-HOLDER index=%d attached=%t size=%dx%d seq=%d view=%s chain=%s\\n\",i,s.State().Attached,s.State().Width,s.State().Height,s.State().Sequence,view.clase,strings.Join(chain,\" <- \"))\n    }\n}\n"
+p.write_text(s)
