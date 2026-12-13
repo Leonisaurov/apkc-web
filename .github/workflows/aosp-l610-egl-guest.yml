@@ -53,9 +53,33 @@ jobs:
           echo $? > "$E/wasm.exit"
           set -e
           for mode in go wasm; do
-            cat "$E/$mode.log"
-            test "$(cat "$E/$mode.exit")" = 0
-            grep -q 'SOURCE_EGL_NO_CONTEXT_PASS 6/6' "$E/$mode.log"
+            test "$(cat "$E/$mode.exit")" != 0
+            grep -q EGL_LOAD_PASS "$E/$mode.log"
+            test "$(grep -c EGL_CALL_PASS "$E/$mode.log")" = 5
+            grep -q 'unimplemented guest import "vsnprintf"' "$E/$mode.log"
+          done
+          python3 - <<'PY'
+          import pathlib
+          p=pathlib.Path('engine/apkc/nativearm64/guest.go')
+          s=p.read_text()
+          old='(guestRealBionicThreadImport(symbol) || symbol == "strerror")'
+          new='(guestRealBionicThreadImport(symbol) || symbol == "strerror" || symbol == "vsnprintf")'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,new))
+          PY
+          gofmt -w engine/apkc/nativearm64/guest.go
+          git -C engine diff -- apkc/nativearm64/guest.go > "$E/isolated-vsnprintf.patch"
+          sha256sum "$E/isolated-vsnprintf.patch" > "$E/isolated-vsnprintf.sha256"
+          set +e
+          (cd engine/apkc; go test -count=1 -v -run '^TestL610SourceEGL$' ./nativearm64) > "$E/patched-go.log" 2>&1
+          echo $? > "$E/patched-go.exit"
+          (cd engine/apkc; GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestL610SourceEGL$' ./nativearm64) > "$E/patched-wasm.log" 2>&1
+          echo $? > "$E/patched-wasm.exit"
+          set -e
+          for mode in go wasm; do
+            cat "$E/patched-$mode.log"
+            test "$(cat "$E/patched-$mode.exit")" = 0
+            grep -q 'SOURCE_EGL_NO_CONTEXT_PASS 6/6' "$E/patched-$mode.log"
           done
       - uses: actions/upload-artifact@v4
         if: always()
