@@ -156,6 +156,9 @@ func TestN9InstructionBudget(t *testing.T) {
 	if g.cpu.MaxSteps != old {
 		t.Fatal("budget not restored")
 	}
+	if old != 2_000_000 { t.Fatalf("default JNI budget changed: %d", old) }
+	host.budget = 400_000_000
+	if limit,e:=g.jniCallBudget();e!=nil||limit!=host.budget { t.Fatal("opt-in diagnostic budget", limit,e) }
 	host.budget = maxJNIInstructionBudget + 1
 	if _, _, e = g.CallWithFP(addr, nil, nil); e == nil || !strings.Contains(e.Error(), "exceeds limit") {
 		t.Fatalf("oversized budget %v", e)

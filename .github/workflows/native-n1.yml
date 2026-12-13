@@ -420,7 +420,7 @@ jobs:
           GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc build -o "$RUNNER_TEMP/apkc-egl.wasm" .
           sha256sum "$RUNNER_TEMP/apkc-egl" "$RUNNER_TEMP/apkc-egl.wasm" > evidence/egl/build.sha256
           set +e
-          LIBGL_ALWAYS_SOFTWARE=1 APKC_NATIVE_EGL_BRIDGE=1 APKC_NATIVE_AUDIO_UNAVAILABLE=1 APKC_JNI_DIAGNOSTICS=1 APKC_JNI_INSTRUCTION_BUDGET=300000000 /usr/bin/time -v -o evidence/egl/godot.time timeout 240 "$RUNNER_TEMP/apkc-egl" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/egl/godot.json 2> evidence/egl/godot.stderr
+          LIBGL_ALWAYS_SOFTWARE=1 APKC_NATIVE_EGL_BRIDGE=1 APKC_NATIVE_AUDIO_UNAVAILABLE=1 APKC_JNI_DIAGNOSTICS=1 APKC_JNI_INSTRUCTION_BUDGET=400000000 /usr/bin/time -v -o evidence/egl/godot.time timeout 240 "$RUNNER_TEMP/apkc-egl" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/egl/godot.json 2> evidence/egl/godot.stderr
           rc=$?
           set -e
           echo "$rc" > evidence/egl/godot.exit
