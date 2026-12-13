@@ -1,0 +1,108 @@
+name: AOSP L6.12 exact crypto binary independent runtime certification
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l612-crypto-runtime.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  crypto:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l612-crypto-build
+          run-id: 49172224713
+          github-token: ${{ github.token }}
+          path: crypto
+      - uses: actions/download-artifact@v4
+        with:
+          name: l610-runtime-candidate
+          run-id: 49153539367
+          github-token: ${{ github.token }}
+          path: profile
+      - name: Verify exact source build and prepare independent ABI/runtime check
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence
+          T="$RUNNER_TEMP/crypto"; mkdir -p "$T"
+          echo "T=$T" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user e2fsprogs android-sdk-libsparse-utils
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          (cd profile; sha256sum -c SHA256SUMS)
+          echo '699b3146a7a0d88337ce4c76cdf3dc9c3466ac568420740f802a30b425769ba5  crypto/libcrypto.so' | sha256sum -c -
+          cp crypto/build-result.json evidence/source-build-result.json
+          python3 - <<'PY'
+          import pathlib,json,re,hashlib
+          r=json.loads(pathlib.Path('crypto/build-result.json').read_text())
+          assert r['abi']=='PASS' and r['sdk_exports']==r['candidate_exports']==2089 and not r['missing'] and not r['extra']
+          assert len(r['objects'])==274 and all(x['exit']==0 for x in r['objects'])
+          assert r['gcc_table']['sdk_bytes_equal']
+          # Preserve the former failing output and correct only its literal newline.
+          p=pathlib.Path('crypto/crypto-probe.c')
+          s=p.read_text()
+          assert s.count(r'%016llx%016llx\\n')==2
+          s=s.replace(r'%016llx%016llx\\n',r'%016llx%016llx\n')
+          old='u128 quo=__udivti3(num,den),rem=__umodti3(num,den);'
+          assert s.count(old)==1
+          s=s.replace(old,'''typedef u128 (*op128)(u128,u128);
+           void *qf=dlsym(h,"__udivti3"), *rf=dlsym(h,"__umodti3");
+           Dl_info qi,ri;
+           if(!qf||!rf||!dladdr(qf,&qi)||!dladdr(rf,&ri)||strcmp(qi.dli_fname,argv[1])||strcmp(ri.dli_fname,argv[1]))return 6;
+           fprintf(stderr,"division-provider=%s\\n",qi.dli_fname);
+           u128 quo=((op128)qf)(num,den),rem=((op128)rf)(num,den);''')
+          pathlib.Path('evidence/crypto-probe.c').write_text(s)
+          for mode in ('original','candidate'):
+              pathlib.Path('evidence/previous-'+mode+'.stdout').write_bytes(pathlib.Path('crypto/'+mode+'.stdout').read_bytes())
+          PY
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/external/boringssl "$T/boringssl"
+          test "$(git -C "$T/boringssl" rev-parse HEAD)" = 2e8a405f1bd8f55597bd7e862e6507c15916417e
+          CC="$T/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          A="$T/api26/extracted/lib64"
+          "$CC" -I"$T/boringssl/src/include" evidence/crypto-probe.c -L"$A" -Wl,-rpath-link,"$A" -l:libcrypto.so -ldl -o evidence/crypto-probe
+          readelf -dW -sW evidence/crypto-probe > evidence/probe.elf.txt
+          mkdir -p "$T/original/system/bin" "$T/original/system/lib64" "$T/candidate/system/bin" "$T/candidate/system/lib64"
+          cp -L "$A/"*.so "$T/original/system/lib64/"
+          debugfs -R "dump /bin/linker64 $T/original/system/bin/linker64" "$T/api26/system.raw.img" > evidence/sdk-linker.log 2>&1
+          if ! test -s "$T/original/system/bin/linker64"; then debugfs -R "dump /system/bin/linker64 $T/original/system/bin/linker64" "$T/api26/system.raw.img" >> evidence/sdk-linker.log 2>&1; fi
+          chmod 755 "$T/original/system/bin/linker64"
+          cp profile/system/lib64/*.so "$T/candidate/system/lib64/"
+          cp profile/system/bin/linker64 "$T/candidate/system/bin/"
+          cp crypto/libcrypto.so "$T/candidate/system/lib64/"
+          for mode in original candidate; do
+            R="$T/$mode"; L="$R/system/lib64"
+            set +e
+            timeout 60 qemu-aarch64 -strace -L "$R" -E LD_LIBRARY_PATH="$L" evidence/crypto-probe "$L/libcrypto.so" > "evidence/$mode.stdout" 2> "evidence/$mode.stderr"
+            echo $? > "evidence/$mode.exit"
+            set -e
+          done
+          python3 - <<'PY'
+          import hashlib,hmac,json,os,pathlib
+          e=pathlib.Path('evidence'); t=pathlib.Path(os.environ['T'])
+          num=(0x123456789abcdef0<<64)|0xfedcba9876543210
+          den=(0x1234<<64)|0x56789abcdef01234
+          expected=hashlib.sha256(b'abc').hexdigest()+'\n'+hmac.new(b'key',b'The quick brown fox jumps over the lazy dog',hashlib.sha256).hexdigest()+f'\n{num//den:032x}\n{num%den:032x}\n'
+          r={'candidate_sha256':'699b3146a7a0d88337ce4c76cdf3dc9c3466ac568420740f802a30b425769ba5','expected':expected,'results':{}}
+          for mode in ('original','candidate'):
+              s=(e/(mode+'.stderr')).read_text()
+              r['results'][mode]={'exit':int((e/(mode+'.exit')).read_text()),'oracle_match':(e/(mode+'.stdout')).read_text()==expected,
+                 'provider':('provider='+str(t/mode/'system/lib64/libcrypto.so')) in s,
+                 'division_provider':('division-provider='+str(t/mode/'system/lib64/libcrypto.so')) in s}
+          r['pass']=all(v['exit']==0 and v['oracle_match'] and v['provider'] and v['division_provider'] for v in r['results'].values()) and str(t/'original') not in (e/'candidate.stderr').read_text()
+          (e/'runtime-result.json').write_text(json.dumps(r,indent=2))
+          print(json.dumps(r,indent=2));assert r['pass']
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l612-crypto-runtime
+          path: evidence/
