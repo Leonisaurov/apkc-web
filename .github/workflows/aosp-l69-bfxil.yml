@@ -1,0 +1,86 @@
+name: AOSP L6.9 BFXIL dictionary checksum instruction differential
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l69-bfxil.yml','tools/aosp-runtime-l6-9/bfxil-test.go.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  differential:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Independent ARM64 oracle and SDK inflate disassembly
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user binutils-aarch64-linux-gnu e2fsprogs android-sdk-libsparse-utils
+          cat > evidence/bfxil.S <<'ASM'
+          .text
+          .global _start
+          _start:
+            movz w0,#0x0900
+            movk w0,#0x7599,lsl #16
+            movz w1,#0x9975
+            movk w1,#0x3409,lsl #16
+            .inst 0x33187c20
+            str w0,[sp,#-16]!
+            mov x1,sp
+            mov x0,#1
+            mov x2,#4
+            mov x8,#64
+            svc #0
+            mov x0,#0
+            mov x8,#93
+            svc #0
+          ASM
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static evidence/bfxil.S -o evidence/bfxil
+          aarch64-linux-gnu-objdump -d evidence/bfxil > evidence/bfxil.dis
+          qemu-aarch64 evidence/bfxil > evidence/bfxil.out
+          python3 -c 'import struct; v,=struct.unpack("<I",open("evidence/bfxil.out","rb").read()); print(hex(v)); assert v==0x75990934' | tee evidence/oracle.txt
+          bash tools/nativeprofile/acquire-api26.sh "$RUNNER_TEMP/api26" > evidence/sdk.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$RUNNER_TEMP/api26/source.sha256"
+          cp "$RUNNER_TEMP/api26/source.sha256" evidence/
+          lib="$RUNNER_TEMP/api26/extracted/lib64/libz.so"
+          sha256sum "$lib" > evidence/libz.sha256
+          aarch64-linux-gnu-objdump -d --disassemble=inflate "$lib" > evidence/sdk-inflate.dis
+          grep -n -B 8 -A 8 -i bfxil evidence/sdk-inflate.dis > evidence/bfxil-context.txt || true
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache: false
+      - uses: actions/checkout@v4
+        with:
+          ref: b6967a80379e1c66d066e8a20a1141550552cd7a
+          path: engine-before
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 7274f15c07e31b1cbc2c6570f7751b2e7d11ab45
+          path: engine-current
+          persist-credentials: false
+      - name: Verify instruction on immutable Go and WASM engines
+        run: |
+          set -eu
+          E="$PWD/evidence"
+          for label in before current; do
+            engine="$PWD/engine-$label"
+            git -C "$engine" rev-parse HEAD > "$E/$label-engine.sha"
+            cp tools/aosp-runtime-l6-9/bfxil-test.go.txt "$engine/apkc/nativearm64/l69_bfxil_test.go"
+            set +e
+            (cd "$engine/apkc"; go test -count=1 -v -run '^TestL69BFXILDictionaryByte$' ./nativearm64) > "$E/$label-go.log" 2>&1
+            echo $? > "$E/$label-go.exit"
+            (cd "$engine/apkc"; GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestL69BFXILDictionaryByte$' ./nativearm64) > "$E/$label-wasm.log" 2>&1
+            echo $? > "$E/$label-wasm.exit"
+            set -e
+          done
+          cat "$E/"*-go.log "$E/"*-wasm.log
+          for f in "$E/"*-go.exit "$E/"*-wasm.exit; do test "$(cat "$f")" = 0; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l69-bfxil
+          path: evidence/
