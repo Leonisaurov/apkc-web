@@ -99,11 +99,19 @@ for name,rootkey,bprel in specs:
   i,p=item;out=d/(str(i)+".o");compiler=CC if p.suffix.lower() in (".c",".s",".asm") else CXX
   flags=baseflags if compiler==CXX else ["-O2","-g0","-fPIC","-march=armv8-a","-mno-outline-atomics","-D_GNU_SOURCE","-DPLATFORM_SDK_VERSION=26","-U__ANDROID_API__","-D__ANDROID_API__=10000"]+["-I"+str(x) for x in inc]
   extra=module_flags if compiler==CXX else [x for x in m["cflags"] if not x.startswith("-Werror")]+["-Wno-error"]
+  # Historical toolchain experiment only. Same source list, candidate providers,
+  # strict link and full ABI gate as modern NDK. Never synthesize exports.
+  old=os.environ.get("APKC_GUI_CLANG")
+  if old and name=="libgui":
+   compiler=old+("++" if compiler==CXX else "")
+   flags=[x for x in flags if not x.startswith(("-mno-outline-atomics","-ffile-prefix-map="))]
+   flags=["--target=aarch64-linux-android","--sysroot="+str(N.parent/"sysroot"),*flags]
+   if os.environ.get("APKC_GUI_NO_INLINE")=="1":extra=[*extra,"-fno-inline-functions"]
   rc=run([compiler,*flags,*module_inc,*extra,"-c",p,"-o",out],d/(str(i)+".log"))
   return {"source":str(p),"object":str(out),"status":rc,"compiler":compiler}
  with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:objs=list(pool.map(one,enumerate(m["sources"])))
  r["objects"]=objs;r["compiled"]=sum(x["status"]==0 for x in objs)
- deps=list(dict.fromkeys(m["shared"]+["libc++","libc","libm","libdl"]))
+ deps=list(dict.fromkeys(m["shared"]+["libc++","libdl","libc","libm"]))
  missing=[x for x in deps if not (F/(x+".so")).is_file()]
  missing_static=[x for x in m["static"] if not (F/(x+".a")).is_file()]
  r["dependencies"]=deps;r["missing_dependencies"]=missing;r["missing_static_dependencies"]=missing_static
@@ -162,7 +170,7 @@ if gui:
  if not oracle_missing:
   sdk=dyn(O/"libgui.so");cand=dyn(F/"libgui.so");metadata={"__bss_start","_edata","_end"}
   result["abi"]={"sdk_exports":len(sdk-metadata),"candidate_exports":len(cand-metadata),"missing_functional":sorted(sdk-cand-metadata),"extra_functional":sorted(cand-sdk-metadata),"sdk_needed":needed(O/"libgui.so"),"candidate_needed":needed(F/"libgui.so")}
-  result["abi_pass"]=not result["abi"]["missing_functional"] and not result["abi"]["extra_functional"]
+  result["abi_pass"]=not result["abi"]["missing_functional"] and not result["abi"]["extra_functional"] and result["abi"]["sdk_needed"]==result["abi"]["candidate_needed"]
   probe=d/"bufferqueue_probe.cpp"
   probe.write_text(r'''#include <gui/BufferQueue.h>
 #include <gui/IGraphicBufferProducer.h>
