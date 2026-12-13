@@ -102,12 +102,12 @@ jobs:
         run: |
           set -u
           export APKC_LIBGUI_ONLY=1
-          for mode in modern historical historical-no-inline; do
+          for mode in historical-no-inline-exact; do
            export E="$PWD/evidence/$mode"; mkdir -p "$E"; cp -a previous/crt-l64 "$E/"
            rm -f "$T/free-root/system/lib64/libgui.so"
-           unset APKC_GUI_CLANG APKC_GUI_NO_INLINE
+           unset APKC_GUI_CLANG APKC_GUI_NO_INLINE APKC_GUI_EXACT_EXPORTS
            if [ "$mode" != modern ]; then export APKC_GUI_CLANG="$T/old-clang/bin/clang"; fi
-           if [ "$mode" = historical-no-inline ]; then export APKC_GUI_NO_INLINE=1; fi
+           if [ "$mode" = historical-no-inline-exact ]; then export APKC_GUI_NO_INLINE=1 APKC_GUI_EXACT_EXPORTS=1; fi
            set +e
            python3 tools/aosp-runtime-l6-7/build_media_native.py > "$E/build.log" 2>&1; rc=$?
            set -e
@@ -123,7 +123,7 @@ jobs:
            p=d/'bufferqueue-native/bufferqueue-functional.json'
            if p.exists():out[d.name]=json.loads(p.read_text())
           pathlib.Path('evidence/variants.json').write_text(json.dumps(out,indent=2))
-          assert any(x.get('abi_pass') and x.get('load')=='PASS' and x.get('local_queue')=='PASS' for x in out.values()),'full ABI still open'
+          assert any(x.get('abi_pass') and x.get('load')=='PASS' and x.get('local_queue')=='PASS' and json.loads((pathlib.Path('evidence')/n/'abi-detail.json').read_text())['strict_abi_pass'] for n,x in out.items()),'full ABI still open'
           PY
       - uses: actions/upload-artifact@v4
         if: always()

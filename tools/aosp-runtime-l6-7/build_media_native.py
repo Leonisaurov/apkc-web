@@ -119,6 +119,17 @@ for name,rootkey,bprel in specs:
   out=d/(name+".so");link=[CXX,"-shared","-nostdlib","-Wl,-soname,"+out.name+",--no-undefined,-z,relro,-z,now,-z,noexecstack,--error-limit=0",
     *begin,*[x["object"] for x in objs],builtins,"-Wl,--exclude-libs,"+builtins.name,"-Wl,--no-as-needed",
     *[F/(x+".a") for x in m["static"]],*[F/(x+".so") for x in deps],"-Wl,-rpath-link,"+str(F),*end,"-o",out]
+  if name=="libgui" and os.environ.get("APKC_GUI_EXACT_EXPORTS")=="1":
+   # The old compiler without inline suppression losses emits the real SDK
+   # definitions plus private weak templates. Restrict dynamic visibility to
+   # the exact SDK export surface, without adding any synthetic definitions.
+   rx=r'\s*\d+:\s+[0-9a-fA-F]+\s+\d+\s+\S+\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)'
+   lines=subprocess.check_output(["readelf","--wide","--dyn-syms",str(A/"libgui.so")],text=True).splitlines()
+   names=sorted({m.group(4).split("@",1)[0] for line in lines if (m:=re.match(rx,line)) and m.group(3)!="UND"}-{"__bss_start","_edata","_end"})
+   assert len(names)==1410 and all(re.fullmatch(r'[A-Za-z0-9_.$]+',n) for n in names),names
+   script=d/"sdk-exports.map";script.write_text("{ global:\n"+"".join('  "'+n+'";\n' for n in names)+" local: *;\n};\n")
+   link.insert(1,"-Wl,--version-script="+str(script)+",--no-undefined-version")
+   r["exact_export_map_count"]=len(names)
   r["link"]=run(link,d/"link.log")
   if r["link"]==0:
    shutil.copyfile(out,F/out.name)
