@@ -88,6 +88,17 @@ static unsigned lab_draw_arrays_inst(LabEGL*g,unsigned m,int f0,int n,int i){voi
 static unsigned lab_draw_elements_inst(LabEGL*g,unsigned m,int n,unsigned k,unsigned off,int i){int ebo=0;g->getIntegerv(0x8895,&ebo);if(!ebo)return 0x0502;void(*f)(unsigned,int,unsigned,const void*,int)=g->proc("glDrawElementsInstanced");if(!f)return 0x0502;f(m,n,k,(const void*)(uintptr_t)off,i);return g->getError();}
 static unsigned lab_gen_texture(LabEGL*g,unsigned*id){void(*f)(int,unsigned*)=g->proc("glGenTextures");if(!f)return 0x0502;f(1,id);return g->getError();}
 static unsigned lab_del_texture(LabEGL*g,unsigned id){void(*f)(int,const unsigned*)=g->proc("glDeleteTextures");if(!f)return 0x0502;f(1,&id);return g->getError();}
+static unsigned lab_uniform_loc(LabEGL*g,unsigned program,const char*name,int*out){int(*f)(unsigned,const char*)=g->proc("glGetUniformLocation");if(!f)return 0x0502;*out=f(program,name);return g->getError();}
+static unsigned lab_uniform_block_index(LabEGL*g,unsigned program,const char*name,unsigned*out){unsigned(*f)(unsigned,const char*)=g->proc("glGetUniformBlockIndex");if(!f)return 0x0502;*out=f(program,name);return g->getError();}
+static unsigned lab_uniform_block_binding(LabEGL*g,unsigned program,unsigned index,unsigned binding){void(*f)(unsigned,unsigned,unsigned)=g->proc("glUniformBlockBinding");if(!f)return 0x0502;f(program,index,binding);return g->getError();}
+static unsigned lab_uniform(LabEGL*g,const char*name,int loc,int count,int kind,int matrix,const void*data){
+ void*p=g->proc(name);if(!p)return 0x0502;
+ if(matrix){void(*f)(int,int,unsigned char,const float*)=p;f(loc,count,0,data);}
+ else if(kind=='f'){void(*f)(int,int,const float*)=p;f(loc,count,data);}
+ else if(kind=='i'){void(*f)(int,int,const int*)=p;f(loc,count,data);}
+ else {void(*f)(int,int,const unsigned*)=p;f(loc,count,data);}
+ return g->getError();
+}
 static unsigned lab_gen_query(LabEGL*g,unsigned*id){void(*f)(int,unsigned*)=g->proc("glGenQueries");if(!f)return 0x0502;f(1,id);return g->getError();}
 static unsigned lab_del_query(LabEGL*g,unsigned id){void(*f)(int,const unsigned*)=g->proc("glDeleteQueries");if(!f)return 0x0502;f(1,&id);return g->getError();}
 static unsigned lab_gen_fbo(LabEGL*g,unsigned*id){void(*f)(int,unsigned*)=g->proc("glGenFramebuffers");if(!f)return 0x0502;f(1,id);return g->getError();}
@@ -343,3 +354,10 @@ func(b *labEGLBackend) UploadTexture(t textureUpload)error{
 
 func(b *labEGLBackend) CreateQuery()(uint32,error){var id C.uint;e:=labError(C.lab_gen_query(b.g,&id));return uint32(id),e}
 func(b *labEGLBackend) DeleteQuery(id uint32)error{return labError(C.lab_del_query(b.g,C.uint(id)))}
+
+func (b *labEGLBackend) UniformLocation(program uint32,name string)(int32,error){p:=C.CString(name);defer C.free(unsafe.Pointer(p));var v C.int;e:=labError(C.lab_uniform_loc(b.g,C.uint(program),p,&v));return int32(v),e}
+func (b *labEGLBackend) UniformBlockIndex(program uint32,name string)(uint32,error){p:=C.CString(name);defer C.free(unsafe.Pointer(p));var v C.uint;e:=labError(C.lab_uniform_block_index(b.g,C.uint(program),p,&v));return uint32(v),e}
+func (b *labEGLBackend) UniformBlockBinding(program,index,binding uint32)error{return labError(C.lab_uniform_block_binding(b.g,C.uint(program),C.uint(index),C.uint(binding)))}
+func (b *labEGLBackend) SetUniform(loc int32,s uniformSpec,count int32,data []uint32)error{
+ p:=C.CString(s.vectorName());defer C.free(unsafe.Pointer(p));var ptr unsafe.Pointer;if len(data)>0{ptr=unsafe.Pointer(&data[0])};matrix:=C.int(0);if s.matrix{matrix=1};return labError(C.lab_uniform(b.g,p,C.int(loc),C.int(count),C.int(s.kind),matrix,ptr))
+}

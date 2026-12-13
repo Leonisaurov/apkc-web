@@ -119,7 +119,7 @@ func renderLibrary(symbol, name string) bool {
 	return strings.HasPrefix(symbol, "gl") && (name == "libGLESv2.so" || name == "libGLESv3.so")
 }
 func renderImport(name string) bool {
-	if renderGeometryImport(name) || renderIndexedImport(name) || renderTargetImport(name) || textureUploadImport(name) || renderQueryImport(name) || nativeWindowImport(name) {
+	if renderGeometryImport(name) || renderIndexedImport(name) || renderTargetImport(name) || textureUploadImport(name) || renderQueryImport(name) || renderUniformImport(name) || nativeWindowImport(name) {
 		return true
 	}
 	switch name {
@@ -197,6 +197,7 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 	if renderTargetImport(name){return d.callTarget(c,name)}
 	if textureUploadImport(name){return d.callTextureUpload(c,name)}
 	if renderQueryImport(name){return d.callQuery(c,name)}
+	if renderUniformImport(name){return d.callUniform(c,name)}
 	f := func(i int) float32 { return math.Float32frombits(binary.LittleEndian.Uint32(c.V[i][:4])) }
 	x := func(i int) int32 { return int32(c.X[i]) }
 	switch name {

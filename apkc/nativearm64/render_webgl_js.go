@@ -38,6 +38,9 @@ type webGL2Backend struct {
 	closed     bool
 	objects    map[uint32]webGLObject
 	nextObject uint32
+	uniformLocations map[int32]webUniformLocation
+	nextUniformLocation int32
+	currentUniformProgram uint32
 }
 
 func (b *webGL2Backend) invoke(name string, args ...any) (err error) {
@@ -289,16 +292,16 @@ func (b *webGL2Backend) AttachShader(p, s uint32) error {
 	return b.objectCall("Program", "attachShader", p, false, v)
 }
 func (b *webGL2Backend) LinkProgram(id uint32) error {
-	return b.objectCall("Program", "linkProgram", id, false)
+	if e:=b.objectCall("Program", "linkProgram", id, false);e!=nil{return e};status,e:=b.ProgramParameter(id,0x8b82);if e==nil&&status==1{b.clearUniformLocations(id)};return e
 }
 func (b *webGL2Backend) ProgramParameter(id, p uint32) (int32, error) {
 	return b.objectParam("Program", id, p)
 }
 func (b *webGL2Backend) ProgramLog(id uint32) (string, error) { return b.objectLog("Program", id) }
 func (b *webGL2Backend) UseProgram(id uint32) error {
-	return b.objectCall("Program", "useProgram", id, true)
+	if e:=b.objectCall("Program", "useProgram", id, true);e!=nil{return e};old:=b.currentUniformProgram;b.currentUniformProgram=id;if _,ok:=b.objects[old];!ok&&old!=id{b.clearUniformLocations(old)};return nil
 }
-func (b *webGL2Backend) DeleteProgram(id uint32) error { return b.deleteObject("Program", id) }
+func (b *webGL2Backend) DeleteProgram(id uint32) error { if e:=b.deleteObject("Program",id);e!=nil{return e};if b.currentUniformProgram!=id{b.clearUniformLocations(id)};return nil }
 func (b *webGL2Backend) CreateBuffer() (uint32, error) { return b.newObject("Buffer") }
 func (b *webGL2Backend) BindBuffer(t, id uint32) error {
 	v, e := b.object("Buffer", id, true)
