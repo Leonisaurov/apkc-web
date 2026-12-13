@@ -140,7 +140,35 @@ jobs:
               adb('shell','chmod','755',D+'/probe')
               for p in pins:
                   if p.suffix=='.so': adb('push',p,D+'/candidate/'+p.name)
-              for mode,lib in [('original','/system/lib64'),('candidate',D+'/candidate')]:
+              # Independent diagnostic: rebuilt GUI/UI with exact on-device SDK EGL/GLES.
+              # Never classify this profile as a four-DSO candidate success.
+              adb('shell','mkdir','-p',D+'/gui_ui')
+              for name in ['libgui.so','libui.so']:
+                  adb('shell','cp',D+'/candidate/'+name,D+'/gui_ui/'+name)
+              for name in ['libEGL.so','libGLESv2.so']:
+                  adb('shell','cp','/system/lib64/'+name,D+'/gui_ui/'+name)
+              for lib in ['/system/lib64',D+'/candidate',D+'/gui_ui']:
+                  listing=adb('shell','sha256sum',*[lib+'/'+n for n in ['libgui.so','libui.so','libEGL.so','libGLESv2.so']])
+                  save('sha256-'+lib.rsplit('/',1)[-1]+'.txt',listing)
+              def guest_hash(p): return adb('shell','sha256sum',p).split()[0]
+              for name in ['libgui.so','libui.so','libEGL.so','libGLESv2.so']:
+                  source=(D+'/candidate' if name in ['libgui.so','libui.so'] else '/system/lib64')+'/'+name
+                  assert guest_hash(D+'/gui_ui/'+name)==guest_hash(source)
+              adb('shell','ls','-l','/vendor/lib64/egl','/system/lib64/egl',name='driver-locations.txt',check=False)
+              adb('shell','getprop',name='guest-properties.txt')
+              report['profile_origins']={'original':'SDK all four','candidate':'rebuilt all four','gui_ui':'rebuilt gui/ui, original SDK EGL/GLES'}
+              for mode,lib in [('original','/system/lib64'),('gui_ui',D+'/gui_ui'),('candidate',D+'/candidate')]:
+                  # Require the preceding test surface to disappear before capturing a new frame.
+                  baseline=E/(mode+'-baseline.png')
+                  for attempt in range(20):
+                      shot=subprocess.run([str(ADB),'-s','emulator-5554','exec-out','screencap','-p'],capture_output=True,timeout=15)
+                      assert shot.returncode==0 and shot.stdout.startswith(b'\x89PNG\r\n\x1a\n')
+                      baseline.write_bytes(shot.stdout)
+                      with Image.open(baseline) as im:
+                          stale=sum(r>=245 and g<=10 and b>=245 for r,g,b in im.convert('RGB').getdata())
+                      if stale<3000: break
+                      time.sleep(2)
+                  assert stale<3000, ('stale frame',mode,stale)
                   with (E/(mode+'.stdout')).open('wb') as out,(E/(mode+'.stderr')).open('wb') as err:
                       p=subprocess.Popen([str(ADB),'-s','emulator-5554','shell',f'LD_LIBRARY_PATH={lib} {D}/probe {lib}'],stdout=out,stderr=err)
                       try:
@@ -166,7 +194,7 @@ jobs:
                   row['pass']=rc==0 and all(row[k] for k in ['gralloc','surface','pixel','frame','providers']) and count>=3000
                   report['results'][mode]=row
                   save('result.json',json.dumps(report,indent=2))
-              assert all(report['results'][m]['pass'] for m in ['original','candidate'])
+              assert all(report['results'][m]['pass'] for m in ['original','gui_ui','candidate'])
               stage='complete'
           except Exception:
               save('failure.txt',traceback.format_exc()); raise
