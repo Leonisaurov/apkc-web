@@ -715,6 +715,9 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	if handled, err := c.execSIMDImmediateLogic(w, rd); handled {
 		return true, err
 	}
+	if handled, err := c.execSIMDWidenMultiply(w, rd, rn, rm); handled {
+		return true, err
+	}
 	if handled, err := c.execSIMDInteger(w, rd, rn, rm); handled {
 		return true, err
 	}

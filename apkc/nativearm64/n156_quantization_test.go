@@ -12,7 +12,8 @@ import (
 
 // This diagnostic runs isolated original Godot code, not a substitute for app execution.
 // The independent QEMU oracle is generated from the same pinned APK by n156-quant-oracle.py.
-func TestN156OriginalQuantization(t *testing.T) {
+func loadN156OriginalGodot(t *testing.T) []byte {
+	t.Helper()
 	apk := os.Getenv("APKC_N156_QUANT_APK")
 	if apk == "" {
 		t.Skip("set original Godot APK for isolated quantization diagnostic")
@@ -52,6 +53,12 @@ func TestN156OriginalQuantization(t *testing.T) {
 	if b == nil {
 		t.Fatal("missing original library")
 	}
+	return b
+}
+
+func TestN156OriginalQuantization(t *testing.T) {
+	b := loadN156OriginalGodot(t)
+	var e error
 	m := NewMemory()
 	for a, d := range map[uint64][]byte{0x600000: b[0x600000:0x602000], 0x1422000: b[0x141e000:0x141f000], 0x2000000: make([]byte, 0x10000), 0x2100000: make([]byte, 0x1000), 0x2200000: make([]byte, 0x1000)} {
 		if e = m.Map(a, d); e != nil {
