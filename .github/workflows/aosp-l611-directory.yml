@@ -66,7 +66,7 @@ jobs:
           p=pathlib.Path('engine/apkc/nativearm64/process.go')
           s=p.read_text()
           old='return ^uint64(20) // -ENOTDIR'
-          assert s.count(old)==2
+          assert s.count(old)==3
           p.write_text(s.replace(old,'return ^uint64(19) // -ENOTDIR'))
           PY
           gofmt -w engine/apkc/nativearm64/cpu.go engine/apkc/nativearm64/guest.go engine/apkc/nativearm64/guest_system_profile.go engine/apkc/nativearm64/process.go
