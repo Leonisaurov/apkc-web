@@ -70,7 +70,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: l67-bufferqueue-evidence
-          run-id: 49076248029
+          run-id: 49078625739
           github-token: ${{ github.token }}
           path: source-artifact
       - name: Recover same SDK reference and identify kernel
@@ -83,7 +83,8 @@ jobs:
           bash tools/nativeprofile/acquire-api26.sh "$RUNNER_TEMP/api26" > evidence/sdk-acquire.log 2>&1
           grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$RUNNER_TEMP/api26/source.sha256"
           cp "$RUNNER_TEMP/api26/source.sha256" evidence/
-          printf '%s\n' 'e9aae347add4dbf1e6851aed6d05d00b85fc56c1' '49076248029' '16660501960' '1bab93e6b57d7b2a5e4d21d7cae74804f758d50895029262868225cab0b142d1' > evidence/candidate-provenance.txt
+          printf '%s\n' '955d4f19ceb2f3277920f3b1a05d12f2e74c716f' '49078625739' '16660723696' '79e6c3fa199617328433bbe9d668bd643eb8ef295c876138f3cdce9c5fbeba9c' > evidence/candidate-provenance.txt
+          printf '%s  %s\n' b6cbc82f3589c9f11da41cd04c687de28bd0eec45ef6814d54149414f930022a source-artifact/nativebridge-order/candidate-lib64/libbinder.so | sha256sum -c -
           (cd source-artifact/nativebridge-order/candidate-lib64; sha256sum *.so) > evidence/candidate-libraries.sha256
       - name: Actual Binder kernel and inter-process differential
         run: |
