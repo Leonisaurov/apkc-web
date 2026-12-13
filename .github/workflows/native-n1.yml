@@ -485,6 +485,14 @@ jobs:
           cp "$RUNNER_TEMP/n156-tables/"{partition-oracle.bin,weight-oracle.bin} evidence/
           APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_PARTITION_ORACLE="$PWD/evidence/partition-oracle.bin" APKC_N156_WEIGHT_ORACLE="$PWD/evidence/weight-oracle.bin" go -C apkc test -count=1 -v -run '^TestN156Original(PartitionTables|WeightTable)$' ./nativearm64 | tee evidence/n156-tables-compare.log
           APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_PARTITION_ORACLE="$PWD/evidence/partition-oracle.bin" APKC_N156_WEIGHT_ORACLE="$PWD/evidence/weight-oracle.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156Original(PartitionTables|WeightTable)$' ./nativearm64 | tee evidence/n156-tables-wasm-compare.log
+      - name: Independent QEMU oracle for conditional floating-point comparisons
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-fccmp-oracle" apkc/nativearm64/testdata/n156-fccmp-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n156-fccmp-oracle" > evidence/qemu-n156-fccmp.bin
+          test "$(wc -c < evidence/qemu-n156-fccmp.bin)" = 296
+          APKC_N156_FCCMP_ORACLE="$PWD/evidence/qemu-n156-fccmp.bin" go -C apkc test -count=1 -v -run '^TestN156FCCMP$' ./nativearm64 | tee evidence/n156-fccmp-compare.log
+          APKC_N156_FCCMP_ORACLE="$PWD/evidence/qemu-n156-fccmp.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156FCCMP$' ./nativearm64 | tee evidence/n156-fccmp-wasm-compare.log
       - name: Compare isolated original Godot quantization with QEMU
         run: |
           set -euo pipefail

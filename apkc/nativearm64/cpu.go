@@ -2093,6 +2093,35 @@ func vectorElementSize(w uint32) int {
 	}
 }
 func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int) uint64, readV func(int, int) uint64, write func(int, uint64, int), writeV func(int, int, uint64)) (bool, error) {
+	// FCCMP/FCCMPE compare scalar S/D when the incoming condition holds;
+	// otherwise they load the instruction's four-bit NZCV immediate.
+	// Like existing FCMP/FCMPE, this models NZCV, not FP exception traps.
+	if op == "FCCMP" || op == "FCCMPE" {
+		if w&0xff200c00 != 0x1e200400 || (w>>22)&3 > 1 {
+			return true, fmt.Errorf("unsupported %s scalar encoding %#08x", op, w)
+		}
+		nzcv := uint8(w & 15)
+		if c.condition(uint8((w >> 12) & 15)) {
+			var a, b float64
+			if w&(1<<22) != 0 {
+				a, b = math.Float64frombits(readV(rn, 8)), math.Float64frombits(readV(rm, 8))
+			} else {
+				a, b = float64(math.Float32frombits(uint32(readV(rn, 4)))), float64(math.Float32frombits(uint32(readV(rm, 4))))
+			}
+			switch {
+			case math.IsNaN(a) || math.IsNaN(b):
+				nzcv = 3
+			case a < b:
+				nzcv = 8
+			case a == b:
+				nzcv = 6
+			default:
+				nzcv = 2
+			}
+		}
+		c.N, c.Z, c.C, c.VFlag = nzcv&8 != 0, nzcv&4 != 0, nzcv&2 != 0, nzcv&1 != 0
+		return true, nil
+	}
 	// FCSEL selects the raw scalar bits using NZCV, without FP arithmetic.
 	// Preserve NaN payloads and signed zero; scalar writes clear upper lanes.
 	if op == "FCSEL" {
