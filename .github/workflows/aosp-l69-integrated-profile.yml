@@ -1,0 +1,194 @@
+name: AOSP L6.9 integrated GUI and HIDL profile
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l69-integrated-profile.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  profile:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49078625739
+          github-token: ${{ github.token }}
+          path: general
+      - uses: actions/download-artifact@v4
+        with:
+          name: l69-gui-abi
+          run-id: 49078625727
+          github-token: ${{ github.token }}
+          path: exact
+      - uses: actions/download-artifact@v4
+        with:
+          name: l69-binder-kernel-evidence
+          run-id: 49078566451
+          github-token: ${{ github.token }}
+          path: binder-evidence
+      - name: Assemble exact GUI and generated HIDL in a separate candidate profile
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence profile
+          uname -a > evidence/host.txt
+          test "$(uname -m)" = aarch64
+          python3 - <<'PY'
+          import pathlib as p, hashlib, json, re, shutil, subprocess
+          E=p.Path('evidence'); D=p.Path('profile'); G=p.Path('general')
+          A=p.Path('exact/historical-no-inline-exact')
+          def sha(f): return hashlib.sha256(f.read_bytes()).hexdigest()
+          def dump(n,d): (E/n).write_text(json.dumps(d,indent=2,sort_keys=True)+'\n')
+          a=json.loads((A/'abi-detail.json').read_text())
+          q=json.loads((A/'bufferqueue-native/bufferqueue-functional.json').read_text())
+          assert a['strict_abi_pass'] is True and a['sdk_count']==a['candidate_count']==1410
+          assert q['abi_pass'] is True and q['load']==q['local_queue']=='PASS'
+          assert q['abi']['sdk_needed']==q['abi']['candidate_needed'] and len(q['abi']['sdk_needed'])==20
+          for k in ('load_evidence','queue_evidence'):
+              assert q[k]['exits']=={'original':0,'candidate':0} and q[k]['outputs_equal'] and q[k]['providers_verified']
+          origins={}
+          def stage(f, expected=None):
+              if expected: assert sha(f)==expected, f
+              dest=D/f.name
+              assert not dest.exists(), dest
+              shutil.copyfile(f,dest)
+              origins[f.name]=str(f)
+          for f in sorted((G/'nativebridge-order/candidate-lib64').glob('*.so')):
+              stage(f)
+          stage(A/'bufferqueue-native/libgui/libgui.so','9dfe3d2b61006e0e8adbd5e27958799363b9e86dff471d83f81ff48f9910eaf0')
+          media={
+              'android.hardware.graphics.bufferqueue@1.0':'febdb3c47a7ab80f57ec62c89bc7df220c0f3d6c85cb0e29a2981376f3957ef2',
+              'android.hardware.media@1.0':'c3bc4b756ef64e98b47cb6a719f3e486f04a548b6697e730df180b6a69f923e5',
+              'android.hidl.manager@1.0':'526cddce915d0502a95424966c99be1ef0502d86ae1b9c2bb626a15a7fdb6778'}
+          results={r['name']:r for r in json.loads((G/'hidl-media/results.json').read_text())}
+          for name,h in media.items():
+              r=results[name]
+              assert r['sha256']==h and r['link']==0 and r['functional']=='PASS'
+              assert r['original_exit']==r['candidate_exit']==0 and r['provider_candidate'] and r['no_sdk_fallback']
+              stage(G/'hidl-media'/name/(name+'.so'),h)
+          pins={'libbinder.so':'b6cbc82f3589c9f11da41cd04c687de28bd0eec45ef6814d54149414f930022a',
+                'libui.so':'36f3be75fe2a12eeaac3b237b305ca931eecbed7bd27192124d37582552bec1e',
+                'libEGL.so':'17518bc0c7d7e05405509d952db98aac5bfa4bbd9fb6ddf029b6372a66362cbc',
+                'libGLESv2.so':'4ca10e4288db56578e09cdfe3410dd427263955c79399c851715648c9bca43c0'}
+          for n,h in pins.items(): assert sha(D/n)==h,n
+          def deps(f):
+              h=f.read_bytes()[:20]
+              assert h[:6]==b'\x7fELF\x02\x01' and int.from_bytes(h[18:20],'little')==183,f
+              t=subprocess.check_output(['readelf','-dW',str(f)],text=True)
+              return re.findall(r'\(NEEDED\).*?\[(.*?)\]',t)
+          records={f.name:{'sha256':sha(f),'needed':deps(f),'origin':origins[f.name]} for f in sorted(D.glob('*.so'))}
+          missing={n:[x for x in r['needed'] if x not in records] for n,r in records.items()}
+          missing={n:v for n,v in missing.items() if v}
+          dump('profile-manifest.json',{'classification':'integrated candidate; provenance of individual DSOs retained; not autonomous','libraries':records,'missing':missing,
+             'general_run':49078625739,'general_artifact':16660723696,'general_archive_sha256':'79e6c3fa199617328433bbe9d668bd643eb8ef295c876138f3cdce9c5fbeba9c',
+             'gui_run':49078625727,'gui_artifact':16660963559,'gui_archive_sha256':'260fb2a201dec543fbbcc64b67ee042b8cffb08042b1451116447d9aa4557c88'})
+          assert len(records)==53 and not missing,missing
+          assert records['libgui.so']['needed']==q['abi']['sdk_needed']
+          def closure(roots):
+              found=set(); todo=list(roots)
+              while todo:
+                  n=todo.pop()
+                  if n in found: continue
+                  found.add(n); todo.extend(records[n]['needed'])
+              return sorted(found)
+          gui=closure(['libgui.so']); combined=closure(['libgui.so','android.hidl.manager@1.0.so'])
+          dump('closures.json',{'gui':gui,'gui_and_hidl_manager':combined})
+          assert len(gui)==38 and len(combined)==39
+          prior=json.loads(p.Path('binder-evidence/candidate-closure.json').read_text())
+          matching={}
+          for n,r in prior.items():
+              if n=='ipc-probe': continue # independent gate recompiles this executable
+              f={'local-probe':G/'l6-build/libbinder/probe','linker64':G/'linker64'}.get(n,D/n)
+              matching[n]=sha(f)==r['sha256']
+          dump('binder-closure-comparison.json',matching)
+          assert len(matching)==16 and all(matching.values()),matching
+          probe=A/'bufferqueue-native/libgui/bufferqueue-probe'
+          assert sha(probe)=='a3b25433c28c4fb6ae37b2ef780f4516576fdaa916df7fc8385ca01d420d36a3'
+          shutil.copyfile(probe,'queue-probe')
+          shutil.copyfile(G/'hidl-media/android.hidl.manager@1.0/probe','manager-probe')
+          shutil.copyfile(G/'l6-build/libhwbinder/probe','hwparcel-probe')
+          shutil.copyfile(A/'abi-detail.json',E/'gui-abi.json')
+          shutil.copyfile(A/'bufferqueue-native/bufferqueue-functional.json',E/'gui-prior-functional.json')
+          dump('assembly-result.json',{'elf_libraries':len(records),'missing':missing,'gui_closure':len(gui),'combined_closure':len(combined),'binder_identical_files':len(matching),'status':'PASS_STATIC_ONLY'})
+          PY
+      - name: Real native ARM64 chroot differential (local GUI, HIDL descriptor, HW Parcel)
+        run: |
+          set -euxo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils strace
+          SDK="$RUNNER_TEMP/api26"
+          bash tools/nativeprofile/acquire-api26.sh "$SDK" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$SDK/source.sha256"
+          cp "$SDK/source.sha256" evidence/
+          BASE=$(mktemp -d)
+          cleanup() {
+            set +e
+            for p in original candidate; do
+              sudo umount "$BASE/$p/proc" 2>/dev/null
+            done
+            sudo rm -rf "$BASE"
+          }
+          trap cleanup EXIT
+          for p in original candidate; do
+            R="$BASE/$p"
+            mkdir -p "$R/system/lib64" "$R/system/bin" "$R/dev" "$R/proc" "$R/data/local/tmp"
+            if [ "$p" = original ]; then
+              cp -L "$SDK"/extracted/lib64/*.so "$R/system/lib64/"
+              debugfs -R "dump /bin/linker64 $R/system/bin/linker64" "$SDK/system.raw.img" >> evidence/sdk-linker.log 2>&1
+              if ! test -s "$R/system/bin/linker64"; then
+                debugfs -R "dump /system/bin/linker64 $R/system/bin/linker64" "$SDK/system.raw.img" >> evidence/sdk-linker.log 2>&1
+              fi
+            else
+              cp profile/*.so "$R/system/lib64/"
+              cp general/linker64 "$R/system/bin/linker64"
+            fi
+            chmod +x "$R/system/bin/linker64"
+            for probe in queue-probe manager-probe hwparcel-probe; do
+              cp "$probe" "$R/$probe"
+              chmod +x "$R/$probe"
+            done
+            sudo mknod -m 666 "$R/dev/null" c 1 3
+            sudo mknod -m 666 "$R/dev/zero" c 1 5
+            sudo mknod -m 666 "$R/dev/urandom" c 1 9
+            sudo mount -t proc proc "$R/proc"
+            (cd "$R/system/lib64"; sha256sum *.so) > "evidence/$p-libraries.sha256"
+            run_probe() {
+              name="$1"; shift
+              set +e
+              sudo timeout 30 strace -f -o "evidence/$p-$name.strace" -e trace=openat,ioctl,mmap,exit_group chroot "$R" "$@" >"evidence/$p-$name.stdout" 2>"evidence/$p-$name.stderr"
+              rc=$?
+              set -e
+              echo "$rc" >"evidence/$p-$name.exit"
+            }
+            run_probe load /queue-probe /system/lib64/libgui.so load
+            run_probe queue /queue-probe /system/lib64/libgui.so queue
+            run_probe manager /manager-probe /system/lib64/
+            run_probe hwparcel /hwparcel-probe
+            sudo umount "$R/proc"
+          done
+          python3 - <<'PY'
+          import pathlib,json
+          e=pathlib.Path('evidence'); rows={}
+          for n in ('load','queue','manager','hwparcel'):
+              row={p:{'exit':int((e/f'{p}-{n}.exit').read_text()),
+                       'stdout':(e/f'{p}-{n}.stdout').read_text(),
+                       'stderr':(e/f'{p}-{n}.stderr').read_text()} for p in ('original','candidate')}
+              row['pass']=row['original']['exit']==row['candidate']['exit']==0 and row['original']['stdout']==row['candidate']['stdout']
+              if n in ('load','queue'):
+                  row['pass'] &= all('provider=/system/lib64/libgui.so' in row[p]['stderr'] for p in ('original','candidate'))
+              elif n=='manager':
+                  row['pass'] &= all('provider=/system/lib64/android.hidl.manager@1.0.so' in row[p]['stderr'] for p in ('original','candidate'))
+              rows[n]=row
+          (e/'runtime-result.json').write_text(json.dumps({'local_tests':rows,'remote_hidl':'NOT_TESTED','surfaceflinger':'NOT_TESTED','gralloc':'NOT_TESTED','render':'NOT_TESTED'},indent=2))
+          assert all(r['pass'] for r in rows.values()),rows
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l69-integrated-profile-evidence
+          path: evidence/
