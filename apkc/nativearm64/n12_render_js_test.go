@@ -26,6 +26,9 @@ func n12TestELF(t *testing.T) ([]byte, error) {
 }
 
 func TestN15ActualWebGLIdentitySwizzle(t *testing.T) {
+	if _, e := n12TestELF(t); e != nil {
+		t.Fatal(e)
+	}
 	b0, e := NewWebGL2Backend(2, 2)
 	if e != nil {
 		t.Fatal(e)

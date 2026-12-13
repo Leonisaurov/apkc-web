@@ -5,6 +5,9 @@ package nativearm64
 import "testing"
 
 func TestN15ActualTextureTransfers(t *testing.T) {
+	if _, e := n12TestELF(t); e != nil {
+		t.Fatal(e)
+	}
 	g, e := NewGuest(26)
 	if e != nil {
 		t.Fatal(e)
