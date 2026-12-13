@@ -34,30 +34,7 @@ def inspect(n):
    raise ValueError('no executable PT_LOAD: '+n)
   symbols=subprocess.check_output(['readelf','--dyn-syms','--wide',str(f)],text=True)
   rows=[l for l in symbols.splitlines() if re.match(r'^\s*\d+:',l)]
-  if needed or len(rows)!=1 or not re.search(r'\bUND\s*
-queue=list(roots);seen=set();items={};files={};missing={};total=0
-while queue:
- n=queue.pop(0)
- if n in seen:continue
- seen.add(n)
- if len(seen)>MAX_LIBS:raise SystemExit('closure exceeds 128 libraries')
- try:f,m=inspect(n)
- except (OSError,ValueError,subprocess.CalledProcessError) as e:missing[n]=str(e);continue
- total+=m['bytes']
- if total>MAX_TOTAL:raise SystemExit('closure exceeds 256 MiB')
- files[n]=f;items[n]=m;queue+=m['needed']
-report=dict(apiLevel=26,abi='arm64-v8a',source=a.source,roots=roots,libraries=items,missing=missing,totalBytes=total)
-a.inventory.parent.mkdir(parents=True,exist_ok=True);a.inventory.write_text(json.dumps(report,indent=2,sort_keys=True)+'\n')
-print(f'{len(items)} libraries, {sum(x["visibility"]=="private" for x in items.values())} private, {len(missing)} missing, {total} bytes')
-if missing and not a.allow_incomplete:raise SystemExit('incomplete closure; see inventory')
-if not items:raise SystemExit('no system libraries recovered')
-manifest=dict(version=2,apiLevel=26,abi='arm64-v8a',source=a.source,libraries=sorted(items),privateLibraries=sorted(n for n in items if n not in PUBLIC),sha256={n:items[n]['sha256'] for n in sorted(items)})
-a.output.parent.mkdir(parents=True,exist_ok=True)
-with zipfile.ZipFile(a.output,'w',zipfile.ZIP_DEFLATED) as z:
- z.writestr('profile.json',json.dumps(manifest,sort_keys=True,separators=(',',':')))
- for n in sorted(files):z.write(files[n],'lib/'+n)
-print('profile SHA256',hashlib.sha256(a.output.read_bytes()).hexdigest())
-,rows[0]) or re.search(r'\((?:INIT|FINI|INIT_ARRAY|FINI_ARRAY|REL|RELA|JMPREL|RELR|TEXTREL|ANDROID_REL|ANDROID_RELA)\)',d):
+  if needed or len(rows)!=1 or not rows[0].rstrip().endswith(' UND') or re.search(r'\((?:INIT|FINI|INIT_ARRAY|FINI_ARRAY|REL|RELA|JMPREL|RELR|TEXTREL|ANDROID_REL|ANDROID_RELA)\)',d):
    raise ValueError('unexpected dynamic content in source linker marker')
   kind='oreo-source-linker-marker-no-code'
  return f,dict(sha256=digest,bytes=size,needed=sorted(set(needed)),visibility='public' if n in PUBLIC else 'private',kind=kind)
