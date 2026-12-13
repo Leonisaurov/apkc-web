@@ -24,7 +24,7 @@ func TestN13WorkerSharedBionicCredentials(t *testing.T) {
 			t.Fatal(err, g.cpu.X[0])
 		}
 	}
-	for _, pair := range []struct{ uid, gid uint32 }{{10000, 10000}, {10042, 10043}} {
+	for _, pair := range []struct{ uid, gid int32 }{{10000, 10000}, {10042, 10043}} {
 		g.guestProcessState.GuestUID, g.guestProcessState.GuestGID = pair.uid, pair.gid
 		for _, offset := range []uint64{128, 136} {
 			id, err := g.memory.ReadUint(p+offset, 8)
