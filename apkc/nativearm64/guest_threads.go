@@ -753,6 +753,24 @@ func (r *Guest) threadSyscall(c *CPU, immediate uint16) (bool, error) {
 	case linuxSysChdir, linuxSysGetcwd:
 		_, err := handleProcessSyscallWithFilesystem(c, &r.guestProcessState, r.workingDirectoryFS, "/")
 		return true, err
+	case linuxSysFaccessat, linuxSysFaccessat2:
+		// The main Bionic CPU already uses the linked-process dispatcher.
+		// Workers share the app's filesystem, credentials and cwd, not the host's.
+		if c == r.cpu {
+			return false, nil
+		}
+		number, dirfd, mode, flags := c.X[8], c.X[0], c.X[2], c.X[3]
+		if number == linuxSysFaccessat {
+			flags = 0 // the legacy kernel ABI has only three arguments
+		}
+		guestPath, pathErr := readGuestCString(c.Memory, c.X[1], processMaxPathBytes)
+		if pathErr != nil {
+			guestPath = "<unreadable>"
+		}
+		_, err := handleProcessSyscallWithFilesystem(c, &r.guestProcessState, r.workingDirectoryFS, "/")
+		r.recordGuestDiagnostic(fmt.Sprintf("worker access syscall=%d dirfd=%#x path=%q mode=%#x flags=%#x result=%d",
+			number, dirfd, guestPath, mode, flags, int64(c.X[0])))
+		return true, err
 	case 167: // prctl: preserve the existing main process handler for other options.
 		if c.X[0] == 15 || c.X[0] == 16 {
 			return true, r.threadPrctl(c)
