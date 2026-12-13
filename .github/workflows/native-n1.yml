@@ -395,6 +395,7 @@ jobs:
           git -C emulator-native-n2 fetch --depth=1 origin 971ddb3d9e91ee1435c592462d811ed9f21d6cd8
           git -C emulator-native-n2 show 971ddb3d9e91ee1435c592462d811ed9f21d6cd8:previewinterprete.go > "$RUNNER_TEMP/d217-preview.go"
           python3 tools/nativeprofile/n155-companion-d217.py emulator-d16 "$RUNNER_TEMP/d217-preview.go"
+          python3 tools/nativeprofile/n156-companion-trace.py emulator-d16
           gofmt -w emulator-d16/preview.go emulator-d16/preview_native_test.go
           gofmt -w emulator-d16/previewinterprete.go
           sh tools/materializar-emulador.sh . emulator-d16
