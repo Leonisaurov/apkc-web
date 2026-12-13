@@ -123,7 +123,7 @@ jobs:
               (d/'config.ini').write_text(config); save('avd-config.ini',config)
               run([ADB,'start-server'],'adb-start.txt')
               stage='boot'
-              args=[em,'-avd','APKC26','-port','5554','-accel','off','-feature','-HVF','-gpu','lavapipe','-no-window','-no-audio','-no-boot-anim','-no-snapshot','-wipe-data','-cores','3','-memory','4096','-verbose','-show-kernel','-qemu','-accel','tcg']
+              args=[em,'-avd','APKC26','-port','5554','-accel','off','-feature','-HVF','-gpu','lavapipe','-no-window','-no-audio','-no-boot-anim','-no-snapshot','-writable-system','-wipe-data','-cores','3','-memory','4096','-verbose','-show-kernel','-qemu','-accel','tcg']
               save('emulator-command.txt',' '.join(map(str,args)))
               with (E/'emulator.log').open('wb') as log:
                   proc=subprocess.Popen(list(map(str,args)),stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
@@ -170,8 +170,38 @@ jobs:
               save('expanded-manifest.json',json.dumps(manifest,indent=2))
               adb('shell','ls','-l','/vendor/lib64/egl','/system/lib64/egl',name='driver-locations.txt',check=False)
               adb('shell','getprop',name='guest-properties.txt')
-              report['profile_origins']={'original':'SDK','candidate':'four rebuilt DSOs','expanded':'48 staged rebuilt DSOs, SDK core/linker/services/drivers retained'}
-              for mode,lib in [('original','/system/lib64'),('candidate',D+'/candidate'),('expanded',D+'/expanded')]:
+              report['profile_origins']={'original':'SDK','candidate':'four rebuilt DSOs','expanded':'48 staged rebuilt DSOs, SDK core/linker/services/drivers retained','expanded_wrappers':'same expanded client plus exact rebuilt wrappers at system namespace paths; SDK vendor drivers/services remain'}
+              wrapper_names=['libEGL.so','libGLESv1_CM.so','libGLESv2.so']
+              def install_wrappers():
+                  enforcement=adb('shell','getenforce');save('selinux-before.txt',enforcement)
+                  assert enforcement=='Enforcing' and adb('shell','getprop','ro.build.type')=='userdebug'
+                  adb('root',name='adb-root.txt',timeout=60)
+                  adb('wait-for-device',timeout=90)
+                  assert adb('shell','id','-u')=='0'
+                  assert 'remount succeeded' in adb('remount',name='remount.txt',timeout=90).lower()
+                  replacements={}
+                  for n in wrapper_names:
+                      path='/system/lib64/'+n
+                      metadata=adb('shell','ls','-lZ',path)
+                      old=adb('shell','sha256sum',path).split()[0]
+                      staged=path+'.apkc-new'
+                      # Existing processes retain their old inodes. Test only newly started client.
+                      adb('shell','cp','-p',path,D+'/'+n+'.sdk-backup')
+                      adb('shell',f'cp {D}/expanded/{n} {staged} && chown 0:0 {staged} && chmod 644 {staged}')
+                      assert adb('shell','sha256sum',staged).split()[0]==manifest[n]['sha256']
+                      adb('shell',f'mv -f {staged} {path} && restorecon {path} && sync')
+                      after=adb('shell','ls','-lZ',path)
+                      actual=adb('shell','sha256sum',path).split()[0]
+                      assert actual==manifest[n]['sha256'] and old!=actual
+                      assert metadata.split()[:5]==after.split()[:5],(metadata,after)
+                      replacements[n]={'original_sha256':old,'replacement_sha256':actual,'before':metadata,'after':after}
+                  save('system-wrapper-replacements.json',json.dumps(replacements,indent=2))
+                  adb('unroot',name='adb-unroot.txt',timeout=60)
+                  adb('wait-for-device',timeout=90)
+                  assert adb('shell','id','-u')!='0' and adb('shell','getenforce')==enforcement
+                  return replacements
+              for mode,lib in [('original','/system/lib64'),('candidate',D+'/candidate'),('expanded',D+'/expanded'),('expanded_wrappers',D+'/expanded')]:
+                  if mode=='expanded_wrappers': replacements=install_wrappers()
                   # Require the preceding test surface to disappear before capturing a new frame.
                   baseline=E/(mode+'-baseline.png')
                   for attempt in range(20):
@@ -214,12 +244,31 @@ jobs:
                   row['mapped_paths']=sorted(mapped)
                   four=['libgui.so','libui.so','libEGL.so','libGLESv2.so']
                   row['mapped_four']=all({p for p in mapped if p.endswith('/'+n)}=={lib+'/'+n} for n in four)
-                  row['rebuilt_loaded']=sorted(n for n in manifest if lib+'/'+n in mapped) if mode=='expanded' else []
-                  row['sdk_duplicates']=sorted(p for p in mapped if mode=='expanded' and p.rsplit('/',1)[-1] in manifest and not p.startswith(lib+'/'))
+                  row['rebuilt_loaded']=sorted(n for n in manifest if lib+'/'+n in mapped) if mode in ('expanded','expanded_wrappers') else []
+                  row['sdk_duplicates']=sorted(p for p in mapped if mode in ('expanded','expanded_wrappers') and p.rsplit('/',1)[-1] in manifest and not p.startswith(lib+'/'))
+                  if mode=='expanded_wrappers':
+                      # System namespace may map duplicate wrappers, but every such file must
+                      # now be byte-identical to the rebuilt provider, not SDK code.
+                      verified={}
+                      for p in row['sdk_duplicates']:
+                          n=p.rsplit('/',1)[-1]
+                          if p=='/system/lib64/'+n and n in replacements:
+                              h=adb('shell','sha256sum',p).split()[0]
+                              if h==manifest[n]['sha256']:verified[p]=h
+                      row['rebuilt_system_duplicates']=verified
+                      row['sdk_duplicates']=[p for p in row['sdk_duplicates'] if p not in verified]
+                      row['mapped_four']=all({p for p in mapped if p.endswith('/'+n)} and
+                          all(p==lib+'/'+n or p in verified for p in mapped if p.endswith('/'+n)) and
+                          lib+'/'+n in mapped for n in four)
                   row['pass']=rc==0 and all(row[k] for k in ['gralloc','surface','pixel','frame','providers','mapped_four']) and count>=3000 and not row['sdk_duplicates']
                   report['results'][mode]=row
                   save('result.json',json.dumps(report,indent=2))
-              assert all(report['results'][m]['pass'] for m in ['original','candidate','expanded'])
+              # Earlier mixed profiles are deliberately retained as non-certifying controls.
+              assert report['results']['original']['pass']
+              assert all(report['results'][m]['exit']==0 and report['results'][m]['visible_magenta_pixels']==4096 and report['results'][m]['providers'] for m in ('candidate','expanded'))
+              assert report['results']['expanded_wrappers']['pass']
+              assert len(report['results']['expanded_wrappers']['rebuilt_loaded'])>=33
+              assert not report['results']['expanded_wrappers']['sdk_duplicates']
               stage='complete'
           except Exception:
               save('failure.txt',traceback.format_exc()); raise
