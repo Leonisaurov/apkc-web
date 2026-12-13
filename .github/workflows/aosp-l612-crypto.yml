@@ -113,7 +113,7 @@ jobs:
                               if b[i]=='{':d+=1
                               if b[i]=='}':d-=1
                               i+=1
-                          if k in ('target','arch','android','android_arm64','arm64','linux_arm64'):
+                          if k in ('target','arch','android','android_arm64','arm64'):
                               walk(b[start:i-1],scope+(k,))
                       elif b[i]=='[':
                           j=b.index(']',i); val=b[i+1:j];i=j+1
@@ -133,7 +133,11 @@ jobs:
           visit('libcrypto')
           src=list(dict.fromkeys(src))
           assert len(src)>100 and all((root/n).is_file() and pathlib.Path(n).suffix in ('.c','.cc','.cpp','.S','.s') for n in src),src
-          assert not any('test' in pathlib.Path(n).stem or 'x86' in n for n in src),src
+          # These three architecture-guarded C files are in upstream's common
+          # source list, not its x86 assembly target. Compile them as declared.
+          assert {n for n in src if 'x86' in n}=={'src/crypto/bn/asm/x86_64-gcc.c','src/crypto/curve25519/x25519-x86_64.c','src/crypto/ec/p256-x86_64.c'}
+          assert len([n for n in src if n.startswith('linux-aarch64/')])==7
+          assert not any('/test/' in n or n.startswith('linux-x86') for n in src),src
           def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
           def elf(p):
               s=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','--wide',str(p)],text=True)
