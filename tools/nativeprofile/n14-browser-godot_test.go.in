@@ -57,5 +57,5 @@ func TestN14OriginalGodotChromium(t *testing.T) {
         break
     }
     report["surfaces"]=states
-    if report["frame"]!=true{t.Error("original Godot APK has no real presented framebuffer")}
+    if report["frame"]!=true{t.Error("original Godot APK has no real presented framebuffer")}else if report["frameNonuniform"]!=true{t.Error("uniform clear is not evidence of a visible game frame")}
 }
