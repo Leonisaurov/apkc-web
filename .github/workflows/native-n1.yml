@@ -396,13 +396,14 @@ jobs:
           git -C emulator-native-n2 show 971ddb3d9e91ee1435c592462d811ed9f21d6cd8:previewinterprete.go > "$RUNNER_TEMP/d217-preview.go"
           python3 tools/nativeprofile/n155-companion-d217.py emulator-d16 "$RUNNER_TEMP/d217-preview.go"
           python3 tools/nativeprofile/n156-companion-trace.py emulator-d16
+          python3 tools/nativeprofile/n156b-companion-subsequence.py emulator-d16
           gofmt -w emulator-d16/preview.go emulator-d16/preview_native_test.go
           gofmt -w emulator-d16/previewinterprete.go
           sh tools/materializar-emulador.sh . emulator-d16
           curl -fsSL --retry 3 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
           echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -
           APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^TestN8OriginalGodotNativeLoad$' ./nativearm64 | tee evidence/godot-native-gate.log
-          APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^(TestN8DEXClassLoaderBridge|TestN9JNIInternalClassNames|TestN9APKAssetProvider|TestN9OriginalGodotAssets|TestN15RenderTreeMeasurement|TestN153CanonicalLayoutAndRoot|TestN155D217ViewAndQueue)$' . | tee evidence/classbridge.log
+          APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^(TestN8DEXClassLoaderBridge|TestN9JNIInternalClassNames|TestN9APKAssetProvider|TestN9OriginalGodotAssets|TestN15RenderTreeMeasurement|TestN153CanonicalLayoutAndRoot|TestN155D217ViewAndQueue|TestN156BStringSubSequence)$' . | tee evidence/classbridge.log
           go -C apkc build -o "$RUNNER_TEMP/apkc" .
       - name: Original APK with actual EGL backend (Mesa diagnostic)
         run: |
