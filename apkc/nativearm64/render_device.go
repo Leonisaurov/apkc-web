@@ -119,7 +119,7 @@ func renderLibrary(symbol, name string) bool {
 	return strings.HasPrefix(symbol, "gl") && (name == "libGLESv2.so" || name == "libGLESv3.so")
 }
 func renderImport(name string) bool {
-	if renderGeometryImport(name) || renderIndexedImport(name) || renderTargetImport(name) || textureUploadImport(name) || renderQueryImport(name) || renderUniformImport(name) || renderBufferBindingImport(name) || renderVertexValueImport(name) || renderSyncImport(name) || renderRasterImport(name) || nativeWindowImport(name) {
+	if renderGeometryImport(name) || renderIndexedImport(name) || renderTargetImport(name) || textureUploadImport(name) || renderQueryImport(name) || renderUniformImport(name) || renderBufferBindingImport(name) || renderVertexValueImport(name) || renderSyncImport(name) || renderRasterImport(name) || renderbufferImport(name) || nativeWindowImport(name) {
 		return true
 	}
 	switch name {
@@ -202,6 +202,7 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 	if renderVertexValueImport(name){return d.callVertexValue(c,name)}
 	if renderSyncImport(name){return d.callSync(c,name)}
  if renderRasterImport(name){return d.callRaster(c,name)}
+ if renderbufferImport(name){return d.callRenderbuffer(c,name)}
 	f := func(i int) float32 { return math.Float32frombits(binary.LittleEndian.Uint32(c.V[i][:4])) }
 	x := func(i int) int32 { return int32(c.X[i]) }
 	switch name {

@@ -140,6 +140,12 @@ static unsigned lab_sync_parameter(LabEGL*g,void*sync,unsigned pname,int*out){vo
 static unsigned lab_finish(LabEGL*g){void(*f)(void)=g->proc("glFinish");if(!f)return 0x0502;f();return g->getError();}
 static unsigned lab_gen_query(LabEGL*g,unsigned*id){void(*f)(int,unsigned*)=g->proc("glGenQueries");if(!f)return 0x0502;f(1,id);return g->getError();}
 static unsigned lab_del_query(LabEGL*g,unsigned id){void(*f)(int,const unsigned*)=g->proc("glDeleteQueries");if(!f)return 0x0502;f(1,&id);return g->getError();}
+static unsigned lab_gen_rb(LabEGL*g,unsigned*id){void(*f)(int,unsigned*)=g->proc("glGenRenderbuffers");if(!f)return 0x0502;f(1,id);return g->getError();}
+static unsigned lab_del_rb(LabEGL*g,unsigned id){void(*f)(int,const unsigned*)=g->proc("glDeleteRenderbuffers");if(!f)return 0x0502;f(1,&id);return g->getError();}
+static unsigned lab_rb_storage(LabEGL*g,unsigned t,unsigned fmt,int w,int h,int samples,int ms){if(ms){void(*f)(unsigned,int,unsigned,int,int)=g->proc("glRenderbufferStorageMultisample");if(!f)return 0x0502;f(t,samples,fmt,w,h);}else{void(*f)(unsigned,unsigned,int,int)=g->proc("glRenderbufferStorage");if(!f)return 0x0502;f(t,fmt,w,h);}return g->getError();}
+static unsigned lab_fbo_rb(LabEGL*g,unsigned t,unsigned a,unsigned rt,unsigned id){void(*f)(unsigned,unsigned,unsigned,unsigned)=g->proc("glFramebufferRenderbuffer");if(!f)return 0x0502;f(t,a,rt,id);return g->getError();}
+static unsigned lab_fbo_layer(LabEGL*g,unsigned t,unsigned a,unsigned id,int level,int layer){void(*f)(unsigned,unsigned,unsigned,int,int)=g->proc("glFramebufferTextureLayer");if(!f)return 0x0502;f(t,a,id,level,layer);return g->getError();}
+static unsigned lab_draw_buffers(LabEGL*g,int n,const unsigned*ids){void(*f)(int,const unsigned*)=g->proc("glDrawBuffers");if(!f)return 0x0502;f(n,ids);return g->getError();}
 static unsigned lab_gen_fbo(LabEGL*g,unsigned*id){void(*f)(int,unsigned*)=g->proc("glGenFramebuffers");if(!f)return 0x0502;f(1,id);return g->getError();}
 static unsigned lab_del_fbo(LabEGL*g,unsigned id){void(*f)(int,const unsigned*)=g->proc("glDeleteFramebuffers");if(!f)return 0x0502;f(1,&id);return g->getError();}
 static unsigned lab_tex_param(LabEGL*g,unsigned t,unsigned p,int v){void(*f)(unsigned,unsigned,int)=g->proc("glTexParameteri");if(!f)return 0x0502;f(t,p,v);return g->getError();}
@@ -444,3 +450,11 @@ func (b *labEGLBackend) ClearFloatBuffer(buffer uint32, drawbuffer int32, values
  if len(values)==0{return fmt.Errorf("empty clear buffer")}
  return labError(C.lab_clear_float_buffer(b.g,C.uint(buffer),C.int(drawbuffer),(*C.float)(unsafe.Pointer(&values[0]))))
 }
+
+func(b *labEGLBackend) CreateRenderbuffer()(uint32,error){var id C.uint;e:=labError(C.lab_gen_rb(b.g,&id));return uint32(id),e}
+func(b *labEGLBackend) DeleteRenderbuffer(id uint32)error{return labError(C.lab_del_rb(b.g,C.uint(id)))}
+func(b *labEGLBackend) BindRenderbuffer(t,id uint32)error{return b.two("glBindRenderbuffer",t,id)}
+func(b *labEGLBackend) RenderbufferStorage(t,f uint32,w,h,s int32,ms bool)error{m:=0;if ms{m=1};return labError(C.lab_rb_storage(b.g,C.uint(t),C.uint(f),C.int(w),C.int(h),C.int(s),C.int(m)))}
+func(b *labEGLBackend) FramebufferRenderbuffer(t,a,rt,id uint32)error{return labError(C.lab_fbo_rb(b.g,C.uint(t),C.uint(a),C.uint(rt),C.uint(id)))}
+func(b *labEGLBackend) FramebufferTextureLayer(t,a,id uint32,l,layer int32)error{return labError(C.lab_fbo_layer(b.g,C.uint(t),C.uint(a),C.uint(id),C.int(l),C.int(layer)))}
+func(b *labEGLBackend) DrawBuffers(ids []uint32)error{var p *C.uint;if len(ids)>0{p=(*C.uint)(unsafe.Pointer(&ids[0]))};return labError(C.lab_draw_buffers(b.g,C.int(len(ids)),p))}
