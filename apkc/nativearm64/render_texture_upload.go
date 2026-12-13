@@ -1,0 +1,202 @@
+package nativearm64
+
+import "fmt"
+
+// Texture transfers use guest bytes, never a guest pointer as a host pointer.
+// Only tightly packed or alignment-padded uncompressed client arrays are
+// implemented. Other pixel-store layouts and PBO offsets fail explicitly.
+type textureUpload struct {
+	target, format, kind                           uint32
+	level, internal, width, height, depth, x, y, z int32
+	sub, layered                                   bool
+	data                                           []byte
+}
+type textureUploadBackend interface {
+	ActiveTexture(uint32) error
+	PixelStore(uint32, int32) error
+	GenerateMipmap(uint32) error
+	UnpackBufferBound() (bool, error)
+	UploadTexture(textureUpload) error
+}
+
+func textureUploadImport(n string) bool {
+	switch n {
+	case "glActiveTexture", "glPixelStorei", "glGenerateMipmap", "glTexImage2D", "glTexSubImage2D", "glTexImage3D", "glTexSubImage3D":
+		return true
+	}
+	return false
+}
+func textureElement(format, kind uint32) (uint64, uint64, error) {
+	var channels, elem uint64
+	switch format {
+	case 0x1903, 0x8d94, 0x1902:
+		channels = 1
+	case 0x8227, 0x8228:
+		channels = 2
+	case 0x1907, 0x8d98:
+		channels = 3
+	case 0x1908, 0x8d99:
+		channels = 4
+	default:
+		return 0, 0, fmt.Errorf("unsupported texture format %#x", format)
+	}
+	switch kind {
+	case 0x1400, 0x1401:
+		elem = 1
+	case 0x1402, 0x1403, 0x140b:
+		elem = 2
+	case 0x1404, 0x1405, 0x1406:
+		elem = 4
+	default:
+		return 0, 0, fmt.Errorf("unsupported texture type %#x", kind)
+	}
+	return channels * elem, elem, nil
+}
+func textureByteCount(w, h, d int32, format, kind uint32, alignment int32) (uint64, error) {
+	if w < 0 || h < 0 || d < 0 || w > 4096 || h > 4096 || d > 2048 {
+		return 0, fmt.Errorf("texture dimensions exceed bridge limits")
+	}
+	if alignment != 1 && alignment != 2 && alignment != 4 && alignment != 8 {
+		return 0, fmt.Errorf("invalid unpack alignment %d", alignment)
+	}
+	bpp, _, e := textureElement(format, kind)
+	if e != nil {
+		return 0, e
+	}
+	if w == 0 || h == 0 || d == 0 {
+		return 0, nil
+	}
+	row := uint64(w) * bpp
+	a := uint64(alignment)
+	stride := (row + a - 1) &^ (a - 1)
+	n := stride*(uint64(h)*uint64(d)-1) + row
+	if n > maxGuestMemoryOperation {
+		return 0, fmt.Errorf("texture upload %d exceeds guest transfer limit", n)
+	}
+	return n, nil
+}
+func (d *RenderDevice) callTextureUpload(c *CPU, n string) error {
+	b, ok := d.backend.(textureUploadBackend)
+	if !ok {
+		return fmt.Errorf("texture upload backend unavailable")
+	}
+	u := func(i int) uint32 { return uint32(c.X[i]) }
+	x := func(i int) int32 { return int32(c.X[i]) }
+	switch n {
+	case "glActiveTexture":
+		return b.ActiveTexture(u(0))
+	case "glGenerateMipmap":
+		return b.GenerateMipmap(u(0))
+	case "glPixelStorei":
+		switch u(0) {
+		case 0x0cf5, 0x0d05:
+			if x(1) != 1 && x(1) != 2 && x(1) != 4 && x(1) != 8 {
+				return fmt.Errorf("invalid pixel alignment")
+			}
+		case 0x0cf2, 0x0cf3, 0x0cf4, 0x806d, 0x806e:
+			if x(1) != 0 {
+				return fmt.Errorf("nondefault unpack layout unsupported")
+			}
+		default:
+			return fmt.Errorf("unsupported pixel store %#x", u(0))
+		}
+		return b.PixelStore(u(0), x(1))
+	}
+	t := textureUpload{target: u(0), level: x(1), depth: 1}
+	var p uint64
+	var e error
+	stack := func(i uint64) (uint64, error) { return c.Memory.ReadUint(c.SP+i*8, 8) }
+	switch n {
+	case "glTexImage2D":
+		t.internal = x(2)
+		t.width = x(3)
+		t.height = x(4)
+		if x(5) != 0 {
+			return fmt.Errorf("nonzero texture border")
+		}
+		t.format = u(6)
+		t.kind = u(7)
+		p, e = stack(0)
+	case "glTexSubImage2D":
+		t.sub = true
+		t.x = x(2)
+		t.y = x(3)
+		t.width = x(4)
+		t.height = x(5)
+		t.format = u(6)
+		t.kind = u(7)
+		p, e = stack(0)
+	case "glTexImage3D":
+		t.layered = true
+		t.internal = x(2)
+		t.width = x(3)
+		t.height = x(4)
+		t.depth = x(5)
+		if x(6) != 0 {
+			return fmt.Errorf("nonzero texture border")
+		}
+		t.format = u(7)
+		var v uint64
+		v, e = stack(0)
+		if e != nil {
+			return e
+		}
+		t.kind = uint32(v)
+		p, e = stack(1)
+	case "glTexSubImage3D":
+		t.layered = true
+		t.sub = true
+		t.x = x(2)
+		t.y = x(3)
+		t.z = x(4)
+		t.width = x(5)
+		t.height = x(6)
+		t.depth = x(7)
+		var v uint64
+		v, e = stack(0)
+		if e != nil {
+			return e
+		}
+		t.format = uint32(v)
+		v, e = stack(1)
+		if e != nil {
+			return e
+		}
+		t.kind = uint32(v)
+		p, e = stack(2)
+	default:
+		return fmt.Errorf("unsupported texture transfer %s", n)
+	}
+	if e != nil {
+		return e
+	}
+	if t.level < 0 || t.level > 15 || t.x < 0 || t.y < 0 || t.z < 0 {
+		return fmt.Errorf("invalid texture level or offset")
+	}
+	bound, e := b.UnpackBufferBound()
+	if e != nil {
+		return e
+	}
+	if bound {
+		return fmt.Errorf("pixel unpack buffer offsets unsupported")
+	}
+	align, e := d.backend.QueryInteger(0x0cf5)
+	if e != nil {
+		return e
+	}
+	size, e := textureByteCount(t.width, t.height, t.depth, t.format, t.kind, align)
+	if e != nil {
+		return e
+	}
+	if p == 0 {
+		if t.sub && size != 0 {
+			return fmt.Errorf("null texture subimage data")
+		}
+	} else {
+		t.data = make([]byte, int(size))
+		if e = c.Memory.Read(p, t.data); e != nil {
+			return e
+		}
+	}
+	return b.UploadTexture(t)
+}

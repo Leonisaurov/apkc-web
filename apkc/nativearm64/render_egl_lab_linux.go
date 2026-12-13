@@ -91,6 +91,10 @@ static unsigned lab_del_texture(LabEGL*g,unsigned id){void(*f)(int,const unsigne
 static unsigned lab_gen_fbo(LabEGL*g,unsigned*id){void(*f)(int,unsigned*)=g->proc("glGenFramebuffers");if(!f)return 0x0502;f(1,id);return g->getError();}
 static unsigned lab_del_fbo(LabEGL*g,unsigned id){void(*f)(int,const unsigned*)=g->proc("glDeleteFramebuffers");if(!f)return 0x0502;f(1,&id);return g->getError();}
 static unsigned lab_tex_param(LabEGL*g,unsigned t,unsigned p,int v){void(*f)(unsigned,unsigned,int)=g->proc("glTexParameteri");if(!f)return 0x0502;f(t,p,v);return g->getError();}
+static unsigned lab_tex_image2(LabEGL*g,unsigned t,int l,int internal,int w,int h,unsigned fmt,unsigned k,const void*p){void(*f)(unsigned,int,int,int,int,int,unsigned,unsigned,const void*)=g->proc("glTexImage2D");if(!f)return 0x0502;f(t,l,internal,w,h,0,fmt,k,p);return g->getError();}
+static unsigned lab_tex_sub2(LabEGL*g,unsigned t,int l,int x,int y,int w,int h,unsigned fmt,unsigned k,const void*p){void(*f)(unsigned,int,int,int,int,int,unsigned,unsigned,const void*)=g->proc("glTexSubImage2D");if(!f)return 0x0502;f(t,l,x,y,w,h,fmt,k,p);return g->getError();}
+static unsigned lab_tex_image3(LabEGL*g,unsigned t,int l,int internal,int w,int h,int d,unsigned fmt,unsigned k,const void*p){void(*f)(unsigned,int,int,int,int,int,int,unsigned,unsigned,const void*)=g->proc("glTexImage3D");if(!f)return 0x0502;f(t,l,internal,w,h,d,0,fmt,k,p);return g->getError();}
+static unsigned lab_tex_sub3(LabEGL*g,unsigned t,int l,int x,int y,int z,int w,int h,int d,unsigned fmt,unsigned k,const void*p){void(*f)(unsigned,int,int,int,int,int,int,int,unsigned,unsigned,const void*)=g->proc("glTexSubImage3D");if(!f)return 0x0502;f(t,l,x,y,z,w,h,d,fmt,k,p);return g->getError();}
 static unsigned lab_tex_storage(LabEGL*g,unsigned t,int l,unsigned internal,int w,int h){void(*f)(unsigned,int,unsigned,int,int)=g->proc("glTexStorage2D");if(!f)return 0x0502;f(t,l,internal,w,h);return g->getError();}
 static unsigned lab_fbo_attach(LabEGL*g,unsigned t,unsigned a,unsigned tt,unsigned id,int l){void(*f)(unsigned,unsigned,unsigned,unsigned,int)=g->proc("glFramebufferTexture2D");if(!f)return 0x0502;f(t,a,tt,id,l);return g->getError();}
 static unsigned lab_fbo_status(LabEGL*g,unsigned t,unsigned*out){unsigned(*f)(unsigned)=g->proc("glCheckFramebufferStatus");if(!f)return 0x0502;*out=f(t);return g->getError();}
@@ -318,3 +322,13 @@ func(b *labEGLBackend) FramebufferTexture2D(t,a,tt,id uint32,l int32)error{retur
 func(b *labEGLBackend) CheckFramebufferStatus(t uint32)(uint32,error){var v C.uint;e:=labError(C.lab_fbo_status(b.g,C.uint(t),&v));return uint32(v),e}
 func(b *labEGLBackend) ReadBuffer(v uint32)error{return b.one("glReadBuffer",v)}
 func(b *labEGLBackend) BlitFramebuffer(r [8]int32,m,f uint32)error{return labError(C.lab_blit(b.g,C.int(r[0]),C.int(r[1]),C.int(r[2]),C.int(r[3]),C.int(r[4]),C.int(r[5]),C.int(r[6]),C.int(r[7]),C.uint(m),C.uint(f)))}
+
+func(b *labEGLBackend) ActiveTexture(t uint32)error{return b.one("glActiveTexture",t)}
+func(b *labEGLBackend) PixelStore(p uint32,v int32)error{return b.two("glPixelStorei",p,uint32(v))}
+func(b *labEGLBackend) GenerateMipmap(t uint32)error{return b.one("glGenerateMipmap",t)}
+func(b *labEGLBackend) UnpackBufferBound()(bool,error){v,e:=b.QueryInteger(0x88ef);return v!=0,e}
+func(b *labEGLBackend) UploadTexture(t textureUpload)error{
+ var p unsafe.Pointer;if len(t.data)>0{p=unsafe.Pointer(&t.data[0])}
+ if t.layered{if t.sub{return labError(C.lab_tex_sub3(b.g,C.uint(t.target),C.int(t.level),C.int(t.x),C.int(t.y),C.int(t.z),C.int(t.width),C.int(t.height),C.int(t.depth),C.uint(t.format),C.uint(t.kind),p))};return labError(C.lab_tex_image3(b.g,C.uint(t.target),C.int(t.level),C.int(t.internal),C.int(t.width),C.int(t.height),C.int(t.depth),C.uint(t.format),C.uint(t.kind),p))}
+ if t.sub{return labError(C.lab_tex_sub2(b.g,C.uint(t.target),C.int(t.level),C.int(t.x),C.int(t.y),C.int(t.width),C.int(t.height),C.uint(t.format),C.uint(t.kind),p))};return labError(C.lab_tex_image2(b.g,C.uint(t.target),C.int(t.level),C.int(t.internal),C.int(t.width),C.int(t.height),C.uint(t.format),C.uint(t.kind),p))
+}
