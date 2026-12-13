@@ -31,7 +31,7 @@ int main(int argc,char**argv){
 C
 cc -O2 -Wall -Wextra -Werror "$E/binderfs-add.c" -o "$E/binderfs-add"
 BASE=$(mktemp -d)
-cleanup(){ set +e; for root in "$BASE/original" "$BASE/candidate"; do sudo umount "$root/proc" 2>/dev/null; sudo umount "$root/dev" 2>/dev/null; done; sudo rm -rf "$BASE"; }
+cleanup(){ set +e; for root in "$BASE/original" "$BASE/candidate"; do sudo umount "$root/proc" 2>/dev/null; sudo umount "$root/dev/binderfs" 2>/dev/null; sudo umount "$root/dev" 2>/dev/null; done; sudo rm -rf "$BASE"; }
 trap cleanup EXIT
 for profile in original candidate; do
  R="$BASE/$profile"
@@ -62,8 +62,11 @@ while q:
 pathlib.Path(sys.argv[2]).write_text(json.dumps(visited,indent=2))
 PY
  # Mount separate real Binder contexts; no host Android services are contacted.
- sudo mount -t binder binder "$R/dev"
- sudo "$E/binderfs-add" "$R/dev/binder-control" binder | tee "$E/$profile-device.txt"
+ sudo mount -t tmpfs -o mode=0755 tmpfs "$R/dev"
+ sudo mkdir "$R/dev/binderfs"
+ sudo mount -t binder binder "$R/dev/binderfs"
+ sudo "$E/binderfs-add" "$R/dev/binderfs/binder-control" binder | tee "$E/$profile-device.txt"
+ sudo ln -s binderfs/binder "$R/dev/binder"
  sudo test -c "$R/dev/binder"
  sudo mknod -m 666 "$R/dev/null" c 1 3
  sudo mknod -m 666 "$R/dev/zero" c 1 5
@@ -86,7 +89,7 @@ PY
  sudo kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; set -e
  printf 'parcel=%s\nlocal=%s\nserver_ready=%s\nclient=%s\n' "$p" "$l" "$ready" "$c" >"$E/$profile.status"
  sudo chmod -R a+rX "$E"
- sudo umount "$R/proc"; sudo umount "$R/dev"
+ sudo umount "$R/proc"; sudo umount "$R/dev/binderfs"; sudo umount "$R/dev"
 done
 python3 - "$E" <<'PY'
 import pathlib,re,json,sys
