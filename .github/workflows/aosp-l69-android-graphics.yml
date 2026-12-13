@@ -56,9 +56,60 @@ jobs:
           readelf -h -dW -lW evidence/graphics-probe > evidence/probe.elf
           sha256sum evidence/graphics-probe > evidence/probe.sha256
           cp tools/aosp-runtime-l6-9/android-graphics.cpp evidence/
-      - name: Boot exact API26 ARM64 image and compare graphics
+      - uses: actions/download-artifact@v4
+        with:
+          name: l69-gui-abi
+          run-id: 49078625727
+          github-token: ${{ github.token }}
+          path: exact-gui
+      - name: Require the identical ABI and local queue tested libgui
+        run: |
+          set -euxo pipefail
+          G=exact-gui/historical-no-inline-exact
+          D="$G/bufferqueue-native"
+          printf '%s  %s\n' 9dfe3d2b61006e0e8adbd5e27958799363b9e86dff471d83f81ff48f9910eaf0 "$D/libgui/libgui.so" | sha256sum -c -
+          python3 - "$G" <<'PY'
+          import json, pathlib, sys
+          g = pathlib.Path(sys.argv[1])
+          a = json.loads((g/'abi-detail.json').read_text())
+          q = json.loads((g/'bufferqueue-native/bufferqueue-functional.json').read_text())
+          assert a['strict_abi_pass'] is True and a['sdk_count'] == a['candidate_count'] == 1410
+          assert q['abi_pass'] is True and q['load'] == q['local_queue'] == 'PASS'
+          assert q['abi']['sdk_needed'] == q['abi']['candidate_needed'] and len(q['abi']['sdk_needed']) == 20
+          for name in ('load_evidence', 'queue_evidence'):
+              assert q[name]['exits'] == {'original': 0, 'candidate': 0}
+              assert q[name]['outputs_equal'] is True and q[name]['providers_verified'] is True
+          PY
+          mkdir -p evidence/gui-pin
+          cp "$G/abi-detail.json" "$D/bufferqueue-functional.json" evidence/gui-pin/
+          sha256sum previous/bufferqueue-native/libgui/libgui.so > evidence/gui-pin/previous.sha256
+          cp "$D/libgui/libgui.so" previous/bufferqueue-native/libgui/libgui.so
+          cmp "$D/libgui/libgui.so" previous/bufferqueue-native/libgui/libgui.so
+          sha256sum previous/bufferqueue-native/libgui/libgui.so > evidence/gui-pin/candidate.sha256
+          printf '%s\n' 'run=49078625727' 'artifact=16660963559' 'archive_sha256=260fb2a201dec543fbbcc64b67ee042b8cffb08042b1451116447d9aa4557c88' 'source_head=955d4f19ceb2f3277920f3b1a05d12f2e74c716f' > evidence/gui-pin/provenance.txt
+      - id: graphics
+        name: Boot exact API26 ARM64 image and compare graphics
         run: |
           bash tools/aosp-runtime-l6-9/android-graphics.sh "$T" previous evidence
+      - name: Preserve boot and render stage status without inferring a frame
+        if: always()
+        env:
+          GRAPHICS_OUTCOME: ${{ steps.graphics.outcome }}
+        run: |
+          mkdir -p evidence
+          printf '%s\n' "$GRAPHICS_OUTCOME" > evidence/graphics-step.outcome
+          uname -a > evidence/host.txt
+          ls -l /dev/kvm >> evidence/host.txt 2>&1 || true
+          for f in evidence/emulator-current.log evidence/emulator-old.log; do
+            if test -f "$f"; then tail -n 80 "$f"; fi
+          done
+          if test -f evidence/candidate.sha256; then
+            grep -E '^9dfe3d2b61006e0e8adbd5e27958799363b9e86dff471d83f81ff48f9910eaf0  libgui\.so        if: always()
+        with:
+          name: l69-android-graphics
+          path: evidence/
+ evidence/candidate.sha256
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
