@@ -88,6 +88,8 @@ static unsigned lab_draw_arrays_inst(LabEGL*g,unsigned m,int f0,int n,int i){voi
 static unsigned lab_draw_elements_inst(LabEGL*g,unsigned m,int n,unsigned k,unsigned off,int i){int ebo=0;g->getIntegerv(0x8895,&ebo);if(!ebo)return 0x0502;void(*f)(unsigned,int,unsigned,const void*,int)=g->proc("glDrawElementsInstanced");if(!f)return 0x0502;f(m,n,k,(const void*)(uintptr_t)off,i);return g->getError();}
 static unsigned lab_gen_texture(LabEGL*g,unsigned*id){void(*f)(int,unsigned*)=g->proc("glGenTextures");if(!f)return 0x0502;f(1,id);return g->getError();}
 static unsigned lab_del_texture(LabEGL*g,unsigned id){void(*f)(int,const unsigned*)=g->proc("glDeleteTextures");if(!f)return 0x0502;f(1,&id);return g->getError();}
+static unsigned lab_gen_query(LabEGL*g,unsigned*id){void(*f)(int,unsigned*)=g->proc("glGenQueries");if(!f)return 0x0502;f(1,id);return g->getError();}
+static unsigned lab_del_query(LabEGL*g,unsigned id){void(*f)(int,const unsigned*)=g->proc("glDeleteQueries");if(!f)return 0x0502;f(1,&id);return g->getError();}
 static unsigned lab_gen_fbo(LabEGL*g,unsigned*id){void(*f)(int,unsigned*)=g->proc("glGenFramebuffers");if(!f)return 0x0502;f(1,id);return g->getError();}
 static unsigned lab_del_fbo(LabEGL*g,unsigned id){void(*f)(int,const unsigned*)=g->proc("glDeleteFramebuffers");if(!f)return 0x0502;f(1,&id);return g->getError();}
 static unsigned lab_tex_param(LabEGL*g,unsigned t,unsigned p,int v){void(*f)(unsigned,unsigned,int)=g->proc("glTexParameteri");if(!f)return 0x0502;f(t,p,v);return g->getError();}
@@ -338,3 +340,6 @@ func(b *labEGLBackend) UploadTexture(t textureUpload)error{
  if t.layered{if t.sub{return labError(C.lab_tex_sub3(b.g,C.uint(t.target),C.int(t.level),C.int(t.x),C.int(t.y),C.int(t.z),C.int(t.width),C.int(t.height),C.int(t.depth),C.uint(t.format),C.uint(t.kind),p))};return labError(C.lab_tex_image3(b.g,C.uint(t.target),C.int(t.level),C.int(t.internal),C.int(t.width),C.int(t.height),C.int(t.depth),C.uint(t.format),C.uint(t.kind),p))}
  if t.sub{return labError(C.lab_tex_sub2(b.g,C.uint(t.target),C.int(t.level),C.int(t.x),C.int(t.y),C.int(t.width),C.int(t.height),C.uint(t.format),C.uint(t.kind),p))};return labError(C.lab_tex_image2(b.g,C.uint(t.target),C.int(t.level),C.int(t.internal),C.int(t.width),C.int(t.height),C.uint(t.format),C.uint(t.kind),p))
 }
+
+func(b *labEGLBackend) CreateQuery()(uint32,error){var id C.uint;e:=labError(C.lab_gen_query(b.g,&id));return uint32(id),e}
+func(b *labEGLBackend) DeleteQuery(id uint32)error{return labError(C.lab_del_query(b.g,C.uint(id)))}

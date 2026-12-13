@@ -370,3 +370,9 @@ func(b *webGL2Backend) VertexAttribDivisor(i,d uint32)error{return b.invoke("ver
 func(b *webGL2Backend) DrawElements(m uint32,n int32,k,o uint32)error{return b.invoke("drawElements",m,n,k,o)}
 func(b *webGL2Backend) DrawArraysInstanced(m uint32,f,n,i int32)error{return b.invoke("drawArraysInstanced",m,f,n,i)}
 func(b *webGL2Backend) DrawElementsInstanced(m uint32,n int32,k,o uint32,i int32)error{return b.invoke("drawElementsInstanced",m,n,k,o,i)}
+
+func (b *webGL2Backend) CreateQuery() (uint32,error) { return b.newObject("Query") }
+func (b *webGL2Backend) DeleteQuery(id uint32) error {
+ if o,ok:=b.objects[id];!ok||o.kind!="Query" { return nil }
+ return b.deleteObject("Query",id)
+}
