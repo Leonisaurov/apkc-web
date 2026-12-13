@@ -6,7 +6,7 @@ root=Path(sys.argv[1])
 p=root/"previewinterprete.go"
 s=p.read_text()
 old='\tif t.ejecuta != nil {\n\t\tanteriorWorker := m.enWorkerJava'
-new='\tif t.origen == "Thread.start" && m.eglSessionN14 != nil {\n\t\tif err := m.layoutRenderN15(); err != nil {\n\t\t\tm.avisa("EGL15 layout before render: "+err.Error())\n\t\t\tm.presupuestoPasos = presupuestoAnterior\n\t\t\treturn true\n\t\t}\n\t}\n'+old
+new='\tif t.origen == "Thread.start" && m.eglSessionN14 != nil {\n\t\tif err := m.layoutRenderN15(); err != nil {\n\t\t\tm.avisa("EGL15 layout before render: %v",err)\n\t\t\tm.presupuestoPasos = presupuestoAnterior\n\t\t\treturn true\n\t\t}\n\t}\n'+old
 assert s.count(old)==1
 p.write_text(s.replace(old,new))
 p=root/"preview.go"

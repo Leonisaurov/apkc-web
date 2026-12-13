@@ -4,6 +4,7 @@ package nativearm64
 import "testing"
 
 func TestN15ActualGLLimits(t *testing.T){
+    if _,e:=n12TestELF(t);e!=nil{t.Fatal(e)}
     g,e:=NewGuest(26);if e!=nil{t.Fatal(e)}
     s:=new(RenderSurface);if e=s.Attach(8,6);e!=nil{t.Fatal(e)}
     if e=g.OpenRenderSurface(s,newN12TestBackend);e!=nil{t.Fatal(e)}
