@@ -750,6 +750,12 @@ func (r *Guest) threadSyscall(c *CPU, immediate uint16) (bool, error) {
 		return false, nil
 	}
 	switch c.X[8] {
+	case linuxSysIoctl:
+		file, ok := r.fileDescriptors[int(int32(c.X[0]))]
+		if !ok || file.binder == nil || c.X[1] != guestBinderIoctlWriteRead {
+			return false, nil
+		}
+		return true, r.binderWriteReadImport(c, file.binder, c.X[2], true)
 	case linuxSysChdir, linuxSysGetcwd:
 		_, err := handleProcessSyscallWithFilesystem(c, &r.guestProcessState, r.workingDirectoryFS, "/")
 		return true, err

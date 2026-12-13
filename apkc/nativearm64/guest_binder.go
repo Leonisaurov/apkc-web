@@ -26,6 +26,8 @@ type guestBinderDevice struct {
 	idlePriority     int32
 	mappedBase       uint64
 	mappedSize       uint64
+	nonblocking      bool
+	threads          map[uint64]*guestBinderThreadState
 }
 
 func (r *Guest) openGuestBinderDevice(path string, flags uint64) (int, uint32) {
@@ -51,7 +53,7 @@ func (r *Guest) openGuestBinderDevice(path string, flags uint64) (int, uint32) {
 		if _, exists := r.guestProcessState.openFiles[uint64(fd)]; exists {
 			continue
 		}
-		device := &guestBinderDevice{path: path}
+		device := &guestBinderDevice{path: path, nonblocking: flags&linuxONonblock != 0}
 		r.fileDescriptors[fd] = guestFileDescriptor{kind: "binder", binder: device}
 		if r.guestProcessState.openFiles == nil {
 			r.guestProcessState.openFiles = map[uint64]*processGuestFile{}

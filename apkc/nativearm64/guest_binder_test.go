@@ -65,11 +65,11 @@ func TestN13BinderDeviceHandshake(t *testing.T) {
 		t.Fatal(err)
 	}
 	if g.cpu.X[0] != 0xffffffff {
-		t.Fatalf("unsupported BINDER_WRITE_READ unexpectedly succeeded: %#x", g.cpu.X[0])
+		t.Fatalf("invalid BINDER_WRITE_READ header unexpectedly succeeded: %#x", g.cpu.X[0])
 	}
 	errno, err := g.memory.ReadUint(g.threadErrno(g.cpu), 4)
-	if err != nil || errno != 25 {
-		t.Fatalf("BINDER_WRITE_READ errno=%d err=%v, want ENOTTY", errno, err)
+	if err != nil || errno != 14 {
+		t.Fatalf("BINDER_WRITE_READ errno=%d err=%v, want EFAULT", errno, err)
 	}
 
 	g.cpu.X[0] = uint64(fd)
