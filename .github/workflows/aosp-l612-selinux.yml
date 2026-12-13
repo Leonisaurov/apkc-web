@@ -129,7 +129,7 @@ jobs:
           for n in od:visit(n)
           (E/'source-closure.json').write_text(json.dumps(closure,indent=2))
           B=T/'bionic';core=T/'system-core'
-          inc=[root/'include',root/'src',T/'pcre/include',T/'boringssl/src/include',
+          inc=[root/'include',root/'src',T/'selinux/libsepol/include',T/'pcre/include',T/'boringssl/src/include',
                core/'include',core/'liblog/include',core/'libpackagelistparser/include',core/'libcutils/include',
                B/'libc',B/'libc/include',B/'libc/arch-arm64/include',B/'libc/kernel/uapi',B/'libc/kernel/uapi/asm-arm64',B/'libc/kernel/android/uapi']
           flags+=['-std=gnu99','-O2','-fPIC','-fstack-protector-strong','-fno-strict-aliasing','-mno-outline-atomics','-U__ANDROID_API__','-D__ANDROID_API__=10000','-Wno-error']+['-I'+str(p) for p in inc]
@@ -138,9 +138,16 @@ jobs:
           def run(cmd,name):
               cmd=list(map(str,cmd));q=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
               (E/name).write_text(shlex.join(cmd)+'\n'+q.stdout);return q.returncode
+          # Oreo Bionic has fgets, not fgets_unlocked. Its SDK libselinux
+          # imports __fgets_chk. Preserve real stdio semantics (with locking)
+          # rather than adding a fake export or an alternate libc.
+          compat={'src/label.c':['-Dfgets_unlocked=fgets']}
+          r['source_specific_flags']=compat
+          (E/'label-source.c').write_bytes((root/'src/label.c').read_bytes())
+          (E/'load_policy-source.c').write_bytes((root/'src/load_policy.c').read_bytes())
           def one(item):
               i,n=item;f=root/n;o=E/('%02d.o'%i)
-              return {'source':n,'sha256':sha(f),'object':str(o),'exit':run([cc,*flags,'-c',f,'-o',o],'%02d.compile.log'%i)}
+              return {'source':n,'sha256':sha(f),'object':str(o),'exit':run([cc,*flags,*compat.get(n,[]),'-c',f,'-o',o],'%02d.compile.log'%i)}
           save()
           with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
               for x in pool.map(one,enumerate(src)):r['objects'].append(x);save()
