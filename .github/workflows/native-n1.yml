@@ -363,6 +363,8 @@ jobs:
           git -C emulator-d16 apply "$PWD/tools/nativeprofile/n13-companion-locale.patch"
           git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n13-companion-window.patch"
           git -C emulator-d16 apply "$PWD/tools/nativeprofile/n13-companion-window.patch"
+          python3 tools/nativeprofile/n14-companion-egl.py emulator-d16
+          gofmt -w emulator-d16/previewinterprete.go
           sh tools/materializar-emulador.sh . emulator-d16
           curl -fsSL --retry 3 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
           echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -
@@ -390,6 +392,29 @@ jobs:
           echo "$rc" > evidence/no-audio/godot.exit
           grep -E 'JNI-TRACE|JNI-FAIL|SURFACE-DIAG|OpenSL ES slCreateEngine|JNI-THREADS' evidence/no-audio/godot.stderr | tee evidence/no-audio/godot-trace.log || true
           python3 -c 'import json,pathlib; p=pathlib.Path("evidence/no-audio/godot.json"); print("NO-AUDIO RESULT", json.loads(p.read_text()).get("ejecucion",{}).get("error")) if p.stat().st_size else print("NO-AUDIO no completed result")'
+      - name: Original APK with actual EGL backend (Mesa diagnostic)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1 libegl-mesa0 libgl1-mesa-dri
+          mkdir -p evidence/egl
+          go -C apkc build -tags apkc_egl_lab -o "$RUNNER_TEMP/apkc-egl" .
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc build -o "$RUNNER_TEMP/apkc-egl.wasm" .
+          sha256sum "$RUNNER_TEMP/apkc-egl" "$RUNNER_TEMP/apkc-egl.wasm" > evidence/egl/build.sha256
+          set +e
+          LIBGL_ALWAYS_SOFTWARE=1 APKC_NATIVE_EGL_BRIDGE=1 APKC_NATIVE_AUDIO_UNAVAILABLE=1 APKC_JNI_DIAGNOSTICS=1 APKC_JNI_INSTRUCTION_BUDGET=300000000 /usr/bin/time -v -o evidence/egl/godot.time timeout 240 "$RUNNER_TEMP/apkc-egl" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/egl/godot.json 2> evidence/egl/godot.stderr
+          rc=$?
+          set -e
+          echo "$rc" > evidence/egl/godot.exit
+          grep -E 'EGL14-DIAG|JNI-TRACE|JNI-FAIL|SURFACE-DIAG' evidence/egl/godot.stderr | tee evidence/egl/godot-trace.log || true
+      - name: Preserve exact N14 source delta
+        if: always()
+        run: |
+          mkdir -p evidence/source
+          git rev-parse HEAD > evidence/source/commit.txt
+          git diff 7274f15c07e31b1cbc2c6570f7751b2e7d11ab45 HEAD -- apkc/nativearm64 tools/nativeprofile .github/workflows/native-n1.yml > evidence/source/N14.patch
+          if [ -f emulator-d16/previewinterprete.go ]; then cp emulator-d16/previewinterprete.go evidence/source/previewinterprete.go; fi
+          (cd evidence/source && sha256sum * > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: always()
         with:

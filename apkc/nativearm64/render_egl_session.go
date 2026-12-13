@@ -153,3 +153,6 @@ func (e *EGLSession) Terminate()error {
 	e.initialized=false;e.config=nil;e.context=0;e.window=0;e.surface=nil;e.generation=0
 	return nil
 }
+
+// IsCurrent reports a live, measured surface, not merely a context token.
+func (e *EGLSession) IsCurrent() bool {return e.current && e.validWindow(e.window) && e.guest.renderDevice != nil && e.guest.renderDevice.valid()}
