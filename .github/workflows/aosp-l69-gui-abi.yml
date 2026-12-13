@@ -2,7 +2,7 @@ name: AOSP L6.9 GUI historical toolchain ABI
 on:
   push:
     branches: [chatgpt/aosp-runtime-l6-6]
-    paths: ['.github/workflows/aosp-l69-gui-abi.yml','tools/aosp-runtime-l6-9/gui-abi.py']
+    paths: ['.github/workflows/aosp-l69-gui-abi.yml','tools/aosp-runtime-l6-9/gui-abi.py','tools/aosp-runtime-l6-7/build_media_native.py']
   workflow_dispatch:
 permissions:
   contents: read

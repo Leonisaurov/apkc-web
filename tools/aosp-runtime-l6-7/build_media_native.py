@@ -125,7 +125,7 @@ for name,rootkey,bprel in specs:
    # the exact SDK export surface, without adding any synthetic definitions.
    rx=r'\s*\d+:\s+[0-9a-fA-F]+\s+\d+\s+\S+\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)'
    lines=subprocess.check_output(["readelf","--wide","--dyn-syms",str(A/"libgui.so")],text=True).splitlines()
-   names=sorted({m.group(4).split("@",1)[0] for line in lines if (m:=re.match(rx,line)) and m.group(3)!="UND"}-{"__bss_start","_edata","_end"})
+   names=sorted({match.group(4).split("@",1)[0] for line in lines if (match:=re.match(rx,line)) and match.group(3)!="UND"}-{"__bss_start","_edata","_end"})
    assert len(names)==1410 and all(re.fullmatch(r'[A-Za-z0-9_.$]+',n) for n in names),names
    script=d/"sdk-exports.map";script.write_text("{ global:\n"+"".join('  "'+n+'";\n' for n in names)+" local: *;\n};\n")
    link.insert(1,"-Wl,--version-script="+str(script)+",--no-undefined-version")
