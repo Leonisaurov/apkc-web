@@ -83,9 +83,14 @@ jobs:
           set -euxo pipefail
           repo=https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86
           mkdir -p "$T/old-clang"
-          curl -fL --retry 1 --max-time 240 "$repo/+archive/1188dcf30923cb444143ffa4b83dc951037e76a5/clang-3859424.tar.gz" -o "$T/old-clang.tar.gz"
-          echo "0eea281143a846c255f10cc7eee77d0286fa87b1ebf78d48a47eddb588ecbeb8  $T/old-clang.tar.gz" | sha256sum -c -
-          tar -xzf "$T/old-clang.tar.gz" -C "$T/old-clang"
+          # Gitiles tar transport bytes changed. Recover the exact committed tree
+          # instead of trusting a new archive checksum; verify compiler identity too.
+          git clone --depth 1 --filter=blob:none --sparse --branch android-8.0.0_r1 "$repo" "$T/prebuilt-clang"
+          test "$(git -C "$T/prebuilt-clang" rev-parse HEAD)" = 1188dcf30923cb444143ffa4b83dc951037e76a5
+          git -C "$T/prebuilt-clang" sparse-checkout set clang-3859424
+          git -C "$T/prebuilt-clang" ls-tree -r HEAD clang-3859424 > evidence/historical-clang-tree.txt
+          git -C "$T/prebuilt-clang" diff --exit-code HEAD -- clang-3859424
+          cp -a "$T/prebuilt-clang/clang-3859424/." "$T/old-clang/"
           echo "8a28b5dfc2e72242635213e4e8eec596326c8928fca7142299f19891f8abe2e4  $T/old-clang/bin/clang" | sha256sum -c -
           "$T/old-clang/bin/clang" --version | tee evidence/historical-clang.txt
       - name: Build exact Android libvintf target with documented SDK dependency frontier
