@@ -728,32 +728,37 @@ func (c *CPU) step() error {
 
 func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	rd, rn, rm := int(w&31), int((w>>5)&31), int((w>>16)&31)
-	if handled, err := c.execSIMDCopy(w, rd, rn); handled {
-		return true, err
-	}
-	if handled, err := c.execSIMDPermute(w, op, rd, rn, rm); handled {
-		return true, err
-	}
-	if handled, err := c.execSIMDImmediateLogic(w, rd); handled {
-		return true, err
-	}
-	if handled, err := c.execSIMDWidenMultiply(w, rd, rn, rm); handled {
-		return true, err
-	}
-	if handled, err := c.execSIMDInteger(w, rd, rn, rm); handled {
-		return true, err
-	}
-	if handled, err := c.execSIMDLogic(w, rd, rn, rm); handled {
-		return true, err
-	}
-	if handled, err := c.execSIMDExtendedFP(w, op, rd, rn, rm); handled {
-		return true, err
-	}
-	if handled, err := c.execSIMDIntegerUnary(w, rd, rn); handled {
-		return true, err
-	}
-	if handled, err := c.execSIMDFP(w, op, rd, rn, rm); handled {
-		return true, err
+	// A64 data processing SIMD/FP has op0[2:0]=111. Avoid running
+	// vector decoders for scalar ALU, branches, and load/store instructions.
+	// SIMD structure/lane loads remain below in the load/store path.
+	if w&0x0e000000 == 0x0e000000 {
+		if handled, err := c.execSIMDCopy(w, rd, rn); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDPermute(w, op, rd, rn, rm); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDImmediateLogic(w, rd); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDWidenMultiply(w, rd, rn, rm); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDInteger(w, rd, rn, rm); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDLogic(w, rd, rn, rm); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDExtendedFP(w, op, rd, rn, rm); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDIntegerUnary(w, rd, rn); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDFP(w, op, rd, rn, rm); handled {
+			return true, err
+		}
 	}
 	if handled, err := c.execSIMDSingleLane(w, op, rn, rm, rd); handled {
 		return true, err
