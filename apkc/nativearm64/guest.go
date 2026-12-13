@@ -3879,9 +3879,13 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			break
 		}
 		if file.binder != nil {
+			detail := ""
+			if x1 == guestBinderIoctlWriteRead {
+				detail = " " + describeGuestBinderWriteRead(c.Memory, x2)
+			}
 			errno := file.binder.ioctl(c.Memory, x1, x2)
 			if errno != 0 {
-				r.recordGuestDiagnostic(fmt.Sprintf("binder ioctl path=%q request=%#x errno=%d", file.binder.path, x1, errno))
+				r.recordGuestDiagnostic(fmt.Sprintf("binder ioctl path=%q request=%#x errno=%d%s", file.binder.path, x1, errno, detail))
 				if writeErr := r.failGuestSyscall(c, errno); writeErr != nil {
 					return fmt.Errorf("binder ioctl(%#x): %w", x1, writeErr)
 				}

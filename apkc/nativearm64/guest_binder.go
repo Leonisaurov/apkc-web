@@ -1,5 +1,7 @@
 package nativearm64
 
+import "fmt"
+
 // Android 8.0 64-bit Binder UAPI values. The 64-bit protocol version is 8.
 const (
 	guestBinderProtocolVersion int32 = 8
@@ -107,4 +109,55 @@ func (d *guestBinderDevice) ioctl(memory *Memory, request, argument uint64) uint
 	default:
 		return 25 // ENOTTY
 	}
+}
+
+// describeGuestBinderWriteRead decodes only bounded UAPI metadata, never
+// transaction payloads or guest addresses as host pointers. This diagnostic
+// does not consume commands or change the device's return value.
+func describeGuestBinderWriteRead(m *Memory, arg uint64) string {
+	if m == nil || arg > ^uint64(0)-47 {
+		return "write_read invalid header"
+	}
+	var fields [6]uint64
+	for i := range fields {
+		v, err := m.ReadUint(arg+uint64(i*8), 8)
+		if err != nil {
+			return "write_read unreadable header"
+		}
+		fields[i] = v
+	}
+	ws, wc, wb, rs, rc := fields[0], fields[1], fields[2], fields[3], fields[4]
+	out := fmt.Sprintf("write_size=%d write_consumed=%d read_size=%d read_consumed=%d", ws, wc, rs, rc)
+	if wc > ws || rc > rs || wb > ^uint64(0)-ws {
+		return out + " invalid bounds"
+	}
+	for off, n := wc, 0; off < ws && n < 4; n++ {
+		if ws-off < 4 {
+			return out + " truncated command"
+		}
+		cmd, err := m.ReadUint(wb+off, 4)
+		if err != nil {
+			return out + " unreadable command"
+		}
+		size := (cmd >> 16) & 0x3fff
+		if (cmd>>8)&0xff != 'c' || size > ws-off-4 {
+			return out + fmt.Sprintf(" invalid command=%#x", cmd)
+		}
+		out += fmt.Sprintf(" BC=%#x", cmd)
+		if cmd == 0x40406300 || cmd == 0x40486311 {
+			handle, he := m.ReadUint(wb+off+4, 4)
+			code, ce := m.ReadUint(wb+off+20, 4)
+			flags, fe := m.ReadUint(wb+off+24, 4)
+			if he == nil && ce == nil && fe == nil {
+				out += fmt.Sprintf(" handle=%d code=%#x flags=%#x", handle, code, flags)
+			} else {
+				out += " unreadable transaction metadata"
+			}
+		}
+		off += 4 + size
+		if n == 3 && off < ws {
+			out += " more_commands"
+		}
+	}
+	return out
 }
