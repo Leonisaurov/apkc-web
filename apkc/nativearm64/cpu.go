@@ -715,6 +715,9 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	if handled, err := c.execSIMDExtendedFP(w, op, rd, rn, rm); handled {
 		return true, err
 	}
+	if handled, err := c.execSIMDIntegerUnary(w, rd, rn); handled {
+		return true, err
+	}
 	if handled, err := c.execSIMDFP(w, op, rd, rn, rm); handled {
 		return true, err
 	}

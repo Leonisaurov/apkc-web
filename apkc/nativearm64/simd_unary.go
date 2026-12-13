@@ -1,0 +1,32 @@
+package nativearm64
+
+import "fmt"
+
+// NEG/ABS (integer SIMD), including the scalar D arrangement. Arithmetic
+// wraps at lane width; minimum signed value remains unchanged. Not SQNEG.
+func (c *CPU) execSIMDIntegerUnary(w uint32, rd, rn int) (bool, error) {
+    form := w & 0xbf3ffc00
+    scalar := w & 0xdf3ffc00 == 0x5e20b800
+    if form != 0x2e20b800 && form != 0x0e20b800 && !scalar {
+        return false,nil
+    }
+    width := 1 << ((w>>22)&3)
+    size := 8
+    if w&(1<<30)!=0 { size=16 }
+    if scalar {
+        if width!=8 { return true,fmt.Errorf("reserved scalar SIMD NEG/ABS") }
+        size=8
+    } else if width==8 && size==8 {
+        return true,fmt.Errorf("reserved SIMD NEG/ABS arrangement")
+    }
+    negate := w&(1<<29)!=0
+    var out Vector
+    src:=c.V[rn]
+    for off:=0;off<size;off+=width {
+        v:=readVectorLane(src,off,width)
+        if negate || v&(uint64(1)<<uint(width*8-1))!=0 { v=0-v }
+        writeVectorLane(&out,off,width,v)
+    }
+    c.V[rd]=out
+    return true,nil
+}
