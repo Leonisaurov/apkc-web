@@ -137,7 +137,7 @@ for key,root in roots.items():
 # A separate RTLD_NOW run proves loading even when createBufferQueue needs Binder.
 gui=next((x for x in reports if x["name"]=="libgui" and x.get("status")=="LINKED"),None)
 def elf(path,flag):
- return subprocess.check_output(["readelf",flag,str(path)],text=True)
+ return subprocess.check_output(["readelf","--wide",flag,str(path)],text=True)
 def needed(p):
  return re.findall(r'\(NEEDED\).*?\[(.*?)\]',elf(p,"-dW"))
 def dyn(p):
