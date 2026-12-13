@@ -138,7 +138,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libegl1 libegl-mesa0 libgl1-mesa-dri
           sh apkc/nativearm64/testdata/n12/build.sh "$RUNNER_TEMP/n12"
-          APKC_N12_RENDER_ELF="$RUNNER_TEMP/n12/librenderprobe.so" APKC_N12_RENDER_PNG="$PWD/evidence/n12-frame.png" LIBGL_ALWAYS_SOFTWARE=1 go -C apkc test -tags apkc_egl_lab -count=1 -v -run '^(TestN12ActualGuestRender(Program)?|TestN13ActualNativeWindowRender|TestN14ActualEGLSession|TestN15ActualGLLimits|TestN15ActualIndexedRender|TestN154ActualRenderTarget|TestN15ActualTextureTransfers|TestN156TextureTransferBounds|TestN15ActualQueryObjects|TestN15ActualUniforms|TestN15ActualVertexValues|TestN15ActualSyncObjects)$' ./nativearm64 | tee evidence/n12-egl.log
+          APKC_N12_RENDER_ELF="$RUNNER_TEMP/n12/librenderprobe.so" APKC_N12_RENDER_PNG="$PWD/evidence/n12-frame.png" LIBGL_ALWAYS_SOFTWARE=1 go -C apkc test -tags apkc_egl_lab -count=1 -v -run '^(TestN12ActualGuestRender(Program)?|TestN13ActualNativeWindowRender|TestN14ActualEGLSession|TestN15ActualGLLimits|TestN15ActualIndexedRender|TestN154ActualRenderTarget|TestN15ActualTextureTransfers|TestN156TextureTransferBounds|TestN15ActualQueryObjects|TestN15ActualUniforms|TestN15ActualVertexValues|TestN15ActualSyncObjects|TestN15ActualRasterState)$' ./nativearm64 | tee evidence/n12-egl.log
       - name: Compile native and WASM
         run: |
           cd apkc
@@ -493,6 +493,14 @@ jobs:
           test "$(wc -c < evidence/qemu-n156-fccmp.bin)" = 296
           APKC_N156_FCCMP_ORACLE="$PWD/evidence/qemu-n156-fccmp.bin" go -C apkc test -count=1 -v -run '^TestN156FCCMP$' ./nativearm64 | tee evidence/n156-fccmp-compare.log
           APKC_N156_FCCMP_ORACLE="$PWD/evidence/qemu-n156-fccmp.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156FCCMP$' ./nativearm64 | tee evidence/n156-fccmp-wasm-compare.log
+      - name: Independent QEMU oracle for scalar FP minimum and maximum
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-minmax-oracle" apkc/nativearm64/testdata/n156-minmax-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n156-minmax-oracle" > evidence/qemu-n156-minmax.bin
+          test "$(wc -c < evidence/qemu-n156-minmax.bin)" = 1792
+          APKC_N156_MINMAX_ORACLE="$PWD/evidence/qemu-n156-minmax.bin" go -C apkc test -count=1 -v -run '^TestN156ScalarFPMinMax$' ./nativearm64 | tee evidence/n156-minmax-compare.log
+          APKC_N156_MINMAX_ORACLE="$PWD/evidence/qemu-n156-minmax.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156ScalarFPMinMax$' ./nativearm64 | tee evidence/n156-minmax-wasm-compare.log
       - name: Compare isolated original Godot quantization with QEMU
         run: |
           set -euo pipefail

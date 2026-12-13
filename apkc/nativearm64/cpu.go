@@ -2093,6 +2093,17 @@ func vectorElementSize(w uint32) int {
 	}
 }
 func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int) uint64, readV func(int, int) uint64, write func(int, uint64, int), writeV func(int, int, uint64)) (bool, error) {
+	if op == "FMIN" || op == "FMAX" || op == "FMINNM" || op == "FMAXNM" {
+		if w&0xff200c00 != 0x1e200800 || (w>>22)&3 > 1 {
+			return true, fmt.Errorf("unsupported %s scalar encoding %#08x", op, w)
+		}
+		n := 4
+		if w&(1<<22) != 0 {
+			n = 8
+		}
+		writeV(rd, n, fpMinMaxBits(readV(rn, n), readV(rm, n), n, op == "FMIN" || op == "FMINNM", op == "FMINNM" || op == "FMAXNM"))
+		return true, nil
+	}
 	// FCCMP/FCCMPE compare scalar S/D when the incoming condition holds;
 	// otherwise they load the instruction's four-bit NZCV immediate.
 	// Like existing FCMP/FCMPE, this models NZCV, not FP exception traps.
