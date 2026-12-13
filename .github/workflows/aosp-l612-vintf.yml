@@ -9,7 +9,7 @@ permissions:
   actions: read
 jobs:
   compile:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -42,7 +42,7 @@ jobs:
           T="$RUNNER_TEMP/l69"; mkdir -p "$T" evidence
           echo "T=$T" >> "$GITHUB_ENV"
           sudo apt-get update -qq
-          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user libtinfo5 libncurses5
           bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
           grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
           cp "$T/api26/source.sha256" evidence/
