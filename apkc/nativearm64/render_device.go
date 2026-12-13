@@ -1,6 +1,7 @@
 package nativearm64
 
 import (
+	"debug/elf"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -126,6 +127,16 @@ func renderImport(name string) bool {
 		return true
 	}
 	return false
+}
+
+// A real platform graphics export without a bridge implementation cannot use
+// the unrelated guest EGL dispatch table. Keep ELF binding valid but fail on
+// execution, not on discovery of an optional import. Preserve data symbols.
+func (r *Guest) unavailableRenderExport(symbol, provider string, kind elf.SymType) bool {
+	return r.renderBridge && kind == elf.STT_FUNC && renderLibrary(symbol, provider) && !renderImport(symbol)
+}
+func (r *Guest) renderUnavailableStub(symbol, provider string) uint64 {
+	return r.stub("render-unavailable:" + provider + ":" + symbol)
 }
 
 const renderDisplay uint64 = 0x45474c01

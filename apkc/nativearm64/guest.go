@@ -1277,6 +1277,9 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 				continue
 			}
 			if definition, ok := ResolveDynamicImport(requirement, image); ok && definition.Address != 0 {
+				if r.unavailableRenderExport(symbol, name, definition.Type) {
+					return r.renderUnavailableStub(symbol, name), true, nil
+				}
 				return definition.Address, true, nil
 			}
 		}
@@ -1289,6 +1292,7 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 		return 0, false, nil
 	}
 	var matches []uint64
+	var unavailableProvider string
 	seenLibraries := map[string]bool{}
 	var visit func(string)
 	visit = func(name string) {
@@ -1328,6 +1332,7 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 			}
 			if !found {
 				matches = append(matches, address)
+				if defined && r.unavailableRenderExport(symbol, name, definition.Type) { unavailableProvider = name }
 			}
 		}
 		for _, dependency := range dependencies {
@@ -1341,6 +1346,7 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 		return 0, false, fmt.Errorf("ambiguous ELF import %q for %s resolves from multiple DT_NEEDED libraries", symbol, current.name)
 	}
 	if len(matches) == 1 {
+		if unavailableProvider != "" { return r.renderUnavailableStub(symbol, unavailableProvider), true, nil }
 		return matches[0], true, nil
 	}
 	if resolvableGuestImport(symbol) && !profileLibdl {
@@ -1616,6 +1622,9 @@ func (r *Guest) recordGuestDiagnostic(message string) {
 }
 
 func (r *Guest) callImport(c *CPU, name string) error {
+	if strings.HasPrefix(name, "render-unavailable:") {
+		return fmt.Errorf("graphics export %s has no implementation in the current render bridge", strings.TrimPrefix(name, "render-unavailable:"))
+	}
 	if name == "audio-unavailable:slCreateEngine" {
 		return r.rejectUnavailableAudio(c)
 	}

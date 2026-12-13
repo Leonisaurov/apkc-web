@@ -157,6 +157,8 @@ func (r *Guest) guestDlsymFrom(cpu *CPU, caller uint64) error {
 					address = r.stub("audio-unavailable:slCreateEngine")
 				} else if r.renderBridge && renderImport(name) && renderLibrary(name, library) {
 					address = r.stub(name)
+				} else if d, ok := ResolveDynamicImport(ImportRequirement{Name: name}, image); ok && r.unavailableRenderExport(name, library, d.Type) {
+					address = r.renderUnavailableStub(name, library)
 				}
 				cpu.X[0] = address
 				return nil
