@@ -1,0 +1,89 @@
+name: AOSP L6.12 PCRE2 and SELinux exact Oreo source and ELF frontier
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l612-pcre-frontier.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inventory:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Acquire exact SDK and source trees
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils
+          T="$RUNNER_TEMP/pcre-frontier"
+          mkdir -p "$T"
+          echo "T=$T" >> "$GITHUB_ENV"
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/source.sha256" evidence/
+          for module in pcre selinux; do
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/external/$module" "$T/$module"
+            git -C "$T/$module" rev-parse HEAD | tee "evidence/$module.commit"
+            git -C "$T/$module" ls-tree -r HEAD > "evidence/$module.tree"
+            git -C "$T/$module" status --porcelain > "evidence/$module.status"
+            test ! -s "evidence/$module.status"
+          done
+          grep -qx 513d660a96626a5e00256986d7a45cff3044b70d evidence/selinux.commit
+      - name: Audit dependency closure, symbol versions, original module recipes and configuration
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import pathlib,os,subprocess,hashlib,re,json,shutil
+          T=pathlib.Path(os.environ['T']); A=T/'api26/extracted/lib64'; E=pathlib.Path('evidence')
+          sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          expected={'libpcre2.so':'c2376ab98d69cb220445efb4c0b597be057392f163dcc06ccee082a810741034',
+                    'libselinux.so':'57f06cd2f0ed53d52e529b42f34580c16a2a732f85c82507a43674b92041a9be'}
+          frontier={}
+          def visit(n):
+              if n in frontier:return
+              p=A/n;assert p.is_file(),n
+              out=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','-VW',str(p)],text=True)
+              assert 'AArch64' in out,n
+              needed=re.findall(r'\(NEEDED\).*?\[(.*?)\]',out)
+              soname=re.findall(r'\(SONAME\).*?\[(.*?)\]',out)
+              assert soname==[n],(n,soname)
+              frontier[n]={'sha256':sha(p),'needed':needed,'soname':soname[0]}
+              (E/(n+'.elf.txt')).write_text(out)
+              for dep in needed:visit(dep)
+          visit('libselinux.so')
+          assert 'libpcre2.so' in frontier['libselinux.so']['needed']
+          assert all(frontier[n]['sha256']==h for n,h in expected.items())
+          pc=(E/'libpcre2.so.elf.txt').read_text()
+          exports=[]
+          for line in pc.splitlines():
+              m=re.match(r'^\s*\d+:\s+[0-9a-fA-F]+\s+\d+\s+(\S+)\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)',line)
+              if m and m.group(4)!='UND':exports.append({'type':m.group(1),'binding':m.group(2),'visibility':m.group(3),'name':m.group(5)})
+          widths=sorted({int(m.group(1)) for x in exports if (m:=re.fullmatch(r'pcre2_\w+_(8|16|32)(?:@.*)?',x['name']))})
+          assert widths, 'no width-specific PCRE2 exports'
+          result={'classification':'SDK and pinned source inventory only; no reconstructed library or runtime certification',
+                  'source_tag':'android-8.0.0_r1','commits':{m:(E/(m+'.commit')).read_text().strip() for m in ('pcre','selinux')},
+                  'sdk_closure':frontier,'pcre2_widths':widths,'pcre2_exports':exports,'recipes':{}}
+          for name in ('pcre','selinux'):
+              root=T/name; dest=E/'source-recipes'/name
+              paths=[]
+              for f in sorted(root.rglob('*')):
+                  if not f.is_file() or '.git' in f.parts:continue
+                  n=f.name.lower()
+                  if n in ('android.bp','android.mk','config.h','pcre2.h','pcre2.h.generic','pcre2_chartables.c','pcre2_chartables.c.dist','config.h.generic','cmakelists.txt','configure.ac','license','licence','copying','notice','module_license_bsd') or n.startswith(('license.','copying.','notice.')):
+                      rel=f.relative_to(root); q=dest/rel; q.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(f,q)
+                      paths.append({'path':str(rel),'sha256':sha(f)})
+              result['recipes'][name]=paths
+              assert any(p['path'].endswith(('Android.bp','Android.mk')) for p in paths)
+          (E/'frontier.json').write_text(json.dumps(result,indent=2))
+          print(json.dumps({k:v for k,v in result.items() if k!='pcre2_exports'},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l612-pcre-frontier
+          path: evidence/
