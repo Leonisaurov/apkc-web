@@ -1,0 +1,268 @@
+name: AOSP L6.10 remote HIDL differential on exact Oreo ARM64
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l610-hidl-remote.yml','tools/aosp-runtime-l6-9/hidl-remote.cpp']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: hidl-gen-l67
+          run-id: 48943940368
+          github-token: ${{ github.token }}
+          path: generated-hidl
+      - name: Verify exact generated HIDL headers
+        run: |
+          set -euxo pipefail
+          test "$(cat generated-hidl/status)" = PASS
+          (cd generated-hidl/generated; sha256sum -c ../generated.sha256)
+      - name: Acquire pinned Oreo sources and Android toolchain
+        run: |
+          set -euxo pipefail
+          T="$RUNNER_TEMP/l69"; mkdir -p "$T" evidence
+          echo "T=$T" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/source.sha256" evidence/
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          for pair in 'frameworks/native frameworks-native' 'system/core system-core' 'bionic bionic' 'external/libcxx libcxx' 'system/libhwbinder libhwbinder' 'system/libhidl libhidl'; do
+            read -r path name <<< "$pair"
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$path" "$T/$name"
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+          done
+          grep -qx 7d951867416234a6f3228eb9d888009184b1d0b7 evidence/frameworks-native.commit
+          grep -qx f6a78079a81a177a3edebc9980829cbf39bf6655 evidence/system-core.commit
+          grep -qx f711b078b9656f7dbb52a046a7f992a450e8fa13 evidence/bionic.commit
+          grep -qx d2ee63bf5067ac6deb314d0de69fa63d38796161 evidence/libcxx.commit
+          grep -qx 7f83fa4a214e893ca9cfb2baf50ff73bd7d52e64 evidence/libhwbinder.commit
+          grep -qx 9e74e9d823a701c87f2f7376e85463c2fee3a0b6 evidence/libhidl.commit
+          # Same source-preserving attribute fix as the pinned L6 runtime.
+          python3 - "$T/bionic/libc/include/malloc.h" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path(sys.argv[1]);s=p.read_text();a='#error "We should enable alloc_size for clang."'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          PY
+          git -C "$T/bionic" diff -- libc/include/malloc.h > evidence/compiler-compat.patch
+      - name: Link generated HIDL remote diagnostic against original API26 libraries
+        run: |
+          set -euxo pipefail
+          N="$T/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          B="$T/bionic"; S="$T/system-core"; V="$T/frameworks-native"; A="$T/api26/extracted/lib64"
+          "$N/aarch64-linux-android26-clang++" -std=gnu++14 -O0 -fno-rtti -fno-exceptions -nostdinc++ -I"$T/libcxx/include" -include atomic -include memory -I"$V/include" -I"$T/libhwbinder/include" -I"$T/libhidl/base/include" -I"$T/libhidl/transport/include" -I"$GITHUB_WORKSPACE/generated-hidl/generated" -I"$S/include" -I"$S/libutils/include" -I"$S/libcutils/include" -I"$S/liblog/include" -I"$S/base/include" -I"$S/libsystem/include" -I"$B/libc" -I"$B/libc/include" -I"$B/libc/arch-arm64/include" -I"$B/libc/kernel/uapi" -I"$B/libc/kernel/uapi/asm-arm64" -I"$B/libc/kernel/android/uapi" -U__ANDROID_API__ -D__ANDROID_API__=10000 tools/aosp-runtime-l6-9/hidl-remote.cpp -nostdlib++ -L"$A" -Wl,-rpath-link,"$A",--no-undefined -l:android.hidl.manager@1.0.so -l:android.hardware.graphics.allocator@2.0.so -l:android.hidl.base@1.0.so -l:libhidlbase.so -l:libhidltransport.so -l:libhwbinder.so -l:libutils.so -l:libc++.so -ldl -o evidence/ipc-probe
+          readelf -h -dW -lW evidence/ipc-probe > evidence/probe.elf
+          sha256sum evidence/ipc-probe > evidence/probe.sha256
+          cp tools/aosp-runtime-l6-9/hidl-remote.cpp evidence/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l610-hidl-remote-probe
+          path: evidence/
+  native-host:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.event.repository.private == false && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    needs: compile
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: l610-hidl-remote-probe
+          path: hidl-probe
+      - uses: actions/download-artifact@v4
+        with:
+          name: l69-gui-abi
+          run-id: 49078625727
+          github-token: ${{ github.token }}
+          path: exact
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49076834871
+          github-token: ${{ github.token }}
+          path: previous
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49084253372
+          github-token: ${{ github.token }}
+          path: corrected
+      - uses: actions/download-artifact@v4
+        with:
+          name: l69-android-graphics
+          run-id: 49078274628
+          github-token: ${{ github.token }}
+          path: probe
+      - name: Boot exact API26 ARM64 and query real HIDL services
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 -m venv "$RUNNER_TEMP/l69venv"
+          "$RUNNER_TEMP/l69venv/bin/pip" install 'Pillow==11.3.0'
+          "$RUNNER_TEMP/l69venv/bin/python" -u - <<'PY' 2>&1 | tee evidence/console.txt
+          import hashlib, json, os, pathlib, re, shutil, signal, subprocess, time, traceback
+          from PIL import Image
+          E=pathlib.Path('evidence').resolve()
+          T=pathlib.Path(os.environ['RUNNER_TEMP'])/'l69-native-host'
+          T.mkdir()
+          G=pathlib.Path('exact/historical-no-inline-exact')
+          P=pathlib.Path('previous/nativebridge-order/candidate-lib64')
+          C=pathlib.Path('corrected/nativebridge-order/candidate-lib64')
+          pins={
+            G/'bufferqueue-native/libgui/libgui.so':'9dfe3d2b61006e0e8adbd5e27958799363b9e86dff471d83f81ff48f9910eaf0',
+            P/'libui.so':'36f3be75fe2a12eeaac3b237b305ca931eecbed7bd27192124d37582552bec1e',
+            C/'libEGL.so':'0a061b364aa8671b9020bf2ce9ffc9754df121aeda7f396f490b1893f6524462',
+            P/'libGLESv2.so':'4ca10e4288db56578e09cdfe3410dd427263955c79399c851715648c9bca43c0',
+            pathlib.Path('probe/graphics-probe'):'7020f79d496b3a6337f958008e2755a6e6fd429216715af5b5012a0e9674cd96',
+          }
+          def save(n,s): (E/n).write_text(str(s)+'\n')
+          def run(args,name=None,timeout=60,check=True,stdin=None):
+              p=subprocess.run(list(map(str,args)),input=stdin,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=timeout)
+              s=p.stdout.decode(errors='replace')
+              if name: save(name,s)
+              if check and p.returncode: raise RuntimeError(f'command {args}: {p.returncode}: {s[-2000:]}')
+              return s.strip()
+          def sha(path):
+              with open(path,'rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+          proc=None
+          stage='host'
+          report={'profile':'mixed diagnostic: SDK services/vendor, four reconstructed graphics DSOs','results':{}}
+          try:
+              assert run(['uname','-m'],'host-arch.txt')=='arm64'
+              for p,h in pins.items(): assert sha(p)==h, p
+              save('pins.json',json.dumps({str(p):h for p,h in pins.items()},indent=2))
+              abi=json.loads(pathlib.Path('corrected/egl-native/abi-summary.json').read_text())
+              for name,count in {'libEGL':111,'libGLESv1_CM':302,'libGLESv2':724,'libGLESv3':724}.items():
+                  assert abi[name]['sdk_exports']==abi[name]['candidate_exports']==count and not abi[name]['missing_functional'] and not abi[name]['extra_functional']
+              for name in ['abi-summary.json','loader-vendor-search.patch','loader-source.sha256','results.json']:
+                  shutil.copy(pathlib.Path('corrected/egl-native')/name,E/('corrected-egl-'+name))
+              a=json.loads((G/'abi-detail.json').read_text())
+              q=json.loads((G/'bufferqueue-native/bufferqueue-functional.json').read_text())
+              assert a['strict_abi_pass'] and a['sdk_count']==a['candidate_count']==1410
+              assert q['abi_pass'] and q['load']==q['local_queue']=='PASS'
+              assert q['abi']['sdk_needed']==q['abi']['candidate_needed'] and len(q['abi']['sdk_needed'])==20
+              for name in ('load_evidence','queue_evidence'):
+                  assert q[name]['exits']=={'original':0,'candidate':0} and q[name]['outputs_equal'] and q[name]['providers_verified']
+              shutil.copy(G/'abi-detail.json',E)
+              shutil.copy(G/'bufferqueue-native/bufferqueue-functional.json',E)
+              stage='sdk'
+              old=pathlib.Path(os.environ.get('ANDROID_HOME',str(pathlib.Path.home()/'Library/Android/sdk')))
+              manager=old/'cmdline-tools/latest/bin/sdkmanager'
+              if not manager.exists(): manager=sorted(old.glob('cmdline-tools/*/bin/sdkmanager'))[-1]
+              sdk=T/'sdk'; sdk.mkdir()
+              if (old/'licenses').is_dir(): shutil.copytree(old/'licenses',sdk/'licenses')
+              os.environ.update(ANDROID_HOME=str(sdk),ANDROID_SDK_ROOT=str(sdk),ANDROID_I_WANT_MY_TCG='yes')
+              os.environ.pop('ANDROID_SDK_HOME',None)
+              run([manager,'--sdk_root='+str(sdk),'--channel=3','--licenses'],'licenses.log',timeout=120,check=False,stdin=b'y\n'*200)
+              if (old/'platform-tools/adb').exists(): (sdk/'platform-tools').symlink_to(old/'platform-tools',target_is_directory=True)
+              else: run([manager,'--sdk_root='+str(sdk),'platform-tools'],'platform-tools.log',timeout=300)
+              run([manager,'--sdk_root='+str(sdk),'--channel=3','emulators;latest'],'emulator-install.log',timeout=600)
+              em=sdk/'emulators/latest/emulator'
+              assert em.is_file()
+              run([em,'-version'],'emulator-version.txt',check=False)
+              ADB=sdk/'platform-tools/adb'
+              def adb(*args,**kw): return run([ADB,'-s','emulator-5554',*args],**kw)
+              stage='exact-image'
+              archive=T/'image.zip'
+              run(['curl','-fL','--retry','1','--max-time','300','https://dl.google.com/android/repository/sys-img/android/arm64-v8a-26_r01.zip','-o',archive],'image-download.log',timeout=320)
+              actual=sha(archive); save('image.sha256',actual)
+              assert actual=='d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b'
+              root=sdk/'system-images/android-26/default'; root.mkdir(parents=True)
+              run(['unzip','-q',archive,'-d',root],'image-unzip.log',timeout=120)
+              img=root/'arm64-v8a'; assert (img/'system.img').is_file()
+              stage='avd'
+              home=T/'user/avd'; d=home/'APKC26.avd'; d.mkdir(parents=True)
+              os.environ.update(ANDROID_USER_HOME=str(T/'user'),ANDROID_AVD_HOME=str(home),PATH=str(sdk/'platform-tools')+':'+os.environ['PATH'])
+              (home/'APKC26.ini').write_text(f'avd.ini.encoding=UTF-8\npath={d}\npath.rel=avd/APKC26.avd\ntarget=android-26\n')
+              config='\n'.join(['AvdId=APKC26','avd.ini.displayname=APKC26','image.sysdir.1=system-images/android-26/default/arm64-v8a/','target=android-26','tag.id=default','abi.type=arm64-v8a','hw.cpu.arch=arm64','hw.ramSize=4096','disk.dataPartition.size=2G','hw.lcd.width=480','hw.lcd.height=800','hw.lcd.density=160','hw.gpu.enabled=yes','hw.keyboard=yes'])+'\n'
+              (d/'config.ini').write_text(config); save('avd-config.ini',config)
+              run([ADB,'start-server'],'adb-start.txt')
+              stage='boot'
+              args=[em,'-avd','APKC26','-port','5554','-accel','off','-feature','-HVF','-gpu','lavapipe','-no-window','-no-audio','-no-boot-anim','-no-snapshot','-wipe-data','-cores','3','-memory','4096','-verbose','-show-kernel','-qemu','-accel','tcg']
+              save('emulator-command.txt',' '.join(map(str,args)))
+              with (E/'emulator.log').open('wb') as log:
+                  proc=subprocess.Popen(list(map(str,args)),stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+              start=time.monotonic()
+              with (E/'boot-poll.txt').open('w') as log:
+                  while time.monotonic()-start<1000:
+                      if proc.poll() is not None: raise RuntimeError(f'emulator exited {proc.returncode}')
+                      try:
+                          boot=adb('shell','getprop','sys.boot_completed',timeout=10,check=False)
+                          log.write(f'{time.monotonic()-start:.1f} {boot}\n'); log.flush()
+                          if boot=='1': break
+                      except subprocess.TimeoutExpired: pass
+                      time.sleep(5)
+                  else: raise RuntimeError('exact API26 boot timed out')
+              save('boot-seconds.txt',time.monotonic()-start)
+              stage='device'
+              props={k:adb('shell','getprop',k) for k in ['ro.build.fingerprint','ro.build.version.sdk','ro.product.cpu.abi','ro.kernel.qemu']}
+              props['uname']=adb('shell','uname','-m'); save('device.json',json.dumps(props,indent=2))
+              assert props['ro.build.version.sdk']=='26' and props['ro.product.cpu.abi']=='arm64-v8a' and props['uname']=='aarch64'
+              assert 'SurfaceFlinger' in adb('shell','service','list',name='services.txt')
+              adb('shell','input','keyevent','82',check=False)
+              stage='hidl-remote'
+              D='/data/local/tmp/apkc-l610'
+              adb('shell','mkdir','-p',D+'/hidl')
+              adb('push','hidl-probe/ipc-probe',D+'/hidl-probe')
+              adb('shell','chmod','755',D+'/hidl-probe')
+              assert adb('shell','getprop','init.svc.hwservicemanager')=='running'
+              save('hwservicemanager-pid.txt',adb('shell','pidof','hwservicemanager'))
+              adb('shell','lshal',name='lshal.txt',timeout=90,check=False)
+              names=['libhwbinder.so','libhidlbase.so','libhidltransport.so','android.hidl.base@1.0.so','android.hidl.manager@1.0.so','android.hardware.graphics.allocator@2.0.so','android.hardware.graphics.mapper@2.0.so','android.hardware.graphics.common@1.0.so']
+              files={n:C/n for n in names}
+              files['android.hidl.manager@1.0.so']=pathlib.Path('corrected/hidl-media/android.hidl.manager@1.0/android.hidl.manager@1.0.so')
+              manifest={}
+              for n,f in files.items():
+                  manifest[n]={'sha256':sha(f),'origin':str(f)}
+                  adb('push',f,D+'/hidl/'+n)
+                  assert adb('shell','sha256sum',D+'/hidl/'+n).split()[0]==manifest[n]['sha256']
+              save('hidl-manifest.json',json.dumps(manifest,indent=2))
+              report['profile']='HIDL client rebuilt transport, generated interfaces; real SDK hwservicemanager and HAL'
+              report['results']={}
+              for mode,lib in [('original','/system/lib64'),('hidl',D+'/hidl')]:
+                  p=subprocess.run([str(ADB),'-s','emulator-5554','shell',f'LD_LIBRARY_PATH={lib} {D}/hidl-probe {lib}'],capture_output=True,timeout=100)
+                  (E/(mode+'.stdout')).write_bytes(p.stdout)
+                  (E/(mode+'.stderr')).write_bytes(p.stderr)
+                  s=p.stdout.decode(errors='replace')
+                  paths=set(re.findall(r'^MAP .*? (/[^\s]+\.so)(?:\s|$)',s,re.M))
+                  mapped={n:sorted(x for x in paths if x.endswith('/'+n)) for n in names}
+                  providers={n:sorted(v) for n,v in mapped.items()}
+                  service_names=sorted(re.findall(r'^SERVICE (.+)$',s,re.M))
+                  row={'exit':p.returncode,'remote_pass':'HIDL_REMOTE_PASS' in s,'services':service_names,
+                       'allocator_transport':'ALLOCATOR_TRANSPORT 1' in s,'mapped':providers}
+                  required=['libhwbinder.so','libhidlbase.so','libhidltransport.so','android.hidl.base@1.0.so','android.hidl.manager@1.0.so','android.hardware.graphics.allocator@2.0.so']
+                  row['provider_pass']=all(mapped[n]==[lib+'/'+n] for n in required)
+                  row['pass']=p.returncode==0 and row['remote_pass'] and row['allocator_transport'] and row['provider_pass'] and bool(service_names)
+                  report['results'][mode]=row
+                  save('result.json',json.dumps(report,indent=2))
+                  adb('logcat','-d','-t','1200',name=mode+'-logcat.txt',check=False)
+              report['service_lists_equal']=report['results']['original']['services']==report['results']['hidl']['services']
+              assert all(report['results'][m]['pass'] for m in ('original','hidl')) and report['service_lists_equal'],report
+              stage='complete'
+          except Exception:
+              save('failure.txt',traceback.format_exc()); raise
+          finally:
+              report['stage']=stage
+              save('result.json',json.dumps(report,indent=2))
+              if proc is not None and proc.poll() is None:
+                  os.killpg(proc.pid,signal.SIGTERM)
+                  try: proc.wait(timeout=10)
+                  except subprocess.TimeoutExpired: os.killpg(proc.pid,signal.SIGKILL); proc.wait()
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l610-hidl-remote-evidence
+          path: evidence/
