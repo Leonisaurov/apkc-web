@@ -88,6 +88,14 @@ func (r *Guest) observeJNIExecution(entry uint64, value uint64, err error) {
 	}
 }
 
+// Periodic main-thread samples, bounded by the existing JNI instruction limit.
+// No guest memory is read and the budget is not changed.
+func (r *Guest) writeJNIProgress(c *CPU) {
+	fmt.Fprintf(os.Stderr, "JNI-PROGRESS steps=%d pc=%#x image=%q lr=%#x image=%q x19=%#x x20=%#x x21=%#x x22=%#x x23=%#x x24=%#x x25=%#x x26=%#x x27=%#x x28=%#x switches=%d live=%d\n",
+		c.Steps, c.PC, r.jniFailureLocation(c.PC), c.X[30], r.jniFailureLocation(c.X[30]),
+		c.X[19], c.X[20], c.X[21], c.X[22], c.X[23], c.X[24], c.X[25], c.X[26], c.X[27], c.X[28], r.threads.switches, len(r.threads.workers))
+}
+
 // Resolve an address against the loaded guest images, not the host address space.
 func (r *Guest) jniFailureLocation(address uint64) string {
 	for name, img := range r.loaded {

@@ -488,6 +488,9 @@ type CPU struct {
 	exclusiveValid bool
 	// Optional bounded diagnostic observer; nil in normal execution.
 	traceInstruction func(*CPU, uint32, bool)
+	// Public JNI diagnostic sampling; zero interval or nil observer disables it.
+	progressInterval uint64
+	progressObserver func(*CPU)
 	// JNI guest scheduler safe point, not used by standalone Linux processes.
 	guestSafePoint func(*CPU) error
 }
@@ -627,7 +630,13 @@ func (c *CPU) CallWithFP(entry, stop, stackTop uint64, args []uint64, fpArgs []S
 	c.SP, c.PC, c.X[30], c.Steps = stackTop, entry, stop, 0
 	c.exclusiveValid = false
 	var imports uint64
+	interval, observe := c.progressInterval, c.progressObserver
+	nextSample := interval
 	for c.Steps < c.MaxSteps {
+		if observe != nil && interval != 0 && c.Steps >= nextSample {
+			observe(c)
+			nextSample = c.Steps + interval
+		}
 		if c.guestSafePoint != nil {
 			if err := c.guestSafePoint(c); err != nil {
 				return 0, 0, err

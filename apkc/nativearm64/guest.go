@@ -5287,6 +5287,12 @@ func (r *Guest) CallWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgu
 	oldLimit := r.cpu.MaxSteps
 	r.cpu.MaxSteps = limit
 	defer func() { r.cpu.MaxSteps = oldLimit }()
+	oldInterval, oldObserver := r.cpu.progressInterval, r.cpu.progressObserver
+	defer func() { r.cpu.progressInterval, r.cpu.progressObserver = oldInterval, oldObserver }()
+	if observer, ok := r.staticFields.(JNIExecutionObserver); ok && observer.JNIExecutionDiagnosticsEnabled() {
+		r.cpu.progressInterval = 8_000_000
+		r.cpu.progressObserver = r.writeJNIProgress
+	}
 	integer, fp, err := r.callWithFP(entry, args, fpArgs)
 	r.observeJNIExecution(entry, integer, err)
 	if err != nil {
