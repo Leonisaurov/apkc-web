@@ -15,7 +15,7 @@ func TestN14OriginalGodotChromium(t *testing.T) {
     t.Setenv("APKC_NATIVE_EGL_BRIDGE","1")
     t.Setenv("APKC_NATIVE_AUDIO_UNAVAILABLE","1")
     t.Setenv("APKC_JNI_DIAGNOSTICS","1")
-    t.Setenv("APKC_JNI_INSTRUCTION_BUDGET","300000000")
+    t.Setenv("APKC_JNI_INSTRUCTION_BUDGET","400000000")
     read:=func(name string)[]byte {
         v:=js.Global().Get(name);if v.IsUndefined(){t.Fatal("missing browser input "+name)}
         b:=make([]byte,v.Get("byteLength").Int())

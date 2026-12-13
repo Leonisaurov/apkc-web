@@ -465,6 +465,14 @@ jobs:
           sha256sum evidence/qemu-n156-widen.bin | tee evidence/qemu-n156-widen.sha256
           APKC_N156_WIDEN_ORACLE="$PWD/evidence/qemu-n156-widen.bin" go -C apkc test -count=1 -v -run '^TestN156SIMDWiden' ./nativearm64 | tee evidence/n156-widen-compare.log
           APKC_N156_WIDEN_ORACLE="$PWD/evidence/qemu-n156-widen.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156SIMDWiden' ./nativearm64 | tee evidence/n156-widen-wasm-compare.log
+      - name: Independent QEMU oracle for vector NOT
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-not-oracle" apkc/nativearm64/testdata/n156-not-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n156-not-oracle" > evidence/qemu-n156-not.bin
+          test "$(wc -c < evidence/qemu-n156-not.bin)" = 64
+          APKC_N156_NOT_ORACLE="$PWD/evidence/qemu-n156-not.bin" go -C apkc test -count=1 -v -run '^TestN156SIMDNot$' ./nativearm64 | tee evidence/n156-not-compare.log
+          APKC_N156_NOT_ORACLE="$PWD/evidence/qemu-n156-not.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156SIMDNot$' ./nativearm64 | tee evidence/n156-not-wasm-compare.log
       - name: Compare isolated original Godot quantization with QEMU
         run: |
           set -euo pipefail
