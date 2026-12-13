@@ -115,10 +115,21 @@ jobs:
           assert all(r['exit']==0 for r in report['objects'])
           assert json.loads((C/'results.json').read_text())[-1]['status']=='PASS'
           builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
-          deps=list(dict.fromkeys(shared+['libc++','libc','libm','libdl']))
+          # Previous modern build emitted all 408 SDK exports plus 99 extra weak/private
+          # C++ definitions. Restrict dynamic visibility to authentic existing definitions;
+          # no export is synthesized. Reproduce the SDK dependency ordering as well.
+          orig=A/'libhidl-gen-utils.so'
+          refdyn=subprocess.check_output(['readelf','-dW','--dyn-syms','--wide',str(orig)],text=True)
+          rx=r'^\s*\d+:\s+[0-9a-fA-F]+\s+\d+\s+\S+\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)'
+          names=sorted({m.group(4).split('@',1)[0] for line in refdyn.splitlines() if (m:=re.match(rx,line)) and m.group(3)!='UND'}-{'__bss_start','_edata','_end'})
+          assert len(names)==408 and all(re.fullmatch(r'[A-Za-z0-9_.$]+',n) for n in names)
+          exportmap=E/'sdk-exports.map'
+          exportmap.write_text('{ global:\n'+''.join('  "'+n+'";\n' for n in names)+' local: *;\n};\n')
+          deps=[n.removesuffix('.so') for n in re.findall(r'\(NEEDED\).*?\[(.*?)\]',refdyn)]
+          assert set(deps)==set(shared+['libc++','libc','libm','libdl'])
           out=E/'libhidl-gen-utils.so'
           report['link']=run([cc,'-shared','-nostdlib','-Wl,-soname,libhidl-gen-utils.so,--no-undefined,-z,relro,-z,now,-z,noexecstack',
-              C/'crtbegin_so.c.o',C/'crtbrand.S.o',*objs,builtins,'-Wl,--exclude-libs,'+builtins.name,
+              '-Wl,--version-script='+str(exportmap)+',--no-undefined-version',C/'crtbegin_so.c.o',C/'crtbrand.S.o',*objs,builtins,'-Wl,--exclude-libs,'+builtins.name,
               '-Wl,--no-as-needed',*[F/(n+'.so') for n in deps],'-Wl,-rpath-link,'+str(F),C/'crtend_so.S.o','-o',out],'link.log');save()
           assert report['link']==0
           def elf(p):
