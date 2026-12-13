@@ -30,6 +30,7 @@ inc=[
  T/"frameworks-av/include",T/"frameworks-av/media/libstagefright/include",T/"frameworks-av/media/libstagefright/foundation/include",
  T/"frameworks-av/media/libmedia/include",T/"frameworks-av/media/libaudioclient/include",T/"system-media/camera/include",
  T/"system-media/audio/include",T/"speex/include",T/"libhidl/base/include",T/"libhidl/transport/include",
+ T/"libhidl/transport/token/1.0/utils/include",
  T/"libhwbinder/include",T/"libhardware/include",T/"system-core/include",T/"system-core/base/include",
  T/"system-core/libutils/include",T/"system-core/libcutils/include",T/"system-core/liblog/include",
  T/"system-core/libsystem/include",T/"system-core/libvndksupport/include",T/"system-core/libsync/include",
@@ -38,7 +39,7 @@ inc=[
 baseflags=["-O2","-g0","-fPIC","-march=armv8-a","-mno-outline-atomics","-fcommon","-ffunction-sections","-fdata-sections",
  "-D_GNU_SOURCE","-DPLATFORM_SDK_VERSION=26","-D__STDC_CONSTANT_MACROS","-D__STDC_FORMAT_MACROS","-D__STDC_LIMIT_MACROS",
  "-ffile-prefix-map="+str(T)+"=/apkc/aosp","-Wno-error","-nostdinc++","-fno-rtti","-fno-exceptions",
- "-U__ANDROID_API__","-D__ANDROID_API__=10000"]+["-I"+str(x) for x in inc]
+ "-U__ANDROID_API__","-D__ANDROID_API__=10000","-I"+str(T/"libcxx/include"),"-include","atomic","-include","memory","-include","cmath"]+["-I"+str(x) for x in inc if x!=T/"libcxx/include"]
 def run(cmd,log):
  p=subprocess.run(list(map(str,cmd)),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
  log.write_text(shlex.join(list(map(str,cmd)))+"\n"+p.stdout);return p.returncode
