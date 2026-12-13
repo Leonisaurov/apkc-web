@@ -199,10 +199,15 @@ jobs:
               adb('push',AOSP,D+'/hwservicemanager')
               assert adb('shell','sha256sum',D+'/hwservicemanager').split()[0]==expected
               stage='install-source-manager'
-              # Overwrite bytes in existing inode to retain the original mode/owner/label.
+              # Replace atomically on the disposable guest filesystem; retain original metadata.
               # The old binary is backed up inside the disposable guest only.
               adb('shell','cp','-p',path,D+'/original-manager')
-              adb('shell',f'cat {D}/hwservicemanager > {path} && restorecon {path} && sync')
+              # Running executable has ETXTBSY. Stage a separate inode on the same filesystem,
+              # preserve ownership/mode and set the correct label before reboot.
+              staged=path+'.apkc-new'
+              adb('shell',f'cp {D}/hwservicemanager {staged} && chown 0:2000 {staged} && chmod 755 {staged}')
+              assert adb('shell','sha256sum',staged).split()[0]==expected
+              adb('shell',f'mv -f {staged} {path} && restorecon {path} && sync')
               assert adb('shell','sha256sum',path).split()[0]==expected
               after=adb('shell','ls','-lZ',path);save('manager-after.txt',after)
               before_fields=before.split();after_fields=after.split()
