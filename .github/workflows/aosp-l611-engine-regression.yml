@@ -1,0 +1,108 @@
+name: AOSP L6.11 isolated engine regression on exact source profile
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l611-engine-regression.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [go, wasm]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l611-directory-egl
+          run-id: 49170173146
+          github-token: ${{ github.token }}
+          path: directory
+      - uses: actions/download-artifact@v4
+        with:
+          name: l610-source-libdl-guest
+          run-id: 49167960421
+          github-token: ${{ github.token }}
+          path: libdl
+      - uses: actions/download-artifact@v4
+        with:
+          name: l610-browser-profile
+          run-id: 49167781838
+          github-token: ${{ github.token }}
+          path: profile
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 12b88fa8ad8eaaab12711176ef8b8f8026aa1978
+          path: engine
+          persist-credentials: false
+      - name: Verify and apply isolated patch, retain all existing nativearm64 tests
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence
+          E="$PWD/evidence"
+          export APKC_L2_PROFILES="$E"
+          git -C engine rev-parse HEAD > "$E/engine.sha"
+          echo "c877d05eb82aa258e6d503978eaa49ee9ac319daa6a340794bff049599cbfb5b  directory/isolated-engine.patch" | sha256sum -c -
+          echo "c9cb417f610a2df46a4ecd968924cfa5173a3026a86193ca3eef81327e54b61f  directory/integrated.zip" | sha256sum -c -
+          cmp directory/integrated.zip libdl/integrated.zip
+          cmp directory/integrated.zip profile/integrated.zip
+          cp directory/integrated.zip directory/isolated-engine.patch libdl/libl610dlprobe.so profile/libl2probe.so "$E/"
+          git -C engine apply --check "$E/isolated-engine.patch"
+          git -C engine apply "$E/isolated-engine.patch"
+          cp tools/aosp-runtime-l6-9/source-directory-test.go.txt engine/apkc/nativearm64/l611_source_directory_test.go
+          cp tools/aosp-runtime-l6-9/source-libdl-test.go.txt engine/apkc/nativearm64/l610_source_libdl_test.go
+          cp tools/aosp-runtime-l6-9/bfxil-test.go.txt engine/apkc/nativearm64/l69_bfxil_test.go
+          cp tools/aosp-runtime-l6-9/bfm-grid-test.go.txt engine/apkc/nativearm64/l610_bfm_grid_test.go
+          python3 - <<'PY'
+          import pathlib
+          s=pathlib.Path('tools/aosp-runtime-l4-3/core-engine-test.go.txt').read_text()
+          old='[]string{"original","candidate","source-core"}'
+          assert s.count(old)==1
+          s=s.replace(old,'[]string{"integrated"}').replace('TestL2AOSPZlib','TestL611IntegratedZlib')
+          pathlib.Path('engine/apkc/nativearm64/l611_integrated_zlib_test.go').write_text(s)
+          PY
+          mode='${{ matrix.mode }}'
+          if [ "$mode" = wasm ]; then
+            export GOOS=js GOARCH=wasm CGO_ENABLED=0
+            runner=(-exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec")
+          else
+            runner=()
+          fi
+          # Use Go's test selection skip only for the explicit missing-driver test.
+          # It is separately executed with a strict failing EGL gate, never counted as PASS.
+          set +e
+          (cd engine/apkc; go test "${runner[@]}" -timeout=16m -count=1 -json -skip '^TestL611EGLDriverFrontier$' ./nativearm64) > "$E/tests.jsonl" 2>"$E/tests.stderr"
+          echo $? > "$E/tests.exit"
+          set -e
+          python3 - <<'PY'
+          import pathlib,json,collections
+          e=pathlib.Path('evidence')
+          events=[]
+          for line in (e/'tests.jsonl').read_text().splitlines():
+              try: events.append(json.loads(line))
+              except ValueError: pass
+          finals={v['Test']:v['Action'] for v in events if v.get('Test') and v.get('Action') in ('pass','fail','skip')}
+          top={k:v for k,v in finals.items() if '/' not in k}
+          required=['TestL611SourceDirectory','TestL610SourceLibdl','TestL69BFXILDictionaryByte','TestL610BFMGrid','TestL611IntegratedZlib']
+          r={'mode':'${{ matrix.mode }}','exit':int((e/'tests.exit').read_text()),'all_events':dict(collections.Counter(finals.values())),
+             'top_level':dict(collections.Counter(top.values())),'required':{k:top.get(k,'NOT_RUN') for k in required},
+             'failed':[k for k,v in finals.items() if v=='fail'],'skipped':[k for k,v in top.items() if v=='skip'],
+             'excluded':'TestL611EGLDriverFrontier: known missing real vendor driver; separately fails'}
+          (e/'regression.json').write_text(json.dumps(r,indent=2))
+          print(json.dumps(r,indent=2))
+          assert r['exit']==0 and not r['failed'] and all(v=='pass' for v in r['required'].values())
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l611-engine-regression-${{ matrix.mode }}
+          path: evidence/
