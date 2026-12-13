@@ -157,17 +157,9 @@ jobs:
           cp tools/aosp-runtime-l6-9/bfxil-test.go.txt "$engine/apkc/nativearm64/l69_bfxil_test.go"
           sha256sum "$E/isolated-bfxil.patch" > "$E/isolated-bfxil.sha256"
           set +e
-          (cd "$engine/apkc"; go test -count=1 -v -run '^(TestL69BFXILDictionaryByte|TestL69ZlibTrace|TestL2AOSPZlib)        if: always()
-        with:
-          name: l69-zlib-trace
-          path: evidence/
- ./nativearm64) > "$E/patched-go.log" 2>&1
+          (cd "$engine/apkc"; go test -count=1 -v -run '^(TestL69BFXILDictionaryByte|TestL69ZlibTrace|TestL2AOSPZlib)$' ./nativearm64) > "$E/patched-go.log" 2>&1
           echo $? > "$E/patched-go.exit"
-          (cd "$engine/apkc"; GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestL69BFXILDictionaryByte|TestL69ZlibTrace|TestL2AOSPZlib)        if: always()
-        with:
-          name: l69-zlib-trace
-          path: evidence/
- ./nativearm64) > "$E/patched-wasm.log" 2>&1
+          (cd "$engine/apkc"; GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestL69BFXILDictionaryByte|TestL69ZlibTrace|TestL2AOSPZlib)$' ./nativearm64) > "$E/patched-wasm.log" 2>&1
           echo $? > "$E/patched-wasm.exit"
           set -e
           python3 - "$E" <<'PY'
