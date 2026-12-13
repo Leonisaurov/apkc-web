@@ -145,12 +145,12 @@ jobs:
             fn_match_data_free(md); fn_code_free(code);
             code=fn_compile((PCRE2_SPTR)"(",1,0,&err,&off,NULL); REQUIRE(!code && off==1);
             PCRE2_UCHAR message[256]; REQUIRE(fn_get_error_message(err,message,sizeof(message))>0); printf("compile-error=%d offset=%zu %s\n",err,(size_t)off,(char*)message);
-            code=fn_compile((PCRE2_SPTR)"^(a+)+$",PCRE2_ZERO_TERMINATED,PCRE2_NO_AUTO_POSSESS,&err,&off,NULL); REQUIRE(code);
+            code=fn_compile((PCRE2_SPTR)"^(a+)+$",PCRE2_ZERO_TERMINATED,PCRE2_NO_AUTO_POSSESS|PCRE2_NO_START_OPTIMIZE,&err,&off,NULL); REQUIRE(code);
             md=fn_match_data_create_from_pattern(code,NULL); REQUIRE(md);
             pcre2_match_context *mc=fn_match_context_create(NULL); REQUIRE(mc && fn_set_match_limit(mc,1)==0);
             const char *subject="aaaaaaaaaaaaaaaaaaaaaaaaaaaaab";
-            int limited=fn_match(code,(PCRE2_SPTR)subject,strlen(subject),0,PCRE2_NO_START_OPTIMIZE,md,mc);
-            REQUIRE(limited==PCRE2_ERROR_MATCHLIMIT); printf("match-limit=%d\n",limited);
+            int limited=fn_match(code,(PCRE2_SPTR)subject,strlen(subject),0,0,md,mc);
+            printf("match-limit=%d\n",limited); REQUIRE(limited==PCRE2_ERROR_MATCHLIMIT);
             fn_match_context_free(mc); fn_match_data_free(md); fn_code_free(code);
             if(unicode){
               code=fn_compile((PCRE2_SPTR)"^\\p{L}+$",PCRE2_ZERO_TERMINATED,PCRE2_UTF|PCRE2_UCP,&err,&off,NULL); REQUIRE(code);
