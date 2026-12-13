@@ -44,6 +44,36 @@ func (c *CPU) execSIMDImmediateLogic(w uint32, rd int) (bool, error) {
 // Integer lane arithmetic and comparisons. The encoding mask excludes scalar,
 // widening and saturating instructions, whose semantics are different.
 func (c *CPU) execSIMDInteger(w uint32, rd, rn, rm int) (bool, error) {
+	// SLI/SRI preserve the untouched bits of each destination lane.
+	// Scalar D and vector arrangements share the immh:immb lane encoding.
+	formInsert := w & 0xbf80fc00
+	scalarInsert := w & 0xff80fc00
+	if formInsert == 0x2f005400 || formInsert == 0x2f004400 || scalarInsert == 0x7f005400 || scalarInsert == 0x7f004400 {
+		imm := int((w >> 16) & 127)
+		if imm < 8 { return true,fmt.Errorf("reserved SIMD insert immediate") }
+		width := 1 << (bits.Len32(uint32(imm >> 3))-1)
+		laneBits := width*8
+		n := 8
+		if w&(1<<30)!=0 {n=16}
+		scalar := w&(1<<28)!=0
+		if scalar {if width!=8{return true,fmt.Errorf("reserved scalar shift insert")};n=8}
+		if !scalar && width==8 && n==8{return true,fmt.Errorf("reserved vector shift insert")}
+		left := w&0x1000!=0
+		shift := 2*laneBits-imm
+		if left {shift=imm-laneBits}
+		old,src:=c.V[rd],c.V[rn]
+		var out Vector
+		for off:=0;off<n;off+=width{
+			d,v:=readVectorLane(old,off,width),readVectorLane(src,off,width)
+			var preserved uint64
+			if left { preserved=(uint64(1)<<uint(shift))-1;v<<=uint(shift) } else {
+				preserved=bitRangeMask(laneBits)&^bitRangeMask(laneBits-shift);v>>=uint(shift)
+			}
+			writeVectorLane(&out,off,width,d&preserved|v)
+		}
+		c.V[rd]=out
+		return true,nil
+	}
 	// USHR/SSHR immediate, including full-lane shifts. Q=0 clears upper half.
 	// The immediate field is twice the element width minus the shift amount.
 	if w&0x9f80fc00 == 0x0f000400 && w&0x00780000 != 0 {
