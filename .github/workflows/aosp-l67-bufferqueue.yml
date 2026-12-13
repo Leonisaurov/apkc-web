@@ -553,7 +553,9 @@ jobs:
               r=abi[name]; assert r["sdk_exports"]==count,(name,r)
               assert r["missing_functional"]==[] and r["extra_functional"]==[],(name,r)
               assert rows[name]["functional"]=="PASS" and rows[name]["abi_pass"]
-              print(name,"SDK functional exports preserved",count,"no extra public exports","metadata missing",r["missing_metadata"])
+              assert r["candidate_exports"]==count,(name,r)
+              assert set(r["metadata_excluded_from_map"])=={"__bss_start","_edata","_end"},(name,r)
+              print(name,"SDK functional exports preserved",count,"no extra public exports","metadata excluded from map",r["metadata_excluded_from_map"])
           print("EGL/GLES allowlist audit PASS; required helper imports resolved by strict --no-undefined link")
           PY
       - name: Re-link NativeBridge with the exact SDK dependency order
@@ -563,6 +565,16 @@ jobs:
           set -euxo pipefail
           cp tools/aosp-runtime-l6-6e/relink_nativebridge.py "$E/"
           python3 tools/aosp-runtime-l6-6e/relink_nativebridge.py
+      - name: Compile actual generated media and BufferQueue HIDL from Oreo
+        if: always()
+        shell: bash
+        run: |
+          set -euxo pipefail
+          export HIDL_GENERATED="$GITHUB_WORKSPACE/hidl-verified-l67/generated"
+          test "$(cat "$HIDL_GENERATED/../status")" = PASS
+          (cd "$HIDL_GENERATED"; sha256sum -c ../generated.sha256)
+          cp tools/aosp-runtime-l6-7/build_hidl_media.py "$E/"
+          python3 tools/aosp-runtime-l6-7/build_hidl_media.py
       - name: Compare real geometry window ABI ETC1 and no-context EGL
         if: always()
         shell: bash

@@ -31,7 +31,12 @@ deps=["liblog","libc++","libdl","libc","libm"]
 orig_needed=re.findall(r'\(NEEDED\).*?\[(.*?)\]',subprocess.check_output(["readelf","-dW",A/"libnativebridge.so"],text=True))
 assert orig_needed==[x+".so" for x in deps],orig_needed
 out=E/"libnativebridge.so"
-link=[CXX,"-shared","-nostdlib","-Wl,-soname,libnativebridge.so,--no-undefined,-z,relro,-z,now,-z,noexecstack,--error-limit=0",*begin,obj,builtins,"-Wl,--exclude-libs,"+builtins.name,"-Wl,--no-as-needed",*[F/(x+".so") for x in deps],"-Wl,-rpath-link,"+str(F),*end,"-o",out]
+# Keep the exact object and hide only the weak JNI inline helper absent in Oreo.
+# The strict post-link comparison below still rejects every missing/extra export.
+private_jni="_ZN7_JNIEnv20CallStaticVoidMethodEP7_jclassP10_jmethodIDz"
+visibility=E/"nativebridge.map"
+visibility.write_text("{ local: "+private_jni+"; };\n")
+link=[CXX,"-shared","-nostdlib","-Wl,-soname,libnativebridge.so,--no-undefined,-z,relro,-z,now,-z,noexecstack,--error-limit=0","-Wl,--version-script="+str(visibility),*begin,obj,builtins,"-Wl,--exclude-libs,"+builtins.name,"-Wl,--no-as-needed",*[F/(x+".so") for x in deps],"-Wl,-rpath-link,"+str(F),*end,"-o",out]
 assert run(link,E/"link.log")==0
 candidate_needed=re.findall(r'\(NEEDED\).*?\[(.*?)\]',subprocess.check_output(["readelf","-dW",out],text=True))
 assert candidate_needed==orig_needed,{"original":orig_needed,"candidate":candidate_needed}
@@ -43,6 +48,12 @@ def dyn(path):
  return defs
 sdk=dyn(A/"libnativebridge.so");candidate=dyn(out);metadata={"__bss_start","_edata","_end"}
 missing=sorted(sdk-candidate-metadata);extra=sorted(candidate-sdk)
+(E/"sdk.elf.txt").write_text(subprocess.check_output(["readelf","-h","-dW","-rW","--dyn-syms","--version-info",A/"libnativebridge.so"],text=True))
+(E/"candidate.elf.txt").write_text(subprocess.check_output(["readelf","-h","-dW","-rW","--dyn-syms","--version-info",out],text=True))
+full_symbols=subprocess.check_output(["readelf","-sW",out],text=True)
+(E/"candidate.symbols.txt").write_text(full_symbols)
+assert private_jni not in sdk and private_jni not in candidate
+assert any(private_jni in line and re.search(r'\bLOCAL\b',line) for line in full_symbols.splitlines()), "JNI helper was not retained privately"
 assert not missing and not extra,{"missing":missing,"extra":extra}
 # Preserve a private candidate dependency root; do not overwrite F or the SDK root.
 libdir=E/"candidate-lib64";libdir.mkdir(exist_ok=True)
@@ -59,7 +70,7 @@ int main(void){
  void*h=dlopen("libnativebridge.so",RTLD_NOW|RTLD_LOCAL);if(!h){fprintf(stderr,"dlopen: %s\n",dlerror());return 2;}
  bool0 init=(bool0)dlsym(h,"_ZN7android23NativeBridgeInitializedEv");
  bool0 avail=(bool0)dlsym(h,"_ZN7android21NativeBridgeAvailableEv");
- int0 ver=(int0)dlsym(h,"_ZN7android23NativeBridgeGetVersionEv");
+ int0 ver=(int0)dlsym(h,"_ZN7android22NativeBridgeGetVersionEv");
  namefn name=(namefn)dlsym(h,"_ZN7android26NativeBridgeNameAcceptableEPKc");
  if(!init||!avail||!ver||!name)return 3;
  Dl_info info;if(!dladdr((void*)init,&info)||!info.dli_fname)return 4;
@@ -78,5 +89,5 @@ assert runs=={"sdk":0,"candidate":0},runs
 assert sdkout.replace(str(O).encode(),b"<LIB>")==candout.replace(str(libdir).encode(),b"<LIB>"),(sdkout,candout)
 trace=(E/"candidate.strace").read_text()
 assert str(O)+"/" not in trace
-result={"source_commit":subprocess.check_output(["git","-C",str(S),"rev-parse","HEAD"],text=True).strip(),"source_sha256":source_sha,"object_sha256":obj_sha,"object_matches_previous_build":True,"sdk_needed":orig_needed,"candidate_needed":candidate_needed,"needed_order_exact":True,"sdk_function_exports":len(sdk-metadata),"candidate_function_exports":len(candidate-metadata),"missing_function_exports":missing,"extra_function_exports":extra,"sdk_metadata_symbols":sorted(sdk&metadata),"candidate_metadata_symbols":sorted(candidate&metadata),"sdk_load_exit":runs["sdk"],"candidate_load_exit":runs["candidate"],"oracle_outputs_equal":True,"candidate_used_sdk_library_fallback":False,"bytes":out.stat().st_size,"sha256":hashlib.sha256(out.read_bytes()).hexdigest(),"functional_test":"NativeBridgeInitialized/Available/GetVersion/NameAcceptable + RTLD_NOW/dlclose","binder_ipc":"NOT_TESTED"}
+result={"source_commit":subprocess.check_output(["git","-C",str(S),"rev-parse","HEAD"],text=True).strip(),"source_sha256":source_sha,"object_sha256":obj_sha,"object_matches_previous_build":True,"sdk_needed":orig_needed,"candidate_needed":candidate_needed,"needed_order_exact":True,"localized_jni_helper":private_jni,"sdk_function_exports":len(sdk-metadata),"candidate_function_exports":len(candidate-metadata),"missing_function_exports":missing,"extra_function_exports":extra,"sdk_metadata_symbols":sorted(sdk&metadata),"candidate_metadata_symbols":sorted(candidate&metadata),"sdk_load_exit":runs["sdk"],"candidate_load_exit":runs["candidate"],"oracle_outputs_equal":True,"candidate_used_sdk_library_fallback":False,"bytes":out.stat().st_size,"sha256":hashlib.sha256(out.read_bytes()).hexdigest(),"functional_test":"NativeBridgeInitialized/Available/GetVersion/NameAcceptable + RTLD_NOW/dlclose","binder_ipc":"NOT_TESTED"}
 (E/"results.json").write_text(json.dumps(result,indent=2));print(json.dumps(result,indent=2))

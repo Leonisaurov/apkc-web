@@ -138,6 +138,17 @@ for r in results:
         r["provider_path_seen"]=str(F/(name+".so")) in trace
         r["local"]="PASS" if r["original"]==r["candidate"]==0 and same and r["provider_path_seen"] and str(O)+"/" not in trace else "FAIL"
         if name=="libbinder":
+            # A blocked oracle is not a passing transaction or a local success.
+            ot=(d/"original.stderr").read_text()
+            ct=(d/"candidate.stderr").read_text()
+            def missing_binder(t):
+                return bool(re.search(r'openat\([^\n]*"/dev/binder"[^\n]*errno=2\b',t)) and "Binder driver could not be opened" in t
+            r["binder_device_exists"]=pathlib.Path("/dev/binder").exists()
+            r["original_provider_path_seen"]=str(O/(name+".so")) in ot
+            if (r["original"]!=0 and r["candidate"]!=0 and not r["binder_device_exists"]
+                and r["original_provider_path_seen"] and r["provider_path_seen"]
+                and str(O)+"/" not in ct and missing_binder(ot) and missing_binder(ct)):
+                r["local"]="BLOCKED_KERNEL_DEVICE"
             # Keep the actual BBinder transaction as an independent diagnostic.
             # A missing kernel device blocks the operation; never treat abort as a functional pass.
             transaction={}
@@ -151,11 +162,12 @@ for r in results:
             same=(d/"original.transaction.stdout").read_bytes()==(d/"candidate.transaction.stdout").read_bytes()
             if transaction["original"]==transaction["candidate"]==0 and same and nofallback:
                 transaction["status"]="PASS"
-            elif transaction["original"]!=0 and transaction["candidate"]!=0 and nofallback and all("Binder driver could not be opened" in t and "/dev/binder" in t for t in (ot,ct)):
+            elif transaction["original"]!=0 and transaction["candidate"]!=0 and nofallback and not r["binder_device_exists"] and str(O/(name+".so")) in ot and all(missing_binder(t) for t in (ot,ct)):
                 transaction["status"]="BLOCKED_KERNEL_DEVICE"
             else:
                 transaction["status"]="FAIL"
             r["bbinder_transaction"]=transaction
     (E/"build-results.json").write_text(json.dumps(results,indent=2))
+    print(name,"compile",r["compiled"],"/",r["expected"],"link",r["link"],"local",r["local"],"transaction",r.get("bbinder_transaction",{}).get("status","NOT_TESTED"),flush=True)
 if any(r["link"]!=0 or r["local"]!="PASS" or r.get("bbinder_transaction",{}).get("status")=="FAIL" for r in results):raise SystemExit(1)
 

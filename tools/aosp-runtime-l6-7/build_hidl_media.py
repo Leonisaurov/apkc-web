@@ -5,8 +5,10 @@ T=pathlib.Path(os.environ["T"]);E=pathlib.Path(os.environ["E"])/"hidl-media";E.m
 B=pathlib.Path(os.environ["B"]);N=pathlib.Path(os.environ["N"]);H=T/"libhidl";I=T/"hardware-interfaces"
 G=pathlib.Path(os.environ["HIDL_GENERATED"]);F=T/"free-root/system/lib64";O=T/"root/system/lib64";A=T/"api26/extracted/lib64"
 assert (G.parent/"status").read_text().strip()=="PASS"
+manifest=set()
 for line in (G.parent/"generated.sha256").read_text().splitlines():
  sha,p=line.split(maxsplit=1);p=p.lstrip("*").removeprefix("./")
+ assert p not in manifest,(p,"duplicate");manifest.add(p)
  assert hashlib.sha256((G/p).read_bytes()).hexdigest()==sha,(p,sha)
 CC=str(N/"aarch64-linux-android26-clang");CXX=CC+"++";C=pathlib.Path(os.environ["E"])/"crt-l64"
 assert json.loads((C/"results.json").read_text())[-1]["status"]=="PASS"
@@ -25,9 +27,14 @@ def module(bp,name):
   m=re.search(r'\bcc_library\s*\{\s*name:\s*"'+re.escape(name)+r'"\s*,',s)
  assert m,(bp,name)
  block=s[m.end():].split("\n}",1)[0]
- src=field(block,"srcs");shared=field(block,"shared_libs");static=field(block,"static_libs")
- assert src and len(src)==len(set(src)),(name,src)
- return src,shared,static
+ generators=field(block,"generated_sources")
+ assert generators==[name+"_genc++"],(name,generators)
+ gen=re.search(r'\bgenrule\s*\{\s*name:\s*"'+re.escape(generators[0])+r'"\s*,',s)
+ assert gen,(bp,generators)
+ outputs=field(s[gen.end():].split("\n}",1)[0],"out")
+ assert outputs and len(outputs)==len(set(outputs)) and all(p.endswith(".cpp") for p in outputs),(name,outputs)
+ assert set(outputs)<=manifest,(name,set(outputs)-manifest)
+ return outputs,field(block,"shared_libs"),field(block,"static_libs")
 deps_base=["libc++","libc","libcutils","libdl","libhidlbase","libhwbinder","liblog","libm","libutils","libhidltransport"]
 specs=[
  ("android.hidl.manager@1.0",H/"transport/manager/1.0/Android.bp"),
@@ -36,7 +43,7 @@ specs=[
 results=[]
 for name,bp in specs:
  d=E/name;d.mkdir(exist_ok=True);start=time.monotonic()
- src,shared,static=module(bp,name+"_genc++")
+ src,shared,static=module(bp,name)
  files=[G/x for x in src]
  missing_src=[str(x) for x in files if not x.is_file()]
  deps=list(dict.fromkeys(deps_base+shared))
@@ -45,7 +52,7 @@ for name,bp in specs:
  if name=="android.hardware.media@1.0":
   deps=list(dict.fromkeys(deps+["android.hardware.graphics.common@1.0"]))
  missing=[x for x in deps if not (F/(x+".so")).is_file()]
- static_missing=[x for x in static if not (F/(x+".a")).is_file() and not (F/(x+".so")).is_file()]
+ static_missing=[x for x in static if not (F/(x+".a")).is_file()]
  r={"name":name,"blueprint":str(bp),"source_files":src,"source_count":len(src),"shared_libs":shared,"static_libs":static,"dependencies":deps,"missing_generated_sources":missing_src,"missing_dependencies":missing,"missing_static_dependencies":static_missing,"compiled":0,"link":"SKIP","functional":"SKIP","ipc":"NOT_TESTED"}
  def one(item):
   i,p=item;out=d/(str(i)+".o");rc=run([CXX,*flags,"-include","atomic","-include","memory","-c",p,"-o",out],d/(str(i)+".log"));return {"source":str(p),"status":rc,"object":str(out)}
@@ -60,7 +67,12 @@ for name,bp in specs:
   if r["link"]==0:
    shutil.copyfile(out,F/out.name);shutil.copyfile(out,d/"candidate-copy.so")
    (d/"candidate.elf.txt").write_text(subprocess.check_output(["readelf","-h","-dW","-rW","--dyn-syms","--version-info",out],text=True))
-   (d/"original.elf.txt").write_text(subprocess.check_output(["readelf","-h","-dW","-rW","--dyn-syms","--version-info",O/out.name],text=True))
+   if (A/out.name).is_file() and not (O/out.name).is_file():
+    shutil.copyfile(A/out.name,O/out.name)
+   if (O/out.name).is_file():
+    (d/"original.elf.txt").write_text(subprocess.check_output(["readelf","-h","-dW","-rW","--dyn-syms","--version-info",O/out.name],text=True))
+   else:
+    r["oracle_missing"]=str(A/out.name)
    r["bytes"]=out.stat().st_size;r["sha256"]=hashlib.sha256(out.read_bytes()).hexdigest()
    r["functional"]="LINKED_NOT_YET_EXERCISED"
  r["seconds"]=time.monotonic()-start;results.append(r);(E/"results.json").write_text(json.dumps(results,indent=2));print(name,r["compiled"],r["source_count"],r["link"],"missing",missing,flush=True)
@@ -73,19 +85,21 @@ using namespace android::hidl::manager::V1_0;
 if(!provider((void*)&IServiceNotification::descriptor,argv[1]))return 3;
 puts(IServiceNotification::descriptor);
 '''),
-"android.hardware.media@1.0":(r'''#include <android/hardware/media/1.0/IResourceManagerService.h>
+"android.hardware.media@1.0":(r'''#include <android/hardware/media/1.0/types.h>
 using namespace android::hardware::media::V1_0;
-''',r'''if(strcmp(IResourceManagerService::descriptor,"android.hardware.media@1.0::IResourceManagerService"))return 2;
-if(!provider((void*)&IResourceManagerService::descriptor,argv[1]))return 3;
-puts(IResourceManagerService::descriptor);
+''',r'''Rect a{1,2,31,42},b=a,c{1,2,31,43};
+bool (*eq)(const Rect&,const Rect&)=&operator==;
+if(!eq(a,b)||eq(a,c))return 2;
+if(!provider((void*)eq,argv[1]))return 3;
+printf("Rect size=%zu align=%zu equal=%d different=%d\n",sizeof(Rect),alignof(Rect),eq(a,b),!eq(a,c));
 '''),
 "android.hardware.graphics.bufferqueue@1.0":(r'''#include <android/hardware/graphics/bufferqueue/1.0/IGraphicBufferProducer.h>
-#include <android/hardware/graphics/bufferqueue/1.0/IGraphicBufferConsumer.h>
+#include <android/hardware/graphics/bufferqueue/1.0/IProducerListener.h>
 using namespace android::hardware::graphics::bufferqueue::V1_0;
 ''',r'''if(strcmp(IGraphicBufferProducer::descriptor,"android.hardware.graphics.bufferqueue@1.0::IGraphicBufferProducer"))return 2;
-if(strcmp(IGraphicBufferConsumer::descriptor,"android.hardware.graphics.bufferqueue@1.0::IGraphicBufferConsumer"))return 3;
-if(!provider((void*)&IGraphicBufferProducer::descriptor,argv[1])||!provider((void*)&IGraphicBufferConsumer::descriptor,argv[1]))return 4;
-puts(IGraphicBufferProducer::descriptor);puts(IGraphicBufferConsumer::descriptor);
+if(strcmp(IProducerListener::descriptor,"android.hardware.graphics.bufferqueue@1.0::IProducerListener"))return 3;
+if(!provider((void*)&IGraphicBufferProducer::descriptor,argv[1])||!provider((void*)&IProducerListener::descriptor,argv[1]))return 4;
+puts(IGraphicBufferProducer::descriptor);puts(IProducerListener::descriptor);
 ''')}
 probe_common=r'''#include <dlfcn.h>
 #include <cstdio>
@@ -95,6 +109,8 @@ int main(int argc,char**argv){if(argc!=2)return 1;
 '''
 for r in results:
  if r["link"]!=0:continue
+ if r.get("oracle_missing"):
+  r["functional"]="ORACLE_MISSING";(E/"results.json").write_text(json.dumps(results,indent=2));continue
  name=r["name"];d=E/name;header,body=probes[name];p=d/"probe.cpp";p.write_text(header+probe_common+body+"\nreturn 0;}\n")
  libs=["-l:"+name+".so","-l:libc++.so","-l:libhidlbase.so","-l:libutils.so","-l:libhidltransport.so","-l:libhwbinder.so","-ldl"]
  for dep in r["dependencies"]:
@@ -102,7 +118,8 @@ for r in results:
   libs.append("-l:"+dep+".so")
  cmd=[CXX,*flags,p,"-L"+str(O),"-Wl,-rpath-link,"+str(O),*libs,"-o",d/"probe"]
  rc=run(cmd,d/"probe.link.log");r["probe_link"]=rc
- if rc!=0:r["functional"]="PROBE_LINK_FAILED";continue
+ if rc!=0:
+  r["functional"]="PROBE_LINK_FAILED";(E/"results.json").write_text(json.dumps(results,indent=2));continue
  runs={}
  for root,lib,label in [(T/"root",O,"original"),(T/"free-root",F,"candidate")]:
   with (d/(label+".stdout")).open("w") as so,(d/(label+".stderr")).open("w") as se:
@@ -110,7 +127,8 @@ for r in results:
  cand=(d/"candidate.stderr").read_text();origout=(d/"original.stdout").read_bytes();candout=(d/"candidate.stdout").read_bytes()
  r["original_exit"]=runs["original"];r["candidate_exit"]=runs["candidate"]
  r["provider_candidate"]="provider="+str(F)+"/"+name+".so" in cand
+ r["provider_original"]="provider="+str(O)+"/"+name+".so" in (d/"original.stderr").read_text()
  r["no_sdk_fallback"]=str(O)+"/" not in cand
- r["functional"]="PASS" if runs=={"original":0,"candidate":0} and origout==candout and r["provider_candidate"] and r["no_sdk_fallback"] else "FAIL"
+ r["functional"]="PASS" if runs=={"original":0,"candidate":0} and origout==candout and r["provider_original"] and r["provider_candidate"] and r["no_sdk_fallback"] else "FAIL"
  (E/"results.json").write_text(json.dumps(results,indent=2))
 if any(r["link"]!=0 or r["functional"]!="PASS" for r in results):raise SystemExit(1)
