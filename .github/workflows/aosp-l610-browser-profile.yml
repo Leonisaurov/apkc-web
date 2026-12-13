@@ -2,7 +2,7 @@ name: AOSP L6.10 browser-compatible system profile and isolated guest test
 on:
   push:
     branches: [chatgpt/aosp-runtime-l6-6]
-    paths: ['.github/workflows/aosp-l610-browser-profile.yml']
+    paths: ['.github/workflows/aosp-l610-browser-profile.yml','tools/nativeprofile/pack.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,13 +30,14 @@ jobs:
           set -euxo pipefail
           mkdir -p evidence
           (cd candidate; sha256sum -c SHA256SUMS)
-          python3 tools/nativeprofile/pack.py candidate/system/lib64 evidence/integrated.zip --source 'AOSP Oreo reconstructed candidate L6.10d; no SDK services or drivers' --inventory evidence/inventory.json --root libc.so --root libm.so --root libdl.so --root ld-android.so --root liblog.so --root libz.so --root libEGL.so --root libGLESv1_CM.so --root libGLESv2.so --root libGLESv3.so --root libnativewindow.so
+          python3 tools/nativeprofile/pack.py --oreo-source-linker-marker candidate/system/lib64 evidence/integrated.zip --source 'AOSP Oreo reconstructed candidate L6.10d; no SDK services or drivers' --inventory evidence/inventory.json --root libc.so --root libm.so --root libdl.so --root ld-android.so --root liblog.so --root libz.so --root libEGL.so --root libGLESv1_CM.so --root libGLESv2.so --root libGLESv3.so --root libnativewindow.so
           python3 - <<'PY'
           import hashlib,json,pathlib,zipfile
           e=pathlib.Path('evidence'); c=pathlib.Path('candidate')
           p=json.loads((e/'inventory.json').read_text())
           m=json.loads((c/'provenance/profile-manifest.json').read_text())
           assert p['apiLevel']==26 and p['abi']=='arm64-v8a' and not p['missing']
+          assert p['libraries']['ld-android.so']['kind']=='oreo-source-linker-marker-no-code'
           assert all(r['sha256']==m['libraries'][n]['sha256'] for n,r in p['libraries'].items())
           with zipfile.ZipFile(e/'integrated.zip') as z:
               a=json.loads(z.read('profile.json'))
@@ -45,6 +46,22 @@ jobs:
               assert z.testzip() is None
           (e/'profile-verification.json').write_text(json.dumps({'count':len(p['libraries']),'excluded_from_public_closure':sorted(set(m['libraries'])-set(p['libraries'])),'total_bytes':p['totalBytes'],'profile_sha256':hashlib.sha256((e/'integrated.zip').read_bytes()).hexdigest()},indent=2))
           PY
+          # Negative cases preserve rejection without the opt-in and after a one-byte change.
+          set +e
+          python3 tools/nativeprofile/pack.py candidate/system/lib64 /tmp/rejected.zip --source 'negative default' --inventory evidence/negative-default.json --root ld-android.so
+          rc=$?
+          set -e
+          test "$rc" != 0
+          test ! -e /tmp/rejected.zip
+          mkdir -p /tmp/bad-marker
+          cp candidate/system/lib64/ld-android.so /tmp/bad-marker/
+          printf X >> /tmp/bad-marker/ld-android.so
+          set +e
+          python3 tools/nativeprofile/pack.py --oreo-source-linker-marker /tmp/bad-marker /tmp/rejected.zip --source 'negative changed marker' --inventory evidence/negative-altered.json --root ld-android.so
+          rc=$?
+          set -e
+          test "$rc" != 0
+          test ! -e /tmp/rejected.zip
           cp bfm/libl2probe.so evidence/
           cp bfm/isolated-patch-result.json bfm/isolated-bfxil.patch evidence/
           printf '%s  %s\n' d6afe1fa7e09c32fdf684e3ce437fc2de5b1cc7736a6c31f44a5af794c5aad54 evidence/isolated-bfxil.patch | sha256sum -c -
