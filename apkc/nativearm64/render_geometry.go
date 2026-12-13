@@ -257,7 +257,7 @@ func (d *RenderDevice) callGeometry(c *CPU, name string) error {
 			return e
 		}
 		if x(2) > 0 {
-			d.dirty = true
+			d.markWindowDraw()
 		}
 		return nil
 	}

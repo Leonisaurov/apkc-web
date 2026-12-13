@@ -30,6 +30,7 @@ type RenderDevice struct {
 	backend       RenderBackend
 	generation    uint64
 	dirty, closed bool
+	readFramebuffer, drawFramebuffer uint32
 }
 
 func NewRenderDevice(surface *RenderSurface, backend RenderBackend) (*RenderDevice, error) {
@@ -49,7 +50,14 @@ func (d *RenderDevice) Present() error {
 		return fmt.Errorf("no guest draw since previous presentation")
 	}
 	s := d.surface.State()
-	pixels, err := d.backend.ReadRGBA(s.Width, s.Height)
+    var restore func() error
+    if d.readFramebuffer!=0 {
+        b,ok:=d.backend.(TargetRenderBackend);if !ok{return fmt.Errorf("read framebuffer backend missing")}
+        if e:=b.BindFramebuffer(0x8ca8,0);e!=nil{return e}
+        restore=func()error{return b.BindFramebuffer(0x8ca8,d.readFramebuffer)}
+    }
+    pixels,err:=d.backend.ReadRGBA(s.Width,s.Height)
+    if restore!=nil{if e:=restore();err==nil{err=e}}
 	if err != nil {
 		return err
 	}
@@ -110,7 +118,7 @@ func renderLibrary(symbol, name string) bool {
 	return strings.HasPrefix(symbol, "gl") && (name == "libGLESv2.so" || name == "libGLESv3.so")
 }
 func renderImport(name string) bool {
-	if renderGeometryImport(name) || renderIndexedImport(name) || nativeWindowImport(name) {
+	if renderGeometryImport(name) || renderIndexedImport(name) || renderTargetImport(name) || nativeWindowImport(name) {
 		return true
 	}
 	switch name {
@@ -175,6 +183,7 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 		return d.callGeometry(c, name)
 	}
 	if renderIndexedImport(name) {return d.callIndexed(c,name)}
+	if renderTargetImport(name){return d.callTarget(c,name)}
 	f := func(i int) float32 { return math.Float32frombits(binary.LittleEndian.Uint32(c.V[i][:4])) }
 	x := func(i int) int32 { return int32(c.X[i]) }
 	switch name {
@@ -224,7 +233,7 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 			return err
 		}
 		if c.X[0]&0x4000 != 0 {
-			d.dirty = true
+			d.markWindowDraw()
 		}
 		return nil
 	case "glScissor":

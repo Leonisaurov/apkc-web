@@ -57,12 +57,12 @@ func(d *RenderDevice)callIndexed(c *CPU,n string)error{
         // Require the backend to check that binding before interpreting any offset.
         var e error
         if n=="glDrawElements"{e=b.DrawElements(u(0),count,u(2),u(3))}else{e=b.DrawElementsInstanced(u(0),count,u(2),u(3),instances)}
-        if e==nil&&count>0&&instances>0{d.dirty=true};return e
+        if e==nil&&count>0&&instances>0{d.markWindowDraw()};return e
     case "glDrawArraysInstanced":
         first,count,instances:=x(1),x(2),x(3)
         if first<0||count<0||instances<0||uint64(count)*uint64(instances)>1<<20{return fmt.Errorf("invalid instanced draw range")}
         e:=b.DrawArraysInstanced(u(0),first,count,instances)
-        if e==nil&&count>0&&instances>0{d.dirty=true};return e
+        if e==nil&&count>0&&instances>0{d.markWindowDraw()};return e
     }
     return fmt.Errorf("unknown indexed draw %s",n)
 }

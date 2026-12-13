@@ -86,6 +86,15 @@ static unsigned lab_buffer_sub(LabEGL*g,unsigned t,intptr_t off,intptr_t n,const
 static unsigned lab_draw_elements(LabEGL*g,unsigned m,int n,unsigned k,unsigned off){int ebo=0;g->getIntegerv(0x8895,&ebo);if(!ebo)return 0x0502;void(*f)(unsigned,int,unsigned,const void*)=g->proc("glDrawElements");if(!f)return 0x0502;f(m,n,k,(const void*)(uintptr_t)off);return g->getError();}
 static unsigned lab_draw_arrays_inst(LabEGL*g,unsigned m,int f0,int n,int i){void(*f)(unsigned,int,int,int)=g->proc("glDrawArraysInstanced");if(!f)return 0x0502;f(m,f0,n,i);return g->getError();}
 static unsigned lab_draw_elements_inst(LabEGL*g,unsigned m,int n,unsigned k,unsigned off,int i){int ebo=0;g->getIntegerv(0x8895,&ebo);if(!ebo)return 0x0502;void(*f)(unsigned,int,unsigned,const void*,int)=g->proc("glDrawElementsInstanced");if(!f)return 0x0502;f(m,n,k,(const void*)(uintptr_t)off,i);return g->getError();}
+static unsigned lab_gen_texture(LabEGL*g,unsigned*id){void(*f)(int,unsigned*)=g->proc("glGenTextures");if(!f)return 0x0502;f(1,id);return g->getError();}
+static unsigned lab_del_texture(LabEGL*g,unsigned id){void(*f)(int,const unsigned*)=g->proc("glDeleteTextures");if(!f)return 0x0502;f(1,&id);return g->getError();}
+static unsigned lab_gen_fbo(LabEGL*g,unsigned*id){void(*f)(int,unsigned*)=g->proc("glGenFramebuffers");if(!f)return 0x0502;f(1,id);return g->getError();}
+static unsigned lab_del_fbo(LabEGL*g,unsigned id){void(*f)(int,const unsigned*)=g->proc("glDeleteFramebuffers");if(!f)return 0x0502;f(1,&id);return g->getError();}
+static unsigned lab_tex_param(LabEGL*g,unsigned t,unsigned p,int v){void(*f)(unsigned,unsigned,int)=g->proc("glTexParameteri");if(!f)return 0x0502;f(t,p,v);return g->getError();}
+static unsigned lab_tex_storage(LabEGL*g,unsigned t,int l,unsigned internal,int w,int h){void(*f)(unsigned,int,unsigned,int,int)=g->proc("glTexStorage2D");if(!f)return 0x0502;f(t,l,internal,w,h);return g->getError();}
+static unsigned lab_fbo_attach(LabEGL*g,unsigned t,unsigned a,unsigned tt,unsigned id,int l){void(*f)(unsigned,unsigned,unsigned,unsigned,int)=g->proc("glFramebufferTexture2D");if(!f)return 0x0502;f(t,a,tt,id,l);return g->getError();}
+static unsigned lab_fbo_status(LabEGL*g,unsigned t,unsigned*out){unsigned(*f)(unsigned)=g->proc("glCheckFramebufferStatus");if(!f)return 0x0502;*out=f(t);return g->getError();}
+static unsigned lab_blit(LabEGL*g,int x0,int y0,int x1,int y1,int a0,int b0,int a1,int b1,unsigned m,unsigned filter){void(*f)(int,int,int,int,int,int,int,int,unsigned,unsigned)=g->proc("glBlitFramebuffer");if(!f)return 0x0502;f(x0,y0,x1,y1,a0,b0,a1,b1,m,filter);return g->getError();}
 */
 import "C"
 import (
@@ -296,3 +305,16 @@ func(b *labEGLBackend) VertexAttribDivisor(i,d uint32)error{return b.two("glVert
 func(b *labEGLBackend) DrawElements(m uint32,n int32,k,o uint32)error{return labError(C.lab_draw_elements(b.g,C.uint(m),C.int(n),C.uint(k),C.uint(o)))}
 func(b *labEGLBackend) DrawArraysInstanced(m uint32,f,n,i int32)error{return labError(C.lab_draw_arrays_inst(b.g,C.uint(m),C.int(f),C.int(n),C.int(i)))}
 func(b *labEGLBackend) DrawElementsInstanced(m uint32,n int32,k,o uint32,i int32)error{return labError(C.lab_draw_elements_inst(b.g,C.uint(m),C.int(n),C.uint(k),C.uint(o),C.int(i)))}
+
+func(b *labEGLBackend) CreateTexture()(uint32,error){var id C.uint;e:=labError(C.lab_gen_texture(b.g,&id));return uint32(id),e}
+func(b *labEGLBackend) DeleteTexture(id uint32)error{return labError(C.lab_del_texture(b.g,C.uint(id)))}
+func(b *labEGLBackend) BindTexture(t,id uint32)error{return b.two("glBindTexture",t,id)}
+func(b *labEGLBackend) TexParameteri(t,p uint32,v int32)error{return labError(C.lab_tex_param(b.g,C.uint(t),C.uint(p),C.int(v)))}
+func(b *labEGLBackend) TexStorage2D(t uint32,l,internal,w,h int32)error{return labError(C.lab_tex_storage(b.g,C.uint(t),C.int(l),C.uint(internal),C.int(w),C.int(h)))}
+func(b *labEGLBackend) CreateFramebuffer()(uint32,error){var id C.uint;e:=labError(C.lab_gen_fbo(b.g,&id));return uint32(id),e}
+func(b *labEGLBackend) DeleteFramebuffer(id uint32)error{return labError(C.lab_del_fbo(b.g,C.uint(id)))}
+func(b *labEGLBackend) BindFramebuffer(t,id uint32)error{return b.two("glBindFramebuffer",t,id)}
+func(b *labEGLBackend) FramebufferTexture2D(t,a,tt,id uint32,l int32)error{return labError(C.lab_fbo_attach(b.g,C.uint(t),C.uint(a),C.uint(tt),C.uint(id),C.int(l)))}
+func(b *labEGLBackend) CheckFramebufferStatus(t uint32)(uint32,error){var v C.uint;e:=labError(C.lab_fbo_status(b.g,C.uint(t),&v));return uint32(v),e}
+func(b *labEGLBackend) ReadBuffer(v uint32)error{return b.one("glReadBuffer",v)}
+func(b *labEGLBackend) BlitFramebuffer(r [8]int32,m,f uint32)error{return labError(C.lab_blit(b.g,C.int(r[0]),C.int(r[1]),C.int(r[2]),C.int(r[3]),C.int(r[4]),C.int(r[5]),C.int(r[6]),C.int(r[7]),C.uint(m),C.uint(f)))}
