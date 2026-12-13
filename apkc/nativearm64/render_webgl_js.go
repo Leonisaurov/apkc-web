@@ -25,7 +25,7 @@ func NewWebGL2Backend(w, h int) (backend RenderBackend, err error) {
 		return nil, fmt.Errorf("OffscreenCanvas unavailable")
 	}
 	canvas := ctor.New(w, h)
-	gl := canvas.Call("getContext", "webgl2", map[string]any{"alpha": true, "antialias": false, "preserveDrawingBuffer": true})
+	gl := canvas.Call("getContext", "webgl2", map[string]any{"alpha": true, "depth": true, "stencil": true, "antialias": false, "preserveDrawingBuffer": true})
 	if gl.IsNull() || gl.IsUndefined() {
 		return nil, fmt.Errorf("WebGL2 context unavailable")
 	}

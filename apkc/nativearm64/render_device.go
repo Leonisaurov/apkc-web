@@ -149,7 +149,7 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 	switch name {
 	case "eglGetCurrentDisplay", "eglGetCurrentContext":
 		c.X[0] = 0
-		if d.valid() {
+		if d.valid() && !r.renderBindingSuspended {
 			if name == "eglGetCurrentDisplay" {
 				c.X[0] = renderDisplay
 			} else {
@@ -168,7 +168,7 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 		}
 		return nil
 	}
-	if !d.valid() {
+	if !d.valid() || r.renderBindingSuspended {
 		return fmt.Errorf("%s requires current attached graphics context", name)
 	}
 	if renderGeometryImport(name) {

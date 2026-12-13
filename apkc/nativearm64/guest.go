@@ -580,6 +580,7 @@ type GuestLibraryResolver func(name string) ([]byte, error)
 type Guest struct {
 	renderDevice          *RenderDevice
 	renderBridge          bool
+	renderBindingSuspended bool // EGL logical unbind; host context retains its resources
 	audioUnavailable      bool // explicitly selected no-device diagnostic
 	renderStrings         map[uint32]uint64
 	nativeWindows         map[uint64]*guestNativeWindow

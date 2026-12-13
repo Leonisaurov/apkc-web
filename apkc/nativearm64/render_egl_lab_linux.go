@@ -48,7 +48,7 @@ static LabEGL *lab_open(int w,int h) {
  g->makeCurrent=dlsym(g->lib,"eglMakeCurrent");g->destroyContext=dlsym(g->lib,"eglDestroyContext");g->destroySurface=dlsym(g->lib,"eglDestroySurface");g->terminate=dlsym(g->lib,"eglTerminate");
  if(!getPlatform||!initialize||!bindAPI||!choose||!createContext||!createSurface||!g->makeCurrent||!g->destroyContext||!g->destroySurface||!g->terminate)goto fail;
  g->display=getPlatform(0x31DD,0,0);if(!g->display||!initialize(g->display,0,0)||!bindAPI(0x30A0))goto fail;
- int attrs[]={0x3033,1,0x3040,0x40,0x3024,8,0x3023,8,0x3022,8,0x3021,8,0x3038};
+ int attrs[]={0x3033,1,0x3040,0x40,0x3024,8,0x3023,8,0x3022,8,0x3021,8,0x3025,16,0x3026,8,0x3038};
  EGLHandle config=0;int n=0;if(!choose(g->display,attrs,&config,1,&n)||n<1)goto fail;
  int ctx[]={0x3098,3,0x3038};g->context=createContext(g->display,config,0,ctx);if(!g->context)goto fail;
  int size[]={0x3057,w,0x3056,h,0x3038};g->surface=createSurface(g->display,config,size);if(!g->surface||!g->makeCurrent(g->display,g->surface,g->surface,g->context))goto fail;
