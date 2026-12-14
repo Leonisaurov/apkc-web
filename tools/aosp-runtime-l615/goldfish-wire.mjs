@@ -14,6 +14,12 @@ const commands = new Map([
   [0x80f, ["clear", 4, "u"]],
   [0x88d, ["viewport", 16, "i"]],
   [0x83c, ["getError", 0, "q"]], // verified OP_glGetError, upstream generated gl2_enc.cpp
+  [10000, ["rcGetRendererVersion", 0, "rcu"]],
+  [10001, ["rcGetEGLVersion", 8, "rcmulti"]],
+  [10002, ["rcQueryEGLString", 12, "rcmulti"]],
+  [10004, ["rcGetNumConfigs", 4, "rcmulti"]],
+  [10005, ["rcGetConfigs", 8, "rcmulti"]],
+  [10006, ["rcChooseConfig", -1, "rcmulti"]],
   [10008, ["rcCreateContext",12,"rcu"]],
   [10009, ["rcDestroyContext",4,"u"]],
   [10010, ["rcCreateWindowSurface",12,"rcu"]],
@@ -37,7 +43,7 @@ export function reverseBits32(x) {
   return (((x & 0xaaaaaaaa) >>> 1) | ((x & 0x55555555) << 1)) >>> 0;
 }
 export class GoldfishWireDecoder {
-  #buffer = new Uint8Array(32);
+  #buffer = new Uint8Array(1056);
   #used = 0;
   #size = 0;
   #sequence = 0;
@@ -71,18 +77,21 @@ export class GoldfishWireDecoder {
     const def = commands.get(op);
     const validProfile = this.#profile === "gles1" ? op >= 0x400 && op < 0x800 :
       this.#profile === "gles2" ? op >= 0x800 && op < 0x1000 :
-      this.#profile === "opengles" ? (op >= 0x800 && op < 0x1000) || op === 10003 || op === 10028 || (op >= 10008 && op <= 10018) : op === 0x2722;
+      this.#profile === "opengles" ? (op >= 0x800 && op < 0x1000) || (op >= 10000 && op <= 10006) || op === 10028 || (op >= 10008 && op <= 10018) : op === 0x2722;
     if (!def || !validProfile) throw new Error("unsupported opcode " + op);
-    const expected = 8 + def[1] + (this.#version ? 8 : 0);
-    if (size !== expected || size > this.#buffer.length) throw new Error("invalid packet length");
+    const trailer = this.#version ? 8 : 0;
+    const expected = 8 + def[1] + trailer;
+    if (size > this.#buffer.length || (def[1] < 0 ?
+        size < 24 + trailer || (size - trailer) % 4 !== 0 : size !== expected)) throw new Error("invalid packet length");
     this.#size = size;
   }
   #dispatch() {
     const v = new DataView(this.#buffer.buffer, 0, this.#size);
     const op = v.getUint32(0, true);
-    const [wireName, payload, type] = commands.get(op);
+    const [wireName, fixedPayload, type] = commands.get(op);
     const name = this.#profile === "renderControl" && op === 10018 ? "postColorBuffer" : wireName;
     const checked = this.#version === 1;
+    const payload = fixedPayload < 0 ? this.#size - 8 - (checked ? 8 : 0) : fixedPayload;
     if (this.#version) {
       if (v.getUint32(8 + payload, true) !== reverseBits32(8 + payload) ||
           v.getUint32(12 + payload, true) !== this.#wireSequence) throw new Error("invalid checksum or sequence");
@@ -91,7 +100,40 @@ export class GoldfishWireDecoder {
     for (let i = 8; i < 8 + payload; i += 4) {
       args.push(type === "f" ? v.getFloat32(i, true) : type === "i" ? v.getInt32(i, true) : v.getUint32(i, true));
     }
-    if (type === "rcstr") {
+    if (type === "rcmulti") {
+      if (!this.#reply || typeof this.#sink[name] !== "function") throw Error("unimplemented host query " + name);
+      let outSize=0, result;
+      if(op===10001){
+        if(args[0]!==4||args[1]!==4)throw Error("invalid EGL version output sizes");
+        outSize=8;result=this.#sink[name]();
+      }else if(op===10004){
+        if(args[0]!==4)throw Error("invalid config count output size");
+        outSize=4;result=this.#sink[name]();
+      }else if(op===10002){
+        const [pname,n,n2]=args;
+        if(n!==n2||n>4096)throw Error("invalid EGL string output size");
+        const str=this.#sink[name](pname),out=new Uint8Array(n+4);
+        const bytes=str===null?null:new TextEncoder().encode(str+"\0");
+        if(bytes&&n>=bytes.length)out.set(bytes);
+        new DataView(out.buffer).setInt32(n,bytes?(n>=bytes.length?bytes.length:-bytes.length):0,true);
+        this.#sendReply(out);
+      }else if(op===10005){
+        const [n,n2]=args;
+        if(n!==n2||n>4096||n%4)throw Error("invalid configs output size");
+        outSize=n;result=this.#sink[name](n);
+      }else if(op===10006){
+        const n=args[0];
+        if(n>1024||n%4||payload!==16+n)throw Error("invalid choose config input size");
+        const i=1+n/4, n2=args[i],out=args[i+1],count=args[i+2];
+        if(n!==n2||count>1024||(out!==0&&out!==count*4))throw Error("invalid choose config output size");
+        outSize=out;result=this.#sink[name](args.slice(1,i),count,out);
+      }
+      if(op!==10002){
+        if(!Array.isArray(result)||result.length!==outSize/4+1||result.some(x=>!Number.isInteger(x)||x< -0x80000000||x>0xffffffff))throw Error("invalid host query reply");
+        const out=new Uint8Array(outSize+4),dv=new DataView(out.buffer);
+        result.forEach((x,i)=>dv.setUint32(i*4,x>>>0,true));this.#sendReply(out);
+      }
+    } else if (type === "rcstr") {
       // Only the implemented transport capability is advertised. Never claim
       // GLES extensions or full EGL support that this device does not supply.
       const [pname, outputSize, bufferSize] = args;
@@ -137,7 +179,7 @@ export class GoldfishWireDecoder {
     if (this.#version) this.#replySequence = (this.#replySequence + 1) >>> 0;
   }
   // A connection owns one decoder. Input may be arbitrarily fragmented or
-  // coalesced. Memory stays bounded by the largest supported packet (32 bytes).
+  // coalesced. Memory stays bounded by the largest supported packet (1056 bytes).
   push(bytes) {
     if (this.#failed || this.#finished) throw new Error("decoder closed");
     if (!(bytes instanceof Uint8Array)) return this.#die(new TypeError("Uint8Array required"));

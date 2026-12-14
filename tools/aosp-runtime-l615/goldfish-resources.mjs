@@ -2,10 +2,25 @@
 // Experimental single-config GLES2 backend. Each pipe owns its resources.
 // No context is created until an authentic rcCreateContext packet arrives.
 // WebGL has no cross-context sharing; reject it rather than fabricate success.
-export function createGoldfishResourceSession({createCanvas, present, config=0, maxDimension=1024, maxResources=8}={}) {
+export function createGoldfishResourceSession({createCanvas, present, config=0, maxDimension=1024, maxResources=8, diagnosticEGLVersion=null}={}) {
   if(typeof createCanvas!=="function"||typeof present!=="function"||
      !Number.isInteger(maxDimension)||maxDimension<1||maxDimension>2048||
      !Number.isInteger(maxResources)||maxResources<1||maxResources>16) throw Error("invalid resource options");
+  // These values describe the only implemented FBO format, not the SDK's
+  // advertised configurations. No native window, depth, stencil, sharing,
+  // multisampling, texture binding, or EGL conformance is claimed.
+  if(config!==0 || (diagnosticEGLVersion!==null && (diagnosticEGLVersion[0]!==1||diagnosticEGLVersion[1]!==3)))throw Error("unsupported diagnostic profile");
+  const attrs=new Map([
+    [0x3020,32],[0x3021,8],[0x3022,8],[0x3023,8],[0x3024,8],
+    [0x3025,0],[0x3026,0],[0x3027,0x3051],[0x3028,1],[0x3029,0],
+    [0x302a,maxDimension],[0x302b,maxDimension*maxDimension],[0x302c,maxDimension],
+    [0x302d,0],[0x302e,1],[0x302f,0x3038],[0x3031,0],[0x3032,0],
+    [0x3033,1],[0x3034,0x3038],[0x3035,0],[0x3036,0],[0x3037,0],
+    [0x3039,0],[0x303a,0],[0x303b,0],[0x303c,0],[0x303d,0],
+    [0x303e,0],[0x303f,0x308e],[0x3040,4],[0x3042,0]
+  ]);
+  const minimum=new Set([0x3020,0x3021,0x3022,0x3023,0x3024,0x3025,0x3026,0x3029,0x3031,0x3032,0x303d]);
+  const masks=new Set([0x3033,0x3040,0x3042]);
   const contexts=new Map(), surfaces=new Map(), colors=new Map();
   let next=1, current=null, closed=false;
   const alloc=()=>{if(next>0xffffffff)throw Error("handle exhausted");return next++};
@@ -45,6 +60,41 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
     if(id){const b=get(colors,id);if(b.refs===0&&!Array.from(surfaces.values()).some(x=>x.color===id))colors.delete(id)}
   }
   const sink={
+    rcGetRendererVersion(){return 1},
+    // This is an explicit lab negotiation target, never enabled by default.
+    rcGetEGLVersion(){return diagnosticEGLVersion?[1,3,1]:[0,0,0]},
+    rcQueryEGLString(name){
+      if(name===0x3053)return "APKC experimental WebGL2";
+      if(name===0x3055)return "";
+      if(name===0x3054)return diagnosticEGLVersion?"1.3 APKC experimental":null;
+      return null;
+    },
+    rcGetNumConfigs(){return [attrs.size,1]},
+    rcGetConfigs(n){
+      const packed=[...attrs.keys(),...attrs.values()],out=new Array(n/4).fill(0);
+      if(n<packed.length*4)return [...out,-packed.length*4];
+      out.splice(0,packed.length,...packed);return [...out,1];
+    },
+    rcChooseConfig(words,count,outBytes){
+      const out=new Array(outBytes/4).fill(0),fail=()=>[...out,-0x3004];
+      const wanted=new Map([[0x3033,4],[0x3040,1],[0x303f,0x308e]]);
+      if(words.length){
+        if(words.length%2!==1||words.at(-1)!==0x3038)return fail();
+        for(let i=0;i<words.length-1;i+=2){
+          if(!attrs.has(words[i])||words[i]===0x3038)return fail();
+          wanted.set(words[i],words[i+1]);
+        }
+      }
+      for(const [key,v] of wanted){
+        if(v===0xffffffff)continue;
+        const actual=attrs.get(key);
+        if(minimum.has(key)?actual<v:masks.has(key)?(actual&v)!==v:actual!==v)return [...out,0];
+      }
+      // The serialized EGLConfig is the zero-based row index, not EGL_CONFIG_ID.
+      // Count-only query does not return a handle.
+      if(out.length&&count>0)out[0]=config;
+      return [...out,out.length&&count===0?0:1];
+    },
     rcCreateContext(cfg,share,version){
       if(closed||cfg!==config||share!==0||version!==2||!room(contexts))return 0;
       const canvas=createCanvas();const gl=canvas?.getContext("webgl2",{alpha:true,depth:false,stencil:false,antialias:false,preserveDrawingBuffer:true});
