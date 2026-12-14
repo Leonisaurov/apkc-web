@@ -288,7 +288,10 @@ jobs:
               props['uname']=adb('shell','uname','-m'); save('device.json',json.dumps(props,indent=2))
               assert props['ro.build.version.sdk']=='26' and props['ro.product.cpu.abi']=='arm64-v8a' and props['uname']=='aarch64'
               assert 'SurfaceFlinger' in adb('shell','service','list',name='services.txt')
-              adb('shell','input','keyevent','82',check=False)
+              # HIDL enumeration is a shell/Binder operation and does not
+              # require an unlocked display. Do not gate it on input dispatch:
+              # the original API26 TCG guest can block there for minutes.
+              save('ui-preflight.txt','Skipped input keyevent: no UI dependency; HIDL readiness sampled independently.')
               stage='original-manager'
               D='/data/local/tmp/apkc-l610-manager'
               adb('shell','mkdir','-p',D)
