@@ -27,7 +27,7 @@ for f in (R/'RenderEngine').rglob('*'):
 cc=T/'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++'
 builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
 inc=[R,R/'RenderEngine',N/'include',N/'opengl/include',N/'libs/gui/include',N/'libs/gui',N/'libs/ui/include',N/'libs/nativewindow/include',N/'libs/nativebase/include',N/'libs/arect/include',N/'libs/math/include',N/'libs/binder/include',N/'libs/gralloc/types/include',G,H/'base/include',H/'transport/include',H/'transport/token/1.0/utils/include',I/'configstore/utils/include',T/'libhwbinder/include',S/'base/include',S/'include',S/'libutils/include',S/'liblog/include',S/'libcutils/include',S/'libsystem/include',S/'libsync/include',T/'hardware/include',B/'libc',B/'libc/include',B/'libc/arch-arm64/include',B/'libc/kernel/uapi',B/'libc/kernel/uapi/asm-arm64',B/'libc/kernel/android/uapi']
-flags=['-O2','-g0','-fPIC','-march=armv8-a','-mno-outline-atomics','-fcommon','-ffunction-sections','-fdata-sections','-D_GNU_SOURCE','-DPLATFORM_SDK_VERSION=26','-D__STDC_CONSTANT_MACROS','-D__STDC_FORMAT_MACROS','-D__STDC_LIMIT_MACROS','-Wno-error','-std=gnu++14','-nostdinc++','-fno-rtti','-fno-exceptions','-U__ANDROID_API__','-D__ANDROID_API__=10000','-I'+str(T/'libcxx/include'),'-include','atomic','-include','memory']+['-I'+str(x) for x in inc]
+flags=['-O2','-g0','-fPIC','-march=armv8-a','-mno-outline-atomics','-fcommon','-ffunction-sections','-fdata-sections','-D_GNU_SOURCE','-DPLATFORM_SDK_VERSION=26','-DGL_GLEXT_PROTOTYPES','-DEGL_EGLEXT_PROTOTYPES','-D__STDC_CONSTANT_MACROS','-D__STDC_FORMAT_MACROS','-D__STDC_LIMIT_MACROS','-Wno-error','-std=gnu++14','-nostdinc++','-fno-rtti','-fno-exceptions','-U__ANDROID_API__','-D__ANDROID_API__=10000','-I'+str(T/'libcxx/include'),'-include','atomic','-include','memory']+['-I'+str(x) for x in inc]
 def run(cmd,log):
     cmd=list(map(str,cmd));r=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
     log.write_text(shlex.join(cmd)+'\n'+r.stdout);return r.returncode
@@ -41,7 +41,19 @@ def save(): (E/'result.json').write_text(json.dumps(report,indent=2))
 save()
 for r in rows:print(r['source'],r['exit'],flush=True)
 # Audit full compositor dependencies even if some units fail.
-report['surfaceflinger_declared_shared_libs']=sorted(set(re.findall(r'(?<![\w.])(?:lib[A-Za-z0-9_.@+-]+|android\.hardware\.[A-Za-z0-9_.@+-]+)',spec)))
+# Parse only declared Makefile shared/static dependency lists; comments,
+# include paths and own module names are not library dependencies.
+blocks=re.findall(r'(?m)^LOCAL_(?:SHARED|STATIC|WHOLE_STATIC)_LIBRARIES\s*:?=\s*(.*(?:\\\n[^\n]*)*)',spec)
+# Join Makefile continuations before extracting each declared library token.
+flat=spec.replace('\\\n',' ')
+shared=set();static=set()
+for line in flat.splitlines():
+    m=re.match(r'^LOCAL_(SHARED|STATIC|WHOLE_STATIC)_LIBRARIES\s*:?=\s*(.*)$',line)
+    if not m:continue
+    names=[x for x in m.group(2).split() if re.fullmatch(r'(?:lib|android\.)[\w.@+-]+',x)]
+    (shared if m.group(1)=='SHARED' else static).update(names)
+report['surfaceflinger_declared_shared_libs']=sorted(shared)
+report['surfaceflinger_declared_static_libs']=sorted(static)
 report['missing_profile_providers']=[n for n in report['surfaceflinger_declared_shared_libs'] if not (F/(n+'.so')).exists()]
 save()
 if report['compiled']==len(rows):
