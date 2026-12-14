@@ -145,7 +145,8 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
     clearColor(...a){glNow().clearColor(...a)},
     clear(...a){glNow().clear(...a)},
     viewport(...a){glNow().viewport(...a)},
-    getError(){return glNow().getError()}
+    getError(){return glNow().getError()},
+    readPixels(x,y,w,h){const g=glNow(),s=current.surface;if(x<0||y<0||x+w>s.w||y+h>s.h)throw Error("pixel read outside surface");const data=new Uint8Array(w*h*4);g.readPixels(x,y,w,h,g.RGBA,g.UNSIGNED_BYTE,data);return data;}
   };
   return {sink,close(){if(closed)return;closed=true;current=null;
     for(const s of surfaces.values())releaseSurface(s);

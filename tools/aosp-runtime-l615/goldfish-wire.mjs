@@ -13,6 +13,7 @@ const commands = new Map([
   [0x810, ["clearColor", 16, "f"]],
   [0x80f, ["clear", 4, "u"]],
   [0x88d, ["viewport", 16, "i"]],
+  [2140, ["readPixels", 28, "pixels"]], // generated GLES2 glReadPixels
   [0x83c, ["getError", 0, "q"]], // verified OP_glGetError, upstream generated gl2_enc.cpp
   [10000, ["rcGetRendererVersion", 0, "rcu"]],
   [10001, ["rcGetEGLVersion", 8, "rcmulti"]],
@@ -101,7 +102,14 @@ export class GoldfishWireDecoder {
     for (let i = 8; i < 8 + payload; i += 4) {
       args.push(type === "f" ? v.getFloat32(i, true) : type === "i" ? v.getInt32(i, true) : v.getUint32(i, true));
     }
-    if (type === "rcmulti") {
+    if(type==="pixels"){
+      if(!this.#reply||typeof this.#sink[name]!=="function")throw Error("unimplemented pixel readback");
+      const [x,y,width,height,format,kind,n]=args;
+      if(width<1||height<1||width>1024||height>1024||format!==0x1908||kind!==0x1401||n!==width*height*4||n>65528)throw Error("unsupported pixel readback layout");
+      const data=this.#sink[name](x|0,y|0,width,height);
+      if(!(data instanceof Uint8Array)||data.length!==n)throw Error("invalid pixel readback");
+      this.#sendReply(data);
+    } else if (type === "rcmulti") {
       if (!this.#reply || typeof this.#sink[name] !== "function") throw Error("unimplemented host query " + name);
       let outSize=0, result;
       if(op===10001){
