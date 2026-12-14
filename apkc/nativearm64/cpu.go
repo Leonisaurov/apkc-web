@@ -734,13 +734,13 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	// vector decoders for scalar ALU, branches, and load/store instructions.
 	// SIMD structure/lane loads remain below in the load/store path.
 	if w&0x0e000000 == 0x0e000000 {
+		if handled, err := c.execSIMDModifiedImmediate(w, rd); handled {
+			return true, err
+		}
 		if handled, err := c.execSIMDCopy(w, rd, rn); handled {
 			return true, err
 		}
 		if handled, err := c.execSIMDPermute(w, op, rd, rn, rm); handled {
-			return true, err
-		}
-		if handled, err := c.execSIMDImmediateLogic(w, rd); handled {
 			return true, err
 		}
 		if handled, err := c.execSIMDWidenAddSub(w, rd, rn, rm); handled {
@@ -2406,30 +2406,6 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 		return true, nil
 	}
 	if op == "FMOV" {
-		if w&0x9f00fc00 == 0x0f00f400 { // AdvSIMD FMOV immediate, repeated float32 lane.
-			imm := (((w >> 16) & 7) << 5) | ((w >> 5) & 31)
-			if w&(1<<29) != 0 {
-				if w&(1<<30) == 0 {
-					return true, fmt.Errorf("reserved vector FMOV double arrangement")
-				}
-				value := expandFPImmediate64(imm)
-				var out Vector
-				writeVectorLane(&out, 0, 8, value)
-				writeVectorLane(&out, 8, 8, value)
-				c.V[rd] = out
-				return true, nil
-			}
-			bits := expandFPImmediate(imm)
-			c.V[rd] = Vector{}
-			lanes := 2
-			if w&(1<<30) != 0 {
-				lanes = 4
-			}
-			for lane := 0; lane < lanes; lane++ {
-				binary.LittleEndian.PutUint32(c.V[rd][lane*4:], bits)
-			}
-			return true, nil
-		}
 		if w&0xffe01fe0 == 0x1e201000 || w&0xffe01fe0 == 0x1e601000 { // FMOV scalar, immediate
 			imm := uint32((w >> 13) & 0xff)
 			if fpBytes == 8 {
@@ -2484,52 +2460,6 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 			writeVectorLane(&out, offset, elementBytes, (value<<shift)&laneMask)
 		}
 		c.V[rd] = out
-		return true, nil
-	}
-	if op == "MOVI" || op == "MVNI" { // AdvSIMD modified immediates.
-		imm8 := uint64((((w >> 16) & 7) << 5) | ((w >> 5) & 31))
-		cmode := int((w >> 12) & 15)
-		laneBytes := 0
-		var laneValue uint64
-		switch cmode {
-		case 0, 2, 4, 6: // 32-bit lane, LSL #0/#8/#16/#24
-			laneBytes = 4
-			laneValue = (imm8 << uint((cmode/2)*8)) & math.MaxUint32
-		case 8, 10: // 16-bit lane, LSL #0/#8
-			laneBytes = 2
-			laneValue = (imm8 << uint(((cmode-8)/2)*8)) & math.MaxUint16
-		case 12, 13: // 32-bit lane with MSL #8/#16
-			laneBytes = 4
-			shift := uint((cmode - 11) * 8)
-			laneValue = (imm8 << shift) | ((uint64(1) << shift) - 1)
-		case 14: // replicated byte or 64-bit byte mask
-			if w&(1<<29) != 0 {
-				laneBytes = 8
-				for i := 0; i < 8; i++ {
-					if imm8&(1<<i) != 0 {
-						laneValue |= uint64(0xff) << uint(8*i)
-					}
-				}
-			} else {
-				laneBytes = 1
-				laneValue = imm8
-			}
-		default:
-			return true, fmt.Errorf("unsupported MOVI cmode %d", cmode)
-		}
-		if op == "MVNI" {
-			laneValue = ^laneValue
-		}
-		vectorBytes := 8
-		if w&(1<<30) != 0 {
-			vectorBytes = 16
-		}
-		c.V[rd] = Vector{}
-		for offset := 0; offset < vectorBytes; offset += laneBytes {
-			for i := 0; i < laneBytes; i++ {
-				c.V[rd][offset+i] = byte(laneValue >> (8 * i))
-			}
-		}
 		return true, nil
 	}
 	if op == "MRS" {

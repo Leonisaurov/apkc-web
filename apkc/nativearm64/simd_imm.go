@@ -5,35 +5,64 @@ import (
 	"math/bits"
 )
 
-// AdvSIMD modified-immediate logical forms. Only odd cmodes below 12
-// encode read-modify-write ORR/BIC, other forms are handled by MOVI/MVNI/FMOV.
-func (c *CPU) execSIMDImmediateLogic(w uint32, rd int) (bool, error) {
+// Ordinary AdvSIMD modified immediates have immh=0 and o2=0. Decode
+// the entire class before shift instructions, which reuse some cmode bits.
+// FP16 (o2=1) is outside this subset; Q=0,U=1,cmode=15 is reserved.
+func (c *CPU) execSIMDModifiedImmediate(w uint32, rd int) (bool, error) {
 	if w&0x9ff80c00 != 0x0f000400 {
 		return false, nil
 	}
 	cmode := (w >> 12) & 15
-	if cmode >= 12 || cmode&1 == 0 {
-		return false, nil
-	}
+	imm := uint64(((w>>16)&7)<<5 | ((w >> 5) & 31))
+	u := w&(1<<29) != 0
 	n := 8
 	if w&(1<<30) != 0 {
 		n = 16
 	}
 	width := 4
-	shift := uint((cmode / 2) * 8)
-	if cmode >= 8 {
+	value := uint64(0)
+	logical := cmode < 12 && cmode&1 != 0
+	switch {
+	case cmode < 8:
+		value = imm << uint((cmode/2)*8)
+	case cmode < 12:
 		width = 2
-		shift = uint(((cmode - 8) / 2) * 8)
+		value = imm << uint(((cmode-8)/2)*8)
+	case cmode < 14:
+		shift := uint((cmode - 11) * 8)
+		value = imm<<shift | ((uint64(1) << shift) - 1)
+	case cmode == 14 && !u:
+		width = 1
+		value = imm
+	case cmode == 14:
+		width = 8
+		for i := uint(0); i < 8; i++ {
+			if imm>>i&1 != 0 {
+				value |= uint64(0xff) << (8 * i)
+			}
+		}
+	case !u:
+		value = uint64(expandFPImmediate(uint32(imm)))
+	default:
+		if n != 16 {
+			return true, fmt.Errorf("reserved vector FMOV double arrangement")
+		}
+		width = 8
+		value = expandFPImmediate64(uint32(imm))
 	}
-	imm := uint64(((w>>16)&7)<<5|((w>>5)&31)) << shift
-	var out Vector
 	old := c.V[rd]
+	var out Vector
 	for off := 0; off < n; off += width {
-		v := readVectorLane(old, off, width)
-		if w&(1<<29) != 0 {
-			v &^= imm
-		} else {
-			v |= imm
+		v := value
+		if logical {
+			orig := readVectorLane(old, off, width)
+			if u {
+				v = orig &^ value
+			} else {
+				v = orig | value
+			}
+		} else if u && cmode < 14 {
+			v = ^value
 		}
 		writeVectorLane(&out, off, width, v)
 	}
