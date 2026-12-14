@@ -76,3 +76,23 @@ __attribute__((visibility("default"))) u64 n10_child(void *p) { (void)p; return 
 __attribute__((visibility("default"))) u64 n10_infinite(void *p) { (void)p;for(;;) __asm__ volatile("nop"); }
 __attribute__((visibility("default"))) u64 n10_futex_waiter(void *p) {return (u64)futex(p,128,0);}
 __attribute__((visibility("default"))) u64 n10_mutex_worker(void *p) {if(pthread_mutex_lock(p)||pthread_mutex_unlock(p))return 99;return 42;}
+
+/* Real guest ABI stress: leave all 8192 objects live, but at most one held. */
+static u64 many_mutexes[8192][5];
+__attribute__((visibility("default"))) u64 n10_mutex_lifecycle(void) {
+ for (u32 i=0;i<8192;i++) {
+  u32 kind=i%3;
+  if(pthread_mutex_init(many_mutexes[i],&kind))return 100+i;
+ }
+ for (u32 i=0;i<8192;i++) {
+  void *m=many_mutexes[i];
+  if(pthread_mutex_lock(m))return 10000+i;
+  if(i%3==1 && (pthread_mutex_trylock(m)||pthread_mutex_unlock(m)))return 20000+i;
+  if(pthread_mutex_unlock(m))return 30000+i;
+ }
+ for (u32 i=0;i<8192;i++) {
+  void *m=many_mutexes[i];
+  if(pthread_mutex_destroy(m)||pthread_mutex_init(m,0)||pthread_mutex_lock(m)||pthread_mutex_unlock(m)||pthread_mutex_destroy(m))return 40000+i;
+ }
+ return 42;
+}
