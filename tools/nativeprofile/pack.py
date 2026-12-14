@@ -8,9 +8,11 @@ PUBLIC=set('libc.so libm.so libdl.so ld-android.so liblog.so libandroid.so libz.
 DEFAULT='libOpenSLES.so libEGL.so libGLESv3.so libcamera2ndk.so libmediandk.so libc.so libm.so libdl.so liblog.so libandroid.so libz.so'.split()
 NAME=re.compile(r'^(?:lib[a-zA-Z0-9_.+@-]+|android\.[a-zA-Z0-9_.+@-]+|ld-android)\.so$')
 MAX_LIBS=128; MAX_TOTAL=256<<20; MAX_FILE=128<<20
-p=argparse.ArgumentParser(description=__doc__);p.add_argument('libdir',type=pathlib.Path);p.add_argument('output',type=pathlib.Path);p.add_argument('--source',required=True);p.add_argument('--root',action='append');p.add_argument('--inventory',type=pathlib.Path,required=True);p.add_argument('--allow-incomplete',action='store_true');p.add_argument('--oreo-source-linker-marker',action='store_true',help='opt in to the exact audited Oreo ld-android.so marker; not an executable provider');a=p.parse_args();root=a.libdir.resolve();roots=a.root or DEFAULT
+p=argparse.ArgumentParser(description=__doc__);p.add_argument('libdir',type=pathlib.Path);p.add_argument('output',type=pathlib.Path);p.add_argument('--source',required=True);p.add_argument('--root',action='append');p.add_argument('--private-root',action='append',default=[],help='include explicit private platform SONAME and its dependencies without granting APK access');p.add_argument('--inventory',type=pathlib.Path,required=True);p.add_argument('--allow-incomplete',action='store_true');p.add_argument('--oreo-source-linker-marker',action='store_true',help='opt in to the exact audited Oreo ld-android.so marker; not an executable provider');a=p.parse_args();root=a.libdir.resolve();roots=a.root or DEFAULT
 if not root.is_dir():p.error('libdir not found')
 if any(n not in PUBLIC for n in roots):p.error('roots must be public Android SONAMEs')
+if any(n in PUBLIC or not NAME.fullmatch(n) or '..' in n or len(n)>255 for n in a.private_root):p.error('private roots must be valid non-public Android SONAMEs')
+if len(a.private_root)!=len(set(a.private_root)):p.error('duplicate private root')
 def inspect(n):
  if not NAME.fullmatch(n) or '..' in n or len(n)>255:raise ValueError('invalid SONAME '+n)
  f=(root/n).resolve(strict=True)
@@ -38,7 +40,7 @@ def inspect(n):
    raise ValueError('unexpected dynamic content in source linker marker')
   kind='oreo-source-linker-marker-no-code'
  return f,dict(sha256=digest,bytes=size,needed=sorted(set(needed)),visibility='public' if n in PUBLIC else 'private',kind=kind)
-queue=list(roots);seen=set();items={};files={};missing={};total=0
+queue=list(roots)+a.private_root;seen=set();items={};files={};missing={};total=0
 while queue:
  n=queue.pop(0)
  if n in seen:continue
@@ -49,7 +51,7 @@ while queue:
  total+=m['bytes']
  if total>MAX_TOTAL:raise SystemExit('closure exceeds 256 MiB')
  files[n]=f;items[n]=m;queue+=m['needed']
-report=dict(apiLevel=26,abi='arm64-v8a',source=a.source,roots=roots,libraries=items,missing=missing,totalBytes=total)
+report=dict(apiLevel=26,abi='arm64-v8a',source=a.source,roots=roots,privateRoots=a.private_root,libraries=items,missing=missing,totalBytes=total)
 a.inventory.parent.mkdir(parents=True,exist_ok=True);a.inventory.write_text(json.dumps(report,indent=2,sort_keys=True)+'\n')
 print(f'{len(items)} libraries, {sum(x["visibility"]=="private" for x in items.values())} private, {len(missing)} missing, {total} bytes')
 if missing and not a.allow_incomplete:raise SystemExit('incomplete closure; see inventory')
