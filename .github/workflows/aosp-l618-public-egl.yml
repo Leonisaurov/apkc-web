@@ -76,7 +76,7 @@ jobs:
           p=pathlib.Path('engine/apkc/nativearm64/guest.go');s=p.read_text()
           a='(guestRealBionicThreadImport(symbol) || symbol == "strerror")'
           assert s.count(a)==1
-          s=s.replace(a,'(guestRealBionicThreadImport(symbol) || symbol == "strerror" || symbol == "vsnprintf")')
+          s=s.replace(a,'(guestRealBionicThreadImport(symbol) || symbol == "strerror" || symbol == "vsnprintf" || symbol == "asprintf")')
           a='"strdup", "__open_2", "grantpt"'
           assert s.count(a)==1
           s=s.replace(a,'"strdup", "open", "access", "__open_2", "grantpt"')
