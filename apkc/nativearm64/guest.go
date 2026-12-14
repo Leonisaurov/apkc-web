@@ -627,6 +627,7 @@ type Guest struct {
 	nextBase              uint64
 	memory                *Memory
 	cpu                   *CPU
+	callDepth             int // synchronous native -> Java -> native reentry
 	stubs                 map[string]uint64
 	classes               map[uint64]string
 	classRefs             map[string]uint64
@@ -5272,7 +5273,7 @@ func (r *Guest) call(entry uint64, args []uint64, floats []float32) (uint64, err
 	for index, value := range floats {
 		fpArgs[index] = Float32Argument(value)
 	}
-	v, _, err := r.callWithFP(entry, args, fpArgs)
+	v, _, err := r.callWithFP(entry, args, fpArgs, nil)
 	if err != nil {
 		return 0, fmt.Errorf("%w (pc=%#x x0=%#x sp=%#x)", err, r.cpu.PC, r.cpu.X[0], r.cpu.SP)
 	}
@@ -5284,7 +5285,7 @@ func (r *Guest) callFloat32(entry uint64, args []uint64, floats []float32) (floa
 	for index, value := range floats {
 		fpArgs[index] = Float32Argument(value)
 	}
-	_, bits, err := r.callWithFP(entry, args, fpArgs)
+	_, bits, err := r.callWithFP(entry, args, fpArgs, nil)
 	if err != nil {
 		return 0, fmt.Errorf("%w (pc=%#x x0=%#x sp=%#x)", err, r.cpu.PC, r.cpu.X[0], r.cpu.SP)
 	}
@@ -5309,7 +5310,9 @@ func (r *Guest) CallWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgu
 		return 0, 0, err
 	}
 	oldLimit := r.cpu.MaxSteps
-	r.cpu.MaxSteps = limit
+	if r.callDepth == 0 {
+		r.cpu.MaxSteps = limit
+	}
 	defer func() { r.cpu.MaxSteps = oldLimit }()
 	oldInterval, oldObserver := r.cpu.progressInterval, r.cpu.progressObserver
 	defer func() { r.cpu.progressInterval, r.cpu.progressObserver = oldInterval, oldObserver }()
@@ -5317,15 +5320,60 @@ func (r *Guest) CallWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgu
 		r.cpu.progressInterval = 8_000_000
 		r.cpu.progressObserver = r.writeJNIProgress
 	}
-	integer, fp, err := r.callWithFP(entry, args, fpArgs)
-	r.observeJNIExecution(entry, integer, err)
+	integer, fp, err := r.callWithFP(entry, args, fpArgs, r.observeJNIExecution)
 	if err != nil {
 		return 0, 0, fmt.Errorf("%w (pc=%#x x0=%#x sp=%#x)", err, r.cpu.PC, r.cpu.X[0], r.cpu.SP)
 	}
 	return integer, fp, nil
 }
 
-func (r *Guest) callWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgument) (uint64, uint64, error) {
+func (r *Guest) callWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgument, observe func(uint64, uint64, error)) (integer, fp uint64, err error) {
+	// Java callbacks can call another native method synchronously. Both calls
+	// are on the same guest thread, but the suspended machine frame must survive.
+	// Share memory, JNI references, TLS memory and scheduler state; only preserve
+	// registers and the caller's stack. Charge nested work to the outer budget.
+	const maxCallDepth = 32
+	if r.callDepth >= maxCallDepth {
+		return 0, 0, fmt.Errorf("guest native call depth limit %d", maxCallDepth)
+	}
+	nested := r.callDepth != 0
+	stackCeiling := probeStack + 0x100000 - 0x100
+	if nested {
+		outer := cpuSnapshot(r.cpu)
+		if outer.steps >= outer.maxSteps {
+			return 0, 0, fmt.Errorf("AArch64 instruction limit %d exhausted before nested call", outer.maxSteps)
+		}
+		if outer.sp < probeStack+0x1000 || outer.sp > stackCeiling || outer.sp&15 != 0 {
+			return 0, 0, fmt.Errorf("invalid suspended guest stack %#x", outer.sp)
+		}
+		stackCeiling = outer.sp
+		r.cpu.MaxSteps = outer.maxSteps - outer.steps
+		tls := r.cpu.TLS
+		// Only charge work after the nested CPU actually starts. Validation
+		// errors must not charge the caller's preexisting instruction count.
+		started := false
+		defer func() {
+			used := uint64(0)
+			if started {
+				used = r.cpu.Steps
+			}
+			if err != nil {
+				err = fmt.Errorf("nested native at %#x (pc=%#x sp=%#x): %w", entry, r.cpu.PC, r.cpu.SP, err)
+			}
+			restoreCPUSnapshot(r.cpu, outer)
+			r.cpu.Steps = outer.steps + used
+			r.cpu.TLS = tls
+			// Calls are not atomic with respect to the exclusive monitor.
+			r.cpu.exclusiveValid = false
+		}()
+		// Starting is deferred until the shared validation below succeeds.
+		return r.runCallFrame(entry, args, fpArgs, stackCeiling, true, &started, observe)
+	}
+	started := false
+	return r.runCallFrame(entry, args, fpArgs, stackCeiling, false, &started, observe)
+}
+
+func (r *Guest) runCallFrame(entry uint64, args []uint64, fpArgs []ScalarFloatArgument, stackCeiling uint64, nested bool, started *bool, observe func(uint64, uint64, error)) (uint64, uint64, error) {
 	if len(fpArgs) > 8 {
 		return 0, 0, fmt.Errorf("guest calls with more than eight scalar floating-point arguments are not supported")
 	}
@@ -5339,7 +5387,10 @@ func (r *Guest) callWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgu
 	}
 	stackBytes := uint64(len(stackArgs) * 8)
 	stackBytes = (stackBytes + 15) &^ 15
-	stackTop := probeStack + 0x100000 - 0x100 - stackBytes
+	if stackBytes > stackCeiling-probeStack {
+		return 0, 0, fmt.Errorf("guest call stack arguments exceed the reserved stack area")
+	}
+	stackTop := stackCeiling - stackBytes
 	if stackTop < probeStack+0x1000 {
 		return 0, 0, fmt.Errorf("guest call stack arguments exceed the reserved stack area")
 	}
@@ -5355,11 +5406,19 @@ func (r *Guest) callWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgu
 	if r.threads.fatal != nil {
 		return 0, 0, r.threads.fatal
 	}
-	r.threads.budget = r.cpu.MaxSteps
-	r.threads.idleAdvanceNS = 0
+	if !nested {
+		r.threads.budget = r.cpu.MaxSteps
+		r.threads.idleAdvanceNS = 0
+	}
+	r.callDepth++
+	defer func() { r.callDepth-- }()
+	*started = true
 	integer, fp, err := r.cpu.CallWithFP(entry, probeStop, stackTop, registerArgs, fpArgs)
 	if err != nil && len(r.threads.workers) != 0 {
 		r.threads.fatal = err
+	}
+	if observe != nil {
+		observe(entry, integer, err)
 	}
 	return integer, fp, err
 }
