@@ -84,6 +84,7 @@ const commands = new Map([
   [10016, ["rcFlushWindowColorBuffer",4,"rcu"]],
   [10017, ["rcMakeCurrent",12,"rcu"]],
   [10018, ["rcFBPost",4,"u"]],
+  [10020, ["rcBindTexture",4,"u"]],
   [10022, ["rcColorBufferCacheFlush",12,"rcu"]],
   [10023, ["rcReadColorBuffer",32,"raw"]],
   [10024, ["rcUpdateColorBuffer",-2,"raw"]],
@@ -135,7 +136,7 @@ export class GoldfishWireDecoder {
     const def = commands.get(op);
     const validProfile = this.#profile === "gles1" ? op >= 0x400 && op < 0x800 :
       this.#profile === "gles2" ? op >= 0x800 && op < 0x1000 :
-      this.#profile === "opengles" ? (op >= 0x800 && op < 0x1000) || (op >= 10000 && op <= 10006) || op === 10028 || op === 10033 || (op >= 10008 && op <= 10018) || (op >= 10022 && op <= 10025) : op === 0x2722;
+      this.#profile === "opengles" ? (op >= 0x800 && op < 0x1000) || (op >= 10000 && op <= 10006) || op === 10028 || op === 10033 || (op >= 10008 && op <= 10018) || op === 10020 || (op >= 10022 && op <= 10025) : op === 0x2722;
     if (!def || !validProfile) throw new Error("unsupported opcode " + op);
     const trailer = this.#version ? 8 : 0;
     const expected = 8 + def[1] + trailer;

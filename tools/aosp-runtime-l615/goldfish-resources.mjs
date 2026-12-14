@@ -2,7 +2,7 @@
 // Experimental single-config GLES2 backend. Each pipe owns its resources.
 // No context is created until an authentic rcCreateContext packet arrives.
 // WebGL has no cross-context sharing; reject it rather than fabricate success.
-export function createGoldfishResourceSession({createCanvas, present, config=0, maxDimension=1024, maxResources=8, diagnosticEGLVersion=null, diagnosticWindow=false}={}) {
+export function createGoldfishResourceSession({createCanvas, present, config=0, maxDimension=1024, maxResources=8, diagnosticEGLVersion=null, diagnosticWindow=false, diagnosticNativeImage=false}={}) {
   if(typeof createCanvas!=="function"||typeof present!=="function"||
      !Number.isInteger(maxDimension)||maxDimension<1||maxDimension>2048||
      !Number.isInteger(maxResources)||maxResources<1||maxResources>16) throw Error("invalid resource options");
@@ -51,13 +51,43 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
       if(!s.owner){g.deleteFramebuffer(fb);g.deleteTexture(tex)}
     }
   }
-  function dropColor(id){
+  function collectColor(id){
     const b=get(colors,id);
-    if(--b.refs===0&&!Array.from(surfaces.values()).some(s=>s.color===id))colors.delete(id);
+    if(b.refs===0&&b.imageRefs===0&&!Array.from(surfaces.values()).some(s=>s.color===id))colors.delete(id);
+  }
+  function dropColor(id){const b=get(colors,id);--b.refs;collectColor(id)}
+  function detachImage(c,tex){
+    const image=c.images.get(tex);if(!image)return;
+    c.images.delete(tex);const b=get(colors,image.id);
+    if(b.imageRefs<1)throw Error("unbalanced image reference");
+    --b.imageRefs;collectColor(image.id);
+  }
+  function syncImage(c,tex,image){
+    const b=get(colors,image.id),g=c.gl;
+    if(!b.ready)throw Error("uninitialized native image");
+    if(image.generation===b.generation)return;
+    const prior=g.getParameter(g.TEXTURE_BINDING_2D),align=g.getParameter(g.UNPACK_ALIGNMENT);
+    try{
+      g.bindTexture(g.TEXTURE_2D,tex);g.pixelStorei(g.UNPACK_ALIGNMENT,4);
+      if(image.generation<0)g.texImage2D(g.TEXTURE_2D,0,g.RGBA8,b.w,b.h,0,g.RGBA,g.UNSIGNED_BYTE,b.pixels);
+      else g.texSubImage2D(g.TEXTURE_2D,0,0,0,b.w,b.h,g.RGBA,g.UNSIGNED_BYTE,b.pixels);
+      image.generation=b.generation;
+    }finally{g.pixelStorei(g.UNPACK_ALIGNMENT,align);g.bindTexture(g.TEXTURE_2D,prior)}
+  }
+  function refreshImages(){
+    const c=current.ctx;
+    for(const [tex,image] of c.images){
+      if(current.surface.color===image.id)throw Error("native image aliases draw surface");
+      syncImage(c,tex,image);
+    }
+  }
+  function assertWritableTexture(){
+    const g=glNow();
+    if(current.ctx.images.has(g.getParameter(g.TEXTURE_BINDING_2D)))throw Error("native image writes not supported");
   }
   function detachColor(s){
     const id=s.color;s.color=0;
-    if(id){const b=get(colors,id);if(b.refs===0&&!Array.from(surfaces.values()).some(x=>x.color===id))colors.delete(id)}
+    if(id)collectColor(id)
   }
   const obj=(kind,id)=>{glNow();return get(current.ctx[kind],id)};
   function createObj(kind,create,...a){
@@ -120,11 +150,12 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
       if(closed||cfg!==config||share!==0||version!==2||!room(contexts))return 0;
       const canvas=createCanvas();const gl=canvas?.getContext("webgl2",{alpha:true,depth:false,stencil:false,antialias:false,preserveDrawingBuffer:true});
       if(!gl||gl.isContextLost())return 0;
-      const id=alloc();contexts.set(id,{gl,shaders:new Map(),programs:new Map(),buffers:new Map(),textures:new Map(),uniforms:new Map(),clientArrays:new Map()});return id;
+      const id=alloc();contexts.set(id,{gl,shaders:new Map(),programs:new Map(),buffers:new Map(),textures:new Map(),uniforms:new Map(),clientArrays:new Map(),images:new Map()});return id;
     },
     rcDestroyContext(id){
       const c=get(contexts,id);if(current?.ctx===c)throw Error("destroy current context unsupported");
       for(const s of surfaces.values())if(s.owner===c)releaseSurface(s);
+      for(const tex of c.images.keys())detachImage(c,tex);
       for(const buffer of c.clientArrays.values())c.gl.deleteBuffer(buffer);
       c.clientArrays.clear();c.gl.getExtension("WEBGL_lose_context")?.loseContext();contexts.delete(id);
     },
@@ -138,7 +169,7 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
     },
     rcCreateColorBuffer(w,h,format){
       if(!dims(w,h)||format!==0x1908||!room(colors))return 0;
-      const id=alloc();colors.set(id,{w,h,refs:1,pixels:new Uint8Array(w*h*4),ready:false});return id;
+      const id=alloc();colors.set(id,{w,h,refs:1,imageRefs:0,generation:0,pixels:new Uint8Array(w*h*4),ready:false});return id;
     },
     rcOpenColorBuffer(id){const b=get(colors,id);if(b.refs>=0xffffffff)throw Error("reference overflow");b.refs++},
     rcOpenColorBuffer2(id){sink.rcOpenColorBuffer(id);return 0},
@@ -164,7 +195,7 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
       }
       const b=colorRect(id,x,y,w,h);
       for(let j=0;j<h;j++)b.pixels.set(data.subarray(j*w*4,(j+1)*w*4),((y+j)*b.w+x)*4);
-      b.ready=true;return 0;
+      b.ready=true;++b.generation;return 0;
     },
     rcCloseColorBuffer(id){if(get(colors,id).refs===0)throw Error("unbalanced close");dropColor(id)},
     rcSetWindowColorBuffer(sid,bid){
@@ -200,7 +231,21 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
       if(g.isContextLost()||g.getParameter(g.FRAMEBUFFER_BINDING)!==s.fb)return 0xffffffff;
       g.readPixels(0,0,s.w,s.h,g.RGBA,g.UNSIGNED_BYTE,b.pixels);
       if(g.getError()!==g.NO_ERROR)return 0xffffffff;
-      b.ready=true;return 0;
+      b.ready=true;++b.generation;return 0;
+    },
+    // rcBindTexture is the source Goldfish native EGLImage import path.
+    // WebGL cannot alias external guest storage: this bounded diagnostic
+    // backend keeps a reference and refreshes synchronized CPU copies at draw.
+    // No cross-process, async fence, GPU zero-copy or write-back claim.
+    rcBindTexture(id){
+      if(!diagnosticNativeImage)throw Error("native image capability disabled");
+      const g=glNow(),c=current.ctx,b=get(colors,id),tex=g.getParameter(g.TEXTURE_BINDING_2D);
+      if(!tex||!Array.from(c.textures.values()).includes(tex)||!b.refs||!b.ready||current.surface.color===id)throw Error("invalid native image bind");
+      const old=c.images.get(tex);
+      if(old?.id===id){syncImage(c,tex,old);return}
+      const image={id,generation:-1};
+      syncImage(c,tex,image);
+      ++b.imageRefs;detachImage(c,tex);c.images.set(tex,image);
     },
     rcFBPost(id){const b=get(colors,id);if(!b.ready)throw Error("unflushed color buffer");present({width:b.w,height:b.h,pixels:b.pixels.slice()})},
     createShader(type){return createObj("shaders","createShader",type)},
@@ -269,14 +314,14 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
     vertexAttribPointerOffset(i,n,t,norm,stride,off){glNow().vertexAttribPointer(i,n,t,norm,stride,off)},
     enableVertexAttribArray(i){glNow().enableVertexAttribArray(i)},
     disableVertexAttribArray(i){glNow().disableVertexAttribArray(i)},
-    drawArrays(m,f,n){glNow().drawArrays(m,f|0,n|0)},
+    drawArrays(m,f,n){glNow();refreshImages();glNow().drawArrays(m,f|0,n|0)},
     getIntegerv(p){const g=glNow(),a=g.getParameter(p);return ArrayBuffer.isView(a)||Array.isArray(a)?Array.from(a,parameter):[parameter(a)]},
     activeTexture(unit){glNow().activeTexture(unit)},
     genTextures(n){
       glNow();if(current.ctx.textures.size+n>128)throw Error("texture object limit");
       return Array.from({length:n},()=>createObj("textures","createTexture"));
     },
-    deleteTextures(ids){for(const id of ids)dropObj("textures","deleteTexture",id)},
+    deleteTextures(ids){for(const id of ids){glNow();const tex=current.ctx.textures.get(id);if(tex)detachImage(current.ctx,tex);dropObj("textures","deleteTexture",id)}},
     bindTexture(t,id){if(t!==0x0de1)throw Error("unsupported texture target");glNow().bindTexture(t,id?obj("textures",id):null)},
     texParameteri(t,p,v){if(t!==0x0de1)throw Error("unsupported texture target");glNow().texParameteri(t,p,v|0)},
     pixelStorei(p,v){
@@ -284,6 +329,7 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
       glNow().pixelStorei(p,v);
     },
     texImage2D(...args){
+      assertWritableTexture();
       const [target,level,internal,w,h,border,format,type,bytes]=args;
       if(type===0x8363){
         const g=glNow(),alignment=g.getParameter(g.UNPACK_ALIGNMENT);
@@ -301,7 +347,7 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
     scissor(x,y,w,h){glNow().scissor(x,y,w,h)},
     uniform1f(id,x){glNow().uniform1f(uniform(id),x)},
     uniform4fv(id,v){glNow().uniform4fv(uniform(id),v)},
-    texSubImage2D(...args){glNow().texSubImage2D(...args)},
+    texSubImage2D(...args){assertWritableTexture();glNow().texSubImage2D(...args)},
     getUniformLocation(p,name){
       const g=glNow(),program=obj("programs",p),m=current.ctx.uniforms;
       for(const [id,r] of m)if(r.program===program&&r.name===name)return id;
@@ -313,7 +359,7 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
     uniformMatrix4fv(id,v){glNow().uniformMatrix4fv(uniform(id),false,v)},
     drawElementsOffset(m,n,t,o){
       if(n>65536||![0x1401,0x1403].includes(t)||o>32768)throw Error("unsupported indexed draw");
-      glNow().drawElements(m,n,t,o);
+      glNow();refreshImages();glNow().drawElements(m,n,t,o);
     },
     finish(){glNow().finish()},
     flush(){glNow().flush()},
