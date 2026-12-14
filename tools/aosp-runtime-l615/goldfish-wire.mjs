@@ -15,6 +15,17 @@ const commands = new Map([
   [0x88d, ["viewport", 16, "i"]],
   [0x83c, ["getError", 0, "q"]], // verified OP_glGetError, upstream generated gl2_enc.cpp
   [0x2722, ["postColorBuffer", 4, "u"]],
+  [10008, ["rcCreateContext",12,"rcu"]],
+  [10009, ["rcDestroyContext",4,"u"]],
+  [10010, ["rcCreateWindowSurface",12,"rcu"]],
+  [10011, ["rcDestroyWindowSurface",4,"u"]],
+  [10012, ["rcCreateColorBuffer",12,"rcu"]],
+  [10013, ["rcOpenColorBuffer",4,"u"]],
+  [10014, ["rcCloseColorBuffer",4,"u"]],
+  [10015, ["rcSetWindowColorBuffer",8,"u"]],
+  [10016, ["rcFlushWindowColorBuffer",4,"rcu"]],
+  [10017, ["rcMakeCurrent",12,"rcu"]],
+  [10018, ["rcFBPost",4,"u"]],
   [10003, ["rcGetGLString", 12, "rcstr"]],
   [10028, ["rcSelectChecksumHelper", 8, "rcselect"]],
 ]);
@@ -61,7 +72,7 @@ export class GoldfishWireDecoder {
     const def = commands.get(op);
     const validProfile = this.#profile === "gles1" ? op >= 0x400 && op < 0x800 :
       this.#profile === "gles2" ? op >= 0x800 && op < 0x1000 :
-      this.#profile === "opengles" ? (op >= 0x800 && op < 0x1000) || op === 10003 || op === 10028 : op === 0x2722;
+      this.#profile === "opengles" ? (op >= 0x800 && op < 0x1000) || op === 10003 || op === 10028 || (op >= 10008 && op <= 10018) : op === 0x2722;
     if (!def || !validProfile) throw new Error("unsupported opcode " + op);
     const expected = 8 + def[1] + (this.#version ? 8 : 0);
     if (size !== expected || size > this.#buffer.length) throw new Error("invalid packet length");
@@ -98,9 +109,9 @@ export class GoldfishWireDecoder {
       this.#version = args[0];
     } else {
       if (typeof this.#sink[name] !== "function") throw new Error("unimplemented host command " + name);
-      if (type === "q") {
+      if (type === "q" || type === "rcu") {
         if (!this.#reply) throw new Error("query requires explicit reply transport");
-        const value = this.#sink[name]();
+        const value = this.#sink[name](...args);
         if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) throw new Error("invalid renderer query result");
         const reply = new Uint8Array(4);
         new DataView(reply.buffer).setUint32(0, value, true);

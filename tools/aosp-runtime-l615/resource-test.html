@@ -1,0 +1,32 @@
+<!doctype html><meta charset="utf-8"><title>RUNNING</title><pre id="result"></pre>
+<script type="module">
+import {GoldfishPipeDevice} from "./goldfish-pipe.mjs";
+import {reverseBits32} from "./goldfish-wire.mjs";
+import {createGoldfishResourceSession} from "./goldfish-resources.mjs";
+let checks=0,created=0,frames=[];
+function eq(a,b){if(a!==b)throw Error(JSON.stringify({a,b,checks}));checks++}
+try{
+const d=new GoldfishPipeDevice({createSession:fd=>createGoldfishResourceSession({createCanvas:()=>{created++;return document.createElement("canvas")},present:f=>frames.push({fd,...f})})});
+function client(fd,v){
+ let seq=0,rs=0;
+ function write(b){for(let i=0;i<b.length;i++)eq(d.write(fd,b.subarray(i,i+1)),1)}
+ function send(op,args=[],floats=false){const n=8+args.length*4,b=new Uint8Array(n+(v?8:0)),x=new DataView(b.buffer);x.setUint32(0,op,true);x.setUint32(4,b.length,true);args.forEach((a,i)=>floats?x.setFloat32(8+4*i,a,true):x.setUint32(8+4*i,a,true));if(v){x.setUint32(n,reverseBits32(n),true);x.setUint32(n+4,seq++,true)}write(b)}
+ function reply(n){const out=[];while(out.length<n+(v?8:0)){const r=d.read(fd,3);eq(r.errno,0);out.push(...r.bytes)}const a=new Uint8Array(out),x=new DataView(a.buffer);if(v){eq(x.getUint32(n,true),reverseBits32(n));eq(x.getUint32(n+4,true),rs++)}return x.getUint32(0,true)}
+ eq(d.open(fd,"/dev/qemu_pipe",2),fd);write(new TextEncoder().encode("pipe:opengles\0\0\0\0\0"));
+ if(v){v=0;send(10003,[128,128,128].map((x,i)=>i===0?0x1f03:x));reply(132);send(10028,[1,0]);v=1}
+ return {send,q:(op,a)=>{send(op,a);return reply(4)}};
+}
+const a=client(8,0),b=client(9,1);eq(created,0);
+function setup(c){
+ eq(c.q(10008,[0,999,2]),0);const ctx=c.q(10008,[0,0,2]);if(!ctx)throw Error("context allocation");
+ const s=c.q(10010,[0,64,64]),color=c.q(10012,[64,64,0x1908]);if(!s||!color)throw Error("surface allocation");
+ c.send(10015,[s,color]);eq(c.q(10017,[ctx,s,s]),1);return {ctx,s,color}
+}
+const x=setup(a),y=setup(b);eq(created,2);
+function paint(c,r,rgba){c.send(0x810,rgba,true);c.send(0x80f,[0x4000]);eq(c.q(0x83c,[]),0);eq(c.q(10016,[r.s]),0);c.send(10018,[r.color])}
+paint(a,x,[1,0,0,1]);paint(b,y,[0,1,0,1]);paint(a,x,[0,0,1,1]);eq(frames.length,3);
+for(let k=0;k<3;k++){const f=frames[k];eq(f.fd,k===1?9:8);eq(f.pixels.length,16384);for(let i=0;i<f.pixels.length;i++)eq(f.pixels[i],i%4===3||i%4===k?255:0)}
+for(const [c,r,fd] of [[a,x,8],[b,y,9]]){eq(c.q(10017,[0,0,0]),1);c.send(10011,[r.s]);c.send(10014,[r.color]);c.send(10009,[r.ctx]);eq(d.close(fd),0)}
+document.title="PASS";document.querySelector("#result").textContent=JSON.stringify({checks,created,frames:frames.length,pixels:12288,classification:"source-layout synthetic RC requests, real Chromium WebGL2 resources; not ARM64"});
+}catch(e){document.title="FAIL";document.querySelector("#result").textContent=e.stack}
+</script>
