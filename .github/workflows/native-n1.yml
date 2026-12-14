@@ -405,6 +405,15 @@ jobs:
           test "$(wc -c < evidence/qemu-n156-icompare.bin)" = 50688
           APKC_N156_ICOMPARE_ORACLE="$PWD/evidence/qemu-n156-icompare.bin" go -C apkc test -count=1 -v -run '^TestN156IntegerCompare$' ./nativearm64 | tee evidence/n156-icompare-native.log
           APKC_N156_ICOMPARE_ORACLE="$PWD/evidence/qemu-n156-icompare.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156IntegerCompare$' ./nativearm64 | tee evidence/n156-icompare-wasm.log
+      - name: Independent QEMU oracle for scalar FNMUL
+        run: |
+          set -euo pipefail
+          APKC_N156_FNMUL_ASM="$RUNNER_TEMP/n156-fnmul.S" go -C apkc test -count=1 -run '^TestN156FNMUL$' ./nativearm64
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-fnmul" "$RUNNER_TEMP/n156-fnmul.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-fnmul" > evidence/qemu-n156-fnmul.bin
+          test "$(wc -c < evidence/qemu-n156-fnmul.bin)" = 2048
+          APKC_N156_FNMUL_ORACLE="$PWD/evidence/qemu-n156-fnmul.bin" go -C apkc test -count=1 -v -run '^TestN156FNMUL$' ./nativearm64 | tee evidence/n156-fnmul-native.log
+          APKC_N156_FNMUL_ORACLE="$PWD/evidence/qemu-n156-fnmul.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156FNMUL$' ./nativearm64 | tee evidence/n156-fnmul-wasm.log
       - name: Diagnostic real service linkage (does not assert service functions)
         run: |
           set -o pipefail
@@ -482,6 +491,15 @@ jobs:
           test "$(wc -c < evidence/qemu-n156-original-scale.bin)" = 448
           APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_SCALE_ORACLE="$PWD/evidence/qemu-n156-original-scale.bin" go -C apkc test -count=1 -v -run '^TestN156OriginalScaleRound$' ./nativearm64 | tee evidence/n156-original-scale-native.log
           APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_SCALE_ORACLE="$PWD/evidence/qemu-n156-original-scale.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156OriginalScaleRound$' ./nativearm64 | tee evidence/n156-original-scale-wasm.log
+      - name: Independent QEMU oracle for original Godot worker compare-select block
+        run: |
+          set -euo pipefail
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_SELECT_ASM="$RUNNER_TEMP/n156-original-select.S" go -C apkc test -count=1 -v -run '^TestN156OriginalCompareSelect$' ./nativearm64 | tee evidence/n156-original-select-generate.log
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-original-select" "$RUNNER_TEMP/n156-original-select.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-original-select" > evidence/qemu-n156-original-select.bin
+          test "$(wc -c < evidence/qemu-n156-original-select.bin)" = 384
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_SELECT_ORACLE="$PWD/evidence/qemu-n156-original-select.bin" go -C apkc test -count=1 -v -run '^TestN156OriginalCompareSelect$' ./nativearm64 | tee evidence/n156-original-select-native.log
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_SELECT_ORACLE="$PWD/evidence/qemu-n156-original-select.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156OriginalCompareSelect$' ./nativearm64 | tee evidence/n156-original-select-wasm.log
       - name: Original APK with actual EGL backend (Mesa diagnostic)
         run: |
           set -euo pipefail
