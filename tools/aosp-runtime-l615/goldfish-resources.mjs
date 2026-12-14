@@ -74,6 +74,12 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
     if(r.program!==g.getParameter(g.CURRENT_PROGRAM))throw Error("uniform belongs to another program");
     return r.location;
   }
+  function colorRect(id,x,y,w,h){
+    if(closed)throw Error("closed resource session");
+    const b=get(colors,id);
+    if(b.refs===0||x<0||y<0||w<1||h<1||x+w>b.w||y+h>b.h)throw Error("invalid color buffer region");
+    return b;
+  }
   const sink={
     rcGetRendererVersion(){return 1},
     // This is an explicit lab negotiation target, never enabled by default.
@@ -134,6 +140,24 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
       const id=alloc();colors.set(id,{w,h,refs:1,pixels:new Uint8Array(w*h*4),ready:false});return id;
     },
     rcOpenColorBuffer(id){const b=get(colors,id);if(b.refs>=0xffffffff)throw Error("reference overflow");b.refs++},
+    rcOpenColorBuffer2(id){sink.rcOpenColorBuffer(id);return 0},
+    rcColorBufferCacheFlush(id,postCount,forRead){
+      const b=get(colors,id);if(!b.refs||forRead>1)return 0xffffffff;
+      // CPU and GPU writes are synchronous in this single-session backend.
+      // No asynchronous producer or cross-process cache semantics claimed.
+      return 0;
+    },
+    rcReadColorBuffer(id,x,y,w,h){
+      const b=colorRect(id,x,y,w,h),out=new Uint8Array(w*h*4);
+      for(let j=0;j<h;j++)out.set(b.pixels.subarray(((y+j)*b.w+x)*4,((y+j)*b.w+x+w)*4),j*w*4);
+      return out;
+    },
+    rcUpdateColorBuffer(id,x,y,w,h,data){
+      const b=colorRect(id,x,y,w,h);
+      if(!(data instanceof Uint8Array)||data.length!==w*h*4)throw Error("invalid color buffer bytes");
+      for(let j=0;j<h;j++)b.pixels.set(data.subarray(j*w*4,(j+1)*w*4),((y+j)*b.w+x)*4);
+      b.ready=true;return 0;
+    },
     rcCloseColorBuffer(id){if(get(colors,id).refs===0)throw Error("unbalanced close");dropColor(id)},
     rcSetWindowColorBuffer(sid,bid){
       const s=get(surfaces,sid),b=get(colors,bid);

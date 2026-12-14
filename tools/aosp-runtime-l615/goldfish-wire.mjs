@@ -71,6 +71,10 @@ const commands = new Map([
   [10016, ["rcFlushWindowColorBuffer",4,"rcu"]],
   [10017, ["rcMakeCurrent",12,"rcu"]],
   [10018, ["rcFBPost",4,"u"]],
+  [10022, ["rcColorBufferCacheFlush",12,"rcu"]],
+  [10023, ["rcReadColorBuffer",32,"raw"]],
+  [10024, ["rcUpdateColorBuffer",-2,"raw"]],
+  [10025, ["rcOpenColorBuffer2",4,"rcu"]],
   [10003, ["rcGetGLString", 12, "rcstr"]],
   [10028, ["rcSelectChecksumHelper", 8, "rcselect"]],
   [10033, ["rcSetPuid", 8, "u"]], // generated uint64_t, low and high words
@@ -118,7 +122,7 @@ export class GoldfishWireDecoder {
     const def = commands.get(op);
     const validProfile = this.#profile === "gles1" ? op >= 0x400 && op < 0x800 :
       this.#profile === "gles2" ? op >= 0x800 && op < 0x1000 :
-      this.#profile === "opengles" ? (op >= 0x800 && op < 0x1000) || (op >= 10000 && op <= 10006) || op === 10028 || op === 10033 || (op >= 10008 && op <= 10018) : op === 0x2722;
+      this.#profile === "opengles" ? (op >= 0x800 && op < 0x1000) || (op >= 10000 && op <= 10006) || op === 10028 || op === 10033 || (op >= 10008 && op <= 10018) || (op >= 10022 && op <= 10025) : op === 0x2722;
     if (!def || !validProfile) throw new Error("unsupported opcode " + op);
     const trailer = this.#version ? 8 : 0;
     const expected = 8 + def[1] + trailer;
@@ -160,7 +164,15 @@ export class GoldfishWireDecoder {
         require(!data.includes(0));
         return new TextDecoder("utf-8",{fatal:true}).decode(data);
       };
-      if(op===2254){
+      if(op===10023||op===10024){
+        const [id,x,y,w,h,format,kind,n]=Array.from({length:8},(_,j)=>u(j*4));
+        require(w>0&&h>0&&w<=1024&&h<=1024&&format===0x1908&&kind===0x1401&&n===w*h*4&&n<=32768);
+        require(payload===32+(op===10024?n:0));
+        if(op===10023){
+          const data=this.#sink[name](id,x|0,y|0,w,h);
+          require(data instanceof Uint8Array&&data.length===n);this.#sendReply(data);
+        }else words([this.#sink[name](id,x|0,y|0,w,h,bytes(32,n))]);
+      }else if(op===2254){
         const n=u(4);require(n<=16384&&payload===12+n&&u(8+n)===n);
         this.#sink[name](u(0),string(8,n,false));
       }else if(op===2050||op===2105||op===2124){
