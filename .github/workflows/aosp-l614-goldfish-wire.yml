@@ -189,8 +189,13 @@ jobs:
           #include <cstring>
           #include <cstdint>
           #include <dlfcn.h>
-          #include "QemuPipeStream.h"
-          #include "ChecksumCalculator.h"
+          #include <IOStream.h>
+          // Only this probe translation unit exposes the upstream private
+          // constructor accepting an already-open fd. No library/source edit.
+          #define private public
+          #include <QemuPipeStream.h>
+          #undef private
+          #include <ChecksumCalculator.h>
           #if MODE == 1
           #include "gl_enc.h"
           #include "gl_opcodes.h"
