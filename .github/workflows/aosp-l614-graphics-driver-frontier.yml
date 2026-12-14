@@ -25,6 +25,7 @@ jobs:
           set -euxo pipefail
           T="$RUNNER_TEMP/l614";mkdir -p "$T" evidence
           echo "T=$T" >> "$GITHUB_ENV"
+          export T
           sudo apt-get update -qq
           sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils
           bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
