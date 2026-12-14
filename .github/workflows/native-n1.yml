@@ -369,6 +369,15 @@ jobs:
           test "$(wc -c < evidence/qemu-n156-scalar-addp.bin)" = 96
           APKC_N156_SCALAR_ADDP_ORACLE="$PWD/evidence/qemu-n156-scalar-addp.bin" go -C apkc test -count=1 -v -run '^TestN156ScalarADDP$' ./nativearm64 | tee evidence/n156-scalar-addp-native.log
           APKC_N156_SCALAR_ADDP_ORACLE="$PWD/evidence/qemu-n156-scalar-addp.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156ScalarADDP$' ./nativearm64 | tee evidence/n156-scalar-addp-wasm.log
+      - name: Independent QEMU oracle for scalar and vector FABD
+        run: |
+          set -euo pipefail
+          APKC_N156_FABD_ASM="$RUNNER_TEMP/n156-fabd.S" go -C apkc test -count=1 -run '^TestN156FABD$' ./nativearm64
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-fabd" "$RUNNER_TEMP/n156-fabd.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-fabd" > evidence/qemu-n156-fabd.bin
+          test "$(wc -c < evidence/qemu-n156-fabd.bin)" = 2880
+          APKC_N156_FABD_ORACLE="$PWD/evidence/qemu-n156-fabd.bin" go -C apkc test -count=1 -v -run '^TestN156FABD$' ./nativearm64 | tee evidence/n156-fabd-native.log
+          APKC_N156_FABD_ORACLE="$PWD/evidence/qemu-n156-fabd.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156FABD$' ./nativearm64 | tee evidence/n156-fabd-wasm.log
       - name: Diagnostic real service linkage (does not assert service functions)
         run: |
           set -o pipefail
