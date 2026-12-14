@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """L6.31: build actual AOSP FMQ and audit remaining dependencies, without altering 60r."""
-import pathlib,os,re,json,hashlib,subprocess,shlex,shutil,collections
+import pathlib,os,re,json,hashlib,subprocess,shlex,shutil,collections,concurrent.futures
 T=pathlib.Path(os.environ['T']);E=pathlib.Path('evidence').resolve();F=T/'profile/lib'
 G=pathlib.Path('hidl/generated').resolve();C=pathlib.Path('crt/crt-l64').resolve()
 S=T/'core';B=T/'bionic';H=T/'libhidl';N=T/'native';I=T/'interfaces';Q=T/'fmq';V=T/'vvl'
@@ -53,10 +53,10 @@ def compile_units(name,root,sources,extra_flags=()):
         rows.append({'source':str(src.relative_to(T)),'source_sha256':sha(src),'object':obj.name,'exit':rc,'sha256':sha(obj) if rc==0 else None})
         print(name,src.name,rc,flush=True)
     return {'name':name,'units':rows,'compiled':sum(x['exit']==0 for x in rows),'total':len(rows),'strict_link':'NOT_ATTEMPTED','runtime':'NOT_TESTED'}
-def link(name,rows,deps):
+def link(name,rows,deps,static=()):
     d=E/name;out=d/(name+'.so')
-    libs=[F/(n+'.so') for n in deps];assert all(x.is_file() for x in libs),libs
-    rc=run([cc,'-shared','-nostdlib','-Wl,-soname,'+out.name+',--no-undefined,-z,relro,-z,now,-z,noexecstack,--hash-style=sysv',C/'crtbegin_so.c.o',C/'crtbrand.S.o',*[d/r['object'] for r in rows],builtins,'-Wl,--exclude-libs,'+builtins.name,'-Wl,--no-as-needed',*libs,'-Wl,-rpath-link,'+str(F),C/'crtend_so.S.o','-o',out],d/'link.log')
+    libs=[(F if (F/(n+'.so')).is_file() else extra)/(n+'.so') for n in deps];assert all(x.is_file() for x in libs),libs
+    rc=run([cc,'-shared','-nostdlib','-Wl,-soname,'+out.name+',--no-undefined,-z,relro,-z,now,-z,noexecstack,--hash-style=sysv',C/'crtbegin_so.c.o',C/'crtbrand.S.o',*[d/r['object'] for r in rows],*static,builtins,'-Wl,--exclude-libs,'+builtins.name,'-Wl,--no-as-needed',*libs,'-Wl,-rpath-link,'+str(F),'-Wl,-rpath-link,'+str(extra),C/'crtend_so.S.o','-o',out],d/'link.log')
     if rc==0:
         elf=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','-W',out],text=True);(d/'candidate.elf.txt').write_text(elf)
         assert 'AArch64' in elf
@@ -78,17 +78,93 @@ if fmq['compiled']==fmq['total']:
     fmq['strict_link'],fmq['sha256']=link('libfmq',fmq['units'],deps)
     if fmq['strict_link']==0:shutil.copyfile(E/'libfmq/libfmq.so',extra/'libfmq.so')
 save()
-# Original vkjson source candidates; verify actual module declaration before compiling.
-root=V/'libs/vkjson'
-spec='\n'.join(x.read_text() for x in [root/'Android.mk',root/'Android.bp'] if x.is_file())
-if not spec:
-    spec='\n'.join(x.read_text() for x in [V/'Android.mk',V/'Android.bp'] if x.is_file())
-flat=spec.replace(chr(92)+'\n',' ')
-names=sorted(set(re.findall(r'[\w/.-]*vkjson[\w.-]*\.(?:cpp|cc|c)\b',flat)))
-sources=list(dict.fromkeys(pathlib.Path(n).name for n in names if (root/pathlib.Path(n).name).is_file() and 'test' not in n.lower()))
-report['vkjson']={'declared_candidates':sources,'classification':'object build only, Vulkan and JSON link not yet tested'}
-if 'libvkjson' in spec and sources:
-    report['vkjson'].update(compile_units('libvkjson',root,sources,['-I'+str(root),'-I'+str(T/'jsoncpp/include'),'-I'+str(V/'include'),'-I'+str(V/'layers')]))
+# The original manifest explicitly lists cJSON from the same pinned VVL tree.
+root=V/'libs/vkjson';spec=(root/'Android.mk').read_text()
+assert 'LOCAL_MODULE := libvkjson' in spec
+m=re.search(r'(?m)^vkjson_sources\s*:=\s*(.*)$',spec.replace(chr(92)+'\n',' '))
+sources=m.group(1).split()
+assert sources==['vkjson.cc','vkjson_instance.cc','../../loader/cJSON.c'],sources
+vk=compile_units('libvkjson',root,sources[:2],['-I'+str(root),'-I'+str(V/'include'),'-I'+str(V/'loader')])
+d=E/'libvkjson';csrc=(root/sources[2]).resolve();cobj=d/'2.o'
+assert csrc.is_file() and (csrc.parent/'cJSON.h').is_file()
+for pth in [csrc,csrc.parent/'cJSON.h']:shutil.copyfile(pth,d/pth.name)
+cflags=['-O2','-fPIC','-march=armv8-a','-mno-outline-atomics','-ffunction-sections','-fdata-sections','-D_GNU_SOURCE','-U__ANDROID_API__','-D__ANDROID_API__=10000','-I'+str(csrc.parent)]+['-I'+str(pth) for pth in inc]
+rc=run([cc.parent/'aarch64-linux-android26-clang',*cflags,'-c',csrc,'-o',cobj],d/'2.compile.log')
+vk['units'].append({'source':str(csrc.relative_to(T)),'source_sha256':sha(csrc),'object':cobj.name,'exit':rc,'sha256':sha(cobj) if rc==0 else None})
+vk['compiled']=sum(x['exit']==0 for x in vk['units']);vk['total']=3;report['vkjson']=vk
+def archive(name,row):
+    if row['compiled']!=row['total']:return
+    d=E/name;out=d/(name+'.a')
+    row['archive']=run([cc.parent/'llvm-ar','rcs',out,*[d/x['object'] for x in row['units']]],d/'archive.log')
+    if row['archive']==0:row['archive_sha256']=sha(out)
+archive('libvkjson',vk);save()
+# Compile the actual platform Vulkan loader and gralloc usage converter.
+def declared_array(spec,key):
+    m=re.search(r'\b'+re.escape(key)+r'\s*[:=]\s*\[(.*?)\]',spec,re.S)
+    assert m,key
+    return re.findall(r'"([^"]+)"',m.group(1))
+gr_candidates=[x for parent in (N,I) for x in parent.rglob('GrallocUsageConversion.cpp')]
+assert len(gr_candidates)==1,gr_candidates
+gr=gr_candidates[0];gr_root=gr.parent
+gr_spec=next(x for x in [gr_root/'Android.bp',gr_root/'Android.mk'] if x.is_file())
+assert 'libgrallocusage' in gr_spec.read_text() and gr.name in gr_spec.read_text()
+gr_inc=[x.parent.parent for x in gr_root.rglob('GrallocUsageConversion.h')];assert len(gr_inc)==1,gr_inc
+gr_row=compile_units('libgrallocusage',gr_root,[gr.name],['-I'+str(x) for x in gr_inc])
+report['grallocusage']=gr_row;archive('libgrallocusage',gr_row);save()
+vl=N/'vulkan/libvulkan';vl_spec=(vl/'Android.bp').read_text().split('cc_library_shared {',1)[1]
+assert 'name: "libvulkan"' in vl_spec
+vl_sources=declared_array(vl_spec,'srcs');assert len(vl_sources)==9
+vl_deps=list(dict.fromkeys(declared_array(vl_spec,'shared_libs')+['libc++','libc','libm','libdl']))
+vl_flags=['-DLOG_TAG="vulkan"','-DVK_USE_PLATFORM_ANDROID_KHR','-DVK_NO_PROTOTYPES','-fvisibility=hidden','-I'+str(S/'libziparchive/include'),*['-I'+str(x) for x in gr_inc]]
+vl_row=compile_units('libvulkan',vl,vl_sources,vl_flags)
+vl_row['deps']=vl_deps;report['vulkan']=vl_row;save()
+if vl_row['compiled']==vl_row['total'] and gr_row.get('archive')==0:
+    vl_row['strict_link'],vl_row['sha256']=link('libvulkan',vl_row['units'],vl_deps,[E/'libgrallocusage/libgrallocusage.a'])
+    if vl_row['strict_link']==0:shutil.copyfile(E/'libvulkan/libvulkan.so',extra/'libvulkan.so')
+save()
+# UDS is the transport selected by Oreo libpdx_default_transport's defaults.
+vr=N/'libs/vr'
+pdx_bp=(vr/'libpdx_default_transport/Android.bp').read_text()
+assert re.search(r'name:\s*"libpdx_default_transport".*?"pdx_use_transport_uds"',pdx_bp,re.S)
+vr_inc=[x/'include' for x in sorted(vr.iterdir()) if (x/'include').is_dir()]
+vr_inc += [vr/'libpdx/private',vr/'libpdx_uds/private',vr/'libpdx_default_transport/private/uds',I/'graphics/composer/2.1/default',N/'services/surfaceflinger',N/'services/surfaceflinger/RenderEngine',N/'libs/gui',N/'libs/math/include',N/'include/vr/vr_manager',T/'eigen',T/'selinux/libselinux/include']
+assert (T/'eigen/Eigen/Core').is_file() and (T/'selinux/libselinux/include/selinux/selinux.h').is_file()
+# No runtime replacement of VrFlinger; build all declared C++ units of its
+# static-library closure. Header-only modules are recorded separately.
+vr_modules=[('libpdx','srcs',3),('libpdx_uds','srcs',7),('libbufferhub','sourceFiles',3),('libbufferhubqueue','sourceFiles',2),('libdisplay','sourceFiles',4),('libperformance','sourceFiles',2),('libvrsensor','sourceFiles',3),('libvr_manager','src_files',2),('libvrflinger','sourceFiles',8)]
+vr_rows=[]
+for name,key,count in vr_modules:
+    r=vr/name;bp=(r/'Android.bp').read_text()
+    if name in ('libpdx','libpdx_uds'):bp=bp.split('cc_test',1)[0]
+    assert re.search(r'name:\s*"'+name+'"',bp)
+    srcs=declared_array(bp,key);assert len(srcs)==count and len(set(srcs))==count,(name,srcs)
+    vf=['-DUSE_HWC2','-DGL_GLEXT_PROTOTYPES','-DEGL_EGLEXT_PROTOTYPES','-DTRACE=0','-DATRACE_TAG=ATRACE_TAG_GRAPHICS','-DLOG_TAG="'+name+'"',*['-I'+str(x) for x in vr_inc]]
+    vr_row=compile_units(name,r,srcs,vf);archive(name,vr_row);vr_rows.append(vr_row)
+    report['vr']=vr_rows;save()
+report['vr_header_only']=['libdvrcommon','libhwcomposer-command-buffer','libpdx_default_transport (aggregates libpdx and libpdx_uds)']
+# Also build the real DisplayService implementation needed by the final executable.
+ds=N/'services/displayservice';ds_spec=(ds/'Android.bp').read_text()
+assert 'name: "libdisplayservicehidl"' in ds_spec
+ds_sources=declared_array(ds_spec,'srcs');assert len(ds_sources)==2
+ds_deps=list(dict.fromkeys(declared_array(ds_spec,'shared_libs')+['libc++','libc','libm','libdl','libhwbinder','android.hidl.base@1.0']))
+ds_row=compile_units('libdisplayservicehidl',ds,ds_sources,['-I'+str(ds/'include')])
+report['displayservice']=ds_row;ds_row['deps']=ds_deps;save()
+if ds_row['compiled']==ds_row['total']:
+    ds_row['strict_link'],ds_row['sha256']=link('libdisplayservicehidl',ds_row['units'],ds_deps)
+    if ds_row['strict_link']==0:shutil.copyfile(E/'libdisplayservicehidl/libdisplayservicehidl.so',extra/'libdisplayservicehidl.so')
+save()
+# Strict candidate link uses all original SurfaceFlinger objects, trace and
+# source-built static modules. The original VR static libutils/libbinder and
+# libselinux are supplied as verified profile DSOs for this lab link.
+report['surfaceflinger_link']='NOT_ATTEMPTED'
+if all(x.get('archive')==0 for x in [vk,*vr_rows]) and vl_row['strict_link']==0 and fmq['strict_link']==0:
+    d=E/'libsurfaceflinger';d.mkdir()
+    sf_deps=list(dict.fromkeys(sf_report['primary_declared_shared_libs']+['libc++','libc','libm','libdl','libnativewindow','libselinux','android.hardware.graphics.common@1.0','android.hidl.base@1.0']))
+    static=[extra/'trace.pb.o',E/'libvkjson/libvkjson.a',*[E/x['name']/(x['name']+'.a') for x in vr_rows]]
+    shutil.copyfile(sf/'surfaceflinger-combined.o',d/'0.o')
+    report['surfaceflinger_link'],report['surfaceflinger_sha256']=link('libsurfaceflinger',[{'object':'0.o'}],sf_deps,['-Wl,--start-group',*static,'-Wl,--end-group'])
+    report['surfaceflinger_link_deps']=sf_deps
+    if report['surfaceflinger_link']==0:shutil.copyfile(d/'libsurfaceflinger.so',extra/'libsurfaceflinger.so')
 save()
 # Symbol coverage is not a link claim. Verify candidate definitions using ELF symbol tables.
 undefined={l.split()[0] for l in (sf/'unresolved-symbols.txt').read_text().splitlines()};assert len(undefined)==sf_report['unresolved_symbols']
@@ -105,4 +181,8 @@ report['coverage']={'total':len(undefined),'covered':len(undefined)-len(missing)
 for n in p['libraries']:assert sha(F/n)==p['sha256'][n]
 save();print(json.dumps(report,indent=2),flush=True)
 assert fmq['strict_link']==0,'FMQ strict link not yet complete'
-assert report['vkjson'].get('compiled',0)==report['vkjson'].get('total',-1)>0,'VkJson object compilation not yet complete'
+assert report['vkjson'].get('archive')==0,'VkJson original archive not yet complete'
+assert vl_row['strict_link']==0,'Vulkan strict link not yet complete'
+assert all(x.get('archive')==0 for x in vr_rows),'VR static module compilation not yet complete'
+assert ds_row['strict_link']==0,'DisplayService strict link not yet complete'
+assert report['surfaceflinger_link']==0,'SurfaceFlinger strict link not yet complete'
