@@ -38,6 +38,20 @@ const commands = new Map([
   [2178, ["useProgram", 4, "u"]],
   [2250, ["vertexAttribPointerOffset", 21, "raw"]],
   [2254, ["shaderString", -2, "raw"]],
+  // Source GLES2 indexed draw, texture upload and uniform subset.
+  [2048, ["activeTexture",4,"u"]],
+  [2054, ["bindTexture",8,"u"]],
+  [2081, ["deleteTextures",-2,"raw"]],
+  [2101, ["genTextures",8,"raw"]],
+  [2124, ["getUniformLocation",-2,"raw"]],
+  [2138, ["pixelStorei",8,"u"]],
+  [2153, ["texImage2D",-2,"raw"]],
+  [2156, ["texParameteri",12,"u"]],
+  [2158, ["texSubImage2D",-2,"raw"]],
+  [2161, ["uniform1i",8,"i"]],
+  [2171, ["uniform4f",20,"raw"]],
+  [2177, ["uniformMatrix4fv",-2,"raw"]],
+  [2251, ["drawElementsOffset",16,"u"]],
   [2140, ["readPixels", 28, "pixels"]], // generated GLES2 glReadPixels
   [0x83c, ["getError", 0, "q"]], // verified OP_glGetError, upstream generated gl2_enc.cpp
   [10000, ["rcGetRendererVersion", 0, "rcu"]],
@@ -70,7 +84,7 @@ export function reverseBits32(x) {
   return (((x & 0xaaaaaaaa) >>> 1) | ((x & 0x55555555) << 1)) >>> 0;
 }
 export class GoldfishWireDecoder {
-  #buffer = new Uint8Array(32800);
+  #buffer = new Uint8Array(32832);
   #used = 0;
   #size = 0;
   #sequence = 0;
@@ -149,7 +163,7 @@ export class GoldfishWireDecoder {
       if(op===2254){
         const n=u(4);require(n<=16384&&payload===12+n&&u(8+n)===n);
         this.#sink[name](u(0),string(8,n,false));
-      }else if(op===2050||op===2105){
+      }else if(op===2050||op===2105||op===2124){
         const off=op===2050?8:4,n=u(off);require(payload===off+4+n);
         const str=string(off+4,n,true);
         if(op===2050)this.#sink[name](u(0),u(4),str);else words([this.#sink[name](u(0),str)]);
@@ -157,10 +171,25 @@ export class GoldfishWireDecoder {
         require(payload>=16);const size=u(4),n=u(8);
         require(size<=32768&&payload===16+n&&(n===0||n===size));
         this.#sink[name](u(0),size,n?bytes(12,n):null,u(12+n));
-      }else if(op===2076||op===2097){
-        const n=u(0),len=u(4);require(n<=128&&len===n*4&&payload===(op===2076?8+len:8));
-        if(op===2076)this.#sink[name](Array.from({length:n},(_,j)=>u(8+j*4)));
+      }else if([2076,2097,2081,2101].includes(op)){
+        const deleting=op===2076||op===2081,n=u(0),len=u(4);require(n<=128&&len===n*4&&payload===(deleting?8+len:8));
+        if(deleting)this.#sink[name](Array.from({length:n},(_,j)=>u(8+j*4)));
         else {const result=this.#sink[name](n);require(result.length===n);words(result)}
+      }else if(op===2153||op===2158){
+        require(payload>=36);
+        const a=Array.from({length:8},(_,j)=>u(j*4)),n=u(32);
+        const w=op===2153?a[3]:a[4],h=op===2153?a[4]:a[5];
+        require(a[0]===0x0de1&&a[1]===0&&a[6]===0x1908&&a[7]===0x1401&&w>0&&h>0&&w*h*4<=32768);
+        require(payload===36+n&&(n===w*h*4||(op===2153&&n===0)));
+        if(op===2153)require(a[2]===0x1908&&a[5]===0);
+        else require(a[2]<=1024&&a[3]<=1024);
+        this.#sink[name](...a,n?bytes(36,n):null);
+      }else if(op===2171){
+        this.#sink[name](i(0),...Array.from({length:4},(_,j)=>v.getFloat32(12+j*4,true)));
+      }else if(op===2177){
+        const count=u(4),n=u(9);require(count>=1&&count<=16&&v.getUint8(16)===0&&n===64*count&&payload===13+n);
+        const values=new Float32Array(count*16);for(let j=0;j<values.length;j++)values[j]=v.getFloat32(21+j*4,true);
+        this.#sink[name](i(0),values);
       }else if(op===2250){
         const norm=v.getUint8(20);require(norm<=1);
         this.#sink[name](u(0),i(4),u(8),Boolean(norm),i(13),u(17));
@@ -264,7 +293,7 @@ export class GoldfishWireDecoder {
     if (this.#version) this.#replySequence = (this.#replySequence + 1) >>> 0;
   }
   // A connection owns one decoder. Input may be arbitrarily fragmented or
-  // coalesced. Memory stays bounded by 32800 bytes; buffer uploads are limited to 32768.
+  // coalesced. Memory stays bounded by 32832 bytes; buffer uploads are limited to 32768.
   push(bytes) {
     if (this.#failed || this.#finished) throw new Error("decoder closed");
     if (!(bytes instanceof Uint8Array)) return this.#die(new TypeError("Uint8Array required"));

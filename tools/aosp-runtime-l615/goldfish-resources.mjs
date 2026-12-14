@@ -68,6 +68,12 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
     const g=glNow(),m=current.ctx[kind];if(m.has(id)){g[del](m.get(id));m.delete(id)}
   }
   function parameter(value){if(typeof value==="boolean")return +value;if(Number.isInteger(value))return value;throw Error("unsupported parameter result")}
+  function uniform(id){
+    const g=glNow();if(id===-1)return null;
+    const r=get(current.ctx.uniforms,id);
+    if(r.program!==g.getParameter(g.CURRENT_PROGRAM))throw Error("uniform belongs to another program");
+    return r.location;
+  }
   const sink={
     rcGetRendererVersion(){return 1},
     // This is an explicit lab negotiation target, never enabled by default.
@@ -108,7 +114,7 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
       if(closed||cfg!==config||share!==0||version!==2||!room(contexts))return 0;
       const canvas=createCanvas();const gl=canvas?.getContext("webgl2",{alpha:true,depth:false,stencil:false,antialias:false,preserveDrawingBuffer:true});
       if(!gl||gl.isContextLost())return 0;
-      const id=alloc();contexts.set(id,{gl,shaders:new Map(),programs:new Map(),buffers:new Map()});return id;
+      const id=alloc();contexts.set(id,{gl,shaders:new Map(),programs:new Map(),buffers:new Map(),textures:new Map(),uniforms:new Map()});return id;
     },
     rcDestroyContext(id){
       const c=get(contexts,id);if(current?.ctx===c)throw Error("destroy current context unsupported");
@@ -163,7 +169,11 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
     createProgram(){return createObj("programs","createProgram")},
     attachShader(p,s){glNow().attachShader(obj("programs",p),obj("shaders",s))},
     bindAttribLocation(p,i,n){glNow().bindAttribLocation(obj("programs",p),i,n)},
-    linkProgram(p){glNow().linkProgram(obj("programs",p))},
+    linkProgram(p){
+      const g=glNow(),program=obj("programs",p);
+      for(const [id,r] of current.ctx.uniforms)if(r.program===program)current.ctx.uniforms.delete(id);
+      g.linkProgram(program);
+    },
     getProgramiv(p,n){
       const g=glNow(),o=obj("programs",p);
       if(n===0x8b84)return new TextEncoder().encode(g.getProgramInfoLog(o)||"").length+1;
@@ -178,7 +188,11 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
     getActiveUniform(p,i){return glNow().getActiveUniform(obj("programs",p),i)},
     getAttribLocation(p,n){return glNow().getAttribLocation(obj("programs",p),n)},
     useProgram(p){glNow().useProgram(p?obj("programs",p):null)},
-    deleteProgram(p){dropObj("programs","deleteProgram",p)},
+    deleteProgram(p){
+      glNow();const program=current.ctx.programs.get(p);
+      if(program)for(const [id,r] of current.ctx.uniforms)if(r.program===program)current.ctx.uniforms.delete(id);
+      dropObj("programs","deleteProgram",p);
+    },
     deleteShader(s){dropObj("shaders","deleteShader",s)},
     genBuffers(n){
       glNow();if(current.ctx.buffers.size+n>128)throw Error("buffer object limit");
@@ -192,6 +206,33 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
     disableVertexAttribArray(i){glNow().disableVertexAttribArray(i)},
     drawArrays(m,f,n){glNow().drawArrays(m,f|0,n|0)},
     getIntegerv(p){const g=glNow(),a=g.getParameter(p);return ArrayBuffer.isView(a)||Array.isArray(a)?Array.from(a,parameter):[parameter(a)]},
+    activeTexture(unit){glNow().activeTexture(unit)},
+    genTextures(n){
+      glNow();if(current.ctx.textures.size+n>128)throw Error("texture object limit");
+      return Array.from({length:n},()=>createObj("textures","createTexture"));
+    },
+    deleteTextures(ids){for(const id of ids)dropObj("textures","deleteTexture",id)},
+    bindTexture(t,id){if(t!==0x0de1)throw Error("unsupported texture target");glNow().bindTexture(t,id?obj("textures",id):null)},
+    texParameteri(t,p,v){if(t!==0x0de1)throw Error("unsupported texture target");glNow().texParameteri(t,p,v|0)},
+    pixelStorei(p,v){
+      if(![0x0cf5,0x0d05].includes(p)||![1,2,4].includes(v))throw Error("unsupported pixel store alignment");
+      glNow().pixelStorei(p,v);
+    },
+    texImage2D(...args){glNow().texImage2D(...args)},
+    texSubImage2D(...args){glNow().texSubImage2D(...args)},
+    getUniformLocation(p,name){
+      const g=glNow(),program=obj("programs",p),m=current.ctx.uniforms;
+      for(const [id,r] of m)if(r.program===program&&r.name===name)return id;
+      const location=g.getUniformLocation(program,name);if(location===null)return -1;
+      if(m.size>=256)throw Error("uniform location limit");const id=alloc();m.set(id,{program,name,location});return id;
+    },
+    uniform1i(id,v){glNow().uniform1i(uniform(id),v)},
+    uniform4f(id,...v){glNow().uniform4f(uniform(id),...v)},
+    uniformMatrix4fv(id,v){glNow().uniformMatrix4fv(uniform(id),false,v)},
+    drawElementsOffset(m,n,t,o){
+      if(n>65536||![0x1401,0x1403].includes(t)||o>32768)throw Error("unsupported indexed draw");
+      glNow().drawElements(m,n,t,o);
+    },
     clearColor(...a){glNow().clearColor(...a)},
     clear(...a){glNow().clear(...a)},
     viewport(...a){glNow().viewport(...a)},
