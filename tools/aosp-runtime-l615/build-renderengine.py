@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Build the actual Oreo SurfaceFlinger RenderEngine units against 60r.
+No substitute rendering API, no SDK system libraries on the strict link line.
+"""
+import pathlib, os, re, json, hashlib, subprocess, shlex, shutil, concurrent.futures
+T=pathlib.Path(os.environ['T']); E=pathlib.Path('evidence').resolve()
+P=T/'profile';F=P/'lib';G=pathlib.Path('hidl/generated').resolve();C=pathlib.Path('crt/crt-l64').resolve()
+S=T/'core'; B=T/'bionic'; H=T/'libhidl'; N=T/'native'; I=T/'interfaces'; R=N/'services/surfaceflinger'
+sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+assert (G.parent/'status').read_text().strip()=='PASS'
+for line in (G.parent/'generated.sha256').read_text().splitlines():
+    h,p=line.split(maxsplit=1);assert sha(G/p.lstrip('*').removeprefix('./'))==h
+p=json.loads((P/'profile.json').read_text());assert len(p['libraries'])==60
+for n in p['libraries']:assert sha(F/n)==p['sha256'][n]
+assert json.loads((C/'results.json').read_text())[-1]['status']=='PASS'
+mk=R/'Android.mk';bp=R/'Android.bp'
+spec='\n'.join(f.read_text() for f in [mk,bp] if f.is_file())
+assert spec
+sources=list(dict.fromkeys(re.findall(r'RenderEngine/[A-Za-z0-9_]+\.cpp',spec)))
+assert len(sources)>=5 and all((R/s).is_file() for s in sources),sources
+# Actual original source units required by the platform build only.
+for f in [mk,bp]:
+    if f.is_file():shutil.copyfile(f,E/f.name)
+for f in (R/'RenderEngine').rglob('*'):
+    if f.is_file() and f.suffix in ('.cpp','.h'):
+        out=E/'sources'/f.relative_to(R);out.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(f,out)
+cc=T/'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++'
+builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
+inc=[R,R/'RenderEngine',N/'include',N/'opengl/include',N/'libs/gui/include',N/'libs/gui',N/'libs/ui/include',N/'libs/nativewindow/include',N/'libs/nativebase/include',N/'libs/arect/include',N/'libs/math/include',N/'libs/binder/include',N/'libs/gralloc/types/include',G,H/'base/include',H/'transport/include',H/'transport/token/1.0/utils/include',I/'configstore/utils/include',T/'libhwbinder/include',S/'base/include',S/'include',S/'libutils/include',S/'liblog/include',S/'libcutils/include',S/'libsystem/include',S/'libsync/include',T/'hardware/include',B/'libc',B/'libc/include',B/'libc/arch-arm64/include',B/'libc/kernel/uapi',B/'libc/kernel/uapi/asm-arm64',B/'libc/kernel/android/uapi']
+flags=['-O2','-g0','-fPIC','-march=armv8-a','-mno-outline-atomics','-fcommon','-ffunction-sections','-fdata-sections','-D_GNU_SOURCE','-DPLATFORM_SDK_VERSION=26','-D__STDC_CONSTANT_MACROS','-D__STDC_FORMAT_MACROS','-D__STDC_LIMIT_MACROS','-Wno-error','-std=gnu++14','-nostdinc++','-fno-rtti','-fno-exceptions','-U__ANDROID_API__','-D__ANDROID_API__=10000','-I'+str(T/'libcxx/include'),'-include','atomic','-include','memory']+['-I'+str(x) for x in inc]
+def run(cmd,log):
+    cmd=list(map(str,cmd));r=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+    log.write_text(shlex.join(cmd)+'\n'+r.stdout);return r.returncode
+def compile(item):
+    i,n=item;src=R/n;obj=E/(str(i)+'.o')
+    rc=run([cc,*flags,'-c',src,'-o',obj],E/(str(i)+'.compile.log'))
+    return {'source':n,'source_sha256':sha(src),'exit':rc,'object':obj.name,'sha256':sha(obj) if rc==0 else None}
+with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:rows=list(pool.map(compile,enumerate(sources)))
+report={'source_commit':(E/'native.commit').read_text().strip(),'units':rows,'compiled':sum(x['exit']==0 for x in rows),'total':len(rows),'strict_link':'NOT_TESTED','runtime':'NOT_TESTED','classification':'original RenderEngine units only, not SurfaceFlinger daemon, HWC, or display composition'}
+def save(): (E/'result.json').write_text(json.dumps(report,indent=2))
+save()
+for r in rows:print(r['source'],r['exit'],flush=True)
+# Audit full compositor dependencies even if some units fail.
+report['surfaceflinger_declared_shared_libs']=sorted(set(re.findall(r'(?<![\w.])(?:lib[A-Za-z0-9_.@+-]+|android\.hardware\.[A-Za-z0-9_.@+-]+)',spec)))
+report['missing_profile_providers']=[n for n in report['surfaceflinger_declared_shared_libs'] if not (F/(n+'.so')).exists()]
+save()
+if report['compiled']==len(rows):
+    # Strict isolated link uses actual reconstructed providers, never SDK DSOs.
+    deps=['libEGL','libGLESv2','libGLESv1_CM','libgui','libui','libnativewindow','libutils','libcutils','liblog','libsync','libbinder','libhardware','libbase','android.hardware.configstore-utils','android.hardware.configstore@1.0','libhidlbase','libhidltransport','libhwbinder','libc++','libc','libdl','libm']
+    assert all((F/(n+'.so')).is_file() for n in deps)
+    out=E/'libapkc_renderengine.so'
+    cmd=[cc,'-shared','-nostdlib','-Wl,-soname,'+out.name+',--no-undefined,-z,relro,-z,now,-z,noexecstack,--hash-style=sysv',C/'crtbegin_so.c.o',C/'crtbrand.S.o',*[E/x['object'] for x in rows],builtins,'-Wl,--exclude-libs,'+builtins.name,'-Wl,--no-as-needed',*[F/(n+'.so') for n in deps],'-Wl,-rpath-link,'+str(F),C/'crtend_so.S.o','-o',out]
+    report['strict_link']=run(cmd,E/'link.log')
+    if report['strict_link']==0:
+        elf=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','-W',out],text=True);(E/'candidate.elf.txt').write_text(elf)
+        assert 'AArch64' in elf
+        needed=re.findall(r'\(NEEDED\).*?\[(.*?)\]',elf);assert set(needed)<=set(n+'.so' for n in deps)
+        report.update(sha256=sha(out),needed=needed)
+    save()
+print(json.dumps(report,indent=2),flush=True)
+assert report['strict_link']==0,report
