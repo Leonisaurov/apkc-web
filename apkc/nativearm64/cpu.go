@@ -975,6 +975,28 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	}
 
 	// Integer arithmetic, compares, logical operations and bitfield aliases.
+	if w&0x1fe0fc00 == 0x1a000000 { // ADC/ADCS/SBC/SBCS (including NGC/NGCS aliases)
+		a, b := readX(rn)&mask, readX(rm)&mask
+		if w&(1<<30) != 0 {
+			b = (^b) & mask
+		}
+		carry := uint64(0)
+		if c.C {
+			carry = 1
+		}
+		result, cout := bits.Add64(a, b, carry)
+		if width == 32 {
+			cout = result >> 32
+			result &= mask
+		}
+		if w&(1<<29) != 0 {
+			sign := uint64(1) << (width - 1)
+			c.N, c.Z, c.C = result&sign != 0, result == 0, cout != 0
+			c.VFlag = (^(a ^ b))&(a^result)&sign != 0
+		}
+		write(rd, result, width)
+		return true, nil
+	}
 	if w&0x1f000000 == 0x11000000 { // ADD/SUB immediate
 		imm := uint64((w >> 10) & 0xfff)
 		if w&(1<<22) != 0 {

@@ -414,6 +414,15 @@ jobs:
           test "$(wc -c < evidence/qemu-n156-fnmul.bin)" = 2048
           APKC_N156_FNMUL_ORACLE="$PWD/evidence/qemu-n156-fnmul.bin" go -C apkc test -count=1 -v -run '^TestN156FNMUL$' ./nativearm64 | tee evidence/n156-fnmul-native.log
           APKC_N156_FNMUL_ORACLE="$PWD/evidence/qemu-n156-fnmul.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156FNMUL$' ./nativearm64 | tee evidence/n156-fnmul-wasm.log
+      - name: Independent QEMU oracle for ADC ADCS SBC SBCS and NZCV
+        run: |
+          set -euo pipefail
+          APKC_N156_CARRY_ASM="$RUNNER_TEMP/n156-carry.S" go -C apkc test -count=1 -run '^TestN156CarryArithmetic$' ./nativearm64
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-carry" "$RUNNER_TEMP/n156-carry.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-carry" > evidence/qemu-n156-carry.bin
+          test "$(wc -c < evidence/qemu-n156-carry.bin)" = 18432
+          APKC_N156_CARRY_ORACLE="$PWD/evidence/qemu-n156-carry.bin" go -C apkc test -count=1 -v -run '^TestN156CarryArithmetic$' ./nativearm64 | tee evidence/n156-carry-native.log
+          APKC_N156_CARRY_ORACLE="$PWD/evidence/qemu-n156-carry.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156CarryArithmetic$' ./nativearm64 | tee evidence/n156-carry-wasm.log
       - name: Diagnostic real service linkage (does not assert service functions)
         run: |
           set -o pipefail
