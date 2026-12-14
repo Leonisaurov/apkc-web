@@ -60,12 +60,14 @@ for rel in ['arch-arm64/bionic/crtbegin.c','arch-common/bionic/crtbrand.S','arch
     src=B/'libc'/rel;obj=E/(src.name+'.o');shutil.copyfile(src,E/src.name)
     rc=run([cc.parent/'aarch64-linux-android26-clang',*crtflags,'-c',src,'-o',obj],src.name+'.log')
     crt.append({'source':rel,'sha256':sha(src),'exit':rc,'object':obj.name});report['crt']=crt;save();assert rc==0
-deps=list(dict.fromkeys(decl('SHARED_LIBRARIES')+['libc++','libc','libm','libdl']))
+deps=list(dict.fromkeys(decl('SHARED_LIBRARIES')+['libc++','libc','libm','libdl','libprotobuf-cpp-lite']))
 libs=[(F if (F/(n+'.so')).is_file() else extras)/(n+'.so') for n in deps]
 assert all(x.is_file() for x in libs)
 builtins=sp.check_output([cc,'-print-libgcc-file-name'],text=True).strip()
+trace_archive=E/'libtrace_proto.a'
+assert run([cc.parent/'llvm-ar','rcs',trace_archive,extras/'trace.pb.o'],'trace.archive.log')==0
 out=E/'surfaceflinger'
-rc=run([cc,'-nostdlib','-pie','-Wl,--no-undefined,--export-dynamic,--hash-style=sysv,-z,relro,-z,now,-z,noexecstack,--dynamic-linker,/system/bin/linker64','-Wl,--version-script,'+str(A/'version-script64.txt'),E/'crtbegin.c.o',E/'crtbrand.S.o',main,sig,extras/'trace.pb.o',builtins,'-Wl,--exclude-libs,'+pl.Path(builtins).name,'-Wl,--no-as-needed',*libs,'-Wl,-rpath-link,'+str(F),'-Wl,-rpath-link,'+str(extras),E/'crtend.S.o','-o',out],'daemon.link.log')
+rc=run([cc,'-nostdlib','-pie','-Wl,--no-undefined,--export-dynamic,--hash-style=sysv,-z,relro,-z,now,-z,noexecstack,--dynamic-linker,/system/bin/linker64','-Wl,--version-script,'+str(A/'version-script64.txt'),E/'crtbegin.c.o',E/'crtbrand.S.o',main,sig,trace_archive,builtins,'-Wl,--exclude-libs,'+pl.Path(builtins).name,'-Wl,--no-as-needed',*libs,'-Wl,-rpath-link,'+str(F),'-Wl,-rpath-link,'+str(extras),E/'crtend.S.o','-o',out],'daemon.link.log')
 report['strict_link']=rc;report['runtime']='NOT_TESTED';save();assert rc==0
 elf=sp.check_output(['readelf','-h','-lW','-dW','--dyn-syms','-W',out],text=True);(E/'daemon.elf.txt').write_text(elf)
 assert 'AArch64' in elf and '/system/bin/linker64' in elf

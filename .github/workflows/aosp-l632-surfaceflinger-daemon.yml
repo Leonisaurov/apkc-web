@@ -101,6 +101,7 @@ jobs:
           PY
           git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/art "$T/art"
           git -C "$T/art" rev-parse HEAD | tee evidence/art.commit
+          grep -qx 699cb9a11b1dce1515a4f591274b90269962cfec evidence/art.commit
           git -C "$T/art" diff --exit-code
           git -C "$T/bionic" diff > evidence/compiler-compat.patch
           python3 tools/aosp-runtime-l615/build-surfaceflinger-daemon.py
