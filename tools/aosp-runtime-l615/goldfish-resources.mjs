@@ -168,7 +168,21 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
     rcCloseColorBuffer(id){if(get(colors,id).refs===0)throw Error("unbalanced close");dropColor(id)},
     rcSetWindowColorBuffer(sid,bid){
       const s=get(surfaces,sid),b=get(colors,bid);
-      if(b.refs===0||s.w!==b.w||s.h!==b.h)throw Error("incompatible color buffer");
+      if(b.refs===0)throw Error("incompatible color buffer");
+      if(s.w!==b.w||s.h!==b.h){
+        if(!diagnosticWindow)throw Error("incompatible color buffer");
+        // Allocate replacement storage first; preserve context state and
+        // the old surface if attachment fails. New dimensions are taken
+        // from the source driver's newly dequeued color buffer.
+        const replacement={w:b.w,h:b.h,owner:null,fb:null,tex:null};
+        if(s.owner){
+          if(!attach(replacement,s.owner))throw Error("window resize framebuffer allocation failed");
+          if(current?.surface===s)s.owner.gl.bindFramebuffer(s.owner.gl.FRAMEBUFFER,replacement.fb);
+          releaseSurface(s);
+          s.owner=replacement.owner;s.fb=replacement.fb;s.tex=replacement.tex;
+        }
+        s.w=b.w;s.h=b.h;
+      }
       if(s.color!==bid){detachColor(s);s.color=bid}
     },
     rcMakeCurrent(cid,draw,read){
