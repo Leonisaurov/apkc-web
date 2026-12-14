@@ -169,7 +169,7 @@ export class GoldfishWireDecoder {
       };
       if(op===10023||op===10024){
         const [id,x,y,w,h,format,kind,n]=Array.from({length:8},(_,j)=>u(j*4));
-        require(w>0&&h>0&&w<=1024&&h<=1024&&format===0x1908&&kind===0x1401&&n===w*h*4&&n<=32768);
+        require((op===10024||w>0&&h>0)&&w<=1024&&h<=1024&&format===0x1908&&kind===0x1401&&n===w*h*4&&n<=32768);
         require(payload===32+(op===10024?n:0));
         if(op===10023){
           const data=this.#sink[name](id,x|0,y|0,w,h);

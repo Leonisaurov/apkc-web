@@ -153,8 +153,15 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
       return out;
     },
     rcUpdateColorBuffer(id,x,y,w,h,data){
-      const b=colorRect(id,x,y,w,h);
       if(!(data instanceof Uint8Array)||data.length!==w*h*4)throw Error("invalid color buffer bytes");
+      // Oreo gralloc_unlock emits a zero-area update after a read-only lock.
+      if(w===0||h===0){
+        if(closed)throw Error("closed resource session");
+        const b=get(colors,id);
+        if(!b.refs||x<0||y<0||w<0||h<0||x+w>b.w||y+h>b.h)throw Error("invalid empty color buffer region");
+        return 0;
+      }
+      const b=colorRect(id,x,y,w,h);
       for(let j=0;j<h;j++)b.pixels.set(data.subarray(j*w*4,(j+1)*w*4),((y+j)*b.w+x)*4);
       b.ready=true;return 0;
     },

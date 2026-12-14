@@ -277,6 +277,8 @@ jobs:
                       }
                       t.Logf("VIRTUAL_GOLDFISH_ACCESS_MISS %s mode=%d",path,c.X[1]);return g.failGuestSyscall(c,2)
                   }
+                  // read/write return ssize_t, not int.
+                  failIO:=func(c *CPU,errno uint32)error{if e:=g.failGuestSyscall(c,errno);e!=nil{return e};c.X[0]=^uint64(0);return nil}
                   fds:=map[int]bool{}
                   opens,writes,reads,closed:=0,0,0,0
                   // Diagnostic attachment to the pinned engine, not a change
@@ -308,21 +310,21 @@ jobs:
                               if rc<0{return g.failGuestSyscall(c,uint32(-rc))}
                               c.X[0]=0;return nil
                           }
-                          n:=c.X[2];if n>65536{return g.failGuestSyscall(c,22)}
+                          n:=c.X[2];if n>65536{return failIO(c,22)}
                           if n==0{c.X[0]=0;return nil}
                           if name=="write"{
-                              b:=make([]byte,int(n));if err:=c.Memory.Read(c.X[1],b);err!=nil{return g.failGuestSyscall(c,14)}
+                              b:=make([]byte,int(n));if err:=c.Memory.Read(c.X[1],b);err!=nil{return failIO(c,14)}
                               a:=js.Global().Get("Uint8Array").New(len(b));if js.CopyBytesToJS(a,b)!=len(b){return fmt.Errorf("short JS write")}
-                              rc:=js.Global().Call("l615Write",fd,a).Int();if rc<0{return g.failGuestSyscall(c,uint32(-rc))}
+                              rc:=js.Global().Call("l615Write",fd,a).Int();if rc<0{return failIO(c,uint32(-rc))}
                               if rc>len(b){return fmt.Errorf("invalid write result")}
                               writes++;c.X[0]=uint64(rc);return nil
                           }
                           r:=js.Global().Call("l615Read",fd,int(n))
-                          errno:=r.Get("errno").Int();if errno!=0{return g.failGuestSyscall(c,uint32(errno))}
+                          errno:=r.Get("errno").Int();if errno!=0{return failIO(c,uint32(errno))}
                           a:=r.Get("bytes");size:=a.Get("byteLength").Int()
                           if size>int(n){return fmt.Errorf("oversized renderer reply")}
                           b:=make([]byte,size);if js.CopyBytesToGo(b,a)!=size{return fmt.Errorf("short host reply")}
-                          if err:=c.Memory.Write(c.X[1],b);err!=nil{return g.failGuestSyscall(c,14)}
+                          if err:=c.Memory.Write(c.X[1],b);err!=nil{return failIO(c,14)}
                           reads++;c.X[0]=uint64(size);return nil
                       }
                   }
@@ -455,7 +457,7 @@ jobs:
                   required={10012,10025,10022,10023,10024,10014}
                   # glGetError's exact upstream opcode is 2108 (0x83c).
                   assert required<=set(packets),sorted(required-set(packets))
-                  assert packets.count(10012)==1 and packets.count(10025)==1 and packets.count(10023)==1 and packets.count(10014)==2
+                  assert packets.count(10012)==1 and packets.count(10025)==1 and packets.count(10023)==1 and packets.count(10014)==2 and packets.count(10024)==2
                   (E/'packet-audit.json').write_text(json.dumps({'opcodes':packets,'checksum_version':version,'checked_packets':seq,'required':sorted(required)},indent=2))
           finally:
               (E/'browser.log').write_text('\n'.join(logs));(E/'result.json').write_text(json.dumps({'profiles':rows,'classification':'pinned Go WASM interpreter actual source DSO, original QemuPipeStream and local original HIDL mapper and allocator, native handle clone and source gralloc lifetime; NOT Binder IPC or service discovery through original HostConnection and seven pinned private Goldfish DSOs; isolated guest fd attachment, virtual Goldfish properties and explicit process teardown'},indent=2));print('\n'.join(logs));server.shutdown()
