@@ -1,6 +1,7 @@
 #include <fmq/EventFlag.h>
 #include <atomic>
 #include <cstdint>
+#include <errno.h>
 #include <utils/Errors.h>
 using android::hardware::EventFlag;
 extern "C" __attribute__((visibility("default"))) int fmq_local() {
@@ -34,5 +35,17 @@ extern "C" __attribute__((visibility("default"))) int fmq_futex() {
     if(status!=android::NO_ERROR)return 22;
     if(wait!=android::NO_ERROR||state!=0x40||word.load()!=0)return 23;
     if(destroy!=android::NO_ERROR||flag)return 24;
+    return 0;
+}
+
+extern "C" __attribute__((visibility("default"))) int fmq_timeout() {
+    std::atomic<uint32_t> word{0};
+    EventFlag* flag=nullptr;
+    if(EventFlag::createEventFlag(&word,&flag)!=android::NO_ERROR || !flag)return 31;
+    uint32_t state=0xFFFFFFFF;
+    auto result=flag->wait(0x20,&state,1000000,false);
+    auto destroy=EventFlag::deleteEventFlag(&flag);
+    if(result!=-ETIMEDOUT||state!=0||word.load()!=0)return 32;
+    if(destroy!=android::NO_ERROR||flag)return 33;
     return 0;
 }

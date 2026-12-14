@@ -20,7 +20,7 @@ func TestL631FMQ(t *testing.T) {
     im,_,err:=g.loadLibraryResolved("libapkcfmqprobe.so",blob,g.resolveLibraryData,false,false)
     if err!=nil{t.Fatal("trusted load",err)}
     if f,ok:=g.LoadedImage("libfmq.so");!ok||f==nil{t.Fatal("missing source FMQ provider")}else{t.Logf("FMQ_SOURCE base=%#x",f.Base)}
-    for _,entryName:=range []string{"fmq_local","fmq_futex"} {
+    for _,entryName:=range []string{"fmq_local","fmq_futex","fmq_timeout"} {
         entry:=im.ExportedSymbols[entryName];if entry==0{t.Fatal("missing entry",entryName)}
         result,err:=g.Call(entry,nil,nil)
         t.Logf("FMQ %s status=%#x steps=%d pc=%#x error=%v",entryName,result,g.cpu.Steps,g.cpu.PC,err)
