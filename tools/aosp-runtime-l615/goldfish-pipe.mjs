@@ -38,7 +38,7 @@ export class GoldfishPipeDevice {
   write(fd,bytes) {
     const p=this.#fds.get(fd);
     if(!p)return -E.EBADF;
-    if(p.failed)return -E.EIO;
+    if(p.failed||p.revoked)return -E.EIO;
     if(!(bytes instanceof Uint8Array)||bytes.length>65536)return -E.EINVAL;
     let i=0;
     try {
@@ -85,7 +85,7 @@ export class GoldfishPipeDevice {
   read(fd,count) {
     const p=this.#fds.get(fd);
     if(!p)return {errno:E.EBADF,bytes:new Uint8Array()};
-    if(p.failed)return {errno:E.EIO,bytes:new Uint8Array()};
+    if(p.failed||p.revoked)return {errno:E.EIO,bytes:new Uint8Array()};
     if(!Number.isSafeInteger(count)||count<0||count>65536)return {errno:E.EINVAL,bytes:new Uint8Array()};
     if(!count)return {errno:0,bytes:new Uint8Array()};
     if(!p.queue.length)return {errno:E.EAGAIN,bytes:new Uint8Array()};
@@ -96,15 +96,31 @@ export class GoldfishPipeDevice {
     const p=this.#fds.get(fd);
     return p?{phase:p.phase,packets:p.packets,pending:p.queue.length,failed:p.failed}:null;
   }
+  #release(p){
+    let rc=0;
+    if(p.decoder){if(!p.failed){try{p.decoder.finish()}catch{rc=-E.EIO;}}p.decoder=null;}
+    if(p.session){try{p.session.close()}catch{rc=-E.EIO;}p.session=null;}
+    return rc;
+  }
   close(fd) {
     const p=this.#fds.get(fd);
     if(!p)return -E.EBADF;
     this.#fds.delete(fd);
     let rc=p.failed?-E.EIO:0;
     if(!["commands","process-live"].includes(p.phase)||p.queue.length)rc=-E.EIO;
-    if(this.#processFd===fd){this.#processFd=null;this.#processUid=0n;}
-    if(p.decoder&&!p.failed){try{p.decoder.finish()}catch{rc=-E.EIO;}}
-    if(p.session){try{p.session.close()}catch{rc=-E.EIO;}}
+    if(this.#processFd===fd){
+      const uid=this.#processUid;this.#processFd=null;this.#processUid=0n;
+      // GLProcessPipe owns registered renderer sessions. Revocation must
+      // drop pending data and dispose real resources even when a guest
+      // does not explicitly close the associated graphics descriptors.
+      for(const other of this.#fds.values())if(other.uid===uid){
+        if(other.queue.length)this.#fail(other,"process exited with pending replies");
+        other.revoked=true;
+        if(!other.failed)other.error="process registration closed";
+        if(this.#release(other)!==0)other.failed=true;
+      }
+    }
+    if(this.#release(p)!==0)rc=-E.EIO;
     return rc;
   }
   dispose() {for(const fd of [...this.#fds.keys()])this.close(fd);}
