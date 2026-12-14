@@ -54,6 +54,23 @@ jobs:
           git -C engine apply --check "$PWD/profile/isolated-adc.patch"
           git -C engine apply "$PWD/profile/isolated-adc.patch"
           cp profile/isolated-adc.patch evidence/
+          # The pinned interpreter exposes vsnprintf as a deferred import.
+          # Route the actual versioned Bionic symbol to the reconstructed libc
+          # implementation instead; do not format or inject the pipe name in JS.
+          # For open(), route through the existing explicit guest fd abstraction
+          # used by __open_2; only this lab test accepts the qemu_pipe path.
+          python3 - <<'PY'
+          import pathlib
+          p=pathlib.Path('engine/apkc/nativearm64/guest.go');s=p.read_text()
+          a='(guestRealBionicThreadImport(symbol) || symbol == "strerror")'
+          assert s.count(a)==1
+          s=s.replace(a,'(guestRealBionicThreadImport(symbol) || symbol == "strerror" || symbol == "vsnprintf")')
+          a='"strdup", "__open_2", "grantpt"'
+          assert s.count(a)==1
+          s=s.replace(a,'"strdup", "open", "__open_2", "grantpt"')
+          p.write_text(s)
+          PY
+          git -C engine diff -- apkc/nativearm64/guest.go > evidence/isolated-pipe-imports.patch
           unzip -q profile/integrated.zip -d "$T/profile"
           curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
           echo '59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  '"$T/ndk.zip" | sha256sum -c -
