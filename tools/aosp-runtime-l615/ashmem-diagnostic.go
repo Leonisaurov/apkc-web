@@ -68,6 +68,7 @@ func (a *l621Ashmem) hook(){
                 }
                 base:=a.next;a.next+=n+4096
                 if err:=c.Memory.Map(base,r.data);err!=nil{return fmt.Errorf("ashmem map: %w",err)}
+                if err:=c.Memory.Protect(base,n,guestRead|guestWrite);err!=nil{_ = c.Memory.Unmap(base,n);return fmt.Errorf("ashmem protect: %w",err)}
                 r.mapped=true;a.maps[base]=l621Mapping{r,n};a.mapped++;c.X[0]=base
             }
             return nil
