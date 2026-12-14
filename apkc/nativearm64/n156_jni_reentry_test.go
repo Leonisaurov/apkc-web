@@ -119,3 +119,40 @@ func TestN156JNIReentryBudgetAndFailure(t *testing.T) {
 		t.Fatalf("outer failure %v depth=%d limit=%d", e, g.callDepth, g.cpu.MaxSteps)
 	}
 }
+
+func TestN156JNIReentryPreflight(t *testing.T) {
+	g, e := NewGuest(26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	const outer = uint64(0x4000000)
+	const callback = outer + 0x100
+	code := make([]byte, 16)
+	for i, w := range []uint32{0xa9bf7bfd, 0xd63f0000, 0xa8c17bfd, 0xd65f03c0} {
+		binary.LittleEndian.PutUint32(code[i*4:], w)
+	}
+	if e = g.memory.Map(outer, code); e != nil {
+		t.Fatal(e)
+	}
+	g.cpu.Imports[callback] = func(c *CPU) error {
+		before := cpuSnapshot(c)
+		_, _, e := g.CallWithFP(outer, nil, []ScalarFloatArgument{{width: 3}})
+		if e == nil || !strings.Contains(e.Error(), "invalid scalar FP argument width") || cpuSnapshot(c) != before {
+			t.Fatalf("invalid child changed caller: %v", e)
+		}
+		c.X[0] = 42
+		return nil
+	}
+	v, _, e := g.CallWithFP(outer, []uint64{callback}, nil)
+	if e != nil || v != 42 || g.cpu.Steps != 4 || g.callDepth != 0 {
+		t.Fatalf("preflight result %d steps=%d depth=%d: %v", v, g.cpu.Steps, g.callDepth, e)
+	}
+	g.cpu.Imports[callback] = func(c *CPU) error {
+		_, _, e := g.CallWithFP(outer, []uint64{callback}, nil)
+		return e
+	}
+	_, _, e = g.CallWithFP(outer, []uint64{callback}, nil)
+	if e == nil || !strings.Contains(e.Error(), "guest native call depth limit 32") || g.callDepth != 0 || g.cpu.Steps != 64 {
+		t.Fatalf("depth result steps=%d depth=%d: %v", g.cpu.Steps, g.callDepth, e)
+	}
+}

@@ -24,3 +24,34 @@ func TestN156TextureTransferBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestN156PackedTextureBounds(t *testing.T) {
+	for _, v := range []struct {
+		format, kind uint32
+		bytes        uint64
+	}{
+		{0x1908, 0x8368, 4}, {0x8d99, 0x8368, 4}, {0x1907, 0x8c3b, 4}, {0x1907, 0x8c3e, 4},
+		{0x1907, 0x8363, 2}, {0x1908, 0x8033, 2}, {0x1908, 0x8034, 2}, {0x84f9, 0x84fa, 4},
+	} {
+		bpp, elem, e := textureElement(v.format, v.kind)
+		if e != nil || bpp != v.bytes || elem != v.bytes {
+			t.Fatal(v, bpp, elem, e)
+		}
+		for _, a := range []int32{1, 2, 4, 8} {
+			row := uint64(3) * v.bytes
+			stride := (row + uint64(a) - 1) &^ (uint64(a) - 1)
+			n, e := textureByteCount(3, 2, 2, v.format, v.kind, a)
+			if e != nil || n != 3*stride+row {
+				t.Fatal(v, a, n, e)
+			}
+		}
+	}
+	for _, v := range [][2]uint32{{0x1907, 0x8368}, {0x1908, 0x8c3b}, {0x1908, 0x8c3e}, {0x1908, 0x8363}, {0x1907, 0x8033}, {0x8d99, 0x8034}, {0x1902, 0x84fa}, {0x84f9, 0x1405}} {
+		if _, _, e := textureElement(v[0], v[1]); e == nil {
+			t.Fatal("invalid packed pair accepted", v)
+		}
+	}
+	if n, e := textureByteCount(360, 640, 1, 0x1908, 0x8368, 4); e != nil || n != 921600 {
+		t.Fatal("original Godot allocation", n, e)
+	}
+}

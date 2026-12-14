@@ -5377,6 +5377,11 @@ func (r *Guest) runCallFrame(entry uint64, args []uint64, fpArgs []ScalarFloatAr
 	if len(fpArgs) > 8 {
 		return 0, 0, fmt.Errorf("guest calls with more than eight scalar floating-point arguments are not supported")
 	}
+	for _, arg := range fpArgs {
+		if arg.width != 4 && arg.width != 8 {
+			return 0, 0, fmt.Errorf("invalid scalar FP argument width %d", arg.width)
+		}
+	}
 	const stackCapacity = uint64(64 * 1024)
 	var stackArgs []uint64
 	if len(args) > 8 {

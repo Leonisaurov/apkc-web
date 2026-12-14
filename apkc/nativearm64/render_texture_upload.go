@@ -27,6 +27,28 @@ func textureUploadImport(n string) bool {
 	return false
 }
 func textureElement(format, kind uint32) (uint64, uint64, error) {
+	// Packed pixel types encode a complete pixel in one integer element.
+	// Counting them as one element per channel would overread guest memory.
+	var packed uint64
+	var valid bool
+	switch kind {
+	case 0x8368: // UNSIGNED_INT_2_10_10_10_REV
+		packed, valid = 4, format == 0x1908 || format == 0x8d99
+	case 0x8c3b, 0x8c3e: // UNSIGNED_INT_10F_11F_11F_REV, UNSIGNED_INT_5_9_9_9_REV
+		packed, valid = 4, format == 0x1907
+	case 0x8363: // UNSIGNED_SHORT_5_6_5
+		packed, valid = 2, format == 0x1907
+	case 0x8033, 0x8034: // UNSIGNED_SHORT_4_4_4_4, UNSIGNED_SHORT_5_5_5_1
+		packed, valid = 2, format == 0x1908
+	case 0x84fa: // UNSIGNED_INT_24_8
+		packed, valid = 4, format == 0x84f9 // DEPTH_STENCIL
+	}
+	if packed != 0 {
+		if !valid {
+			return 0, 0, fmt.Errorf("packed texture type %#x incompatible with format %#x", kind, format)
+		}
+		return packed, packed, nil
+	}
 	var channels, elem uint64
 	switch format {
 	case 0x1903, 0x8d94, 0x1902:

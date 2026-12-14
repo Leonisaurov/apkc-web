@@ -81,11 +81,11 @@ func (b *webGL2Backend) UploadTexture(t textureUpload) (err error) {
 			kind = "Uint8Array"
 		case 0x1402:
 			kind = "Int16Array"
-		case 0x1403, 0x140b:
+		case 0x1403, 0x140b, 0x8363, 0x8033, 0x8034:
 			kind = "Uint16Array"
 		case 0x1404:
 			kind = "Int32Array"
-		case 0x1405:
+		case 0x1405, 0x8368, 0x8c3b, 0x8c3e, 0x84fa:
 			kind = "Uint32Array"
 		case 0x1406:
 			kind = "Float32Array"
