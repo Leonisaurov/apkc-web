@@ -48,8 +48,17 @@ inc=[Q/'generated',Q/'protobuf-headers',R,R/'RenderEngine',N/'include',N/'opengl
 inc += [T/'fmq/include',T/'vvl/libs/vkjson',N/'vulkan/include']
 for root in [N/'libs/vr',N/'services/vr']:
     if root.is_dir():inc.extend(sorted(x for x in root.rglob('include') if x.is_dir()))
+# Select one coherent original PDX transport. The Oreo source tree contains
+# both UDS and ServiceFS headers with the same public names. UDS is the
+# explicit experimental build target; do not mix the two implementations.
+pdx=N/'libs/vr'
+pdx_transport=pdx/'libpdx_default_transport/private/uds'
+assert (pdx_transport/'pdx/default_transport/service_dispatcher.h').is_file()
+inc.extend([pdx_transport,pdx/'libpdx_uds/private'])
+assert not any('/private/servicefs' in str(x) for x in inc)
+(E/'pdx-transport.txt').write_text('uds (experimental explicit selection; no runtime claim)\n')
 # Locate the exact original includes from their pinned source trees.
-for root,relative in [(I,'IComposerCommandBuffer.h'),(N,'pdx/default_transport/service_dispatcher.h')]:
+for root,relative in [(I,'IComposerCommandBuffer.h'),(pdx_transport,'pdx/default_transport/service_dispatcher.h')]:
     matches=[p for p in root.rglob(pathlib.Path(relative).name) if p.is_file() and p.as_posix().endswith('/'+relative)]
     assert len(matches)==1,(relative,[str(x) for x in matches])
     header=matches[0]
