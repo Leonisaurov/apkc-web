@@ -1134,38 +1134,25 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		write(rd, result, width)
 		return true, nil
 	}
-	if w&0x1f800000 == 0x13000000 { // SBFM/BFM/UBFM (including BFI and LSL aliases)
+	if w&0x1f800000 == 0x13000000 { // SBFM/BFM/UBFM and aliases
 		immr, imms := int((w>>16)&63), int((w>>10)&63)
-		n := width
-		a := readX(rn) & mask
 		opc := (w >> 29) & 3
-		var result uint64
-		if opc == 1 { // BFM; common alias BFI
-			lsb := (n - immr) % n
-			fieldWidth := imms + 1
-			if imms >= immr {
-				fieldWidth = imms - immr + 1
-				lsb = 0
-			}
-			fieldMask := bitRangeMask(fieldWidth) << lsb
-			result = (readX(rd) &^ fieldMask) | ((a << lsb) & fieldMask)
-		} else {
-			rot := rotateRight(a, uint(immr), n)
-			if imms >= immr {
-				result = rot & bitRangeMask(imms-immr+1)
-			} else {
-				lsb := (n - immr) % n
-				result = (a << lsb) & (bitRangeMask(imms+1) << lsb)
-			}
-			if opc == 0 { // sign-extend the selected field
-				bits := imms + 1
-				if imms < immr {
-					bits = imms + 1
-				}
-				if bits < n && result&(uint64(1)<<(bits-1)) != 0 {
-					result |= ^bitRangeMask(bits)
-				}
-			}
+		if int((w>>22)&1) != width/64 || immr >= width || imms >= width || opc == 3 {
+			return true, fmt.Errorf("reserved AArch64 bitfield encoding %#08x", w)
+		}
+		// Extract when S >= R; otherwise insert low source bits into the
+		// upper destination field. In both cases the signed result extends
+		// from the most significant *destination* bit of the selected field.
+		srcLSB, dstLSB, fieldWidth := immr, 0, imms-immr+1
+		if imms < immr {
+			srcLSB, dstLSB, fieldWidth = 0, width-immr, imms+1
+		}
+		fieldMask := bitRangeMask(fieldWidth) << dstLSB
+		result := ((readX(rn) >> srcLSB) << dstLSB) & fieldMask
+		if opc == 1 {
+			result |= readX(rd) &^ fieldMask
+		} else if opc == 0 {
+			result = uint64(signExtend(result, uint(dstLSB+fieldWidth)))
 		}
 		write(rd, result, width)
 		return true, nil

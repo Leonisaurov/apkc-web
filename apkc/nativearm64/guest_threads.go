@@ -5,14 +5,14 @@ import "fmt"
 // N10: deterministic single-host-thread scheduler. CPU register banks and TLS are
 // separate; guest memory is shared. No host goroutine executes guest instructions.
 const (
-	guestThreadQuantum   = 128
-	guestMaxWorkers      = 16
-	guestMaxThreadIDs    = 256 // monotonic handles, never recycled in a guest
-	guestThreadRegion    = uint64(0x80000000)
-	guestThreadStride    = uint64(0x200000)
-	guestThreadStackSize = uint64(1 << 20)
-	guestPthreadPageSize = uint64(4096)
-	guestPthreadStackMin = uint64(4 * 4096) // Bionic LP64 PTHREAD_STACK_MIN.
+	guestThreadQuantum           = 128
+	guestMaxWorkers              = 16
+	guestMaxThreadIDs            = 256 // monotonic handles, never recycled in a guest
+	guestThreadRegion            = uint64(0x80000000)
+	guestThreadStride            = uint64(0x200000)
+	guestThreadStackSize         = uint64(1 << 20)
+	guestPthreadPageSize         = uint64(4096)
+	guestPthreadStackMin         = uint64(4 * 4096) // Bionic LP64 PTHREAD_STACK_MIN.
 	guestPthreadDefaultStackSize = uint64((1 << 20) - (16 << 10))
 )
 
@@ -94,7 +94,7 @@ func (r *Guest) acquireIdleMutex(addr, id uint64) (uint64, error) {
 type guestThreadWait struct {
 	kind                   string
 	address, result, mutex uint64
-	deadlineNS uint64 // zero means an untimed wait
+	deadlineNS             uint64 // zero means an untimed wait
 }
 type guestThread struct {
 	id, base, stack, result uint64
@@ -107,6 +107,7 @@ type guestThread struct {
 	joiner                  uint64
 	values                  map[uint32]uint64
 	name                    guestThreadName
+	signalMask              uint64
 }
 type guestThreadScheduler struct {
 	workers                                           []*guestThread // creation order = deterministic wake order
@@ -188,18 +189,19 @@ func (r *Guest) unblockThread(c *CPU) {
 		r.threadByID(r.threadID(c)).state = guestThreadReady
 	}
 }
+
 type guestPthreadAttributes struct {
-	flags        uint32
-	stackBase    uint64
-	stackSize    uint64
-	guardSize    uint64
-	schedPolicy  int32
+	flags         uint32
+	stackBase     uint64
+	stackSize     uint64
+	guardSize     uint64
+	schedPolicy   int32
 	schedPriority int32
 }
 
 const (
-	guestPthreadAttrDetached uint32 = 1 << 0
-	guestPthreadAttrKnownFlags      = guestPthreadAttrDetached
+	guestPthreadAttrDetached   uint32 = 1 << 0
+	guestPthreadAttrKnownFlags        = guestPthreadAttrDetached
 )
 
 func (r *Guest) readPthreadAttributes(address uint64) (guestPthreadAttributes, uint32) {
@@ -274,7 +276,7 @@ func (r *Guest) threadCreate(c *CPU) error {
 			attr, attributes.flags, attributes.stackBase, attributes.stackSize, attributes.guardSize,
 			attributes.schedPolicy, attributes.schedPriority))
 	}
-	if attributes.flags &^ guestPthreadAttrKnownFlags != 0 || attributes.stackSize < guestPthreadStackMin {
+	if attributes.flags&^guestPthreadAttrKnownFlags != 0 || attributes.stackSize < guestPthreadStackMin {
 		c.X[0] = 22 // EINVAL
 		return nil
 	}
@@ -400,7 +402,7 @@ func (r *Guest) threadCreate(c *CPU) error {
 	r.threads.workers = append(r.threads.workers, &guestThread{
 		id: base, base: base, stack: stack, stackSize: stackSize, mappedStack: mappedStack,
 		cpu: child, state: guestThreadReady, detached: attributes.flags&guestPthreadAttrDetached != 0,
-		values: map[uint32]uint64{}, name: *r.threadName(c),
+		values: map[uint32]uint64{}, name: *r.threadName(c), signalMask: r.threadSignalMask(c),
 	})
 	r.threads.created++
 	c.X[0] = 0
@@ -465,7 +467,9 @@ func (r *Guest) refreshThreads() error {
 				kind := w.kind
 				r.unblockThread(c)
 				c.X[0] = 0
-				if kind == "futex" { c.X[0] = ^uint64(109) } // -ETIMEDOUT
+				if kind == "futex" {
+					c.X[0] = ^uint64(109)
+				} // -ETIMEDOUT
 			}
 		case "join":
 			t := r.threadByID(w.address)
@@ -596,8 +600,13 @@ func (r *Guest) threadSafePoint(c *CPU) error {
 		}
 		if !progress {
 			advanced, err := r.advanceIdleClock()
-			if err != nil { s.fatal = err; return err }
-			if advanced { continue }
+			if err != nil {
+				s.fatal = err
+				return err
+			}
+			if advanced {
+				continue
+			}
 			s.fatal = fmt.Errorf("guest thread deadlock: main waiting on %s %#x, no runnable worker", s.mainWait.kind, s.mainWait.address)
 			return s.fatal
 		}
@@ -823,11 +832,33 @@ func (r *Guest) threadImport(c *CPU, name string) (bool, error) {
 	}
 	return true, nil
 }
+func (r *Guest) threadSignalMask(c *CPU) uint64 {
+	if c == r.cpu {
+		return r.guestProcessState.signalMask
+	}
+	if t := r.threadByID(r.threadID(c)); t != nil {
+		return t.signalMask
+	}
+	return 0
+}
+
 func (r *Guest) threadSyscall(c *CPU, immediate uint16) (bool, error) {
 	if immediate != 0 {
 		return false, nil
 	}
 	switch c.X[8] {
+	case linuxSysRtSigprocmask:
+		if c == r.cpu {
+			return false, nil
+		} // main dispatcher also delivers pending signals
+		t := r.threadByID(r.threadID(c))
+		if t == nil {
+			return true, fmt.Errorf("unknown thread")
+		}
+		// Mask storage and inheritance are per-thread. Asynchronous delivery to
+		// worker threads is not modeled by the cooperative scheduler yet.
+		c.X[0] = guestRtSigprocmask(c, &t.signalMask, c.X[0], c.X[1], c.X[2], c.X[3])
+		return true, nil
 	case 101, 115: // nanosleep / clock_nanosleep
 		return true, r.threadSleep(c)
 	case linuxSysClockGetTime, linuxSysGetTimeOfDay:
@@ -931,9 +962,18 @@ func (r *Guest) threadSyscall(c *CPU, immediate uint16) (bool, error) {
 			wait := guestThreadWait{kind: "futex", address: addr}
 			if timeout != 0 {
 				duration, errno := readGuestTimespecNS(c.Memory, timeout)
-				if errno != 0 { c.X[0] = uint64(-int64(errno)); break }
-				if duration == 0 { c.X[0] = ^uint64(109); break }
-				if duration > ^uint64(0)-r.threads.virtualNS { c.X[0] = ^uint64(21); break }
+				if errno != 0 {
+					c.X[0] = uint64(-int64(errno))
+					break
+				}
+				if duration == 0 {
+					c.X[0] = ^uint64(109)
+					break
+				}
+				if duration > ^uint64(0)-r.threads.virtualNS {
+					c.X[0] = ^uint64(21)
+					break
+				}
 				wait.deadlineNS = r.threads.virtualNS + duration
 			}
 			c.X[0] = 0

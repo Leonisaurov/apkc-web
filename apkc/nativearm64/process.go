@@ -1023,7 +1023,7 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 		if file := result.openFiles[fd]; file != nil {
 			binder = file.binder
 		}
-		anonymousMapping := flags&(linuxMAPPrivate|linuxMAPAnonymous) == (linuxMAPPrivate|linuxMAPAnonymous)
+		anonymousMapping := flags&(linuxMAPPrivate|linuxMAPAnonymous) == (linuxMAPPrivate | linuxMAPAnonymous)
 		binderMapping := binder != nil &&
 			flags&(linuxMAPPrivate|linuxMAPNoReserve) == (linuxMAPPrivate|linuxMAPNoReserve) &&
 			flags&linuxMAPAnonymous == 0 && flags&^(linuxMAPPrivate|linuxMAPNoReserve) == 0 &&
@@ -1381,6 +1381,14 @@ func processFadvise64(result *ProcessResult, fd, offset, length, advice uint64) 
 }
 
 func processRtSigprocmask(cpu *CPU, result *ProcessResult, how, setAddress, oldSetAddress, setSize uint64) uint64 {
+	if result == nil {
+		return ^uint64(14)
+	}
+	return guestRtSigprocmask(cpu, &result.signalMask, how, setAddress, oldSetAddress, setSize)
+}
+
+// Model the kernel mask in guest memory only; never change host signals.
+func guestRtSigprocmask(cpu *CPU, mask *uint64, how, setAddress, oldSetAddress, setSize uint64) uint64 {
 	if setSize != 8 {
 		return ^uint64(21) // -EINVAL: AArch64 kernel sigset_t is 64 bits
 	}
@@ -1392,11 +1400,8 @@ func processRtSigprocmask(cpu *CPU, result *ProcessResult, how, setAddress, oldS
 		}
 		nextMask = value
 	}
-	if result == nil {
-		return ^uint64(14) // -EFAULT
-	}
 	if oldSetAddress != 0 {
-		if err := cpu.Memory.WriteUint(oldSetAddress, 8, result.signalMask); err != nil {
+		if err := cpu.Memory.WriteUint(oldSetAddress, 8, *mask); err != nil {
 			return ^uint64(13) // -EFAULT
 		}
 	}
@@ -1407,11 +1412,11 @@ func processRtSigprocmask(cpu *CPU, result *ProcessResult, how, setAddress, oldS
 	nextMask &^= (uint64(1) << (9 - 1)) | (uint64(1) << (19 - 1))
 	switch how {
 	case 0: // SIG_BLOCK
-		result.signalMask |= nextMask
+		*mask |= nextMask
 	case 1: // SIG_UNBLOCK
-		result.signalMask &^= nextMask
+		*mask &^= nextMask
 	case 2: // SIG_SETMASK
-		result.signalMask = nextMask
+		*mask = nextMask
 	default:
 		return ^uint64(21) // -EINVAL
 	}
