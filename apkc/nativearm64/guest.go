@@ -652,6 +652,8 @@ type Guest struct {
 	arrayData             map[uint64]uint64
 	stringBuffers         map[uint64]any
 	fileDescriptors       map[int]guestFileDescriptor
+	stdioErrors           [3]bool
+	stdioObserved         [2]int
 	nextFileDescriptor    int
 	ptys                  map[uint32]*guestPTY
 	nextPTYNumber         uint32
@@ -794,7 +796,7 @@ func (r *Guest) LoadELF(data []byte) (*Image, error) {
 }
 
 func supportedGuestImport(name string) bool {
-	if guestAssetImport(name) {
+	if guestAssetImport(name) || guestStdioImport(name) {
 		return true
 	}
 	if _, ok := jniInstanceMethodReturnType(name); ok {
@@ -864,8 +866,7 @@ func deferredGuestImport(name string) bool {
 	case "__google_potentially_blocking_region_begin",
 		"__google_potentially_blocking_region_end", "__register_atfork", "__sF", "_exit",
 		"abort", "asprintf", "clearenv", "closedir", "dirfd",
-		"dl_iterate_phdr", "dup2", "execvp", "exit", "fflush", "fputc", "fputs",
-		"fwrite", "opendir", "perror", "putenv", "readdir",
+		"dl_iterate_phdr", "dup2", "execvp", "exit", "opendir", "perror", "putenv", "readdir",
 		"setsid", "sigfillset", "sigprocmask", "pthread_cond_destroy",
 		"pthread_cond_init", "pthread_cond_signal", "pthread_cond_wait", "pthread_create",
 		"pthread_join", "pthread_once", "pthread_setspecific", "sprintf", "strerror", "syscall", "vsnprintf":
@@ -1678,6 +1679,9 @@ func (r *Guest) callImport(c *CPU, name string) error {
 	}
 	if guestAssetImport(name) {
 		return r.callAssetImport(c, name)
+	}
+	if guestStdioImport(name) {
+		return r.callStdioImport(c, name)
 	}
 	switch name {
 	case guestTLSDescName:
@@ -3790,6 +3794,17 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		c.X[0] = count
 	case "write":
 		fd := int(int32(x0))
+		if fd == 1 || fd == 2 {
+			if _, open := r.fileDescriptors[fd]; !open {
+				return r.failGuestSyscall(c, 9)
+			}
+			n := processWrite(c, &r.guestProcessState, r.workingDirectoryFS, uint64(fd), x1, x2)
+			if int64(n) < 0 {
+				return r.failGuestSyscall(c, uint32(-int64(n)))
+			}
+			c.X[0] = n
+			break
+		}
 		file, open := r.fileDescriptors[fd]
 		if !open {
 			if err := r.failGuestSyscall(c, 9); err != nil { // EBADF

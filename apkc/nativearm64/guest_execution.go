@@ -73,6 +73,7 @@ func (r *Guest) observeJNIExecution(entry uint64, value uint64, err error) {
 		boolean = &b
 	}
 	observer.ObserveJNIExecution(method, r.cpu.Steps, status, boolean)
+	r.observeGuestStdio(os.Stderr)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "JNI-FAIL %s.%s%s: %v\n", method.Class, method.Name, method.Signature, err)
 		r.writeJNIFailureDetails(os.Stderr)
