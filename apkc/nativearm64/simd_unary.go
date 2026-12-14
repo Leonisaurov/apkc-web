@@ -1,10 +1,24 @@
 package nativearm64
 
-import "fmt"
+import (
+    "fmt"
+    "math/bits"
+)
 
 // NEG/ABS (integer SIMD), including the scalar D arrangement. Arithmetic
 // wraps at lane width; minimum signed value remains unchanged. Not SQNEG.
 func (c *CPU) execSIMDIntegerUnary(w uint32, rd, rn int) (bool, error) {
+    // RBIT reverses bits within each byte, not across the whole vector.
+    // Q=0 clears the upper half; source/destination may alias.
+    if w & 0xbffffc00 == 0x2e605800 {
+        n := 8
+        if w & (1<<30) != 0 { n = 16 }
+        src := c.V[rn]
+        var out Vector
+        for i := 0; i < n; i++ { out[i] = bits.Reverse8(src[i]) }
+        c.V[rd] = out
+        return true,nil
+    }
     // NOT (MVN alias) uses byte arrangements only. Copy the source before
     // writing so in-place inversion works; Q=0 clears the high 64 bits.
     if w & 0xbffffc00 == 0x2e205800 {
