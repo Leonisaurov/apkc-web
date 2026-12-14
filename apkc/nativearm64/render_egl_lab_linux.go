@@ -117,6 +117,13 @@ static unsigned lab_indexed_buffer_size(LabEGL*g,unsigned target,unsigned buffer
  get(target,0x8764,out);e=g->getError();bind(target,(unsigned)old);unsigned restore=g->getError();return e?e:restore;
 }
 static unsigned lab_bind_buffer_range(LabEGL*g,unsigned target,unsigned index,unsigned buffer,intptr_t offset,intptr_t size){void(*f)(unsigned,unsigned,unsigned,intptr_t,intptr_t)=g->proc("glBindBufferRange");if(!f)return 0x0502;f(target,index,buffer,offset,size);return g->getError();}
+static unsigned lab_bound_buffer_size(LabEGL*g,unsigned target,int*out){void(*f)(unsigned,unsigned,int*)=g->proc("glGetBufferParameteriv");if(!f)return 0x0502;f(target,0x8764,out);return g->getError();}
+static unsigned lab_read_bound_buffer(LabEGL*g,unsigned target,intptr_t off,intptr_t n,void*out){
+ void*(*map)(unsigned,intptr_t,intptr_t,unsigned)=g->proc("glMapBufferRange");unsigned char(*unmap)(unsigned)=g->proc("glUnmapBuffer");if(!map||!unmap)return 0x0502;
+ void*p=map(target,off,n,1);unsigned e=g->getError();if(!p)return e?e:0x0502;
+ if(!e){unsigned char*dst=out,*src=p;for(intptr_t i=0;i<n;i++)dst[i]=src[i];}
+ unsigned char ok=unmap(target);unsigned ue=g->getError();return e?e:ue?ue:ok?0:0x0502;
+}
 static unsigned lab_buffer_sub(LabEGL*g,unsigned t,intptr_t off,intptr_t n,const void *p){void(*f)(unsigned,intptr_t,intptr_t,const void*)=g->proc("glBufferSubData");if(!f)return 0x0502;f(t,off,n,p);return g->getError();}
 static unsigned lab_draw_elements(LabEGL*g,unsigned m,int n,unsigned k,unsigned off){int ebo=0;g->getIntegerv(0x8895,&ebo);if(!ebo)return 0x0502;void(*f)(unsigned,int,unsigned,const void*)=g->proc("glDrawElements");if(!f)return 0x0502;f(m,n,k,(const void*)(uintptr_t)off);return g->getError();}
 static unsigned lab_draw_arrays_inst(LabEGL*g,unsigned m,int f0,int n,int i){void(*f)(unsigned,int,int,int)=g->proc("glDrawArraysInstanced");if(!f)return 0x0502;f(m,f0,n,i);return g->getError();}
@@ -477,3 +484,7 @@ func(b *labEGLBackend) RenderbufferStorage(t,f uint32,w,h,s int32,ms bool)error{
 func(b *labEGLBackend) FramebufferRenderbuffer(t,a,rt,id uint32)error{return labError(C.lab_fbo_rb(b.g,C.uint(t),C.uint(a),C.uint(rt),C.uint(id)))}
 func(b *labEGLBackend) FramebufferTextureLayer(t,a,id uint32,l,layer int32)error{return labError(C.lab_fbo_layer(b.g,C.uint(t),C.uint(a),C.uint(id),C.int(l),C.int(layer)))}
 func(b *labEGLBackend) DrawBuffers(ids []uint32)error{var p *C.uint;if len(ids)>0{p=(*C.uint)(unsafe.Pointer(&ids[0]))};return labError(C.lab_draw_buffers(b.g,C.int(len(ids)),p))}
+
+func(b *labEGLBackend) BoundBuffer(target,binding uint32)(uint32,error){v,e:=b.QueryInteger(binding);return uint32(v),e}
+func(b *labEGLBackend) BoundBufferSize(target uint32)(uint64,error){var n C.int;e:=labError(C.lab_bound_buffer_size(b.g,C.uint(target),&n));if e!=nil{return 0,e};if n<0{return 0,fmt.Errorf("negative buffer size")};return uint64(n),nil}
+func(b *labEGLBackend) ReadBoundBuffer(target uint32,off int,data []byte)error{if len(data)==0{return nil};return labError(C.lab_read_bound_buffer(b.g,C.uint(target),C.intptr_t(off),C.intptr_t(len(data)),unsafe.Pointer(&data[0])))}

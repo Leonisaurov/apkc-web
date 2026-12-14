@@ -2,7 +2,10 @@
 
 package nativearm64
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
 
 func TestN15ActualTextureTransfers(t *testing.T) {
 	if _, e := n12TestELF(t); e != nil {
@@ -52,6 +55,68 @@ func TestN15ActualTextureTransfers(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+	func() {
+		const target = 0x8892
+		call("glGenBuffers", 2, p)
+		a, b := get(p), get(p+4)
+		call("glBindBuffer", target, a)
+		original := []byte{1, 2, 3, 4, 5, 6, 7, 8}
+		write(p+32, original)
+		call("glBufferData", target, 8, p+32, 0x88e8)
+		reject("glMapBufferRange", target, 7, 2, 2)
+		reject("glMapBufferRange", target, 0, 8, 0x21)
+		mapped := call("glMapBufferRange", target, 1, 6, 0x22)
+		if mapped == 0 || g.heapAllocs[mapped] == 0 {
+			t.Fatal("map not guest allocation", mapped)
+		}
+		write(mapped+2, []byte{42, 43})
+		reject("glMapBufferRange", target, 0, 2, 2)
+		reject("glBufferSubData", target, 0, 1, p+32)
+		reject("glBufferData", target, 8, p+32, 0x88e8)
+		reject("glDrawArrays", 4, 0, 3)
+		call("glBindBuffer", target, b)
+		call("glBufferData", target, 8, p+32, 0x88e8)
+		other := call("glMapBufferRange", target, 0, 8, 1)
+		if other == mapped {
+			t.Fatal("alias across buffer objects")
+		}
+		if call("glUnmapBuffer", target) != 1 {
+			t.Fatal("read unmap")
+		}
+		call("glBindBuffer", target, a)
+		if call("glUnmapBuffer", target) != 1 || g.heapAllocs[mapped] != 0 {
+			t.Fatal("write unmap or staging leak")
+		}
+		check := func(want []byte) {
+			t.Helper()
+			actual := make([]byte, 8)
+			if e := g.renderDevice.backend.(mappedBufferBackend).ReadBoundBuffer(target, 0, actual); e != nil || !bytes.Equal(actual, want) {
+				t.Fatalf("real buffer %v, want %v: %v", actual, want, e)
+			}
+		}
+		check([]byte{1, 2, 3, 42, 43, 6, 7, 8})
+		mapped = call("glMapBufferRange", target, 2, 4, 0x12)
+		write(mapped, []byte{90, 91, 92, 93})
+		reject("glFlushMappedBufferRange", target, 3, 2)
+		call("glFlushMappedBufferRange", target, 1, 2)
+		if call("glUnmapBuffer", target) != 1 {
+			t.Fatal("explicit flush unmap")
+		}
+		// Only flushed bytes are defined. The bridge preserves unflushed bytes.
+		check([]byte{1, 2, 3, 91, 92, 6, 7, 8})
+		mapped = call("glMapBufferRange", target, 0, 8, 1)
+		actual := make([]byte, 8)
+		if e := g.memory.Read(mapped, actual); e != nil || !bytes.Equal(actual, []byte{1, 2, 3, 91, 92, 6, 7, 8}) {
+			t.Fatal("read map mismatch", actual, e)
+		}
+		write(p, []byte{byte(a), byte(a >> 8), byte(a >> 16), byte(a >> 24), byte(b), byte(b >> 8), byte(b >> 16), byte(b >> 24)})
+		call("glDeleteBuffers", 2, p)
+		if g.heapAllocs[mapped] != 0 || len(g.renderDevice.bufferMaps) != 0 {
+			t.Fatal("deletion leaked guest mapping")
+		}
+		reject("glMapBufferRange", target, 0, 8, 1)
+		t.Log("actual write|unsynchronized, partial preservation, explicit flush, read, rebind, delete passed")
+	}()
 	call("glActiveTexture", 0x84c0)
 	call("glGenTextures", 1, p)
 	tex := get(p)

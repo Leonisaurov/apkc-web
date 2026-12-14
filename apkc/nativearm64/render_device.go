@@ -33,6 +33,7 @@ type RenderDevice struct {
 	generation    uint64
 	dirty, closed bool
 	readFramebuffer, drawFramebuffer uint32
+	bufferMaps map[uint32]guestBufferMap
 }
 
 func NewRenderDevice(surface *RenderSurface, backend RenderBackend) (*RenderDevice, error) {
@@ -125,6 +126,12 @@ func (r *Guest) SetRenderDevice(d *RenderDevice) error {
 	}
 	if r.renderDevice != d {
 		r.renderStrings = nil
+		if old := r.renderDevice; old != nil {
+			for id, m := range old.bufferMaps {
+				r.release(m.ptr)
+				delete(old.bufferMaps, id)
+			}
+		}
 	}
 	r.renderDevice = d
 	r.PrepareRenderBridge()
@@ -140,7 +147,7 @@ func renderLibrary(symbol, name string) bool {
 	return strings.HasPrefix(symbol, "gl") && (name == "libGLESv2.so" || name == "libGLESv3.so")
 }
 func renderImport(name string) bool {
-	if renderReadbackImport(name) || renderGeometryImport(name) || renderIndexedImport(name) || renderTargetImport(name) || textureUploadImport(name) || renderQueryImport(name) || renderUniformImport(name) || renderBufferBindingImport(name) || renderVertexValueImport(name) || renderSyncImport(name) || renderRasterImport(name) || renderbufferImport(name) || nativeWindowImport(name) {
+	if renderBufferMapImport(name) || renderReadbackImport(name) || renderGeometryImport(name) || renderIndexedImport(name) || renderTargetImport(name) || textureUploadImport(name) || renderQueryImport(name) || renderUniformImport(name) || renderBufferBindingImport(name) || renderVertexValueImport(name) || renderSyncImport(name) || renderRasterImport(name) || renderbufferImport(name) || nativeWindowImport(name) {
 		return true
 	}
 	switch name {
@@ -211,10 +218,22 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 	if !d.valid() || r.renderBindingSuspended {
 		return fmt.Errorf("%s requires current attached graphics context", name)
 	}
+	if renderBufferMapImport(name) {
+		return r.callBufferMap(c, name)
+	}
+	if err := r.guardMappedBuffers(c, name); err != nil {
+		return err
+	}
 	if renderReadbackImport(name) {
 		return d.callReadback(c, name)
 	}
 	if renderGeometryImport(name) {
+		if name == "glDeleteBuffers" && len(d.bufferMaps) != 0 {
+			n := int32(c.X[0])
+			if n > 0 && n <= maxGeometryObjects {
+				return r.deleteMappedBuffers(c, n)
+			}
+		}
 		return d.callGeometry(c, name)
 	}
 	if renderIndexedImport(name) {return d.callIndexed(c,name)}
