@@ -561,7 +561,7 @@ jobs:
         run: |
           set -euo pipefail
           export APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk"
-          for spec in 'MUL_HIGH TestN156SaturatingMulHigh 60480' 'ORIGINAL_MUL_HIGH TestN156OriginalMulHigh 1024' 'HALVING TestN156Halving 139968' 'ORIGINAL_HALVING TestN156OriginalHalving 1024' 'ABSDIFF TestN156AbsDiff 93312' 'SAT_NARROW TestN156SaturatingNarrow 18144' 'ORIGINAL_WEBP_PREDICTORS TestN156OriginalWebPPredictors 4608' 'BITFIELD TestN156Bitfield 122880' 'RBIT TestN156VectorRbit 24576' 'ORIGINAL_RBIT TestN156OriginalRbitLoop 6144' 'LDPSW TestN156LDPSW 42336' 'SHIFT_NARROW TestN156ShiftNarrow 473088' 'ORIGINAL_SHIFT_NARROW TestN156OriginalShiftNarrow 6144' 'MODIFIED_IMM TestN156ModifiedImmediate 258048' 'ORIGINAL_MODIFIED_IMM TestN156OriginalModifiedImmediate 1024'; do
+          for spec in 'MUL_HIGH TestN156SaturatingMulHigh 60480' 'ORIGINAL_MUL_HIGH TestN156OriginalMulHigh 1024' 'HALVING TestN156Halving 139968' 'ORIGINAL_HALVING TestN156OriginalHalving 1024' 'ABSDIFF TestN156AbsDiff 93312' 'SAT_NARROW TestN156SaturatingNarrow 18144' 'ORIGINAL_WEBP_PREDICTORS TestN156OriginalWebPPredictors 4608' 'BITFIELD TestN156Bitfield 122880' 'RBIT TestN156VectorRbit 24576' 'ORIGINAL_RBIT TestN156OriginalRbitLoop 6144' 'LDPSW TestN156LDPSW 42336' 'SHIFT_NARROW TestN156ShiftNarrow 473088' 'ORIGINAL_SHIFT_NARROW TestN156OriginalShiftNarrow 6144' 'MODIFIED_IMM TestN156ModifiedImmediate 258048' 'ORIGINAL_MODIFIED_IMM TestN156OriginalModifiedImmediate 1024' 'ROUND_SHIFT TestN156RoundingShift 307200'; do
             read -r tag test size <<< "$spec"
             prefix="APKC_N156_${tag}"
             base="$RUNNER_TEMP/n156-${tag,,}"
@@ -577,8 +577,8 @@ jobs:
         run: |
           set -euo pipefail
           export APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk"
-          go -C apkc test -count=1 -v -run '^TestN156OriginalIndex(Tables|Neighbours)Local$' ./nativearm64 | tee evidence/n156-index-tables-native.log
-          GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156OriginalIndex(Tables|Neighbours)Local$' ./nativearm64 | tee evidence/n156-index-tables-wasm.log
+          go -C apkc test -count=1 -v -run '^TestN156(OriginalIndex(Tables|Neighbours)Local|OriginalRoundingShift)$' ./nativearm64 | tee evidence/n156-index-tables-native.log
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156(OriginalIndex(Tables|Neighbours)Local|OriginalRoundingShift)$' ./nativearm64 | tee evidence/n156-index-tables-wasm.log
       - name: Original APK with actual EGL backend (Mesa diagnostic)
         run: |
           set -euo pipefail

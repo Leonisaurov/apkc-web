@@ -103,6 +103,47 @@ func (c *CPU) execSIMDInteger(w uint32, rd, rn, rm int) (bool, error) {
 		c.V[rd]=out
 		return true,nil
 	}
+	// SRSHR/URSHR and SRSRA/URSRA round before optionally accumulating.
+	// Split the quotient and rounding bit to avoid overflowing a 64-bit lane.
+	vectorRound := w&0x9f80ec00 == 0x0f002400
+	scalarRound := w&0xdf80ec00 == 0x5f002400
+	if (vectorRound || scalarRound) && w&0x00780000 != 0 {
+		imm := int((w >> 16) & 127)
+		width := 1 << (bits.Len32(uint32(imm>>3)) - 1)
+		laneBits := width * 8
+		shift := uint(2*laneBits - imm)
+		n := 8
+		if w&(1<<30) != 0 {
+			n = 16
+		}
+		if scalarRound {
+			if width != 8 {
+				return true, fmt.Errorf("reserved scalar rounding shift")
+			}
+			n = 8
+		}
+		if !scalarRound && width == 8 && n == 8 {
+			return true, fmt.Errorf("reserved vector rounding shift")
+		}
+		old, src := c.V[rd], c.V[rn]
+		var out Vector
+		for off := 0; off < n; off += width {
+			v := readVectorLane(src, off, width)
+			round := (v >> (shift - 1)) & 1
+			if w&(1<<29) == 0 {
+				v = uint64(signExtend(v, uint(laneBits)) >> shift)
+			} else {
+				v >>= shift
+			}
+			v += round
+			if w&0x1000 != 0 {
+				v += readVectorLane(old, off, width)
+			}
+			writeVectorLane(&out, off, width, v)
+		}
+		c.V[rd] = out
+		return true, nil
+	}
 	// USRA/SSRA accumulate a shifted source into the old destination, modulo
 	// the element width. Vector and scalar D use separate encodings.
 	vectorAcc := w&0x9f80fc00 == 0x0f001400
