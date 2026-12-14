@@ -1,0 +1,147 @@
+name: AOSP L6.20 source Goldfish gralloc HAL link and module descriptor
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l620-gralloc-link.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  link:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l620-window-frontier
+          run-id: 49227057910
+          github-token: ${{ github.token }}
+          path: frontier
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-browser60r
+          run-id: 49188436530
+          github-token: ${{ github.token }}
+          path: profile
+      - uses: actions/download-artifact@v4
+        with:
+          name: l613-integrated60-payload
+          run-id: 49182803730
+          github-token: ${{ github.token }}
+          path: linker
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-goldfish-encoders
+          run-id: 49188315330
+          github-token: ${{ github.token }}
+          path: encoders
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-goldfish-drivers
+          run-id: 49188730960
+          github-token: ${{ github.token }}
+          path: drivers
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49084253372
+          github-token: ${{ github.token }}
+          path: crt
+      - name: Strictly link original Goldfish gralloc against the reconstructed providers
+        shell: bash
+        run: |
+          set -euxo pipefail
+          T="$RUNNER_TEMP/gralloc";mkdir -p "$T" evidence
+          export T
+          echo "T=$T" >> "$GITHUB_ENV"
+          echo '79e97beb0b0436755ad7275842150347da3ca06dbf025273d5e92fb4fd8c8a8c  profile/integrated.zip' | sha256sum -c -
+          unzip -q profile/integrated.zip -d "$T/profile"
+          (cd linker;sha256sum -c SHA256SUMS)
+          sudo apt-get install -y -qq qemu-user
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/hardware/libhardware "$T/hardware"
+          git -C "$T/hardware" rev-parse HEAD | tee evidence/hardware.commit
+          grep -qx 233947c19821f78d3e1ea193b2cf893b7ebcdf2c evidence/hardware.commit
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/system/core "$T/core"
+          git -C "$T/core" rev-parse HEAD | tee evidence/core.commit
+          grep -qx f6a78079a81a177a3edebc9980829cbf39bf6655 evidence/core.commit
+          python3 - <<'PY'
+          import os,pathlib,hashlib,json,shutil,subprocess,re,shlex
+          T=pathlib.Path(os.environ['T']);E=pathlib.Path('evidence').resolve();F=T/'root/system/lib64';F.mkdir(parents=True)
+          P=T/'profile';p=json.loads((P/'profile.json').read_text());sha=lambda x:hashlib.sha256(x.read_bytes()).hexdigest()
+          assert len(p['libraries'])==60
+          for n in p['libraries']:
+            f=P/'lib'/n;assert sha(f)==p['sha256'][n];shutil.copyfile(f,F/n)
+          pin='e877c8a2a0b1e2a092db0d89d7f4620aef561b7f'
+          for root,names in [('encoders',['libGLESv1_enc','libGLESv2_enc','lib_renderControl_enc']),('drivers',['libOpenglSystemCommon'])]:
+            root=pathlib.Path(root);assert (root/'goldfish.commit').read_text().strip()==pin
+            report=json.loads((root/'build-result.json').read_text())
+            for name in names:
+              f=root/name/(name+'.so');assert report[name]['link']==0 and sha(f)==report[name]['sha256'];shutil.copyfile(f,F/f.name)
+          a=pathlib.Path('encoders/libOpenglCodecCommon/libOpenglCodecCommon.a')
+          assert sha(a)==json.loads(pathlib.Path('encoders/build-result.json').read_text())['libOpenglCodecCommon']['sha256']
+          src=pathlib.Path('frontier/sources/goldfish-window/system/gralloc/gralloc.cpp')
+          assert pathlib.Path('frontier/goldfish.commit').read_text().strip()==pin
+          obj=pathlib.Path('frontier/0-gralloc.o')
+          rec=json.loads(pathlib.Path('frontier/gralloc-build.json').read_text())['source_units']
+          assert len(rec)==1 and rec[0]['source']=='gralloc.cpp' and rec[0]['exit']==0 and sha(src)==rec[0]['source_sha256'] and sha(obj)==rec[0]['object_sha256']
+          assert sha(obj)=='bb196da0cb80c6228e258053477a79f869b64301560353c090297aa0ba8df7db'
+          crt=pathlib.Path('crt/crt-l64')
+          assert json.loads((crt/'results.json').read_text())[-1]['status']=='PASS'
+          cc=T/'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++'
+          builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
+          # Explicit candidate dependency set from the gralloc imports and
+          # common codec exports. No SDK system DSO on the link line.
+          deps=['libGLESv1_enc.so','lib_renderControl_enc.so','libOpenglSystemCommon.so','libcutils.so','libutils.so','liblog.so','libc++.so','libdl.so','libm.so','libc.so']
+          out=E/'gralloc.goldfish.so'
+          cmd=list(map(str,[cc,'-shared','-nostdlib','-Wl,-soname,gralloc.goldfish.so,--no-undefined,-z,relro,-z,now,-z,noexecstack',crt/'crtbegin_so.c.o',crt/'crtbrand.S.o',obj,a,builtins,'-Wl,--exclude-libs,'+builtins.name,'-Wl,--no-as-needed',*[F/n for n in deps],'-Wl,-rpath-link,'+str(F),crt/'crtend_so.S.o','-o',out]))
+          r=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+          (E/'link.log').write_text(shlex.join(cmd)+'\n'+r.stdout)
+          res={'source':pin,'object':rec[0],'link':r.returncode,'runtime':'NOT_TESTED','classification':'source gralloc HAL; exact SDK ABI and allocation are not yet certified'}
+          (E/'result.json').write_text(json.dumps(res,indent=2))
+          assert r.returncode==0,r.stdout
+          elf=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','-W',str(out)],text=True)
+          (E/'candidate.elf.txt').write_text(elf)
+          assert 'AArch64' in elf and re.search(r'OBJECT\s+GLOBAL\s+DEFAULT\s+\d+\s+HMI\b',elf)
+          needed=re.findall(r'\(NEEDED\).*?\[(.*?)\]',elf);assert set(needed)<=set(deps)
+          res.update(sha256=sha(out),needed=needed);(E/'result.json').write_text(json.dumps(res,indent=2))
+          D=T/'root/system/bin';D.mkdir(parents=True);shutil.copyfile('linker/system/bin/linker64',D/'linker64');(D/'linker64').chmod(0o755)
+          V=T/'root/vendor/lib64/hw';V.mkdir(parents=True);shutil.copyfile(out,V/out.name)
+          (E/'providers.json').write_text(json.dumps({x.name:sha(x) for x in F.glob('*.so')},indent=2))
+          PY
+          cp frontier/gralloc.Android.mk frontier/gralloc-build.json evidence/
+          cat > evidence/probe.c <<'C'
+          #include <hardware/gralloc.h>
+          #include <dlfcn.h>
+          #include <stdio.h>
+          #include <string.h>
+          int main(int argc,char**argv){
+            if(argc!=2)return 1;
+            void*h=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
+            if(!h){fprintf(stderr,"dlopen: %s\n",dlerror());return 2;}
+            gralloc_module_t*m=(gralloc_module_t*)dlsym(h,HAL_MODULE_INFO_SYM_AS_STR);
+            Dl_info di;
+            if(!m||!dladdr(m,&di)||strcmp(di.dli_fname,argv[1]))return 3;
+            if(m->common.tag!=HARDWARE_MODULE_TAG||m->common.module_api_version!=GRALLOC_MODULE_API_VERSION_0_2||strcmp(m->common.id,GRALLOC_HARDWARE_MODULE_ID)||!m->common.methods||!m->common.methods->open||!m->registerBuffer||!m->unregisterBuffer||!m->lock||!m->unlock||!m->lock_ycbcr)return 4;
+            printf("GRALLOC_DESCRIPTOR_PASS id=%s api=%u tag=%08x\n",m->common.id,m->common.module_api_version,m->common.tag);
+            return dlclose(h)!=0;
+          }
+          C
+          N="$T/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$N/aarch64-linux-android26-clang" -O2 -I"$T/hardware/include" -I"$T/core/include" -I"$T/core/libcutils/include" -I"$T/core/libsystem/include" evidence/probe.c -ldl -o evidence/probe
+          timeout 60 qemu-aarch64 -L "$T/root" -E LD_LIBRARY_PATH="$T/root/system/lib64" evidence/probe "$T/root/vendor/lib64/hw/gralloc.goldfish.so" | tee evidence/runtime.log
+          grep -q GRALLOC_DESCRIPTOR_PASS evidence/runtime.log
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path('evidence/result.json');r=json.loads(p.read_text());r['runtime']='PASS_LOCAL_MODULE_DESCRIPTOR';p.write_text(json.dumps(r,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l620-gralloc-link
+          path: evidence/
