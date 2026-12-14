@@ -749,6 +749,12 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		if handled, err := c.execSIMDPairwiseLong(w, rd, rn); handled {
 			return true, err
 		}
+		if handled, err := c.execSIMDAbsDiff(w, rd, rn, rm); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDSaturatingNarrow(w, rd, rn); handled {
+			return true, err
+		}
 		if handled, err := c.execSIMDHalving(w, rd, rn, rm); handled {
 			return true, err
 		}
