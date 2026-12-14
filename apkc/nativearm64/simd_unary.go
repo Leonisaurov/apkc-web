@@ -16,6 +16,20 @@ func (c *CPU) execSIMDIntegerUnary(w uint32, rd, rn int) (bool, error) {
         c.V[rd] = out
         return true,nil
     }
+    // XTN/XTN2 truncate integer lanes from a full 128-bit source.
+    // XTN clears the high half; XTN2 preserves the low destination half.
+    if w & 0xbf3ffc00 == 0x0e212800 {
+        sz := int((w>>22)&3)
+        if sz==3{return true,fmt.Errorf("reserved SIMD XTN size")}
+        narrow:=1<<sz
+        src:=c.V[rn]
+        var out Vector
+        start:=0
+        if w&(1<<30)!=0 {out=c.V[rd];start=8}
+        for i:=0;i<8/narrow;i++{copy(out[start+i*narrow:start+(i+1)*narrow],src[i*2*narrow:i*2*narrow+narrow])}
+        c.V[rd]=out
+        return true,nil
+    }
     form := w & 0xbf3ffc00
     scalar := w & 0xdf3ffc00 == 0x5e20b800
     if form != 0x2e20b800 && form != 0x0e20b800 && !scalar {

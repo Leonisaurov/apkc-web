@@ -517,6 +517,13 @@ jobs:
           test "$(wc -c < evidence/qemu-n156-structure.bin)" = 22968
           APKC_N156_STRUCT_ORACLE="$PWD/evidence/qemu-n156-structure.bin" go -C apkc test -count=1 -v -run '^TestN156SIMD(MultipleStructures|StructureMemoryProtection)$' ./nativearm64 | tee evidence/n156-structure-compare.log
           APKC_N156_STRUCT_ORACLE="$PWD/evidence/qemu-n156-structure.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156SIMD(MultipleStructures|StructureMemoryProtection)$' ./nativearm64 | tee evidence/n156-structure-wasm-compare.log
+      - name: Compare original ARM64 ZSTD resource decompression with host zstd
+        run: |
+          set -euo pipefail
+          command -v zstd >/dev/null || sudo apt-get install -y -qq zstd
+          python3 tools/nativeprofile/n156-zstd-oracle.py "$RUNNER_TEMP/godot.apk" "$RUNNER_TEMP/n156-zstd-oracle.bin" | tee evidence/n156-zstd-oracle.log
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ZSTD_ORACLE="$RUNNER_TEMP/n156-zstd-oracle.bin" go -C apkc test -count=1 -v -run '^(TestN156SIMDXTN|TestN156OriginalZstdResources)$' ./nativearm64 | tee evidence/n156-zstd-native.log
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ZSTD_ORACLE="$RUNNER_TEMP/n156-zstd-oracle.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestN156SIMDXTN|TestN156OriginalZstdResources)$' ./nativearm64 | tee evidence/n156-zstd-wasm.log
       - name: Compare isolated original Godot quantization with QEMU
         run: |
           set -euo pipefail
