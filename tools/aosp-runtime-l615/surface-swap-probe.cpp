@@ -59,7 +59,7 @@ extern "C" __attribute__((visibility("default"))) unsigned long goldfish_live(un
             const unsigned char* pixels=(const unsigned char*)ptr;
             for(int p=0;p<W*H;p++)if(memcmp(pixels+p*4,colors[i],4))return 0x120000+(i<<12)+p;
             if(buffer->unlock()!=NO_ERROR)return 0x130000+i;
-            if(consumer->releaseBuffer(item.mSlot,item.mFrameNumber,Fence::NO_FENCE,EGL_NO_DISPLAY,EGL_NO_SYNC_KHR)!=NO_ERROR)return 0x140000+i;
+            if(consumer->releaseBuffer(item.mSlot,item.mFrameNumber,EGL_NO_DISPLAY,EGL_NO_SYNC_KHR,Fence::NO_FENCE)!=NO_ERROR)return 0x140000+i;
             observed[i]=item.mSlot;
         }
         if(listener->frames!=3||observed[0]==observed[1])return 0x150000;
