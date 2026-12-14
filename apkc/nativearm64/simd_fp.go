@@ -16,6 +16,9 @@ func (c *CPU) execSIMDFP(w uint32, op string, rd, rn, rm int) (bool, error) {
 	if handled, err := c.execSIMDFABD(w, rd, rn, rm); handled {
 		return true, err
 	}
+	if handled, err := c.execSIMDFPMinMax(w, rd, rn, rm); handled {
+		return true, err
+	}
 	// FRINT vector encodings (FPCR default, no FPSR flags).
 	// FRINTI/X follow nearest-even in the currently modeled FPCR.
 	round := ""
