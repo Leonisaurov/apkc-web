@@ -578,102 +578,107 @@ type GuestLibraryResolver func(name string) ([]byte, error)
 // Guest is a bounded Go-only ARM64 process with a small JNI/Bionic host surface. It is an execution
 // layer for native DSO work; callers still need to adapt their Java object model to JNI handles.
 type Guest struct {
-	renderDevice          *RenderDevice
-	renderBridge          bool
+	renderDevice           *RenderDevice
+	renderBridge           bool
 	renderBindingSuspended bool // EGL logical unbind; host context retains its resources
-	audioUnavailable      bool // explicitly selected no-device diagnostic
-	renderStrings         map[uint32]uint64
-	nativeWindows         map[uint64]*guestNativeWindow
-	image                 *Image
-	imageBytes            uint64
-	imageMemoryLimit      uint64
-	loaded                map[string]*Image
-	loadErrors            map[string]error
-	loadVersions          map[string]uint32
-	jniLoaded             map[string]bool
-	initDone              map[string]bool
-	libraryNeeded         map[string][]string
-	libraryInitializers   map[string]processELFInitializers
-	pinnedLibraries       map[string]bool
-	finiDone              map[string]bool
-	finiProgress          map[string]guestFiniProgress
-	libraryResolver       GuestLibraryResolver
-	systemProfile         *AndroidGuestSystemProfile
-	workingDirectoryFS    VirtualFileSystem
-	guestProcessState     ProcessResult
-	targetSDK             uint32
-	errnoAddress          uint64
-	bionicStackPointer    uint64
-	libraryOrder          []string
-	globalLibraries       []string
-	dlopenReferences      map[string]uint32
-	dlopenError           string
-	dlopenErrorStorage    uint64
-	pthreadKeys           map[uint32]uint64
-	pthreadValues         map[uint32]uint64
-	nextPthreadKey        uint32
-	freePthreadKeys       []uint32
-	pthreadMutexes        map[uint64]guestMutex
-	threads               guestThreadScheduler
-	emulatedTLS           map[emutlsKey]emutlsAllocation
-	emulatedTLSBytes      uint64
-	nativeTLSBlocks       map[uint64]nativeTLSAllocation
-	nativeSymbols         map[string][]loadedNativeSymbol
-	nativeMethodCache     map[nativeMethodKey]NativeMethod
-	jniMethodIDs          map[uint64]jniMethodID
-	jniMethodByKey        map[jniMethodKey]uint64
-	jniFieldIDs           map[uint64]jniFieldID
-	jniFieldByKey         map[jniFieldKey]uint64
-	nextBase              uint64
-	memory                *Memory
-	cpu                   *CPU
-	callDepth             int // synchronous native -> Java -> native reentry
-	stubs                 map[string]uint64
-	classes               map[uint64]string
-	classRefs             map[string]uint64
-	objectRefs            map[uint64]guestObjectRef
-	globalRefs            map[uint64]bool
-	staticFields          JNIStaticFieldAccess
-	assignability         JNIReferenceAssignability
-	instanceMethodInvoker JNIInstanceMethodInvoker
-	constructorInvoker    JNIConstructorInvoker
-	staticMethodInvoker   JNIStaticMethodInvoker
-	pendingException      *guestPendingException
-	deletedArrayRefs      map[uint64]bool
-	arrayRoots            map[uint64]uint64
-	localRefFrames        [][]uint64
-	localRefPositions     map[uint64]localRefPosition
-	localRefLive          map[uint64]bool
-	arrays                map[uint64][]float32
-	byteArrays            map[uint64][]byte
-	intArrays             map[uint64][]int32
-	longArrays            map[uint64][]int64
-	shortArrays           map[uint64][]uint16
-	doubleArrays          map[uint64][]float64
-	arrayData             map[uint64]uint64
-	stringBuffers         map[uint64]any
-	fileDescriptors       map[int]guestFileDescriptor
-	stdioErrors           [3]bool
-	stdioObserved         [2]int
-	nextFileDescriptor    int
-	ptys                  map[uint32]*guestPTY
-	nextPTYNumber         uint32
-	processes             map[int]guestProcess
-	nextProcessID         int
-	nextSubprocess        *VirtualSubprocessRequest
-	virtualSubprocesses   []VirtualSubprocessExecution
-	subprocessPTYMasterFD int
-	registered            []NativeMethod
-	logs                  []GuestLog
-	guestDiagnostics      []string
-	assets                guestAssets
-	nextRef               uint64
-	freeRefs              []uint64
-	heapNext              uint64
-	heapLimit             uint64
-	freeHeap              []heapBlock
-	heapAllocs            map[uint64]uint64
-	api                   int
+	audioUnavailable       bool // explicitly selected no-device diagnostic
+	renderStrings          map[uint32]uint64
+	nativeWindows          map[uint64]*guestNativeWindow
+	image                  *Image
+	imageBytes             uint64
+	imageMemoryLimit       uint64
+	loaded                 map[string]*Image
+	loadErrors             map[string]error
+	loadVersions           map[string]uint32
+	jniLoaded              map[string]bool
+	initDone               map[string]bool
+	libraryNeeded          map[string][]string
+	libraryInitializers    map[string]processELFInitializers
+	pinnedLibraries        map[string]bool
+	finiDone               map[string]bool
+	finiProgress           map[string]guestFiniProgress
+	libraryResolver        GuestLibraryResolver
+	systemProfile          *AndroidGuestSystemProfile
+	workingDirectoryFS     VirtualFileSystem
+	guestProcessState      ProcessResult
+	targetSDK              uint32
+	errnoAddress           uint64
+	bionicStackPointer     uint64
+	libraryOrder           []string
+	globalLibraries        []string
+	dlopenReferences       map[string]uint32
+	dlopenError            string
+	dlopenErrorStorage     uint64
+	pthreadKeys            map[uint32]uint64
+	pthreadValues          map[uint32]uint64
+	nextPthreadKey         uint32
+	freePthreadKeys        []uint32
+	pthreadMutexes         map[uint64]guestMutex
+	threads                guestThreadScheduler
+	emulatedTLS            map[emutlsKey]emutlsAllocation
+	emulatedTLSBytes       uint64
+	nativeTLSBlocks        map[uint64]nativeTLSAllocation
+	nativeSymbols          map[string][]loadedNativeSymbol
+	nativeMethodCache      map[nativeMethodKey]NativeMethod
+	jniMethodIDs           map[uint64]jniMethodID
+	jniMethodByKey         map[jniMethodKey]uint64
+	jniFieldIDs            map[uint64]jniFieldID
+	jniFieldByKey          map[jniFieldKey]uint64
+	nextBase               uint64
+	memory                 *Memory
+	cpu                    *CPU
+	callDepth              int // synchronous native -> Java -> native reentry
+	stubs                  map[string]uint64
+	classes                map[uint64]string
+	classRefs              map[string]uint64
+	objectRefs             map[uint64]guestObjectRef
+	globalRefs             map[uint64]bool
+	staticFields           JNIStaticFieldAccess
+	assignability          JNIReferenceAssignability
+	instanceMethodInvoker  JNIInstanceMethodInvoker
+	constructorInvoker     JNIConstructorInvoker
+	staticMethodInvoker    JNIStaticMethodInvoker
+	pendingException       *guestPendingException
+	deletedArrayRefs       map[uint64]bool
+	arrayRoots             map[uint64]uint64
+	localRefFrames         [][]uint64
+	localRefPositions      map[uint64]localRefPosition
+	localRefLive           map[uint64]bool
+	arrays                 map[uint64][]float32
+	byteArrays             map[uint64][]byte
+	intArrays              map[uint64][]int32
+	longArrays             map[uint64][]int64
+	shortArrays            map[uint64][]uint16
+	doubleArrays           map[uint64][]float64
+	arrayData              map[uint64]uint64
+	stringBuffers          map[uint64]any
+	fileDescriptors        map[int]guestFileDescriptor
+	stdioErrors            [3]bool
+	stdioObserved          [2]int
+	nextFileDescriptor     int
+	ptys                   map[uint32]*guestPTY
+	nextPTYNumber          uint32
+	processes              map[int]guestProcess
+	nextProcessID          int
+	nextSubprocess         *VirtualSubprocessRequest
+	virtualSubprocesses    []VirtualSubprocessExecution
+	subprocessPTYMasterFD  int
+	registered             []NativeMethod
+	logs                   []GuestLog
+	guestDiagnostics       []string
+	assets                 guestAssets
+	nextRef                uint64
+	freeRefs               []uint64
+	heapNext               uint64
+	heapBudget             uint64
+	heapExtraNext          uint64
+	heapExtraLimit         uint64
+	heapFailures           uint64
+	heapLastFailure        string
+	heapLimit              uint64
+	freeHeap               []heapBlock
+	heapAllocs             map[uint64]uint64
+	api                    int
 }
 
 type heapBlock struct{ base, size uint64 }
@@ -682,6 +687,10 @@ type localRefPosition struct{ frame, index int }
 
 // NewGuest creates a fresh process with a deterministic API level, stack, TLS, heap, and JNI tables.
 func NewGuest(api int) (*Guest, error) {
+	budget, err := guestHeapBudgetFromEnvironment()
+	if err != nil {
+		return nil, err
+	}
 	r := &Guest{
 		stubs:   map[string]uint64{},
 		classes: map[uint64]string{}, classRefs: map[string]uint64{}, objectRefs: map[uint64]guestObjectRef{}, globalRefs: map[uint64]bool{},
@@ -705,7 +714,7 @@ func NewGuest(api int) (*Guest, error) {
 		jniMethodIDs: map[uint64]jniMethodID{}, jniMethodByKey: map[jniMethodKey]uint64{},
 		jniFieldIDs: map[uint64]jniFieldID{}, jniFieldByKey: map[jniFieldKey]uint64{},
 		nextRef: probeRefs, targetSDK: uint32(api), errnoAddress: probeTLS + probeErrnoOffset,
-		heapNext: probeHeap, heapLimit: probeHeap + probeHeapSize, heapAllocs: map[uint64]uint64{}, nextBase: imageBase, api: api, imageMemoryLimit: maxGuestImageMemory,
+		heapNext: probeHeap, heapLimit: probeHeap + probeHeapSize, heapBudget: budget, heapExtraNext: guestExtraHeapBase, heapExtraLimit: guestExtraHeapBase, heapAllocs: map[uint64]uint64{}, nextBase: imageBase, api: api, imageMemoryLimit: maxGuestImageMemory,
 	}
 	r.memory = NewMemory()
 	for _, mapSpec := range []struct {
@@ -1334,7 +1343,9 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 			}
 			if !found {
 				matches = append(matches, address)
-				if defined && r.unavailableRenderExport(symbol, name, definition.Type) { unavailableProvider = name }
+				if defined && r.unavailableRenderExport(symbol, name, definition.Type) {
+					unavailableProvider = name
+				}
 			}
 		}
 		for _, dependency := range dependencies {
@@ -1348,7 +1359,9 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 		return 0, false, fmt.Errorf("ambiguous ELF import %q for %s resolves from multiple DT_NEEDED libraries", symbol, current.name)
 	}
 	if len(matches) == 1 {
-		if unavailableProvider != "" { return r.renderUnavailableStub(symbol, unavailableProvider), true, nil }
+		if unavailableProvider != "" {
+			return r.renderUnavailableStub(symbol, unavailableProvider), true, nil
+		}
 		return matches[0], true, nil
 	}
 	if resolvableGuestImport(symbol) && !profileLibdl {
@@ -1866,13 +1879,13 @@ func (r *Guest) callImport(c *CPU, name string) error {
 	case "__emutls_get_address":
 		return r.guestEmutlsGetAddress(c)
 	case "calloc":
-		if x1 != 0 && x0 > maxGuestHeapSize/x1 {
-			return r.failAllocation(c)
+		if x1 != 0 && x0 > math.MaxUint64/x1 {
+			return r.failAllocation(c, name, x0, fmt.Errorf("calloc product overflow: %d * %d", x0, x1))
 		}
 		size := x0 * x1
 		ptr, err := r.allocate(size)
 		if err != nil {
-			return r.failAllocation(c)
+			return r.failAllocation(c, name, size, err)
 		}
 		if err := r.clearAllocation(ptr, r.heapAllocs[ptr]); err != nil {
 			r.release(ptr)
@@ -1883,7 +1896,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		if x0 == 0 {
 			ptr, err := r.allocate(x1)
 			if err != nil {
-				return r.failAllocation(c)
+				return r.failAllocation(c, name, x1, err)
 			}
 			c.X[0] = ptr
 			return nil
@@ -1904,7 +1917,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		ptr, err := r.allocate(x1)
 		if err != nil {
-			return r.failAllocation(c)
+			return r.failAllocation(c, name, x1, err)
 		}
 		if err := r.copyAllocation(ptr, x0, oldSize); err != nil {
 			r.release(ptr)
@@ -4038,7 +4051,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		ptr, err := r.allocate(size)
 		if err != nil {
-			return r.failAllocation(c)
+			return r.failAllocation(c, name, size, err)
 		}
 		c.X[0] = ptr
 	case "__cxa_atexit":
@@ -4784,7 +4797,9 @@ func (r *Guest) bitmapFromRef(ref uint64) (*GuestBitmap, error) {
 }
 
 // Allocation failure is an ordinary C ABI result, not an emulator trap.
-func (r *Guest) failAllocation(c *CPU) error {
+func (r *Guest) failAllocation(c *CPU, name string, requested uint64, cause error) error {
+	r.heapFailures++
+	r.heapLastFailure = fmt.Sprintf("%s request=%d lr=%#x: %v", name, requested, c.X[30], cause)
 	if err := r.failGuestSyscall(c, 12); err != nil {
 		return err
 	}
@@ -4846,10 +4861,12 @@ func (r *Guest) allocate(size uint64) (uint64, error) {
 		return 0, fmt.Errorf("guest heap pointer overflows")
 	}
 	ptr := (r.heapNext + 15) &^ 15
+	// Keep the original low arena and all ABI/platform addresses stable. An
+	// explicitly larger budget provides a second, non-overlapping ARM64 arena.
+	if ptr > probeHeap+maxGuestHeapSize || size > probeHeap+maxGuestHeapSize-ptr {
+		return r.allocateExtraHeap(size)
+	}
 	if ptr > r.heapLimit || size > r.heapLimit-ptr {
-		if size > math.MaxUint64-ptr {
-			return 0, fmt.Errorf("guest heap allocation size overflows: %d", size)
-		}
 		if err := r.growHeap(ptr + size); err != nil {
 			return 0, fmt.Errorf("guest heap exhausted: requested %d bytes, %d remain (%v)",
 				size, r.heapLimit-minU64(ptr, r.heapLimit), err)
