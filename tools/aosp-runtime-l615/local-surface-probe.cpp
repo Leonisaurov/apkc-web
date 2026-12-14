@@ -19,7 +19,7 @@ extern "C" __attribute__((visibility("default"))) unsigned long queue_live() {
     sp<IGraphicBufferProducer> producer;
     sp<IGraphicBufferConsumer> consumer;
     BufferQueue::createBufferQueue(&producer,&consumer);
-    if(!producer||!consumer)return 0x10000;
+    if(producer==nullptr||consumer==nullptr)return 0x10000;
     if(consumer->setDefaultBufferSize(64,32)!=NO_ERROR)return 0x20000;
     if(consumer->setDefaultBufferFormat(HAL_PIXEL_FORMAT_RGBA_8888)!=NO_ERROR)return 0x30000;
     if(consumer->setMaxAcquiredBufferCount(1)!=NO_ERROR)return 0x40000;
