@@ -48,6 +48,16 @@ inc=[Q/'generated',Q/'protobuf-headers',R,R/'RenderEngine',N/'include',N/'opengl
 inc += [T/'fmq/include',T/'vvl/libs/vkjson',N/'vulkan/include']
 for root in [N/'libs/vr',N/'services/vr']:
     if root.is_dir():inc.extend(sorted(x for x in root.rglob('include') if x.is_dir()))
+# Locate the exact original includes from their pinned source trees.
+for root,relative in [(I,'IComposerCommandBuffer.h'),(N,'pdx/default_transport/service_dispatcher.h')]:
+    matches=[p for p in root.rglob(pathlib.Path(relative).name) if p.is_file() and p.as_posix().endswith('/'+relative)]
+    assert len(matches)==1,(relative,[str(x) for x in matches])
+    header=matches[0]
+    base=header
+    for part in pathlib.Path(relative).parts:base=base.parent
+    assert (base/relative).is_file()
+    inc.append(base)
+    with (E/'extra-header-pins.txt').open('a') as log:log.write(f'{relative} {sha(header)} {header.relative_to(root)}\n')
 (E/'include-dirs.txt').write_text('\n'.join(map(str,inc)))
 flags=['-O1','-g0','-fPIC','-march=armv8-a','-mno-outline-atomics','-fcommon','-ffunction-sections','-fdata-sections','-D_GNU_SOURCE','-DPLATFORM_SDK_VERSION=26','-DUSE_HWC2','-DLOG_TAG="SurfaceFlinger"','-DGL_GLEXT_PROTOTYPES','-DEGL_EGLEXT_PROTOTYPES','-D__STDC_CONSTANT_MACROS','-D__STDC_FORMAT_MACROS','-D__STDC_LIMIT_MACROS','-Wno-error','-std=gnu++14','-nostdinc++','-fno-rtti','-fno-exceptions','-U__ANDROID_API__','-D__ANDROID_API__=10000','-I'+str(T/'libcxx/include'),'-include','atomic','-include','memory']+['-I'+str(x) for x in inc]
 def run(cmd,log):
