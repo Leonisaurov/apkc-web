@@ -775,8 +775,8 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	if op == "USHL" || op == "SSHL" {
 		return c.execSIMDShiftByVector(w, op, rd, rn, rm)
 	}
-	if op == "CMEQ" {
-		return c.execVectorCompareEqual(w, rn, rm, rd)
+	if handled, err := c.execSIMDIntegerCompare(w, rd, rn, rm); handled {
+		return true, err
 	}
 	if op == "ADDP" {
 		return c.execVectorPairwiseAdd(w, rn, rm, rd)
@@ -1519,48 +1519,6 @@ func (c *CPU) execSIMDShiftByVector(w uint32, op string, rd, rn, rm int) (bool, 
 			shifted = value >> uint(-shift)
 		}
 		writeVectorLane(&output, offset, elementBytes, shifted)
-	}
-	c.V[rd] = output
-	return true, nil
-}
-
-func (c *CPU) execVectorCompareEqual(w uint32, rn, rm, rd int) (bool, error) {
-	vectorBytes := 8
-	if w&(1<<30) != 0 {
-		vectorBytes = 16
-	}
-	elementBytes := 1 << ((w >> 22) & 3)
-	zeroCompare := w&0xbf3ffc00 == 0x0e209800
-	registerCompare := w&0xbf20fc00 == 0x2e208c00
-	if !zeroCompare && !registerCompare {
-		return false, nil
-	}
-	readElement := func(vector Vector, offset int) uint64 {
-		value := vector[offset : offset+elementBytes]
-		switch elementBytes {
-		case 1:
-			return uint64(value[0])
-		case 2:
-			return uint64(binary.LittleEndian.Uint16(value))
-		case 4:
-			return uint64(binary.LittleEndian.Uint32(value))
-		default:
-			return binary.LittleEndian.Uint64(value)
-		}
-	}
-	var output Vector
-	for offset := 0; offset < vectorBytes; offset += elementBytes {
-		left := readElement(c.V[rn], offset)
-		equal := left == 0
-		if registerCompare {
-			right := readElement(c.V[rm], offset)
-			equal = left == right
-		}
-		if equal {
-			for index := 0; index < elementBytes; index++ {
-				output[offset+index] = 0xff
-			}
-		}
 	}
 	c.V[rd] = output
 	return true, nil
