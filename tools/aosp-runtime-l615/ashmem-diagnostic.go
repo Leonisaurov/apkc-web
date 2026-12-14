@@ -18,7 +18,7 @@ type l621Ashmem struct {
     regions map[int]*l621Region
     maps map[uint64]l621Mapping
     next uint64
-    allocated, opened, closed, mapped, unmapped int
+    allocated, opened, closed, mapped, unmapped, duplicated int
 }
 func newL621Ashmem(g *Guest) *l621Ashmem {
     return &l621Ashmem{g:g,regions:map[int]*l621Region{},maps:map[uint64]l621Mapping{},next:0x60000000}
@@ -33,7 +33,7 @@ func (a *l621Ashmem) close(c *CPU) bool {
     delete(a.regions,fd);delete(a.g.fileDescriptors,fd);a.closed++;c.X[0]=0;return true
 }
 func (a *l621Ashmem) hook(){
-    for _,name:=range []string{"fstat","ioctl","mmap","mmap64","munmap"} {
+    for _,name:=range []string{"fstat","ioctl","mmap","mmap64","munmap","dup"} {
         name:=name;addr:=a.g.stub(name);fallback:=a.g.cpu.Imports[addr]
         a.g.cpu.Imports[addr]=func(c *CPU)error{
             fd:=int(int32(c.X[0]));if name=="mmap"||name=="mmap64"{fd=int(int32(c.X[4]))}
@@ -45,6 +45,10 @@ func (a *l621Ashmem) hook(){
             }
             r:=a.regions[fd];if r==nil{return fallback(c)}
             switch name{
+            case "dup":
+                if len(a.regions)>=8{return a.g.failGuestSyscall(c,24)}
+                copyFD,e:=a.g.OpenVirtualFileDescriptor("ashmem-l621-duplicate");if e!=nil{return a.g.failGuestSyscall(c,24)}
+                a.regions[copyFD]=r;a.duplicated++;c.X[0]=uint64(copyFD)
             case "fstat":
                 // API26 AArch64 struct stat: st_mode at 16, st_rdev at 32.
                 if err:=c.Memory.Write(c.X[1],make([]byte,128));err!=nil{return err}
