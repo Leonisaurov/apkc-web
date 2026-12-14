@@ -10,6 +10,9 @@ import (
 // FPCR modes, FPSR exception flags, half precision and fused vector ops are
 // not implemented here; don't conflate scalar, vector, and by-element forms.
 func (c *CPU) execSIMDFP(w uint32, op string, rd, rn, rm int) (bool, error) {
+	if handled, err := c.execSIMDFCompare(w, rd, rn, rm); handled {
+		return true, err
+	}
 	if handled, err := c.execSIMDFABD(w, rd, rn, rm); handled {
 		return true, err
 	}

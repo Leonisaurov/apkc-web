@@ -378,6 +378,15 @@ jobs:
           test "$(wc -c < evidence/qemu-n156-fabd.bin)" = 2880
           APKC_N156_FABD_ORACLE="$PWD/evidence/qemu-n156-fabd.bin" go -C apkc test -count=1 -v -run '^TestN156FABD$' ./nativearm64 | tee evidence/n156-fabd-native.log
           APKC_N156_FABD_ORACLE="$PWD/evidence/qemu-n156-fabd.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156FABD$' ./nativearm64 | tee evidence/n156-fabd-wasm.log
+      - name: Independent QEMU oracle for SIMD floating point comparisons
+        run: |
+          set -euo pipefail
+          APKC_N156_FCOMPARE_ASM="$RUNNER_TEMP/n156-fcompare.S" go -C apkc test -count=1 -run '^TestN156SIMDFCompare$' ./nativearm64
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-fcompare" "$RUNNER_TEMP/n156-fcompare.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-fcompare" > evidence/qemu-n156-fcompare.bin
+          test "$(wc -c < evidence/qemu-n156-fcompare.bin)" = 24000
+          APKC_N156_FCOMPARE_ORACLE="$PWD/evidence/qemu-n156-fcompare.bin" go -C apkc test -count=1 -v -run '^TestN156SIMDFCompare$' ./nativearm64 | tee evidence/n156-fcompare-native.log
+          APKC_N156_FCOMPARE_ORACLE="$PWD/evidence/qemu-n156-fcompare.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156SIMDFCompare$' ./nativearm64 | tee evidence/n156-fcompare-wasm.log
       - name: Diagnostic real service linkage (does not assert service functions)
         run: |
           set -o pipefail
@@ -437,6 +446,15 @@ jobs:
           APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^TestN8OriginalGodotNativeLoad$' ./nativearm64 | tee evidence/godot-native-gate.log
           APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^(TestN8DEXClassLoaderBridge|TestN9JNIInternalClassNames|TestN9APKAssetProvider|TestN9OriginalGodotAssets|TestN15RenderTreeMeasurement|TestN153CanonicalLayoutAndRoot|TestN155D217ViewAndQueue|TestN156BStringSubSequence|TestN156CJNIClassName|TestN156DJNIReflectionMetadata|TestN156EJNIFieldMetadata|TestN156FArrayLengthNullSemantics|TestN156HJavaDeclaredMethods)$' . | tee evidence/classbridge.log
           go -C apkc build -o "$RUNNER_TEMP/apkc" .
+      - name: Independent QEMU oracle for original Godot approximate pair routine
+        run: |
+          set -euo pipefail
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_APPROX_ASM="$RUNNER_TEMP/n156-original-approx.S" go -C apkc test -count=1 -v -run '^TestN156OriginalApproxPair$' ./nativearm64 | tee evidence/n156-original-approx-generate.log
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-original-approx" "$RUNNER_TEMP/n156-original-approx.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-original-approx" > evidence/qemu-n156-original-approx.bin
+          test "$(wc -c < evidence/qemu-n156-original-approx.bin)" = 14
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_APPROX_ORACLE="$PWD/evidence/qemu-n156-original-approx.bin" go -C apkc test -count=1 -v -run '^TestN156OriginalApproxPair$' ./nativearm64 | tee evidence/n156-original-approx-native.log
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_APPROX_ORACLE="$PWD/evidence/qemu-n156-original-approx.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156OriginalApproxPair$' ./nativearm64 | tee evidence/n156-original-approx-wasm.log
       - name: Original APK with actual EGL backend (Mesa diagnostic)
         run: |
           set -euo pipefail
