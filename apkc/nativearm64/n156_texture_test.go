@@ -55,3 +55,27 @@ func TestN156PackedTextureBounds(t *testing.T) {
 		t.Fatal("original Godot allocation", n, e)
 	}
 }
+
+func TestN156LegacyTextureBounds(t *testing.T) {
+	for _, f := range []struct {
+		format uint32
+		bpp    uint64
+	}{{0x1906, 1}, {0x1909, 1}, {0x190a, 2}} {
+		for _, a := range []int32{1, 2, 4, 8} {
+			row := 3 * f.bpp
+			stride := (row + uint64(a) - 1) &^ (uint64(a) - 1)
+			n, e := textureByteCount(3, 2, 1, f.format, 0x1401, a)
+			if e != nil || n != stride+row {
+				t.Fatal(f, a, n, e)
+			}
+		}
+		for _, k := range []uint32{0x8363, 0x8033, 0x8034, 0x8368} {
+			if _, _, e := textureElement(f.format, k); e == nil {
+				t.Fatal("legacy format accepted packed type", f, k)
+			}
+		}
+	}
+	if n, e := textureByteCount(256, 256, 1, 0x190a, 0x1401, 4); e != nil || n != 131072 {
+		t.Fatal("Godot texture", n, e)
+	}
+}

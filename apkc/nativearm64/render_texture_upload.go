@@ -51,9 +51,9 @@ func textureElement(format, kind uint32) (uint64, uint64, error) {
 	}
 	var channels, elem uint64
 	switch format {
-	case 0x1903, 0x8d94, 0x1902:
+	case 0x1903, 0x8d94, 0x1902, 0x1906, 0x1909: // RED, RED_INTEGER, DEPTH_COMPONENT, ALPHA, LUMINANCE
 		channels = 1
-	case 0x8227, 0x8228:
+	case 0x8227, 0x8228, 0x190a: // RG, RG_INTEGER, LUMINANCE_ALPHA
 		channels = 2
 	case 0x1907, 0x8d98:
 		channels = 3

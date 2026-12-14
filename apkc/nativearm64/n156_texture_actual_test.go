@@ -146,5 +146,88 @@ func TestN15ActualTextureTransfers(t *testing.T) {
 	reject("glTexSubImage3D", 0x8c1a, 0, 0, 0, 1, 1, 1, 1, 0x1908, 0x1401, 0)
 	reject("glPixelStorei", 0x0cf2, 2)
 	reject("glTexImage2D", 0x0de1, 0, 0x8058, 1, 1, 0, 0x1908, 0x1401, 0xfffffffffffffff0)
+
+	// Legacy GLES2 unsized formats remain valid for GLES3/WebGL2 2D transfers.
+	// Sample the real texture, not a fabricated RGBA expansion or framebuffer.
+	legacyFS := shader(0x8b30, "#version 300 es\nprecision highp float;uniform highp sampler2D tex;out vec4 color;void main(){color=texelFetch(tex,ivec2(gl_FragCoord.xy),0);}")
+	legacyProgram := call("glCreateProgram")
+	call("glAttachShader", legacyProgram, vs)
+	call("glAttachShader", legacyProgram, legacyFS)
+	call("glLinkProgram", legacyProgram)
+	call("glGetProgramiv", legacyProgram, 0x8b82, p)
+	if get(p) != 1 {
+		t.Fatal("legacy texture program link failed")
+	}
+	call("glUseProgram", legacyProgram)
+	for _, f := range []struct {
+		format   uint64
+		channels int
+	}{{0x1906, 1}, {0x1909, 1}, {0x190a, 2}} {
+		call("glGenTextures", 1, p)
+		id := get(p)
+		call("glBindTexture", 0x0de1, id)
+		call("glTexParameteri", 0x0de1, 0x2801, 0x2600)
+		call("glTexParameteri", 0x0de1, 0x2800, 0x2600)
+		call("glPixelStorei", 0x0cf5, 4)
+		// Odd-width rows, distinguish padding bytes from pixels.
+		row := 3 * f.channels
+		stride := (row + 3) &^ 3
+		data := make([]byte, stride+row)
+		for i := range data {
+			data[i] = 231
+		}
+		var expected [6][4]byte
+		for i := 0; i < 6; i++ {
+			l, a := byte(19+i*21), byte(237-i*23)
+			offset := (i/3)*stride + (i%3)*f.channels
+			switch f.format {
+			case 0x1906:
+				data[offset] = a
+				expected[i] = [4]byte{0, 0, 0, a}
+			case 0x1909:
+				data[offset] = l
+				expected[i] = [4]byte{l, l, l, 255}
+			case 0x190a:
+				data[offset], data[offset+1] = l, a
+				expected[i] = [4]byte{l, l, l, a}
+			}
+		}
+		write(p+32, data)
+		verify := func() {
+			t.Helper()
+			call("glDrawArrays", 4, 0, 3)
+			call("eglSwapBuffers", renderDisplay, renderWindow)
+			_, pixels := s.Snapshot()
+			if len(pixels) != 24 {
+				t.Fatal("legacy framebuffer length", len(pixels))
+			}
+			for i := 0; i < 6; i++ {
+				// Surface snapshots are top-down, GLES texture coordinates bottom-up.
+				if got := [4]byte(pixels[i*4 : i*4+4]); got != expected[(1-i/3)*3+i%3] {
+					t.Fatalf("legacy %#x pixel %d: got %v expected %v", f.format, i, got, expected[(1-i/3)*3+i%3])
+				}
+			}
+		}
+		call("glTexImage2D", 0x0de1, 0, f.format, 3, 2, 0, f.format, 0x1401, p+32)
+		verify()
+		call("glTexImage2D", 0x0de1, 0, f.format, 3, 2, 0, f.format, 0x1401, 0)
+		call("glTexSubImage2D", 0x0de1, 0, 0, 0, 3, 2, f.format, 0x1401, p+32)
+		verify()
+		// Change only one texel and confirm all surrounding pixels survive.
+		update := []byte{73, 151}
+		switch f.format {
+		case 0x1906:
+			expected[1] = [4]byte{0, 0, 0, 73}
+		case 0x1909:
+			expected[1] = [4]byte{73, 73, 73, 255}
+		case 0x190a:
+			expected[1] = [4]byte{73, 73, 73, 151}
+		}
+		write(p+64, update[:f.channels])
+		call("glTexSubImage2D", 0x0de1, 0, 1, 0, 1, 1, f.format, 0x1401, p+64)
+		verify()
+		call("glDeleteTextures", 1, p)
+	}
+	t.Log("N15.6bc legacy textures: 54 exact sampled RGBA pixels across ALPHA, LUMINANCE, LUMINANCE_ALPHA")
 	t.Log("N156 texture transfers: 6 exact 2D pixels, 6 exact sampled array-layer pixels, guard checks passed")
 }
