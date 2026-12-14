@@ -132,13 +132,14 @@ func TestHostPTYResizeDeliversSIGWINCHAndRestoresGuestContext(t *testing.T) {
 	if err := memory.Map(altStackBase, make([]byte, 0x10000)); err != nil {
 		t.Fatal(err)
 	}
-	handlerCode := make([]byte, 24)
+	handlerCode := make([]byte, 28)
 	for index, instruction := range []uint32{
 		0xf9000420, // str x0, [x1, #8] — signal number into siginfo.si_code
 		0xd2800540, // movz x0, #42
 		0xf9000820, // str x0, [x1, #16] — handler execution marker
 		0xf9000c22, // str x2, [x1, #24] — ucontext pointer observed by the handler
 		0x4f00e400, // movi v0.16b, #0 — clobber SIMD state before rt_sigreturn
+		0xd51b443f, // msr fpsr, xzr — clear cumulative saturation before rt_sigreturn
 		0xd65f03c0, // ret to the guest sigreturn trampoline
 	} {
 		binary.LittleEndian.PutUint32(handlerCode[index*4:], instruction)
@@ -175,6 +176,7 @@ func TestHostPTYResizeDeliversSIGWINCHAndRestoresGuestContext(t *testing.T) {
 	}
 	cpu.SP, cpu.PC = stackTop, resumePC
 	cpu.N, cpu.Z, cpu.C, cpu.VFlag = true, false, true, true
+	cpu.QC = true
 	originalX, originalV := cpu.X, cpu.V
 	var continuationCalled bool
 	var savedX [31]uint64
@@ -235,7 +237,7 @@ func TestHostPTYResizeDeliversSIGWINCHAndRestoresGuestContext(t *testing.T) {
 	wantX := originalX
 	wantX[0] = ^uint64(3) // the interrupted pselect6 returns -EINTR after rt_sigreturn.
 	if savedX != wantX || savedSP != stackTop || savedPC != resumePC || cpu.V != originalV ||
-		!cpu.N || cpu.Z || !cpu.C || !cpu.VFlag {
+		!cpu.N || cpu.Z || !cpu.C || !cpu.VFlag || !cpu.QC {
 		t.Fatalf("rt_sigreturn did not restore CPU context: x=%v sp=%#x pc=%#x NZCV=%v%v%v%v",
 			savedX, savedSP, savedPC, cpu.N, cpu.Z, cpu.C, cpu.VFlag)
 	}

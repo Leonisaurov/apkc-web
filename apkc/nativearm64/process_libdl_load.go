@@ -572,6 +572,7 @@ type processCPUSnapshot struct {
 	sp, pc, steps  uint64
 	maxSteps       uint64
 	n, z, c, vFlag bool
+	qc             bool
 	halted         bool
 	exclusiveAddr  uint64
 	exclusiveSize  uint8
@@ -580,7 +581,7 @@ type processCPUSnapshot struct {
 
 func cpuSnapshot(cpu *CPU) processCPUSnapshot {
 	return processCPUSnapshot{x: cpu.X, v: cpu.V, sp: cpu.SP, pc: cpu.PC, steps: cpu.Steps,
-		maxSteps: cpu.MaxSteps, n: cpu.N, z: cpu.Z, c: cpu.C, vFlag: cpu.VFlag, halted: cpu.halted,
+		maxSteps: cpu.MaxSteps, n: cpu.N, z: cpu.Z, c: cpu.C, vFlag: cpu.VFlag, qc: cpu.QC, halted: cpu.halted,
 		exclusiveAddr: cpu.exclusiveAddr, exclusiveSize: cpu.exclusiveSize, exclusiveValid: cpu.exclusiveValid}
 }
 
@@ -588,5 +589,6 @@ func restoreCPUSnapshot(cpu *CPU, snapshot processCPUSnapshot) {
 	cpu.X, cpu.V = snapshot.x, snapshot.v
 	cpu.SP, cpu.PC, cpu.MaxSteps = snapshot.sp, snapshot.pc, snapshot.maxSteps
 	cpu.N, cpu.Z, cpu.C, cpu.VFlag, cpu.halted = snapshot.n, snapshot.z, snapshot.c, snapshot.vFlag, snapshot.halted
+	cpu.QC = snapshot.qc
 	cpu.exclusiveAddr, cpu.exclusiveSize, cpu.exclusiveValid = snapshot.exclusiveAddr, snapshot.exclusiveSize, snapshot.exclusiveValid
 }

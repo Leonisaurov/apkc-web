@@ -498,6 +498,7 @@ type CPU struct {
 	PC             uint64
 	TLS            uint64
 	N, Z, C, VFlag bool
+	QC             bool // FPSR cumulative saturation bit (other FPSR flags unmodeled)
 	Imports        map[uint64]ImportFunc
 	linkedProcess  *LinkedProcess
 	Steps          uint64
@@ -555,6 +556,7 @@ func (c *CPU) Run(entry, stackPointer uint64, syscalls SyscallHandler) error {
 		c.V[i] = Vector{}
 	}
 	c.N, c.Z, c.C, c.VFlag = false, false, false, false
+	c.QC = false
 	c.SP, c.PC, c.Steps = stackPointer, entry, 0
 	c.exclusiveValid = false
 	c.syscallHandler = syscalls
@@ -745,6 +747,9 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 			return true, err
 		}
 		if handled, err := c.execSIMDPairwiseLong(w, rd, rn); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDSaturatingMulHigh(w, op, rd, rn, rm); handled {
 			return true, err
 		}
 		if handled, err := c.execSIMDWidenMultiply(w, rd, rn, rm); handled {
@@ -1273,6 +1278,19 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		} else {
 			write(rd, dividend/divisor, width)
 		}
+		return true, nil
+	}
+	// FPSR: only the cumulative saturation bit is currently modeled.
+	if w&0xffffffe0 == 0xd53b4420 { // MRS Xt, FPSR
+		var value uint64
+		if c.QC {
+			value = 1 << 27
+		}
+		write(rd, value, 64)
+		return true, nil
+	}
+	if w&0xffffffe0 == 0xd51b4420 { // MSR FPSR, Xt
+		c.QC = readX(rd)&(1<<27) != 0
 		return true, nil
 	}
 	// NZCV is accessible at EL0. Only bits 31:28 are architecturally defined.
