@@ -140,7 +140,7 @@ func renderLibrary(symbol, name string) bool {
 	return strings.HasPrefix(symbol, "gl") && (name == "libGLESv2.so" || name == "libGLESv3.so")
 }
 func renderImport(name string) bool {
-	if renderGeometryImport(name) || renderIndexedImport(name) || renderTargetImport(name) || textureUploadImport(name) || renderQueryImport(name) || renderUniformImport(name) || renderBufferBindingImport(name) || renderVertexValueImport(name) || renderSyncImport(name) || renderRasterImport(name) || renderbufferImport(name) || nativeWindowImport(name) {
+	if renderReadbackImport(name) || renderGeometryImport(name) || renderIndexedImport(name) || renderTargetImport(name) || textureUploadImport(name) || renderQueryImport(name) || renderUniformImport(name) || renderBufferBindingImport(name) || renderVertexValueImport(name) || renderSyncImport(name) || renderRasterImport(name) || renderbufferImport(name) || nativeWindowImport(name) {
 		return true
 	}
 	switch name {
@@ -210,6 +210,9 @@ func (r *Guest) callRenderImport(c *CPU, name string) error {
 	}
 	if !d.valid() || r.renderBindingSuspended {
 		return fmt.Errorf("%s requires current attached graphics context", name)
+	}
+	if renderReadbackImport(name) {
+		return d.callReadback(c, name)
 	}
 	if renderGeometryImport(name) {
 		return d.callGeometry(c, name)

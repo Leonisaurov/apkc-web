@@ -115,9 +115,9 @@ func (d *RenderDevice) callTextureUpload(c *CPU, n string) error {
 			if x(1) != 1 && x(1) != 2 && x(1) != 4 && x(1) != 8 {
 				return fmt.Errorf("invalid pixel alignment")
 			}
-		case 0x0cf2, 0x0cf3, 0x0cf4, 0x806d, 0x806e:
+		case 0x0cf2, 0x0cf3, 0x0cf4, 0x806d, 0x806e, 0x0d02, 0x0d03, 0x0d04:
 			if x(1) != 0 {
-				return fmt.Errorf("nondefault unpack layout unsupported")
+				return fmt.Errorf("nondefault pixel store layout unsupported")
 			}
 		default:
 			return fmt.Errorf("unsupported pixel store %#x", u(0))

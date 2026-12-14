@@ -62,7 +62,8 @@ static unsigned lab_clear(LabEGL*g,unsigned m){g->clear(m);return g->getError();
 static unsigned lab_scissor(LabEGL*g,int x,int y,int w,int h){g->scissor(x,y,w,h);return g->getError();}
 static unsigned lab_viewport(LabEGL*g,int x,int y,int w,int h){g->viewport(x,y,w,h);return g->getError();}
 static unsigned lab_enable(LabEGL*g,unsigned cap,int enabled){if(enabled)g->enable(cap);else g->disable(cap);return g->getError();}
-static unsigned lab_read(LabEGL*g,int w,int h,void*p){g->readPixels(0,0,w,h,0x1908,0x1401,p);return g->getError();}
+static unsigned lab_read(LabEGL*g,int x,int y,int w,int h,void*p){g->readPixels(x,y,w,h,0x1908,0x1401,p);return g->getError();}
+static unsigned lab_get_float(LabEGL*g,unsigned p,float*v){void(*f)(unsigned,float*)=g->proc("glGetFloatv");if(!f)return 0x0502;f(p,v);return g->getError();}
 static const char* lab_get_string(LabEGL*g,unsigned p){return (const char*)g->getString(p);}
 static unsigned lab_get_int(LabEGL*g,unsigned p,int*v){g->getIntegerv(p,v);return g->getError();}
 // Resolve the real function in the current GLES context and use its exact
@@ -214,6 +215,13 @@ func (b *labEGLBackend) ReadRGBA(w, h int) (pixels []byte, err error) {
 	if w != b.w || h != b.h {
 		return nil, fmt.Errorf("EGL dimensions mismatch")
 	}
+	return b.ReadPixelsRGBA(0, 0, w, h)
+}
+func (b *labEGLBackend) ReadPixelsRGBA(x, y, w, h int) (pixels []byte, err error) {
+	if !validRenderSize(w,h) { return nil, fmt.Errorf("EGL readback size") }
+	for _, pname := range []uint32{0x0d02, 0x0d03, 0x0d04} {
+		v,e := b.QueryInteger(pname); if e != nil { return nil,e }; if v!=0 { return nil,fmt.Errorf("nondefault pack layout unsupported") }
+	}
 	pack, e := b.QueryInteger(0x88ed)
 	if e != nil { return nil, e }; if pack != 0 { return nil, fmt.Errorf("readback with pixel pack buffer unsupported") }
 	alignment, e := b.QueryInteger(0x0d05)
@@ -221,10 +229,19 @@ func (b *labEGLBackend) ReadRGBA(w, h int) (pixels []byte, err error) {
 	if e = b.PixelStore(0x0d05, 1); e != nil { return nil, e }
 	defer func(){ if e := b.PixelStore(0x0d05, alignment); e != nil && err == nil { pixels = nil; err = e } }()
 	p := make([]byte, w*h*4)
-	if e := labError(C.lab_read(b.g, C.int(w), C.int(h), unsafe.Pointer(&p[0]))); e != nil {
+	if e := labError(C.lab_read(b.g, C.int(x), C.int(y), C.int(w), C.int(h), unsafe.Pointer(&p[0]))); e != nil {
 		return nil, e
 	}
 	return p, nil
+}
+func (b *labEGLBackend) QueryFloat(p uint32) ([]float32, error) {
+	n := renderFloatArity(p)
+	if n == 0 { return nil, fmt.Errorf("unsupported float query %#x", p) }
+	var v [4]C.float
+	if e := labError(C.lab_get_float(b.g, C.uint(p), &v[0])); e != nil { return nil, e }
+	out := make([]float32,n)
+	for i := range out { out[i]=float32(v[i]) }
+	return out,nil
 }
 func (b *labEGLBackend) Close() error {
 	if b.g != nil {

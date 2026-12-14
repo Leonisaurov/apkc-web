@@ -71,15 +71,20 @@ func (b *webGL2Backend) Enable(c uint32, e bool) error {
 	}
 	return b.invoke("disable", c)
 }
-func (b *webGL2Backend) ReadRGBA(w, h int) (pixels []byte, err error) {
+func (b *webGL2Backend) ReadRGBA(w, h int) ([]byte, error) {
+	if w != b.w || h != b.h { return nil, fmt.Errorf("WebGL2 readback dimensions mismatch") }
+	return b.ReadPixelsRGBA(0, 0, w, h)
+}
+func (b *webGL2Backend) ReadPixelsRGBA(x, y, w, h int) (pixels []byte, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			pixels = nil
 			err = fmt.Errorf("WebGL2 readback: %v", p)
 		}
 	}()
-	if w != b.w || h != b.h || !validRenderSize(w, h) {
-		return nil, fmt.Errorf("WebGL2 readback dimensions mismatch")
+	if !validRenderSize(w,h) { return nil, fmt.Errorf("WebGL2 readback size") }
+	for _, pname := range []uint32{0x0d02, 0x0d03, 0x0d04} {
+		v,e := b.QueryInteger(pname); if e != nil { return nil,e }; if v!=0 { return nil,fmt.Errorf("nondefault pack layout unsupported") }
 	}
 	pack, e := b.result("getParameter", 0x88ed)
 	if e != nil {
@@ -102,7 +107,7 @@ func (b *webGL2Backend) ReadRGBA(w, h int) (pixels []byte, err error) {
 		}
 	}()
 	a := js.Global().Get("Uint8Array").New(w * h * 4)
-	if err = b.invoke("readPixels", 0, 0, w, h, 0x1908, 0x1401, a); err != nil {
+	if err = b.invoke("readPixels", x, y, w, h, 0x1908, 0x1401, a); err != nil {
 		return nil, err
 	}
 	pixels = make([]byte, w*h*4)
@@ -110,6 +115,17 @@ func (b *webGL2Backend) ReadRGBA(w, h int) (pixels []byte, err error) {
 		return nil, fmt.Errorf("short WebGL2 readback")
 	}
 	return pixels, nil
+}
+func (b *webGL2Backend) QueryFloat(p uint32) (out []float32, err error) {
+	defer func(){ if v:=recover();v!=nil {out=nil;err=fmt.Errorf("WebGL2 float query: %v",v)} }()
+	n:=renderFloatArity(p)
+	if n==0 {return nil,fmt.Errorf("unsupported float query %#x",p)}
+	v,e:=b.result("getParameter",p);if e!=nil{return nil,e}
+	out=make([]float32,n)
+	if n==1 {if v.Type()!=js.TypeNumber{return nil,fmt.Errorf("invalid scalar float query")};out[0]=float32(v.Float());return out,nil}
+	if v.Type()!=js.TypeObject || v.IsNull() || v.Length()!=n{return nil,fmt.Errorf("invalid vector float query")}
+	for i:=range out{if v.Index(i).Type()!=js.TypeNumber{return nil,fmt.Errorf("invalid float query element")};out[i]=float32(v.Index(i).Float())}
+	return out,nil
 }
 func (b *webGL2Backend) Close() (err error) {
 	defer func() {
