@@ -763,8 +763,8 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	if handled, err := c.execSIMDSingleLane(w, op, rn, rm, rd); handled {
 		return true, err
 	}
-	if op == "LD1" {
-		return c.execSIMDStructureLoad(w, rn, rm, rd)
+	if handled, err := c.execSIMDMultipleStructures(w, op, rn, rm, rd); handled || err != nil {
+		return handled, err
 	}
 	if op == "LD1R" {
 		return c.execSIMDLoadReplicate(w, rn, rd)
@@ -1468,49 +1468,6 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		return true, err
 	}
 	return false, nil
-}
-
-func (c *CPU) execSIMDStructureLoad(w uint32, rn, rm, firstVector int) (bool, error) {
-	vectorCount := 0
-	switch w & 0xf000 {
-	case 0x7000:
-		vectorCount = 1
-	case 0xa000:
-		vectorCount = 2
-	case 0x6000:
-		vectorCount = 3
-	case 0x2000:
-		vectorCount = 4
-	default:
-		return false, nil
-	}
-	vectorSize := 8
-	if w&(1<<30) != 0 {
-		vectorSize = 16
-	}
-	address := c.X[rn]
-	if rn == 31 {
-		address = c.SP
-	}
-	for index := 0; index < vectorCount; index++ {
-		var value [16]byte
-		if err := c.Memory.Read(address+uint64(index*vectorSize), value[:vectorSize]); err != nil {
-			return false, fmt.Errorf("LD1 read vector %d at %#x: %w", index, address+uint64(index*vectorSize), err)
-		}
-		c.V[(firstVector+index)&31] = Vector(value)
-	}
-	if w&(1<<23) != 0 { // Post-indexed form; Rm=31 selects the immediate increment.
-		increment := uint64(vectorCount * vectorSize)
-		if rm != 31 {
-			increment = c.X[rm]
-		}
-		if rn == 31 {
-			c.SP += increment
-		} else {
-			c.X[rn] += increment
-		}
-	}
-	return true, nil
 }
 
 func (c *CPU) execSIMDLoadReplicate(w uint32, rn, vectorReg int) (bool, error) {
