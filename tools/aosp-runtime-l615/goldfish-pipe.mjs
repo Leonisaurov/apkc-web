@@ -3,8 +3,9 @@
 // external socket, fallback service, fabricated GL result, or implicit context.
 // A process owns a table; each opened pipe owns a separate renderer session.
 // The only implemented service is pipe:opengles, with zero client flags.
-// Checksum v0 is the initial wire format; RenderControl negotiation is not
-// implemented here and nonzero flags/unknown commands fail closed.
+// Checksum v0 is the initial wire format; the decoder implements the initial
+// RenderControl capability query and a one-time v1 switch. Unknown commands
+// and nonzero client flags fail closed.
 import {GoldfishWireDecoder} from "./goldfish-wire.mjs";
 
 const handshake = new TextEncoder().encode("pipe:opengles\0");
@@ -45,7 +46,7 @@ export class GoldfishPipeDevice {
         if(++p.flags===4){
           p.session=this.#factory(fd);
           if(!p.session||!p.session.sink||typeof p.session.close!=="function")return this.#fail(p);
-          p.decoder=new GoldfishWireDecoder({version:0,profile:"gles2",sink:p.session.sink,reply:reply=>{
+          p.decoder=new GoldfishWireDecoder({version:0,profile:"opengles",sink:p.session.sink,reply:reply=>{
             if(p.queue.length+reply.length>65536)throw Error("reply capacity exceeded");
             for(const byte of reply)p.queue.push(byte);
           }});
