@@ -361,6 +361,14 @@ jobs:
           test "$(wc -c < evidence/qemu-n156-widen-add.bin)" = 3840
           APKC_N156_WIDEN_ADD_ORACLE="$PWD/evidence/qemu-n156-widen-add.bin" go -C apkc test -count=1 -v -run '^TestN156SIMDWidenAddSub$' ./nativearm64 | tee evidence/n156-widen-add-native.log
           APKC_N156_WIDEN_ADD_ORACLE="$PWD/evidence/qemu-n156-widen-add.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156SIMDWidenAddSub$' ./nativearm64 | tee evidence/n156-widen-add-wasm.log
+      - name: Independent QEMU oracle for scalar integer ADDP
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-scalar-addp-oracle" tools/nativeprofile/n156-scalar-addp-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n156-scalar-addp-oracle" > evidence/qemu-n156-scalar-addp.bin
+          test "$(wc -c < evidence/qemu-n156-scalar-addp.bin)" = 96
+          APKC_N156_SCALAR_ADDP_ORACLE="$PWD/evidence/qemu-n156-scalar-addp.bin" go -C apkc test -count=1 -v -run '^TestN156ScalarADDP$' ./nativearm64 | tee evidence/n156-scalar-addp-native.log
+          APKC_N156_SCALAR_ADDP_ORACLE="$PWD/evidence/qemu-n156-scalar-addp.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156ScalarADDP$' ./nativearm64 | tee evidence/n156-scalar-addp-wasm.log
       - name: Diagnostic real service linkage (does not assert service functions)
         run: |
           set -o pipefail

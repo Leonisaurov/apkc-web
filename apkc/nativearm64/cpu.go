@@ -1567,6 +1567,15 @@ func (c *CPU) execVectorCompareEqual(w uint32, rn, rm, rd int) (bool, error) {
 }
 
 func (c *CPU) execVectorPairwiseAdd(w uint32, rn, rm, rd int) (bool, error) {
+	// Scalar ADDP Dd, Vn.2D: reduce the two 64-bit lanes modulo 2^64.
+	// Scalar SIMD writes clear the upper half, including when Dd aliases Vn.
+	if w&0xfffffc00 == 0x5ef1b800 {
+		source := c.V[rn]
+		var output Vector
+		writeVectorLane(&output, 0, 8, readVectorLane(source, 0, 8)+readVectorLane(source, 8, 8))
+		c.V[rd] = output
+		return true, nil
+	}
 	if w&0xbf20fc00 != 0x0e20bc00 {
 		return false, nil
 	}
