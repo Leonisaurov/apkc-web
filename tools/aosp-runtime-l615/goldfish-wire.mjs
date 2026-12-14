@@ -39,7 +39,11 @@ const commands = new Map([
   [2115, ["getShaderiv", 12, "raw"]],
   [2137, ["linkProgram", 4, "u"]],
   [2178, ["useProgram", 4, "u"]],
+  [2249, ["vertexAttribPointerData",-2,"raw"]],
   [2250, ["vertexAttribPointerOffset", 21, "raw"]],
+  [2085, ["detachShader",8,"u"]],
+  [2113, ["getProgramInfoLog",16,"raw"]],
+  [2116, ["getShaderInfoLog",16,"raw"]],
   [2254, ["shaderString", -2, "raw"]],
   // Source GLES2 indexed draw, texture upload and uniform subset.
   [2048, ["activeTexture",4,"u"]],
@@ -221,6 +225,20 @@ export class GoldfishWireDecoder {
         const count=u(4),n=u(9);require(count>=1&&count<=16&&v.getUint8(16)===0&&n===64*count&&payload===13+n);
         const values=new Float32Array(count*16);for(let j=0;j<values.length;j++)values[j]=v.getFloat32(21+j*4,true);
         this.#sink[name](i(0),values);
+      }else if(op===2249){
+        const index=u(0),size=i(4),type=u(8),norm=v.getUint8(20),stride=i(13),n=u(17);
+        require(index<16&&size>=1&&size<=4&&type===0x1406&&norm===0&&stride>=0&&stride<=255&&n>0&&n<=32768&&n%(size*4)===0&&payload===25+n&&u(21+n)===n);
+        // glUtilsPackPointerData has already removed the guest stride.
+        this.#sink[name](index,size,type,false,bytes(21,n));
+      }else if(op===2113||op===2116){
+        const [id,cap,l,n]=Array.from({length:4},(_,j)=>u(j*4));
+        require(cap<=4096&&(l===0||l===4)&&n===cap);
+        const log=new TextEncoder().encode(this.#sink[name](id));
+        const copied=Math.min(log.length,Math.max(0,cap-1));
+        const out=new Uint8Array(l+n);
+        if(l)new DataView(out.buffer).setUint32(0,copied,true);
+        if(n)out.set(log.subarray(0,copied),l);
+        this.#sendReply(out);
       }else if(op===2250){
         const norm=v.getUint8(20);require(norm<=1);
         this.#sink[name](u(0),i(4),u(8),Boolean(norm),i(13),u(17));

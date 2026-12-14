@@ -120,12 +120,13 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
       if(closed||cfg!==config||share!==0||version!==2||!room(contexts))return 0;
       const canvas=createCanvas();const gl=canvas?.getContext("webgl2",{alpha:true,depth:false,stencil:false,antialias:false,preserveDrawingBuffer:true});
       if(!gl||gl.isContextLost())return 0;
-      const id=alloc();contexts.set(id,{gl,shaders:new Map(),programs:new Map(),buffers:new Map(),textures:new Map(),uniforms:new Map()});return id;
+      const id=alloc();contexts.set(id,{gl,shaders:new Map(),programs:new Map(),buffers:new Map(),textures:new Map(),uniforms:new Map(),clientArrays:new Map()});return id;
     },
     rcDestroyContext(id){
       const c=get(contexts,id);if(current?.ctx===c)throw Error("destroy current context unsupported");
       for(const s of surfaces.values())if(s.owner===c)releaseSurface(s);
-      c.gl.getExtension("WEBGL_lose_context")?.loseContext();contexts.delete(id);
+      for(const buffer of c.clientArrays.values())c.gl.deleteBuffer(buffer);
+      c.clientArrays.clear();c.gl.getExtension("WEBGL_lose_context")?.loseContext();contexts.delete(id);
     },
     rcCreateWindowSurface(cfg,w,h){
       if(cfg!==config||!dims(w,h)||!room(surfaces))return 0;
@@ -212,7 +213,14 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
       return parameter(g.getShaderParameter(o,pname));
     },
     createProgram(){return createObj("programs","createProgram")},
-    attachShader(p,s){glNow().attachShader(obj("programs",p),obj("shaders",s))},
+    attachShader(p,s){
+      // A failed original shader is returned as name 0 by Program::buildShader.
+      // WebGL reports the invalid attachment through its actual GL error state.
+      glNow().attachShader(obj("programs",p),s?obj("shaders",s):null);
+    },
+    detachShader(p,s){glNow().detachShader(obj("programs",p),s?obj("shaders",s):null)},
+    getProgramInfoLog(p){return glNow().getProgramInfoLog(obj("programs",p))||""},
+    getShaderInfoLog(s){return glNow().getShaderInfoLog(obj("shaders",s))||""},
     bindAttribLocation(p,i,n){glNow().bindAttribLocation(obj("programs",p),i,n)},
     linkProgram(p){
       const g=glNow(),program=obj("programs",p);
@@ -246,6 +254,18 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
     bindBuffer(t,b){glNow().bindBuffer(t,b?obj("buffers",b):null)},
     bufferData(t,size,data,usage){glNow().bufferData(t,data??size,usage)},
     deleteBuffers(ids){for(const id of ids)dropObj("buffers","deleteBuffer",id)},
+    vertexAttribPointerData(i,n,t,norm,data){
+      const g=glNow(),m=current.ctx.clientArrays;
+      if(i>=Math.min(16,g.getParameter(g.MAX_VERTEX_ATTRIBS)))throw Error("client array index");
+      let buffer=m.get(i);
+      if(!buffer){buffer=g.createBuffer();if(!buffer)throw Error("client array allocation");m.set(i,buffer)}
+      const prior=g.getParameter(g.ARRAY_BUFFER_BINDING);
+      try{
+        g.bindBuffer(g.ARRAY_BUFFER,buffer);
+        g.bufferData(g.ARRAY_BUFFER,data,g.STREAM_DRAW);
+        g.vertexAttribPointer(i,n,t,norm,0,0);
+      }finally{g.bindBuffer(g.ARRAY_BUFFER,prior)}
+    },
     vertexAttribPointerOffset(i,n,t,norm,stride,off){glNow().vertexAttribPointer(i,n,t,norm,stride,off)},
     enableVertexAttribArray(i){glNow().enableVertexAttribArray(i)},
     disableVertexAttribArray(i){glNow().disableVertexAttribArray(i)},
