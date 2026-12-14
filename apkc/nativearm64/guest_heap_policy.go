@@ -32,7 +32,21 @@ func (r *Guest) allocateExtraHeap(size uint64) (uint64, error) {
 	if size > capacity-used {
 		return 0, fmt.Errorf("guest heap exhausted: requested %d bytes, extra arena %d/%d used", size, used, capacity)
 	}
-	needed := used + size
+	ptr := r.heapExtraNext
+	if err := r.growExtraHeap(ptr + size); err != nil {
+		return 0, err
+	}
+	r.heapExtraNext += size
+	r.heapAllocs[ptr] = size
+	return ptr, nil
+}
+
+func (r *Guest) growExtraHeap(requiredEnd uint64) error {
+	capacity := r.heapBudget - maxGuestHeapSize
+	if requiredEnd < guestExtraHeapBase || requiredEnd-guestExtraHeapBase > capacity {
+		return fmt.Errorf("extra heap exceeds configured capacity")
+	}
+	needed := requiredEnd - guestExtraHeapBase
 	current := r.heapExtraLimit - guestExtraHeapBase
 	if needed > current {
 		grown := current
@@ -52,14 +66,11 @@ func (r *Guest) allocateExtraHeap(size uint64) (uint64, error) {
 			err = r.memory.Grow(guestExtraHeapBase, int(grown))
 		}
 		if err != nil {
-			return 0, fmt.Errorf("grow extra guest heap: %w", err)
+			return fmt.Errorf("grow extra guest heap: %w", err)
 		}
 		r.heapExtraLimit = guestExtraHeapBase + grown
 	}
-	ptr := r.heapExtraNext
-	r.heapExtraNext += size
-	r.heapAllocs[ptr] = size
-	return ptr, nil
+	return nil
 }
 
 func (r *Guest) writeHeapDiagnostics(w io.Writer) {

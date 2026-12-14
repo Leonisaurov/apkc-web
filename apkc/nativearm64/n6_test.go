@@ -136,7 +136,7 @@ func TestN6HeapCABI(t *testing.T) {
 		t.Fatalf("overflow calloc %#x", q)
 	}
 	q := call("realloc", p, 2<<20)
-	if q == 0 || g.heapAllocs[p] != 0 {
+	if q == 0 || g.heapAllocs[q] != 2<<20 || (q != p && g.heapAllocs[p] != 0) {
 		t.Fatalf("realloc %#x", q)
 	}
 	if v, e := g.memory.ReadUint(q, 8); e != nil || v != 0x1122334455667788 {

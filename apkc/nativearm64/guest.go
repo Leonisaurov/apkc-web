@@ -1910,8 +1910,12 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			c.X[0] = 0
 			return nil
 		}
-		// Retain the original allocation if allocation of the new block fails.
-		if x1 <= oldSize {
+		// Shrink or grow in place whenever the adjacent space permits it. A
+		// failed growth must leave the old allocation and payload intact.
+		if x1 > math.MaxUint64-15 {
+			return r.failAllocation(c, name, x1, fmt.Errorf("guest heap allocation size overflows: %d", x1))
+		}
+		if r.resizeHeapInPlace(x0, oldSize, (x1+15)&^15) {
 			c.X[0] = x0
 			return nil
 		}
@@ -4916,8 +4920,7 @@ func (r *Guest) release(ptr uint64) {
 		return
 	}
 	delete(r.heapAllocs, ptr)
-	r.freeHeap = append(r.freeHeap, heapBlock{base: ptr, size: size})
-	r.coalesceFreeHeap()
+	r.insertFreeHeap(heapBlock{base: ptr, size: size})
 }
 
 // DeleteFloatArray ends a JNI local reference and returns any pinned element buffer to the
@@ -4952,23 +4955,6 @@ func (r *Guest) DeleteFloatArray(ref uint64) {
 	delete(r.deletedArrayRefs, ref)
 	delete(r.arrayRoots, ref)
 	r.freeRefs = append(r.freeRefs, ref)
-}
-
-func (r *Guest) coalesceFreeHeap() {
-	for i := 1; i < len(r.freeHeap); i++ {
-		for j := i; j > 0 && r.freeHeap[j].base < r.freeHeap[j-1].base; j-- {
-			r.freeHeap[j], r.freeHeap[j-1] = r.freeHeap[j-1], r.freeHeap[j]
-		}
-	}
-	merged := r.freeHeap[:0]
-	for _, block := range r.freeHeap {
-		if n := len(merged); n != 0 && merged[n-1].base+merged[n-1].size == block.base {
-			merged[n-1].size += block.size
-		} else {
-			merged = append(merged, block)
-		}
-	}
-	r.freeHeap = merged
 }
 
 func minU64(a, b uint64) uint64 {
