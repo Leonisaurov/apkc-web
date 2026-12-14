@@ -2,7 +2,7 @@ name: AOSP L6.27 original RenderEngine clipped region presentation on Surface
 on:
   push:
     branches: [chatgpt/aosp-runtime-l6-6]
-    paths: ['.github/workflows/aosp-l627-renderengine-runtime.yml','tools/aosp-runtime-l615/renderengine-region-probe.cpp']
+    paths: ['.github/workflows/aosp-l627-renderengine-runtime.yml','tools/aosp-runtime-l615/renderengine-region-probe.cpp','tools/aosp-runtime-l615/goldfish-wire.mjs','tools/aosp-runtime-l615/goldfish-resources.mjs']
   workflow_dispatch:
 permissions:
   contents: read

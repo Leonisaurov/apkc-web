@@ -266,9 +266,13 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
     texImage2D(...args){
       const [target,level,internal,w,h,border,format,type,bytes]=args;
       if(type===0x8363){
-        if(internal!==0x1907||format!==0x1907||w!==1||h!==1||bytes&&bytes.length!==2)throw Error("unsupported packed RGB texture");
+        const g=glNow(),alignment=g.getParameter(g.UNPACK_ALIGNMENT);
+        const padded=Math.ceil(2/alignment)*alignment;
+        if(internal!==0x1907||format!==0x1907||w!==1||h!==1||bytes&&bytes.length!==padded)throw Error("unsupported packed RGB texture");
+        // Source encoder sends the entire aligned row including padding.
+        // The padding is not a texel; only consume the two actual data bytes.
         const packed=bytes?new Uint16Array([new DataView(bytes.buffer,bytes.byteOffset,2).getUint16(0,true)]):null;
-        glNow().texImage2D(target,level,internal,w,h,border,format,type,packed);
+        g.texImage2D(target,level,internal,w,h,border,format,type,packed);
       }else glNow().texImage2D(...args);
     },
     enable(cap){if(cap!==0x0be2&&cap!==0x0c11)throw Error("unsupported capability");glNow().enable(cap)},

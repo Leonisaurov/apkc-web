@@ -204,7 +204,7 @@ export class GoldfishWireDecoder {
         // texture initialized by the original Oreo GLES20RenderEngine.
         const rgb565=op===2153&&a[2]===0x1907&&a[6]===0x1907&&a[7]===0x8363&&w===1&&h===1;
         require(a[0]===0x0de1&&a[1]===0&&w>0&&h>0&&w*h*4<=32768&&(rgb565||(a[6]===0x1908&&a[7]===0x1401)));
-        require(payload===36+n&&(n===(rgb565?2:w*h*4)||(op===2153&&n===0)));
+        require(payload===36+n&&((rgb565?[2,4].includes(n):n===w*h*4)||(op===2153&&n===0)));
         if(op===2153)require((rgb565||a[2]===0x1908)&&a[5]===0);
         else require(a[2]<=1024&&a[3]<=1024);
         this.#sink[name](...a,n?bytes(36,n):null);
