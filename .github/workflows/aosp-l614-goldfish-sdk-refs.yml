@@ -35,7 +35,10 @@ jobs:
           python3 - <<'PY'
           import pathlib,re
           e=pathlib.Path('evidence')
-          rows=[l for l in (e/'remote-heads.txt').read_text().splitlines() if re.search(r'/((oreo[^/]*|sdk[^/]*|emu-[23][0-9.]*[^/]*)-(release|dev)|emu-master-dev|master)
+          rows=[l for l in (e/'remote-heads.txt').read_text().splitlines() if re.search(r'/((oreo[^/]*|sdk[^/]*|emu-[23][0-9.]*[^/]*)-(release|dev)|emu-master-dev|master)$',l)]
+          assert rows and len(rows)<=180
+          (e/'remote-tags.txt').write_text('\n'.join(rows)+'\n')
+          PY
           python3 - <<'PY'
           import json,pathlib,re,subprocess,hashlib
           E=pathlib.Path('evidence');R=pathlib.Path('goldfish')
@@ -75,57 +78,6 @@ jobs:
           assert any('total_found' in x for x in out.values())
           ranked=sorted((x for x in out.values() if 'total_found' in x),key=lambda x:x['total_found'],reverse=True)
           (E/'ranked-sdk-refs.json').write_text(json.dumps(ranked,indent=2))
-          print('unique tag groups',len(groups),'public gaps',sum(map(len,gaps.values())))
-          for x in ranked[:8]:print(x['commit'],x['total_found'],x['tags'])
-          # Source-name coverage only, not a proof of identical SDK ABI.
-          PY
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: l614-goldfish-sdk-refs
-          path: evidence/
-,l)]
-          assert rows and len(rows)<=180
-          (e/'remote-tags.txt').write_text('\n'.join(rows)+'\n')
-          PY
-          python3 - <<'PY'
-          import json,pathlib,re,subprocess,hashlib
-          E=pathlib.Path('evidence');R=pathlib.Path('goldfish')
-          a={}
-          for d in ('encoders','drivers'):
-              a.update(json.loads(pathlib.Path(d,'build-result.json').read_text()))
-          mapping={'lib_renderControl_enc':'system/renderControl_enc/renderControl_entry.cpp','libGLESv1_enc':'system/GLESv1_enc/gl_entry.cpp','libGLESv2_enc':'system/GLESv2_enc/gl2_entry.cpp','libGLESv1_CM_emulation':'system/GLESv1/gl.cpp','libGLESv2_emulation':'system/GLESv2/gl2.cpp','libEGL_emulation':'system/egl/egl.cpp'}
-          gaps={n:[x for x in a[n]['missing'] if re.fullmatch(r'(?:gl|egl|rc)[A-Za-z0-9_]+',x)] for n in mapping}
-          tags={}
-          for line in (E/'remote-tags.txt').read_text().splitlines():
-              h,ref=line.split()
-              if ref.endswith('^{}'):tags[ref[:-3]]=h
-              elif ref not in tags:tags[ref]=h
-          groups={}
-          for t,h in tags.items():groups.setdefault(h,[]).append(t)
-          assert len(tags)>=2 and len(groups)<=80
-          (E/'missing-entrypoints.json').write_text(json.dumps(gaps,indent=2))
-          out={}
-          for h,names in groups.items():
-              q=subprocess.run(['git','-C',str(R),'fetch','--depth','1','--no-tags','origin',names[0]],capture_output=True,text=True,timeout=60)
-              if q.returncode:
-                  out[h]={'tags':names,'fetch_error':q.stderr};continue
-              commit=subprocess.check_output(['git','-C',str(R),'rev-parse','FETCH_HEAD^{commit}'],text=True).strip()
-              r={'tags':names,'commit':commit,'found':{},'file_sha256':{}}
-              for n,p in mapping.items():
-                  q=subprocess.run(['git','-C',str(R),'show',commit+':'+p],capture_output=True)
-                  if q.returncode:
-                      r['found'][n]=[];continue
-                  text=q.stdout.decode(errors='replace')
-                  r['file_sha256'][p]=hashlib.sha256(q.stdout).hexdigest()
-                  r['found'][n]=[x for x in gaps[n] if re.search(r'\b'+re.escape(x)+r'\s*\(',text)]
-              r['total_found']=sum(map(len,r['found'].values()))
-              r['api26_tag']=any('/android-8.0.0_' in n for n in names)
-              out[h]=r
-              (E/'revision-result.json').write_text(json.dumps(out,indent=2))
-          assert any(x.get('api26_tag') for x in out.values())
-          ranked=sorted((x for x in out.values() if x.get('api26_tag')),key=lambda x:x['total_found'],reverse=True)
-          (E/'ranked-api26.json').write_text(json.dumps(ranked,indent=2))
           print('unique tag groups',len(groups),'public gaps',sum(map(len,gaps.values())))
           for x in ranked[:8]:print(x['commit'],x['total_found'],x['tags'])
           # Source-name coverage only, not a proof of identical SDK ABI.
