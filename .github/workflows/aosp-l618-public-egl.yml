@@ -277,7 +277,11 @@ jobs:
                           if name=="__open_2"||name=="open"{
                               path,err:=readCStringLimit(c.Memory,c.X[0],4096)
                               if err!=nil{return g.failGuestSyscall(c,14)}
-                              if path!="/dev/qemu_pipe"{return fallback(c)}
+                              if path!="/dev/qemu_pipe"{
+                                  t.Logf("VIRTUAL_OPEN_OTHER %s flags=%#x",path,c.X[1])
+                                  if name=="open"{return g.cpu.Imports[g.stub("__open_2")](c)}
+                                  return fallback(c)
+                              }
                               newFD,err:=g.OpenVirtualFileDescriptor("goldfish-pipe-diagnostic");if err!=nil{return g.failGuestSyscall(c,24)}
                               rc:=js.Global().Call("l615Open",newFD,path,int(c.X[1])).Int()
                               if rc<0{delete(g.fileDescriptors,newFD);return g.failGuestSyscall(c,uint32(-rc))}
