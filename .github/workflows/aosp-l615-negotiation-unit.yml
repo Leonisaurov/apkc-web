@@ -2,7 +2,7 @@ name: AOSP L6.15 RenderControl negotiation and checksum boundary regression
 on:
   push:
     branches: [chatgpt/aosp-runtime-l6-6]
-    paths: ['.github/workflows/aosp-l615-negotiation-unit.yml','tools/aosp-runtime-l615/goldfish-wire.mjs','tools/aosp-runtime-l615/goldfish-pipe.mjs']
+    paths: ['.github/workflows/aosp-l615-negotiation-unit.yml','tools/aosp-runtime-l615/goldfish-wire.mjs','tools/aosp-runtime-l615/goldfish-pipe.mjs','tools/aosp-runtime-l615/process-pipe-test.mjs']
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,7 +29,8 @@ jobs:
         run: |
           set -euxo pipefail
           mkdir evidence
-          cp tools/aosp-runtime-l615/goldfish-{wire,pipe}.mjs evidence/
+          cp tools/aosp-runtime-l615/goldfish-{wire,pipe}.mjs tools/aosp-runtime-l615/process-pipe-test.mjs evidence/
+          node evidence/process-pipe-test.mjs | tee evidence/process-pipe-unit.log
           cp live/v{0,1}.wire live/v{0,1}.packets.json audit/negotiation.json evidence/
           cat > evidence/test.mjs <<'JS'
           import assert from "node:assert/strict";
