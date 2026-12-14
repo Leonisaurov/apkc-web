@@ -64,6 +64,9 @@ func integerToFloat(x uint64, iw, fw int, signed bool, fbits int) uint64 {
 	return math.Float64bits(math.Ldexp(f, -fbits))
 }
 func (c *CPU) execSIMDExtendedFP(w uint32, op string, rd, rn, rm int) (bool, error) {
+	if handled, err := c.execSIMDFPResize(w, rd, rn); handled {
+		return true, err
+	}
 	width := 4
 	if w&(1<<22) != 0 {
 		width = 8

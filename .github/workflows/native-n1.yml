@@ -541,11 +541,11 @@ jobs:
             env "${prefix}_ORACLE=$oracle" go -C apkc test -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-${tag,,}-native.log"
             env "${prefix}_ORACLE=$oracle" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-${tag,,}-wasm.log"
           done
-      - name: Independent QEMU oracle for pairwise widening and original popcount
+      - name: Independent QEMU oracle for pairwise widening, popcount and FP resize
         run: |
           set -euo pipefail
           export APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk"
-          for spec in 'PAIRWISE_LONG TestN156PairwiseLong 18432' 'ORIGINAL_POPCOUNT TestN156OriginalPopcount 2816'; do
+          for spec in 'PAIRWISE_LONG TestN156PairwiseLong 18432' 'ORIGINAL_POPCOUNT TestN156OriginalPopcount 2816' 'FP_RESIZE TestN156FPResize 12288' 'ORIGINAL_FP_RESIZE TestN156OriginalFPResize 512'; do
             read -r tag test size <<< "$spec"
             prefix="APKC_N156_${tag}"
             base="$RUNNER_TEMP/n156-${tag,,}"
