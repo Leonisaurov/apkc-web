@@ -1,0 +1,121 @@
+name: AOSP L6.20 Goldfish native window and gralloc source frontier
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l620-window-frontier.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  frontier:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-browser60r
+          run-id: 49188436530
+          github-token: ${{ github.token }}
+          path: profile
+      - name: Audit the actual native window, allocator and HAL paths
+        shell: bash
+        run: |
+          set -euxo pipefail
+          T="$RUNNER_TEMP/window";mkdir -p "$T" evidence
+          echo "T=$T" >> "$GITHUB_ENV"
+          echo '79e97beb0b0436755ad7275842150347da3ca06dbf025273d5e92fb4fd8c8a8c  profile/integrated.zip' | sha256sum -c -
+          unzip -q profile/integrated.zip -d "$T/profile"
+          for pair in 'device/generic/goldfish-opengl goldfish e877c8a2a0b1e2a092db0d89d7f4620aef561b7f' 'frameworks/native native 7d951867416234a6f3228eb9d888009184b1d0b7' 'system/core core f6a78079a81a177a3edebc9980829cbf39bf6655' 'hardware/libhardware hardware 233947c19821f78d3e1ea193b2cf893b7ebcdf2c' 'hardware/interfaces interfaces 92fc53371e9160bcc09eb1af4fe71c4309f5ed91' 'bionic bionic f711b078b9656f7dbb52a046a7f992a450e8fa13' 'external/libcxx libcxx d2ee63bf5067ac6deb314d0de69fa63d38796161';do
+            read -r uri name pin <<< "$pair"
+            prefix=platform/;if [ "$name" = goldfish ];then prefix=;fi
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/$prefix$uri" "$T/$name"
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+            grep -qx "$pin" "evidence/$name.commit"
+          done
+          python3 - <<'PY'
+          import os,pathlib,hashlib,json,subprocess,re
+          T=pathlib.Path(os.environ['T']);E=pathlib.Path('evidence')
+          P=T/'profile';profile=json.loads((P/'profile.json').read_text())
+          assert len(profile['libraries'])==60
+          for n in profile['libraries']:assert hashlib.sha256((P/'lib'/n).read_bytes()).hexdigest()==profile['sha256'][n]
+          groups={
+            'goldfish-window':(T/'goldfish',['system/egl','system/gralloc','system/surfaceInterface']),
+            'android-window':(T/'native',['libs/gui','libs/ui','libs/nativewindow']),
+            'allocator-hal':(T/'interfaces',['graphics/allocator/2.0','graphics/mapper/2.0']),
+            'hardware-loader':(T/'hardware',['hardware.c','include/hardware/gralloc.h','include/hardware/hardware.h'])
+          }
+          pattern=re.compile(r'eglCreateWindowSurface|eglSwapBuffers|dequeueBuffer|queueBuffer|cancelBuffer|rcCreateColorBuffer|rcOpenColorBuffer|rcCloseColorBuffer|rcFBPost|rcFlushWindowColorBuffer|rcUpdateColorBuffer|rcReadColorBuffer|hw_get_module|IAllocator::getService|IMapper::getService|ashmem_create_region|HAL_MODULE_INFO_SYM|allocate\(|mmap\(|native_handle')
+          report={}
+          for group,(root,paths) in groups.items():
+            files=[]
+            for x in paths:
+              p=root/x
+              if p.is_file():files.append(p)
+              elif p.is_dir():files.extend(f for f in p.rglob('*') if f.is_file() and f.suffix in ('.cpp','.c','.h','.mk','.bp','.hal'))
+            rows=[]
+            for f in sorted(set(files)):
+              if f.suffix not in ('.cpp','.c','.h','.mk','.bp','.hal'):continue
+              s=f.read_text(errors='replace');hits=[{'line':i,'text':line.strip()} for i,line in enumerate(s.splitlines(),1) if pattern.search(line)]
+              if hits or f.name in ('Android.mk','Android.bp'):
+                rel=f.relative_to(root);out=E/'sources'/group/rel;out.parent.mkdir(parents=True,exist_ok=True);out.write_bytes(f.read_bytes())
+                rows.append({'file':str(rel),'sha256':hashlib.sha256(f.read_bytes()).hexdigest(),'calls':hits})
+            report[group]=rows
+          for sym in ('eglCreateWindowSurface','eglSwapBuffers','dequeueBuffer','queueBuffer','rcCreateColorBuffer'):
+            assert any(sym in hit['text'] for f in report['goldfish-window'] for hit in f['calls']),sym
+          assert report['allocator-hal'] and report['hardware-loader']
+          (E/'window-source-audit.json').write_text(json.dumps(report,indent=2))
+          for n in ('libgui.so','libui.so','libhardware.so','libnativewindow.so','android.hardware.graphics.allocator@2.0.so','android.hardware.graphics.mapper@2.0.so'):
+            assert n in profile['libraries']
+            (E/(n+'.elf.txt')).write_text(subprocess.check_output(['readelf','-h','-dW','--dyn-syms','-W',str(P/'lib'/n)],text=True))
+          print('SOURCE_WINDOW_FRONTIER_AUDIT_PASS', {k:len(v) for k,v in report.items()})
+          PY
+      - name: Compile original Goldfish gralloc translation units against pinned headers
+        shell: bash
+        run: |
+          set -euxo pipefail
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          python3 - <<'PY'
+          import pathlib,os,re,json,subprocess,hashlib,shlex
+          T=pathlib.Path(os.environ['T']);E=pathlib.Path('evidence');R=T/'goldfish';B=T/'bionic';C=T/'core';N=T/'native'
+          p=B/'libc/include/malloc.h';s=p.read_text();a='#error "We should enable alloc_size for clang."'
+          assert s.count(a)==1;p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          (E/'compiler-compat.patch').write_text(subprocess.check_output(['git','-C',str(B),'diff','--','libc/include/malloc.h'],text=True))
+          root=R/'system/gralloc';mk=root/'Android.mk';assert mk.is_file()
+          (E/'gralloc.Android.mk').write_bytes(mk.read_bytes())
+          cc=T/'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++'
+          logical=mk.read_text().replace(chr(92)+'\n',' ')
+          sources=[]
+          for line in logical.splitlines():
+            if re.match(r'^\s*(LOCAL_SRC_FILES|commonSources)\s*[:+]?=',line):
+              for token in line.split('=',1)[1].split():
+                if token.endswith(('.cpp','.c')) and (root/token).is_file() and token not in sources:sources.append(token)
+          assert sources,(mk,logical)
+          inc=[R/'host/include/libOpenglRender',R/'system/include',R/'shared/OpenglCodecCommon',R/'system/GLESv1_enc',R/'system/GLESv2_enc',R/'system/renderControl_enc',R/'system/OpenglSystemCommon',N/'include',N/'libs/nativewindow/include',C/'include',C/'libutils/include',C/'libcutils/include',C/'liblog/include',C/'libsystem/include',B/'libc',B/'libc/include',B/'libc/arch-arm64/include',B/'libc/kernel/uapi',B/'libc/kernel/uapi/asm-arm64',B/'libc/kernel/android/uapi',B/'libc/private',T/'hardware/include',R/'system/egl',R/'system/gralloc',R/'system/surfaceInterface',N/'libs/gui/include',N/'libs/ui/include',C/'libsync/include']
+          flags=['-std=gnu++14','-O2','-g0','-fPIC','-fno-rtti','-fno-exceptions','-nostdinc++','-I'+str(T/'libcxx/include'),'-include','atomic','-include','memory','-march=armv8-a','-mno-outline-atomics','-fcommon','-D_GNU_SOURCE','-U__ANDROID_API__','-D__ANDROID_API__=10000','-DPLATFORM_SDK_VERSION=26','-DNDEBUG','-DGOLDFISH_HIDL_GRALLOC','-Wno-error']+['-I'+str(x) for x in inc]
+          rows=[]
+          for i,src in enumerate(sources):
+            obj=E/(str(i)+'-gralloc.o');cmd=list(map(str,[cc,*flags,'-c',root/src,'-o',obj]))
+            r=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+            (E/(str(i)+'-compile.log')).write_text(shlex.join(cmd)+'\n'+r.stdout)
+            row={'source':src,'source_sha256':hashlib.sha256((root/src).read_bytes()).hexdigest(),'exit':r.returncode}
+            if r.returncode==0:
+              row['object_sha256']=hashlib.sha256(obj.read_bytes()).hexdigest()
+              elf=subprocess.check_output(['readelf','-h','-Ws',str(obj)],text=True);assert 'AArch64' in elf
+              (E/(str(i)+'-object.elf.txt')).write_text(elf)
+            rows.append(row)
+          (E/'gralloc-build.json').write_text(json.dumps({'source_units':rows,'classification':'source object compilation only, no HAL link or window runtime certified','link':'NOT_TESTED','runtime':'NOT_TESTED'},indent=2))
+          print(json.dumps(rows,indent=2))
+          assert all(r['exit']==0 for r in rows),rows
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l620-window-frontier
+          path: evidence/
