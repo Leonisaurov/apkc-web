@@ -13,7 +13,7 @@ for line in (G.parent/'generated.sha256').read_text().splitlines():
 assert json.loads((C/'results.json').read_text())[-1]['status']=='PASS'
 cc=T/'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++'
 builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
-inc=[G,H/'base/include',H/'transport/include',T/'libhwbinder/include',T/'libhwbinder/fast_msgq/include',Q/'include',S/'base/include',S/'include',S/'libutils/include',S/'liblog/include',S/'libcutils/include',S/'libsystem/include',S/'libsync/include',T/'hardware/include',N/'include',N/'libs/nativebase/include',N/'libs/arect/include',N/'libs/ui/include',N/'libs/gui/include',N/'libs/nativewindow/include',N/'libs/binder/include',N/'opengl/include',N/'vulkan/include',B/'libc',B/'libc/include',B/'libc/arch-arm64/include',B/'libc/kernel/uapi',B/'libc/kernel/uapi/asm-arm64',B/'libc/kernel/android/uapi']
+inc=[G,H/'base/include',H/'transport/include',H/'transport/token/1.0/utils/include',T/'libhwbinder/include',T/'libhwbinder/fast_msgq/include',Q/'include',S/'base/include',S/'include',S/'libutils/include',S/'liblog/include',S/'libcutils/include',S/'libsystem/include',S/'libsync/include',T/'hardware/include',N/'include',N/'libs/nativebase/include',N/'libs/arect/include',N/'libs/ui/include',N/'libs/gui/include',N/'libs/nativewindow/include',N/'libs/binder/include',N/'opengl/include',N/'vulkan/include',B/'libc',B/'libc/include',B/'libc/arch-arm64/include',B/'libc/kernel/uapi',B/'libc/kernel/uapi/asm-arm64',B/'libc/kernel/android/uapi']
 flags=['-O2','-g0','-fPIC','-march=armv8-a','-mno-outline-atomics','-fcommon','-ffunction-sections','-fdata-sections','-D_GNU_SOURCE','-DPLATFORM_SDK_VERSION=26','-D__STDC_CONSTANT_MACROS','-D__STDC_FORMAT_MACROS','-D__STDC_LIMIT_MACROS','-Wno-error','-std=gnu++14','-nostdinc++','-fno-rtti','-fno-exceptions','-U__ANDROID_API__','-D__ANDROID_API__=10000','-I'+str(T/'libcxx/include'),'-include','atomic','-include','memory']+['-I'+str(x) for x in inc]
 def run(cmd,log):
     cmd=list(map(str,cmd));r=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
@@ -122,6 +122,19 @@ if vl_row['compiled']==vl_row['total'] and gr_row.get('archive')==0:
     vl_row['strict_link'],vl_row['sha256']=link('libvulkan',vl_row['units'],vl_deps,[E/'libgrallocusage/libgrallocusage.a'])
     if vl_row['strict_link']==0:shutil.copyfile(E/'libvulkan/libvulkan.so',extra/'libvulkan.so')
 save()
+# Two narrowly scoped compatibility corrections for contemporary Clang.
+# Keep the exact changes as a git diff; no replacement implementations.
+q=N/'libs/vr/libbufferhubqueue/buffer_hub_queue_client.cpp'
+old=q.read_text();a='return {imported_buffers};'
+assert old.count(a)==1
+q.write_text(old.replace(a,'return {static_cast<size_t>(imported_buffers)};'))
+q=N/'libs/vr/libpdx/private/pdx/rpc/variant.h'
+old=q.read_text();new=old
+for a,count in [('rest_.template get(',2),('rest_.template index(',1),('value_.template get(',4),('value_.template index(',1)]:
+    assert new.count(a)==count,(a,new.count(a))
+    new=new.replace(a,a.replace('.template ','.'))
+q.write_text(new)
+(E/'vr-compiler-compat.patch').write_text(subprocess.check_output(['git','-C',N,'diff','--','libs/vr'],text=True))
 # UDS is the transport selected by Oreo libpdx_default_transport's defaults.
 vr=N/'libs/vr'
 pdx_bp=(vr/'libpdx_default_transport/Android.bp').read_text()
