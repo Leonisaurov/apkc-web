@@ -40,6 +40,8 @@ jobs:
           run-id: 49240403295
           github-token: ${{ github.token }}
           path: proto
+      - name: Validate Python build script before source acquisition
+        run: python3 -m py_compile tools/aosp-runtime-l615/build-surfaceflinger-frontier.py
       - name: Acquire source and compile original HWC2 module C++ units
         run: |
           set -euxo pipefail

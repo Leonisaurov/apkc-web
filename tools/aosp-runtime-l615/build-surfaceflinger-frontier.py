@@ -111,11 +111,7 @@ report['all_objects_pass']=report['compiled']==report['total']
 primary=original.replace(chr(92)+'\n',' ')
 for kind in ('SHARED','STATIC','WHOLE_STATIC'):
     names=set()
-    for m in re.finditer(r'(?m)^\s*LOCAL_'+kind+r'_LIBRARIES\s*[:+]?=\s*([^\n]*)
-print(json.dumps(report,indent=2),flush=True)
-assert report['all_objects_pass'],f"{report['compiled']}/{report['total']} original units compiled"
-assert report['relocatable_link']==0, 'relocatable link failed'
-,primary):
+    for m in re.finditer(r'(?m)^\s*LOCAL_'+kind+r'_LIBRARIES\s*[:+]?=\s*([^\n]*)$',primary):
         names.update(x for x in m.group(1).split() if re.fullmatch(r'(?:lib|android\.)[\w.@+-]+',x))
     report['primary_declared_'+kind.lower()+'_libs']=sorted(names)
 # A relocatable link detects duplicate definitions, then provides a complete
@@ -134,3 +130,4 @@ if report['all_objects_pass']:
 save()
 print(json.dumps(report,indent=2),flush=True)
 assert report['all_objects_pass'],f"{report['compiled']}/{report['total']} original units compiled"
+assert report['relocatable_link']==0, 'relocatable link failed'
