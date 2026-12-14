@@ -1741,6 +1741,8 @@ func (c *CPU) execPair(w uint32, readBase func(int) uint64, write func(int, uint
 	rt1, rt2 := int(w&31), int((w>>10)&31)
 	rn := int((w >> 5) & 31)
 	elem := 4
+	// LDPSW loads two 32-bit words but writes two sign-extended X registers.
+	signedWord := !vector && load && (w>>30)&3 == 1
 	if vector {
 		switch (w >> 30) & 3 {
 		case 0:
@@ -1763,10 +1765,10 @@ func (c *CPU) execPair(w uint32, readBase func(int) uint64, write func(int, uint
 	} else if mode == 0 {
 		return fmt.Errorf("unsupported non-temporal pair operation")
 	}
-	if err := c.pairOne(addr, rt1, elem, load, vector, write); err != nil {
+	if err := c.pairOne(addr, rt1, elem, load, vector, signedWord, write); err != nil {
 		return err
 	}
-	if err := c.pairOne(addr+uint64(elem), rt2, elem, load, vector, write); err != nil {
+	if err := c.pairOne(addr+uint64(elem), rt2, elem, load, vector, signedWord, write); err != nil {
 		return err
 	}
 	if mode == 1 || mode == 3 {
@@ -1779,7 +1781,7 @@ func (c *CPU) execPair(w uint32, readBase func(int) uint64, write func(int, uint
 	return nil
 }
 
-func (c *CPU) pairOne(addr uint64, r, elem int, load, vector bool, write func(int, uint64, int)) error {
+func (c *CPU) pairOne(addr uint64, r, elem int, load, vector, signedWord bool, write func(int, uint64, int)) error {
 	if vector {
 		if load {
 			if err := c.Memory.Read(addr, c.V[r][:elem]); err != nil {
@@ -1804,7 +1806,11 @@ func (c *CPU) pairOne(addr uint64, r, elem int, load, vector bool, write func(in
 	if err != nil {
 		return err
 	}
-	write(r, v, elem*8)
+	if signedWord {
+		write(r, uint64(signExtend(v, 32)), 64)
+	} else {
+		write(r, v, elem*8)
+	}
 	return nil
 }
 
