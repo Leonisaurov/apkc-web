@@ -15,6 +15,8 @@ const commands = new Map([
   [0x88d, ["viewport", 16, "i"]],
   [0x83c, ["getError", 0, "q"]], // verified OP_glGetError, upstream generated gl2_enc.cpp
   [0x2722, ["postColorBuffer", 4, "u"]],
+  [10003, ["rcGetGLString", 12, "rcstr"]],
+  [10028, ["rcSelectChecksumHelper", 8, "rcselect"]],
 ]);
 export function reverseBits32(x) {
   x >>>= 0;
@@ -30,6 +32,9 @@ export class GoldfishWireDecoder {
   #size = 0;
   #sequence = 0;
   #replySequence = 0;
+  #wireSequence = 0;
+  #selected = false;
+  #advertised = false;
   #reply;
   #failed = false;
   #finished = false;
@@ -38,7 +43,7 @@ export class GoldfishWireDecoder {
   #profile;
   constructor({version = 0, profile, sink, reply} = {}) {
     if (![0, 1].includes(version)) throw new Error("unsupported checksum version");
-    if (!["gles1", "gles2", "renderControl"].includes(profile)) throw new Error("explicit profile required");
+    if (!["gles1", "gles2", "renderControl", "opengles"].includes(profile)) throw new Error("explicit profile required");
     if (!sink || typeof sink !== "object") throw new Error("explicit renderer sink required");
     this.#version = version;
     this.#profile = profile;
@@ -47,6 +52,7 @@ export class GoldfishWireDecoder {
     this.#reply = reply;
   }
   get sequence() { return this.#sequence; }
+  get version() { return this.#version; }
   #die(error) { this.#failed = true; throw error instanceof Error ? error : new Error(String(error)); }
   #header() {
     const v = new DataView(this.#buffer.buffer);
@@ -54,7 +60,8 @@ export class GoldfishWireDecoder {
     const size = v.getUint32(4, true);
     const def = commands.get(op);
     const validProfile = this.#profile === "gles1" ? op >= 0x400 && op < 0x800 :
-      this.#profile === "gles2" ? op >= 0x800 && op < 0x1000 : op === 0x2722;
+      this.#profile === "gles2" ? op >= 0x800 && op < 0x1000 :
+      this.#profile === "opengles" ? (op >= 0x800 && op < 0x1000) || op === 10003 || op === 10028 : op === 0x2722;
     if (!def || !validProfile) throw new Error("unsupported opcode " + op);
     const expected = 8 + def[1] + (this.#version ? 8 : 0);
     if (size !== expected || size > this.#buffer.length) throw new Error("invalid packet length");
@@ -63,32 +70,59 @@ export class GoldfishWireDecoder {
   #dispatch() {
     const v = new DataView(this.#buffer.buffer, 0, this.#size);
     const [name, payload, type] = commands.get(v.getUint32(0, true));
+    const checked = this.#version === 1;
     if (this.#version) {
       if (v.getUint32(8 + payload, true) !== reverseBits32(8 + payload) ||
-          v.getUint32(12 + payload, true) !== this.#sequence) throw new Error("invalid checksum or sequence");
+          v.getUint32(12 + payload, true) !== this.#wireSequence) throw new Error("invalid checksum or sequence");
     }
     const args = [];
     for (let i = 8; i < 8 + payload; i += 4) {
       args.push(type === "f" ? v.getFloat32(i, true) : type === "i" ? v.getInt32(i, true) : v.getUint32(i, true));
     }
-    if (typeof this.#sink[name] !== "function") throw new Error("unimplemented host command " + name);
-    if (type === "q") {
-      if (!this.#reply) throw new Error("query requires explicit reply transport");
-      const value = this.#sink[name]();
-      if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) throw new Error("invalid renderer query result");
-      const reply = new Uint8Array(this.#version ? 12 : 4);
-      const view = new DataView(reply.buffer);
-      view.setUint32(0, value, true);
-      if (this.#version) {
-        view.setUint32(4, reverseBits32(4), true);
-        view.setUint32(8, this.#replySequence, true);
+    if (type === "rcstr") {
+      // Only the implemented transport capability is advertised. Never claim
+      // GLES extensions or full EGL support that this device does not supply.
+      const [pname, outputSize, bufferSize] = args;
+      if (pname !== 0x1f03 || outputSize !== bufferSize || outputSize > 4096) throw new Error("unsupported RenderControl string query");
+      const str = new TextEncoder().encode("ANDROID_EMU_CHECKSUM_HELPER_v1\0");
+      const out = new Uint8Array(outputSize + 4);
+      if (outputSize >= str.length) {
+        out.set(str);
+        this.#advertised = true;
       }
-      this.#reply(reply);
-      this.#replySequence = (this.#replySequence + 1) >>> 0;
-    } else this.#sink[name](...args);
+      new DataView(out.buffer).setInt32(outputSize, outputSize >= str.length ? str.length : -str.length, true);
+      this.#sendReply(out);
+    } else if (type === "rcselect") {
+      if (this.#selected || !this.#advertised || this.#version !== 0 || args[1] !== 0 || ![0,1].includes(args[0])) throw new Error("invalid checksum negotiation");
+      this.#selected = true;
+      this.#version = args[0];
+    } else {
+      if (typeof this.#sink[name] !== "function") throw new Error("unimplemented host command " + name);
+      if (type === "q") {
+        if (!this.#reply) throw new Error("query requires explicit reply transport");
+        const value = this.#sink[name]();
+        if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) throw new Error("invalid renderer query result");
+        const reply = new Uint8Array(4);
+        new DataView(reply.buffer).setUint32(0, value, true);
+        this.#sendReply(reply);
+      } else this.#sink[name](...args);
+    }
+    if (checked) this.#wireSequence = (this.#wireSequence + 1) >>> 0;
     this.#sequence = (this.#sequence + 1) >>> 0;
     this.#used = 0;
     this.#size = 0;
+  }
+  #sendReply(data) {
+    if (!this.#reply) throw new Error("query requires explicit reply transport");
+    const reply = new Uint8Array(data.length + (this.#version ? 8 : 0));
+    reply.set(data);
+    if (this.#version) {
+      const v=new DataView(reply.buffer);
+      v.setUint32(data.length, reverseBits32(data.length), true);
+      v.setUint32(data.length+4, this.#replySequence, true);
+    }
+    this.#reply(reply);
+    if (this.#version) this.#replySequence = (this.#replySequence + 1) >>> 0;
   }
   // A connection owns one decoder. Input may be arbitrarily fragmented or
   // coalesced. Memory stays bounded by the largest supported packet (32 bytes).
