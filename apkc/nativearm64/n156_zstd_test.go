@@ -8,6 +8,8 @@ import (
 	"encoding/binary"
 	"io"
 	"os"
+	"sort"
+	"strings"
 	"testing"
 )
 
@@ -63,7 +65,30 @@ func TestN156OriginalZstdResources(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	names := []string{"assets/.godot/imported/Roboto-Black.ttf-190cdf5d99c554d9f3ee32d11ef3ba17.fontdata", "assets/.godot/imported/Roboto-Regular.ttf-53299d412e710e22f7b066c65749c529.fontdata"}
+	var names []string
+	for _, f := range z.File {
+		if !strings.HasPrefix(f.Name, "assets/") || f.UncompressedSize64 < 16 {
+			continue
+		}
+		r, e := f.Open()
+		if e != nil {
+			t.Fatal(e)
+		}
+		var header [4]byte
+		_, e = io.ReadFull(r, header[:])
+		r.Close()
+		if e != nil {
+			t.Fatal(e)
+		}
+		if string(header[:]) == "RSCC" {
+			names = append(names, f.Name)
+		}
+	}
+	sort.Strings(names)
+	if len(names) != 18 {
+		t.Fatal("resource inventory changed", len(names))
+	}
+
 	var all []byte
 	var steps uint64
 	blocks := 0
@@ -150,7 +175,7 @@ func TestN156OriginalZstdResources(t *testing.T) {
 		}
 		t.Logf("%s: %d blocks, %d bytes, sha256=%x", name, n, total, sha256.Sum256(all[start:]))
 	}
-	if blocks != 80 || len(all) != 322104 || !bytes.Equal(all, ref) {
+	if blocks != 730 || len(all) != 2950529 || !bytes.Equal(all, ref) {
 		t.Fatal("reference coverage mismatch", blocks, len(all), len(ref))
 	}
 	t.Logf("Original ARM64 ZSTD_decompress: %d blocks, %d instructions, host zstd exact match %d bytes sha256=%x", blocks, steps, len(all), sha256.Sum256(all))
