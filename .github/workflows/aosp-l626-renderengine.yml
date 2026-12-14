@@ -24,8 +24,8 @@ jobs:
           path: profile
       - uses: actions/download-artifact@v4
         with:
-          name: hidl-gen-l67
-          run-id: 48943940368
+          name: l626-composer-hidl-gen
+          run-id: 49239131633
           github-token: ${{ github.token }}
           path: hidl
       - uses: actions/download-artifact@v4
@@ -34,6 +34,12 @@ jobs:
           run-id: 49084253372
           github-token: ${{ github.token }}
           path: crt
+      - uses: actions/download-artifact@v4
+        with:
+          name: l626-trace-proto
+          run-id: 49240403295
+          github-token: ${{ github.token }}
+          path: proto
       - name: Acquire pinned source and compile original compositor RenderEngine
         run: |
           set -euxo pipefail

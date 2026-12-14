@@ -6,6 +6,14 @@ import pathlib, os, re, json, hashlib, subprocess, shlex, shutil, concurrent.fut
 T=pathlib.Path(os.environ['T']); E=pathlib.Path('evidence').resolve()
 P=T/'profile';F=P/'lib';G=pathlib.Path('hidl/generated').resolve();C=pathlib.Path('crt/crt-l64').resolve()
 S=T/'core'; B=T/'bionic'; H=T/'libhidl'; N=T/'native'; I=T/'interfaces'; R=N/'services/surfaceflinger'
+Q=pathlib.Path('proto').resolve()
+assert (Q/'status').read_text().strip()=='PASS_SOURCE_PROTO_GENERATION'
+for line in (Q/'generated.sha256').read_text().splitlines():
+    h,n=line.split(maxsplit=1);assert hashlib.sha256((Q/n.lstrip('*').removeprefix('./')).read_bytes()).hexdigest()==h
+assert (Q/'native.commit').read_text().strip()=='7d951867416234a6f3228eb9d888009184b1d0b7'
+assert (Q/'protoc-version.txt').read_text().strip()=='libprotoc 3.0.0'
+shutil.copyfile(Q/'protobuf.commit',E/'protobuf.commit')
+shutil.copyfile(Q/'generated.sha256',E/'proto-generated.sha256')
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 assert (G.parent/'status').read_text().strip()=='PASS'
 for line in (G.parent/'generated.sha256').read_text().splitlines():
@@ -26,7 +34,7 @@ for f in (R/'RenderEngine').rglob('*'):
         out=E/'sources'/f.relative_to(R);out.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(f,out)
 cc=T/'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++'
 builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
-inc=[R,R/'RenderEngine',N/'include',N/'opengl/include',N/'libs/gui/include',N/'libs/gui',N/'libs/ui/include',N/'libs/nativewindow/include',N/'libs/nativebase/include',N/'libs/arect/include',N/'libs/math/include',N/'libs/binder/include',N/'libs/gralloc/types/include',G,H/'base/include',H/'transport/include',H/'transport/token/1.0/utils/include',I/'configstore/utils/include',T/'libhwbinder/include',S/'base/include',S/'include',S/'libutils/include',S/'liblog/include',S/'libcutils/include',S/'libsystem/include',S/'libsync/include',T/'hardware/include',B/'libc',B/'libc/include',B/'libc/arch-arm64/include',B/'libc/kernel/uapi',B/'libc/kernel/uapi/asm-arm64',B/'libc/kernel/android/uapi']
+inc=[Q/'generated',Q/'protobuf-headers',R,R/'RenderEngine',N/'include',N/'opengl/include',N/'libs/gui/include',N/'libs/gui',N/'libs/ui/include',N/'libs/nativewindow/include',N/'libs/nativebase/include',N/'libs/arect/include',N/'libs/math/include',N/'libs/binder/include',N/'libs/gralloc/types/include',G,H/'base/include',H/'transport/include',H/'transport/token/1.0/utils/include',T/'libhwbinder/fast_msgq/include',I/'configstore/utils/include',I/'graphics/composer/2.1/utils/command-buffer/include',T/'libhwbinder/include',S/'base/include',S/'include',S/'libutils/include',S/'liblog/include',S/'libcutils/include',S/'libsystem/include',S/'libsync/include',T/'hardware/include',B/'libc',B/'libc/include',B/'libc/arch-arm64/include',B/'libc/kernel/uapi',B/'libc/kernel/uapi/asm-arm64',B/'libc/kernel/android/uapi']
 flags=['-O2','-g0','-fPIC','-march=armv8-a','-mno-outline-atomics','-fcommon','-ffunction-sections','-fdata-sections','-D_GNU_SOURCE','-DPLATFORM_SDK_VERSION=26','-DGL_GLEXT_PROTOTYPES','-DEGL_EGLEXT_PROTOTYPES','-D__STDC_CONSTANT_MACROS','-D__STDC_FORMAT_MACROS','-D__STDC_LIMIT_MACROS','-Wno-error','-std=gnu++14','-nostdinc++','-fno-rtti','-fno-exceptions','-U__ANDROID_API__','-D__ANDROID_API__=10000','-I'+str(T/'libcxx/include'),'-include','atomic','-include','memory']+['-I'+str(x) for x in inc]
 def run(cmd,log):
     cmd=list(map(str,cmd));r=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
