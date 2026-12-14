@@ -65,7 +65,7 @@ jobs:
               return re.findall(r'"([^"]+)"',m.group(1)) if m else []
           module=block('servicemanager');defaults=block('servicemanager_flags')
           src=arr(module,'srcs');assert src==['service_manager.c','binder.c'],src
-          declared=list(dict.fromkeys(arr(defaults,'shared_libs')+arr(module,'shared_libs')+['libc','libm','libdl']))
+          declared=list(dict.fromkeys(arr(defaults,'shared_libs')+arr(module,'shared_libs')+['libc++','libdl','libc','libm']))
           assert not arr(module,'static_libs') and not arr(defaults,'static_libs')
           def elf(f):
               s=subprocess.check_output(['readelf','-h','-lW','-dW','-sW',str(f)],text=True)
