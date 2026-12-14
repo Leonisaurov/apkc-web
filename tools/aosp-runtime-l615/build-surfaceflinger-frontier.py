@@ -54,11 +54,12 @@ for root in [N/'libs/vr',N/'services/vr']:
 pdx=N/'libs/vr'
 pdx_transport=pdx/'libpdx_default_transport/private/uds'
 assert (pdx_transport/'pdx/default_transport/service_dispatcher.h').is_file()
-inc.extend([pdx_transport,pdx/'libpdx_uds/private'])
+inc.extend([pdx_transport,pdx/'libpdx_uds/private',pdx/'libpdx/private'])
+assert (pdx/'libpdx/private/pdx/file_handle.h').is_file()
 assert not any('/private/servicefs' in str(x) for x in inc)
 (E/'pdx-transport.txt').write_text('uds (experimental explicit selection; no runtime claim)\n')
 # Locate the exact original includes from their pinned source trees.
-for root,relative in [(I,'IComposerCommandBuffer.h'),(pdx_transport,'pdx/default_transport/service_dispatcher.h')]:
+for root,relative in [(I,'IComposerCommandBuffer.h'),(pdx_transport,'pdx/default_transport/service_dispatcher.h'),(pdx/'libpdx/private','pdx/file_handle.h')]:
     matches=[p for p in root.rglob(pathlib.Path(relative).name) if p.is_file() and p.as_posix().endswith('/'+relative)]
     assert len(matches)==1,(relative,[str(x) for x in matches])
     header=matches[0]
@@ -105,6 +106,31 @@ for row in rows:
 report['strict_link']='NOT_ATTEMPTED'
 report['runtime']='NOT_ATTEMPTED'
 report['all_objects_pass']=report['compiled']==report['total']
+# Separate the original shared module from the executable/tests when auditing
+# declarations; the global union above is retained for historical comparisons.
+primary=original.replace(chr(92)+'\n',' ')
+for kind in ('SHARED','STATIC','WHOLE_STATIC'):
+    names=set()
+    for m in re.finditer(r'(?m)^\s*LOCAL_'+kind+r'_LIBRARIES\s*[:+]?=\s*([^\n]*)
+print(json.dumps(report,indent=2),flush=True)
+assert report['all_objects_pass'],f"{report['compiled']}/{report['total']} original units compiled"
+assert report['relocatable_link']==0, 'relocatable link failed'
+,primary):
+        names.update(x for x in m.group(1).split() if re.fullmatch(r'(?:lib|android\.)[\w.@+-]+',x))
+    report['primary_declared_'+kind.lower()+'_libs']=sorted(names)
+# A relocatable link detects duplicate definitions, then provides a complete
+# unresolved-symbol inventory for the future DSO link. It is not a DSO link.
+report['relocatable_link']='NOT_ATTEMPTED'
+if report['all_objects_pass']:
+    combined=E/'surfaceflinger-combined.o'
+    report['relocatable_link']=run([cc.parent/'ld.lld','-r','-o',combined,*[E/x['object'] for x in rows]],E/'relocatable-link.log')
+    if report['relocatable_link']==0:
+        nm=cc.parent/'llvm-nm'
+        undef=subprocess.check_output([nm,'--undefined-only','--format=posix',combined],text=True)
+        (E/'unresolved-symbols.txt').write_text(undef)
+        (E/'unresolved-demangled.txt').write_text(subprocess.check_output([nm,'--undefined-only','--demangle',combined],text=True))
+        report['unresolved_symbols']=len(undef.splitlines())
+        report['combined_object_sha256']=sha(combined)
 save()
 print(json.dumps(report,indent=2),flush=True)
 assert report['all_objects_pass'],f"{report['compiled']}/{report['total']} original units compiled"
