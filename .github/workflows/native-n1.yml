@@ -352,6 +352,15 @@ jobs:
           test "$(wc -c < evidence/qemu-n14.bin)" = 176
           sha256sum evidence/qemu-n14.bin | tee evidence/qemu-n14.sha256
           echo "APKC_N14_QEMU_ORACLE=$PWD/evidence/qemu-n14.bin" >> "$GITHUB_ENV"
+      - name: Independent QEMU oracle for SIMD widening add and subtract
+        run: |
+          set -euo pipefail
+          python3 tools/nativeprofile/n156-widen-add-oracle.py > "$RUNNER_TEMP/n156-widen-add-oracle.S"
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-widen-add-oracle" "$RUNNER_TEMP/n156-widen-add-oracle.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-widen-add-oracle" > evidence/qemu-n156-widen-add.bin
+          test "$(wc -c < evidence/qemu-n156-widen-add.bin)" = 3840
+          APKC_N156_WIDEN_ADD_ORACLE="$PWD/evidence/qemu-n156-widen-add.bin" go -C apkc test -count=1 -v -run '^TestN156SIMDWidenAddSub$' ./nativearm64 | tee evidence/n156-widen-add-native.log
+          APKC_N156_WIDEN_ADD_ORACLE="$PWD/evidence/qemu-n156-widen-add.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156SIMDWidenAddSub$' ./nativearm64 | tee evidence/n156-widen-add-wasm.log
       - name: Diagnostic real service linkage (does not assert service functions)
         run: |
           set -o pipefail
