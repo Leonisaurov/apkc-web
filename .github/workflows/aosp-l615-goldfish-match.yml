@@ -1,0 +1,313 @@
+name: AOSP L6.15 Goldfish historically matched encoder candidate
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l615-goldfish-match.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  encoders:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l613-integrated60-payload
+          run-id: 49182803730
+          github-token: ${{ github.token }}
+          path: profile
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-vector-release
+          run-id: 49186148480
+          github-token: ${{ github.token }}
+          path: vector
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49084253372
+          github-token: ${{ github.token }}
+          path: crt
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-driver-frontier
+          run-id: 49185483676
+          github-token: ${{ github.token }}
+          path: audit
+      - uses: actions/download-artifact@v4
+        with:
+          name: l615-goldfish-history
+          run-id: 49193499012
+          github-token: ${{ github.token }}
+          path: history
+      - name: Acquire exact image and audit its real vendor driver paths
+        run: |
+          set -euxo pipefail
+          T="$RUNNER_TEMP/l614";mkdir -p "$T" evidence
+          echo "T=$T" >> "$GITHUB_ENV"
+          export T
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/source.sha256" evidence/
+          unzip -Z1 "$T/api26/image.zip" > evidence/image-inventory.txt
+          (cd profile;sha256sum -c SHA256SUMS)
+          mkdir -p "$T/vendor"
+          : > "$T/vendor-extract.log"
+          # Use explicit destination for debugfs rdump; retain all path evidence.
+          debugfs -R "rdump /vendor/lib64 $T/vendor" "$T/api26/system.raw.img" >> "$T/vendor-extract.log" 2>&1 || true
+          if ! find "$T/vendor" -type f -name '*EGL*so' | grep -q .;then
+            debugfs -R "rdump /system/vendor/lib64 $T/vendor" "$T/api26/system.raw.img" >> "$T/vendor-extract.log" 2>&1 || true
+          fi
+          if ! find "$T/vendor" -type f -name '*EGL*so' | grep -q .;then
+            python3 - <<'PY'
+          import os,pathlib,zipfile,shutil
+          T=pathlib.Path(os.environ['T'])
+          with zipfile.ZipFile(T/'api26/image.zip') as z:
+              a=[x for x in z.infolist() if x.filename.rsplit('/',1)[-1]=='vendor.img']
+              if a:
+                  assert len(a)==1 and 0<a[0].file_size<=8<<30
+                  with z.open(a[0]) as src,(T/'vendor.img').open('wb') as dst:shutil.copyfileobj(src,dst,1<<20)
+          PY
+            if [ -s "$T/vendor.img" ];then
+              if [[ $(od -An -tx4 -N4 "$T/vendor.img" | tr -d ' ') == ed26ff3a ]];then simg2img "$T/vendor.img" "$T/vendor.raw";else mv "$T/vendor.img" "$T/vendor.raw";fi
+              # The reference vendor.img can itself be a GPT disk. Apply the
+              # same CRC, bounds and ext4 validation as acquire-api26.sh.
+              python3 - <<'PY'
+          import pathlib,os,struct,zlib
+          T=pathlib.Path(os.environ['T']);p=T/'vendor.raw';size=p.stat().st_size
+          with p.open('rb') as f:
+              f.seek(512);h=f.read(512)
+              if h[:8]==b'EFI PART':
+                  hs=struct.unpack_from('<I',h,12)[0];assert 92<=hs<=512
+                  hc=struct.unpack_from('<I',h,16)[0];b=bytearray(h[:hs]);b[16:20]=bytes(4);assert zlib.crc32(b)==hc
+                  lba,count,esz,crc=struct.unpack_from('<QIII',h,72)
+                  assert 0<count<=4096 and 128<=esz<=4096 and lba*512+count*esz<=size
+                  f.seek(lba*512);entries=f.read(count*esz);assert zlib.crc32(entries)==crc
+                  ext=[]
+                  for i in range(count):
+                      e=entries[i*esz:(i+1)*esz]
+                      if not any(e[:16]):continue
+                      start,end=struct.unpack_from('<QQ',e,32);name=e[56:128].decode('utf-16le').rstrip('\0')
+                      assert 0<start<=end and (end+1)*512<=size
+                      f.seek(start*512+1080);valid=f.read(2)==b'\x53\xef'
+                      print('vendor GPT partition',name,start,end,'ext4',valid)
+                      if valid:ext.append((name,start,end))
+                  choices=[x for x in ext if x[0].lower() in ('vendor','vendor_a','vendor_b')] or ext
+                  assert len(choices)==1,choices
+                  _,start,end=choices[0];n=(end-start+1)*512;assert 0<n<=8<<30
+                  f.seek(start*512)
+                  with (T/'vendor.ext4').open('wb') as out:
+                      while n:
+                          data=f.read(min(n,1<<20));assert data;out.write(data);n-=len(data)
+              else:
+                  f.seek(1080);assert f.read(2)==b'\x53\xef'
+          if (T/'vendor.ext4').exists():(T/'vendor.ext4').replace(p)
+          PY
+              debugfs -R "ls -l /" "$T/vendor.raw" >> "$T/vendor-extract.log" 2>&1
+              debugfs -R "rdump /lib64 $T/vendor" "$T/vendor.raw" >> "$T/vendor-extract.log" 2>&1 || true
+            fi
+          fi
+          cp "$T/vendor-extract.log" evidence/
+          find "$T/vendor" -type f -printf '%P\n' | sort > evidence/vendor-files.txt
+          python3 - <<'PY'
+          import pathlib,os,hashlib,re,json,subprocess
+          T=pathlib.Path(os.environ['T']);E=pathlib.Path('evidence')
+          p=json.loads(pathlib.Path('profile/provenance/profile-manifest.json').read_text())['libraries']
+          sdk=T/'api26/extracted/lib64'
+          roots=sorted(x for x in (T/'vendor').rglob('*.so') if x.parent.name=='egl' and (x.name.startswith('libEGL') or x.name.startswith('libGLES')))
+          assert roots, 'no actual vendor EGL/GLES DSO found; inspect extraction log'
+          index={}
+          for x in sorted((T/'vendor').rglob('*.so')):index.setdefault(x.name,[]).append(x)
+          def elf(f):
+              s=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','-VW',str(f)],text=True)
+              assert 'AArch64' in s,f
+              h=hashlib.sha256(f.read_bytes()).hexdigest()
+              (E/(h[:12]+'-'+f.name+'.elf.txt')).write_text(s)
+              return {'sha256':h,'needed':re.findall(r'\(NEEDED\).*?\[(.*?)\]',s),'soname':re.findall(r'\(SONAME\).*?\[(.*?)\]',s)}
+          closure={};unresolved={}
+          def visit(f):
+              name=f.name
+              if name in closure:return
+              r=elf(f);r['path']=str(f.relative_to(T))
+              r['classification']='existing reconstructed candidate available' if name in p else 'SDK reference only; missing reconstructed provider'
+              closure[name]=r
+              for n in r['needed']:
+                  candidates=index.get(n,[])
+                  if len(candidates)>1:
+                      unresolved.setdefault(n,[]).append({'requester':name,'ambiguous_paths':[str(x.relative_to(T)) for x in candidates]});continue
+                  dest=candidates[0] if candidates else sdk/n
+                  if not dest.is_file():unresolved.setdefault(n,[]).append({'requester':name,'missing':True});continue
+                  visit(dest)
+          for f in roots:visit(f)
+          r={'classification':'static SDK reference inventory only; Android linker namespaces and dynamic loads not certified','roots':[str(x.relative_to(T)) for x in roots],'closure':closure,'unresolved':unresolved,'not_in_source_profile':sorted(set(closure)-set(p))}
+          (E/'driver-inventory.json').write_text(json.dumps(r,indent=2));print(json.dumps(r,indent=2))
+          PY
+      - name: Acquire exact source and toolchain
+        run: |
+          set -euxo pipefail
+          sudo apt-get install -y -qq qemu-user
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          for pair in 'device/generic/goldfish-opengl goldfish 72944ba8ddcbf7ea8afdc341d37d8c701b04badf' 'frameworks/native native 7d951867416234a6f3228eb9d888009184b1d0b7' 'system/core core f6a78079a81a177a3edebc9980829cbf39bf6655' 'bionic bionic f711b078b9656f7dbb52a046a7f992a450e8fa13' 'external/libcxx libcxx d2ee63bf5067ac6deb314d0de69fa63d38796161';do
+            read -r uri name pin <<< "$pair"
+            prefix=platform/
+            if [ "$name" = goldfish ];then
+              git init "$T/$name"
+              git -C "$T/$name" fetch --depth 1 https://android.googlesource.com/device/generic/goldfish-opengl "$pin"
+              git -C "$T/$name" checkout --detach FETCH_HEAD
+            else
+              git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/$prefix$uri" "$T/$name"
+            fi
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+            grep -qx "$pin" "evidence/$name.commit"
+          done
+          python3 - <<'PY'
+          import pathlib,hashlib,os,json
+          import subprocess
+          T=pathlib.Path(os.environ['T']);rows=json.loads(pathlib.Path('history/ranked-history.json').read_text())
+          m=rows[0]
+          assert m['commit']=='72944ba8ddcbf7ea8afdc341d37d8c701b04badf' and m['score']==30 and all(not x['extra'] and len(x['missing'])==10 and all(n.startswith(('glUtils','glSizeof')) for n in x['missing']) for x in m['gaps'].values())
+          for p,b in m['blobs'].items():assert subprocess.check_output(['git','hash-object',str(T/'goldfish'/p)],text=True).strip()==b
+          files=[{'path':str(p.relative_to(T/'goldfish')),'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in sorted((T/'goldfish').rglob('*')) if p.is_file() and '.git' not in p.parts]
+          pathlib.Path('evidence/matched-source-manifest.json').write_text(json.dumps({'commit':m['commit'],'history_match':m,'files':files},indent=2))
+          assert json.loads(pathlib.Path('audit/driver-inventory.json').read_text())==json.loads(pathlib.Path('evidence/driver-inventory.json').read_text())
+          p=T/'bionic/libc/include/malloc.h';s=p.read_text();a='#error "We should enable alloc_size for clang."'
+          assert s.count(a)==1;p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          PY
+          git -C "$T/bionic" diff -- libc/include/malloc.h > evidence/compiler-compat.patch
+          cp "$T/goldfish/common.mk" "$T/goldfish/host/include/libOpenglRender/IOStream.h" "$T/goldfish/shared/OpenglCodecCommon/ChecksumCalculator.h" evidence/
+          cp "$T/goldfish/shared/OpenglCodecCommon/ChecksumCalculator.cpp" evidence/
+          mkdir -p link
+          cp profile/system/lib64/*.so link/
+          echo '4927231198f98219ffc8472759f1e96f1a760c36a096f17cb2ab37fecd6701cc  vector/libutils.so' | sha256sum -c -
+          cp vector/libutils.so link/
+      - name: Build upstream static common code and three encoders, preserve actual SDK ABI inventory
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import pathlib,os,re,json,subprocess,hashlib,shlex
+          from concurrent.futures import ThreadPoolExecutor
+          T=pathlib.Path(os.environ['T']);R=T/'goldfish';E=pathlib.Path('evidence').resolve();F=pathlib.Path('link').resolve()
+          B=T/'bionic';C=T/'core';N=T/'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin';cc=N/'aarch64-linux-android26-clang++'
+          crt=pathlib.Path('crt/crt-l64').resolve()
+          manifest=json.loads((E/'driver-inventory.json').read_text())['closure']
+          sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          inc=[R/'host/include/libOpenglRender',R/'system/include',R/'shared/OpenglCodecCommon',R/'system/GLESv1_enc',R/'system/GLESv2_enc',R/'system/renderControl_enc',R/'system/OpenglSystemCommon',T/'native/include',T/'native/libs/nativewindow/include',C/'include',C/'libutils/include',C/'libcutils/include',C/'liblog/include',C/'libsystem/include',B/'libc',B/'libc/include',B/'libc/arch-arm64/include',B/'libc/kernel/uapi',B/'libc/kernel/uapi/asm-arm64',B/'libc/kernel/android/uapi',B/'libc/private']
+          flags=['-std=gnu++14','-O2','-g0','-fPIC','-fno-rtti','-fno-exceptions','-nostdinc++','-I'+str(T/'libcxx/include'),'-include','atomic','-include','memory','-march=armv8-a','-mno-outline-atomics','-fcommon','-ffunction-sections','-fdata-sections','-D_GNU_SOURCE','-U__ANDROID_API__','-D__ANDROID_API__=10000','-DPLATFORM_SDK_VERSION=26','-DNDEBUG','-DWITH_GLES2','-DGOLDFISH_HIDL_GRALLOC','-Wno-error']+['-I'+str(p) for p in inc]
+          def run(cmd,log):
+              cmd=list(map(str,cmd));p=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              log.write_text(shlex.join(cmd)+'\n'+p.stdout);return p.returncode
+          def symbols(s):
+              out={}
+              for l in s.splitlines():
+                  m=re.match(r'^\s*\d+:\s+[0-9a-fA-F]+\s+(\d+)\s+(\S+)\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)',l)
+                  if m:
+                      size,kind,bind,vis,ndx,n=m.groups()
+                      if ndx!='UND' and n not in ('__bss_start','_edata','_end'):out[n]=[kind,bind,vis,int(size) if kind=='OBJECT' else None]
+              return out
+          rows={}
+          def save():(E/'build-result.json').write_text(json.dumps(rows,indent=2))
+          def compile_module(name,rel,count,tag):
+              root=R/rel;d=E/name;d.mkdir(exist_ok=True)
+              mk=(root/'Android.mk').read_text();(d/'Android.mk').write_text(mk)
+              logical=re.sub(r'\\\n',' ',mk)
+              match=re.search(r'(?m)^(?:commonSources|LOCAL_SRC_FILES)\s*:=\s*([^\n]+)',logical)
+              src=match.group(1).split()
+              assert src and all((root/f).is_file() for f in src) and len(set(src))==len(src),(name,src)
+              count=len(src)
+              r={'sources':src,'objects':[],'link':'NOT_TESTED'};rows[name]=r;save()
+              def one(i):
+                  p=root/src[i];o=d/('%02d.o'%i)
+                  return {'name':src[i],'sha256':sha(p),'object':str(o),'exit':run([cc,*flags,*(['-DLOG_TAG="'+tag+'"'] if tag else []),'-c',p,'-o',o],d/('%02d.log'%i))}
+              with ThreadPoolExecutor(max_workers=4) as pool:r['objects']=list(pool.map(one,range(count)))
+              save();return r,d
+          r,d=compile_module('libOpenglCodecCommon','shared/OpenglCodecCommon',8,'eglCodecCommon')
+          assert all(o['exit']==0 for o in r['objects']),r
+          common=d/'libOpenglCodecCommon.a'
+          assert run([N/'llvm-ar','rcs',common,*[o['object'] for o in r['objects']]],d/'archive.log')==0
+          r['sha256']=sha(common);r['link']=0;save()
+          for name,rel,count,tag in [('lib_renderControl_enc','system/renderControl_enc',3,None),('libGLESv1_enc','system/GLESv1_enc',5,'emuglGLESv1_enc'),('libGLESv2_enc','system/GLESv2_enc',6,'emuglGLESv2_enc')]:
+              r,d=compile_module(name,rel,count,tag)
+              if any(o['exit'] for o in r['objects']):continue
+              n=name+'.so';sdk=T/manifest[n]['path'];assert sha(sdk)==manifest[n]['sha256']
+              ref=subprocess.check_output(['readelf','--dyn-syms','-W',str(sdk)],text=True);(d/'sdk-symbols.txt').write_text(ref);a=symbols(ref)
+              dep=manifest[n]['needed'];assert all((F/x).is_file() for x in dep)
+              out=d/n;builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
+              r['link']=run([cc,'-shared','-nostdlib','-Wl,-soname,'+n+',--no-undefined,-z,relro,-z,now,-z,noexecstack',crt/'crtbegin_so.c.o',crt/'crtbrand.S.o',*[o['object'] for o in r['objects']],common,builtins,'-Wl,--exclude-libs,'+builtins.name,'-Wl,--no-as-needed',*[F/x for x in dep],'-Wl,-rpath-link,'+str(F),crt/'crtend_so.S.o','-o',out],d/'link.log')
+              save()
+              if r['link']:continue
+              elf=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','-W',str(out)],text=True);(d/'candidate.elf.txt').write_text(elf);b=symbols(elf)
+              nd=re.findall(r'\(NEEDED\).*?\[(.*?)\]',elf)
+              r.update(sha256=sha(out),sdk_exports=len(a),candidate_exports=len(b),missing=sorted(a.keys()-b.keys()),extra=sorted(b.keys()-a.keys()),changed={n:[a[n],b[n]] for n in a.keys()&b.keys() if a[n]!=b[n]},sdk_needed=dep,candidate_needed=nd)
+              r['abi']='PASS' if a==b and dep==nd else 'DIFFERENT'
+              r['missing_c_entrypoints']=[n for n in r['missing'] if re.fullmatch(r'(?:gl|rc)[A-Z]\w*',n)]
+              r['extra_c_entrypoints']=[n for n in r['extra'] if re.fullmatch(r'(?:gl|rc)[A-Z]\w*',n)]
+              save()
+              assert 'AArch64' in elf and nd==dep
+          assert all(x['link']==0 for x in rows.values()),rows
+          assert all(not x.get('missing_c_entrypoints') and not x.get('extra_c_entrypoints') for x in rows.values()),rows
+          PY
+      - name: Real ARM64 checksum and encoder symbol provider differential
+        run: |
+          set -euxo pipefail
+          cat > evidence/codec-probe.c <<'C'
+          #include <dlfcn.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <stdint.h>
+          #include <stdlib.h>
+          #define REQ(x) do {if(!(x)){fprintf(stderr,"FAIL line=%d %s\n",__LINE__,#x);return 1;}}while(0)
+          int main(int argc,char**argv){
+            REQ(argc==2);void*h=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
+            if(!h){fprintf(stderr,"%s\n",dlerror());return 2;}
+            unsigned(*maxver)(void)=dlsym(h,"_ZN18ChecksumCalculator13getMaxVersionEv");
+            const char*(*verstr)(void)=dlsym(h,"_ZN18ChecksumCalculator16getMaxVersionStrEv");
+            const char*(*prefix)(void)=dlsym(h,"_ZN18ChecksumCalculator22getMaxVersionStrPrefixEv");
+            REQ(maxver&&verstr&&prefix);
+            Dl_info i;REQ(dladdr((void*)maxver,&i)&&!strcmp(i.dli_fname,argv[1]));fprintf(stderr,"provider=%s\n",i.dli_fname);
+            printf("version=%u string=%s prefix=%s\n",maxver(),verstr(),prefix());
+            REQ(maxver()>0&&strlen(verstr())&&strlen(prefix()));
+            puts("CODEC_CHECKSUM_VERSION_PASS");return 0;
+          }
+          C
+          N="$T/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$N/aarch64-linux-android26-clang" -O2 evidence/codec-probe.c -ldl -o evidence/codec-probe
+          for mode in original candidate;do
+            R="$T/$mode";L="$R/system/lib64";mkdir -p "$L" "$R/system/bin" "$R/vendor/lib64"
+            if [ "$mode" = original ];then
+              cp -L "$T/api26/extracted/lib64/"*.so "$L/"
+              debugfs -R "dump /bin/linker64 $R/system/bin/linker64" "$T/api26/system.raw.img" > evidence/sdk-linker.log 2>&1
+              if ! test -s "$R/system/bin/linker64";then debugfs -R "dump /system/bin/linker64 $R/system/bin/linker64" "$T/api26/system.raw.img" >> evidence/sdk-linker.log 2>&1;fi
+            else
+              cp link/*.so "$L/";cp profile/system/bin/linker64 "$R/system/bin/"
+            fi
+            chmod 755 "$R/system/bin/linker64"
+            for name in lib_renderControl_enc libGLESv1_enc libGLESv2_enc;do
+              if [ "$mode" = original ];then cp "$T/vendor/lib64/$name.so" "$R/vendor/lib64/";else cp "evidence/$name/$name.so" "$R/vendor/lib64/";fi
+              set +e
+              timeout 45 qemu-aarch64 -strace -L "$R" -E LD_LIBRARY_PATH="$L:$R/vendor/lib64" evidence/codec-probe "$R/vendor/lib64/$name.so" >"evidence/$mode-$name.stdout" 2>"evidence/$mode-$name.stderr"
+              echo $? >"evidence/$mode-$name.exit"
+              set -e
+            done
+          done
+          python3 - <<'PY'
+          import pathlib,json
+          E=pathlib.Path('evidence');rows={}
+          for n in ('lib_renderControl_enc','libGLESv1_enc','libGLESv2_enc'):
+              r={m:{'exit':int((E/f'{m}-{n}.exit').read_text()),'stdout':(E/f'{m}-{n}.stdout').read_text(),'provider':f'/vendor/lib64/{n}.so' in (E/f'{m}-{n}.stderr').read_text()} for m in ('original','candidate')}
+              r['pass']=all(x['exit']==0 and x['provider'] and 'CODEC_CHECKSUM_VERSION_PASS' in x['stdout'] for x in r.values()) and r['original']['stdout']==r['candidate']['stdout'];rows[n]=r
+          (E/'runtime-result.json').write_text(json.dumps({'local':rows,'command_serialization':'NOT_TESTED','host_render':'NOT_TESTED'},indent=2))
+          assert all(x['pass'] for x in rows.values())
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l615-goldfish-match
+          path: evidence/
