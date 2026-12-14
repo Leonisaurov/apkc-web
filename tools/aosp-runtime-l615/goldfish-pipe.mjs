@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0
+// Bounded virtual Goldfish device for the current GLES2 subset. No host FD,
+// external socket, fallback service, fabricated GL result, or implicit context.
+// A process owns a table; each opened pipe owns a separate renderer session.
+// The only implemented service is pipe:opengles, with zero client flags.
+// Checksum v0 is the initial wire format; RenderControl negotiation is not
+// implemented here and nonzero flags/unknown commands fail closed.
+import {GoldfishWireDecoder} from "./goldfish-wire.mjs";
+
+const handshake = new TextEncoder().encode("pipe:opengles\0");
+const E = Object.freeze({EBADF:9, EAGAIN:11, EINVAL:22, EMFILE:24, ENOENT:2, EIO:5, ENODEV:19});
+export class GoldfishPipeDevice {
+  #fds = new Map();
+  #factory;
+  #max;
+  constructor({createSession, maxSessions=8}={}) {
+    if (typeof createSession!=="function" || !Number.isInteger(maxSessions) || maxSessions<1 || maxSessions>64) throw new TypeError("invalid pipe configuration");
+    this.#factory=createSession; this.#max=maxSessions;
+  }
+  // Caller allocates the guest fd, preserving ownership/alias rules in its
+  // own descriptor table. The device never opens a host file.
+  open(fd,path,flags) {
+    if (path!=="/dev/qemu_pipe") return -E.ENOENT;
+    if (!Number.isSafeInteger(fd)||fd<3||!Number.isSafeInteger(flags)||flags<0||flags>0xffffffff||
+        (flags&3)!==2 || (flags&~(2|0x80000|0x800|0x8000))!==0) return -E.EINVAL;
+    if (this.#fds.has(fd)) return -E.EBADF;
+    if (this.#fds.size>=this.#max) return -E.EMFILE;
+    this.#fds.set(fd,{phase:"service",service:0,flags:0,queue:[],session:null,decoder:null,packets:0,failed:false});
+    return fd;
+  }
+  #fail(p) {p.failed=true; p.queue.length=0; return -E.EIO;}
+  write(fd,bytes) {
+    const p=this.#fds.get(fd);
+    if(!p)return -E.EBADF;
+    if(p.failed)return -E.EIO;
+    if(!(bytes instanceof Uint8Array)||bytes.length>65536)return -E.EINVAL;
+    let i=0;
+    try {
+      while(i<bytes.length && p.phase==="service"){
+        if(bytes[i++]!==handshake[p.service++])return this.#fail(p);
+        if(p.service===handshake.length)p.phase="flags";
+      }
+      while(i<bytes.length && p.phase==="flags"){
+        if(bytes[i++]!==0)return this.#fail(p);
+        if(++p.flags===4){
+          p.session=this.#factory(fd);
+          if(!p.session||!p.session.sink||typeof p.session.close!=="function")return this.#fail(p);
+          p.decoder=new GoldfishWireDecoder({version:0,profile:"gles2",sink:p.session.sink,reply:reply=>{
+            if(p.queue.length+reply.length>65536)throw Error("reply capacity exceeded");
+            for(const byte of reply)p.queue.push(byte);
+          }});
+          p.phase="commands";
+        }
+      }
+      if(i<bytes.length)p.decoder.push(bytes.subarray(i));
+      if(p.decoder)p.packets=p.decoder.sequence;
+      return bytes.length;
+    }catch(e){return this.#fail(p);}
+  }
+  read(fd,count) {
+    const p=this.#fds.get(fd);
+    if(!p)return {errno:E.EBADF,bytes:new Uint8Array()};
+    if(p.failed)return {errno:E.EIO,bytes:new Uint8Array()};
+    if(!Number.isSafeInteger(count)||count<0||count>65536)return {errno:E.EINVAL,bytes:new Uint8Array()};
+    if(!count)return {errno:0,bytes:new Uint8Array()};
+    if(!p.queue.length)return {errno:E.EAGAIN,bytes:new Uint8Array()};
+    return {errno:0,bytes:Uint8Array.from(p.queue.splice(0,count))};
+  }
+  state(fd) {
+    const p=this.#fds.get(fd);
+    return p?{phase:p.phase,packets:p.packets,pending:p.queue.length,failed:p.failed}:null;
+  }
+  close(fd) {
+    const p=this.#fds.get(fd);
+    if(!p)return -E.EBADF;
+    this.#fds.delete(fd);
+    let rc=p.failed?-E.EIO:0;
+    if(p.phase!=="commands"||p.queue.length)rc=-E.EIO;
+    if(p.decoder&&!p.failed){try{p.decoder.finish()}catch{rc=-E.EIO;}}
+    if(p.session){try{p.session.close()}catch{rc=-E.EIO;}}
+    return rc;
+  }
+  dispose() {for(const fd of [...this.#fds.keys()])this.close(fd);}
+}
