@@ -34,7 +34,7 @@ export class GoldfishPipeDevice {
     this.#fds.set(fd,{phase:"service",service:0,choices:this.#processEnabled?[handshake,processHandshake]:[handshake],flags:0,confirm:0,queue:[],session:null,decoder:null,packets:0,failed:false});
     return fd;
   }
-  #fail(p) {p.failed=true; p.queue.length=0; return -E.EIO;}
+  #fail(p,reason="invalid service handshake or registration") {p.failed=true; p.error=String(reason).slice(0,512);p.queue.length=0; return -E.EIO;}
   write(fd,bytes) {
     const p=this.#fds.get(fd);
     if(!p)return -E.EBADF;
@@ -80,7 +80,7 @@ export class GoldfishPipeDevice {
       if(i<bytes.length){if(!p.decoder)return this.#fail(p);p.decoder.push(bytes.subarray(i));}
       if(p.decoder)p.packets=p.decoder.sequence;
       return bytes.length;
-    }catch(e){return this.#fail(p);}
+    }catch(e){return this.#fail(p,e?.message??e);}
   }
   read(fd,count) {
     const p=this.#fds.get(fd);
@@ -91,6 +91,7 @@ export class GoldfishPipeDevice {
     if(!p.queue.length)return {errno:E.EAGAIN,bytes:new Uint8Array()};
     return {errno:0,bytes:Uint8Array.from(p.queue.splice(0,count))};
   }
+  lastError(fd) {return this.#fds.get(fd)?.error??null;}
   state(fd) {
     const p=this.#fds.get(fd);
     return p?{phase:p.phase,packets:p.packets,pending:p.queue.length,failed:p.failed}:null;
