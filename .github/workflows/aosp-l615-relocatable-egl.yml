@@ -290,7 +290,7 @@ jobs:
           name: l615-relocatable-egl-build
           path: evidence/
   android:
-    needs: drivers
+    needs: encoders
     if: github.repository == 'Leonisaurov/apkc-web' && github.event.repository.private == false && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
     runs-on: macos-15
     timeout-minutes: 50
