@@ -402,6 +402,7 @@ jobs:
           python3 tools/nativeprofile/n156e-companion-fields.py emulator-d16
           python3 tools/nativeprofile/n156f-companion-array-origin.py emulator-d16
           python3 tools/nativeprofile/n156h-companion-java-reflection.py emulator-d16
+          python3 tools/nativeprofile/n156ah-companion-frame-observer.py emulator-d16
           gofmt -w emulator-d16/preview.go emulator-d16/preview_native_test.go
           gofmt -w emulator-d16/previewinterprete.go
           sh tools/materializar-emulador.sh . emulator-d16
@@ -517,6 +518,14 @@ jobs:
           test "$(wc -c < evidence/qemu-n156-structure.bin)" = 22968
           APKC_N156_STRUCT_ORACLE="$PWD/evidence/qemu-n156-structure.bin" go -C apkc test -count=1 -v -run '^TestN156SIMD(MultipleStructures|StructureMemoryProtection)$' ./nativearm64 | tee evidence/n156-structure-compare.log
           APKC_N156_STRUCT_ORACLE="$PWD/evidence/qemu-n156-structure.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156SIMD(MultipleStructures|StructureMemoryProtection)$' ./nativearm64 | tee evidence/n156-structure-wasm-compare.log
+      - name: Independent QEMU oracle for vector FRINT
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-frint-oracle" apkc/nativearm64/testdata/n156-frint-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n156-frint-oracle" > evidence/qemu-n156-frint.bin
+          test "$(wc -c < evidence/qemu-n156-frint.bin)" = 2880
+          APKC_N156_FRINT_ORACLE="$PWD/evidence/qemu-n156-frint.bin" go -C apkc test -count=1 -v -run '^TestN156VectorFRINT$' ./nativearm64 | tee evidence/n156-frint-compare.log
+          APKC_N156_FRINT_ORACLE="$PWD/evidence/qemu-n156-frint.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156VectorFRINT$' ./nativearm64 | tee evidence/n156-frint-wasm-compare.log
       - name: Compare original ARM64 ZSTD resource decompression with host zstd
         run: |
           set -euo pipefail

@@ -27,7 +27,24 @@ func TestN14OriginalGodotChromium(t *testing.T) {
     if digest!="74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9"{t.Fatal("original APK checksum "+digest)}
     report:=map[string]any{"apkSha256":digest,"profileSha256":fmt.Sprintf("%x",sha256.Sum256(profile)),"frame":false,"audioUnavailable":true,"backend":"Chromium WebGL2"}
     defer func(){data,_:=json.Marshal(report);js.Global().Set("n14Report",string(data));t.Log("N14-GODOT-BROWSER",string(data))}()
-    model,e:=modeloVistaDeAPKConOpciones(apk,opcionesPreview{perfilSistemaBytesN14:profile})
+    // Observe accepted presentations at their source rather than relying on
+    // the last surviving surface. Bound history and never count duplicate pixels.
+    seen:=map[string]bool{}
+    presentations:=0
+    capture:=func(st nativearm64.SurfaceState, rgba []byte){
+        presentations++
+        report["presentationsObserved"]=presentations
+        if len(seen)>=8||!st.Attached||len(rgba)!=st.Width*st.Height*4{return}
+        nonuniform:=false
+        for i:=4;i<len(rgba);i+=4{if rgba[i]!=rgba[0]||rgba[i+1]!=rgba[1]||rgba[i+2]!=rgba[2]||rgba[i+3]!=rgba[3]{nonuniform=true;break}}
+        if !nonuniform{return}
+        hash:=fmt.Sprintf("%x",sha256.Sum256(rgba))
+        if seen[hash]{return};seen[hash]=true
+        pixels:=js.Global().Get("Uint8Array").New(len(rgba));js.CopyBytesToJS(pixels,rgba)
+        js.Global().Get("n14CaptureFrame").Invoke(st.Width,st.Height,pixels,int(st.Sequence),hash)
+        report["distinctCapturedFrames"]=len(seen)
+    }
+    model,e:=modeloVistaDeAPKConOpciones(apk,opcionesPreview{perfilSistemaBytesN14:profile,frameObserverN156:capture})
     if e!=nil{report["error"]=e.Error();t.Fatal(e)}
     report["activity"]=model.Actividad
     report["nodes"]=model.Nodos

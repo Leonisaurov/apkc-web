@@ -15,6 +15,7 @@ type RenderSurface struct {
 	sequence      uint64
 	attached      bool
 	pixels        []byte
+	observer      func(SurfaceState, []byte)
 }
 
 type SurfaceState struct {
@@ -69,7 +70,18 @@ func (s *RenderSurface) PresentRGBA(generation uint64, pixels []byte) error {
 	}
 	s.pixels = append(s.pixels[:0], pixels...)
 	s.sequence++
+	if s.observer != nil {
+		state, copy := s.Snapshot()
+		s.observer(state, copy)
+	}
 	return nil
+}
+
+// SetPresentationObserver installs an optional per-surface diagnostic callback.
+// It observes only accepted presentations and receives an independent pixel copy.
+// Callers must not reenter the surface from this synchronous callback.
+func (s *RenderSurface) SetPresentationObserver(observer func(SurfaceState, []byte)) {
+	s.observer = observer
 }
 
 // Snapshot returns only pixels from a successful presentation. An attached

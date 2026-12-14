@@ -10,6 +10,70 @@ import (
 // FPCR modes, FPSR exception flags, half precision and fused vector ops are
 // not implemented here; don't conflate scalar, vector, and by-element forms.
 func (c *CPU) execSIMDFP(w uint32, op string, rd, rn, rm int) (bool, error) {
+	// Fixed-direction FRINT vector encodings (FPCR default, no FPSR flags).
+	// These are not the scalar FP-to-GPR conversion or FRINTI/X forms.
+	round := ""
+	switch w & 0xbfbffc00 {
+	case 0x0e218800:
+		round = "N"
+	case 0x0ea18800:
+		round = "P"
+	case 0x0e219800:
+		round = "M"
+	case 0x0ea19800:
+		round = "Z"
+	case 0x2e218800:
+		round = "A"
+	}
+	if round != "" {
+		width, size := 4, 8
+		if w&(1<<22) != 0 {
+			width = 8
+		}
+		if w&(1<<30) != 0 {
+			size = 16
+		}
+		if width == 8 && size == 8 {
+			return true, fmt.Errorf("reserved SIMD FRINT arrangement")
+		}
+		src := c.V[rn]
+		var out Vector
+		for off := 0; off < size; off += width {
+			raw := readVectorLane(src, off, width)
+			value := math.Float64frombits(raw)
+			if width == 4 {
+				value = float64(math.Float32frombits(uint32(raw)))
+			}
+			if math.IsNaN(value) {
+				if width == 4 {
+					raw |= 1 << 22
+				} else {
+					raw |= 1 << 51
+				}
+			} else {
+				switch round {
+				case "N":
+					value = math.RoundToEven(value)
+				case "P":
+					value = math.Ceil(value)
+				case "M":
+					value = math.Floor(value)
+				case "Z":
+					value = math.Trunc(value)
+				case "A":
+					value = math.Round(value)
+				}
+				if width == 4 {
+					raw = uint64(math.Float32bits(float32(value)))
+				} else {
+					raw = math.Float64bits(value)
+				}
+			}
+			writeVectorLane(&out, off, width, raw)
+		}
+		c.V[rd] = out
+		return true, nil
+	}
 	form := w & 0xbfa0fc00
 	scalarPair := w&0xffbffc00 == 0x7e30d800
 	pair := form == 0x2e20d400
