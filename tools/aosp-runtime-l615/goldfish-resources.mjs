@@ -59,6 +59,15 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
     const id=s.color;s.color=0;
     if(id){const b=get(colors,id);if(b.refs===0&&!Array.from(surfaces.values()).some(x=>x.color===id))colors.delete(id)}
   }
+  const obj=(kind,id)=>{glNow();return get(current.ctx[kind],id)};
+  function createObj(kind,create,...a){
+    const g=glNow(),m=current.ctx[kind];if(m.size>=128)throw Error("object limit");
+    const o=g[create](...a);if(!o)return 0;const id=alloc();m.set(id,o);return id;
+  }
+  function dropObj(kind,del,id){
+    const g=glNow(),m=current.ctx[kind];if(m.has(id)){g[del](m.get(id));m.delete(id)}
+  }
+  function parameter(value){if(typeof value==="boolean")return +value;if(Number.isInteger(value))return value;throw Error("unsupported parameter result")}
   const sink={
     rcGetRendererVersion(){return 1},
     // This is an explicit lab negotiation target, never enabled by default.
@@ -99,7 +108,7 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
       if(closed||cfg!==config||share!==0||version!==2||!room(contexts))return 0;
       const canvas=createCanvas();const gl=canvas?.getContext("webgl2",{alpha:true,depth:false,stencil:false,antialias:false,preserveDrawingBuffer:true});
       if(!gl||gl.isContextLost())return 0;
-      const id=alloc();contexts.set(id,{gl});return id;
+      const id=alloc();contexts.set(id,{gl,shaders:new Map(),programs:new Map(),buffers:new Map()});return id;
     },
     rcDestroyContext(id){
       const c=get(contexts,id);if(current?.ctx===c)throw Error("destroy current context unsupported");
@@ -142,6 +151,47 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
       b.ready=true;return 0;
     },
     rcFBPost(id){const b=get(colors,id);if(!b.ready)throw Error("unflushed color buffer");present({width:b.w,height:b.h,pixels:b.pixels.slice()})},
+    createShader(type){return createObj("shaders","createShader",type)},
+    shaderString(id,source){glNow().shaderSource(obj("shaders",id),source)},
+    compileShader(id){glNow().compileShader(obj("shaders",id))},
+    getShaderiv(id,pname){
+      const g=glNow(),o=obj("shaders",id);
+      if(pname===0x8b84)return new TextEncoder().encode(g.getShaderInfoLog(o)||"").length+1;
+      if(pname===0x8b88)return new TextEncoder().encode(g.getShaderSource(o)||"").length+1;
+      return parameter(g.getShaderParameter(o,pname));
+    },
+    createProgram(){return createObj("programs","createProgram")},
+    attachShader(p,s){glNow().attachShader(obj("programs",p),obj("shaders",s))},
+    bindAttribLocation(p,i,n){glNow().bindAttribLocation(obj("programs",p),i,n)},
+    linkProgram(p){glNow().linkProgram(obj("programs",p))},
+    getProgramiv(p,n){
+      const g=glNow(),o=obj("programs",p);
+      if(n===0x8b84)return new TextEncoder().encode(g.getProgramInfoLog(o)||"").length+1;
+      if(n===0x8b87||n===0x8b8a){
+        const uniform=n===0x8b87,count=g.getProgramParameter(o,uniform?g.ACTIVE_UNIFORMS:g.ACTIVE_ATTRIBUTES);let max=0;
+        for(let i=0;i<count;i++){const a=uniform?g.getActiveUniform(o,i):g.getActiveAttrib(o,i);max=Math.max(max,new TextEncoder().encode(a.name).length+1)}
+        return max;
+      }
+      return parameter(g.getProgramParameter(o,n));
+    },
+    getActiveAttrib(p,i){return glNow().getActiveAttrib(obj("programs",p),i)},
+    getActiveUniform(p,i){return glNow().getActiveUniform(obj("programs",p),i)},
+    getAttribLocation(p,n){return glNow().getAttribLocation(obj("programs",p),n)},
+    useProgram(p){glNow().useProgram(p?obj("programs",p):null)},
+    deleteProgram(p){dropObj("programs","deleteProgram",p)},
+    deleteShader(s){dropObj("shaders","deleteShader",s)},
+    genBuffers(n){
+      glNow();if(current.ctx.buffers.size+n>128)throw Error("buffer object limit");
+      return Array.from({length:n},()=>createObj("buffers","createBuffer"));
+    },
+    bindBuffer(t,b){glNow().bindBuffer(t,b?obj("buffers",b):null)},
+    bufferData(t,size,data,usage){glNow().bufferData(t,data??size,usage)},
+    deleteBuffers(ids){for(const id of ids)dropObj("buffers","deleteBuffer",id)},
+    vertexAttribPointerOffset(i,n,t,norm,stride,off){glNow().vertexAttribPointer(i,n,t,norm,stride,off)},
+    enableVertexAttribArray(i){glNow().enableVertexAttribArray(i)},
+    disableVertexAttribArray(i){glNow().disableVertexAttribArray(i)},
+    drawArrays(m,f,n){glNow().drawArrays(m,f|0,n|0)},
+    getIntegerv(p){const g=glNow(),a=g.getParameter(p);return ArrayBuffer.isView(a)||Array.isArray(a)?Array.from(a,parameter):[parameter(a)]},
     clearColor(...a){glNow().clearColor(...a)},
     clear(...a){glNow().clear(...a)},
     viewport(...a){glNow().viewport(...a)},

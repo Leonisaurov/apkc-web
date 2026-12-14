@@ -13,6 +13,31 @@ const commands = new Map([
   [0x810, ["clearColor", 16, "f"]],
   [0x80f, ["clear", 4, "u"]],
   [0x88d, ["viewport", 16, "i"]],
+  // GLES2 geometry subset, exact generated gl2_enc.cpp layout.
+  [2049, ["attachShader", 8, "u"]],
+  [2050, ["bindAttribLocation", -2, "raw"]],
+  [2051, ["bindBuffer", 8, "u"]],
+  [2060, ["bufferData", -2, "raw"]],
+  [2068, ["compileShader", 4, "u"]],
+  [2073, ["createProgram", 0, "q"]],
+  [2074, ["createShader", 4, "q"]],
+  [2076, ["deleteBuffers", -2, "raw"]],
+  [2078, ["deleteProgram", 4, "u"]],
+  [2080, ["deleteShader", 4, "u"]],
+  [2087, ["disableVertexAttribArray", 4, "u"]],
+  [2088, ["drawArrays", 12, "u"]],
+  [2091, ["enableVertexAttribArray", 4, "u"]],
+  [2097, ["genBuffers", 8, "raw"]],
+  [2102, ["getActiveAttrib", 28, "raw"]],
+  [2103, ["getActiveUniform", 28, "raw"]],
+  [2105, ["getAttribLocation", -2, "raw"]],
+  [2111, ["getIntegerv", 8, "raw"]],
+  [2112, ["getProgramiv", 12, "raw"]],
+  [2115, ["getShaderiv", 12, "raw"]],
+  [2137, ["linkProgram", 4, "u"]],
+  [2178, ["useProgram", 4, "u"]],
+  [2250, ["vertexAttribPointerOffset", 21, "raw"]],
+  [2254, ["shaderString", -2, "raw"]],
   [2140, ["readPixels", 28, "pixels"]], // generated GLES2 glReadPixels
   [0x83c, ["getError", 0, "q"]], // verified OP_glGetError, upstream generated gl2_enc.cpp
   [10000, ["rcGetRendererVersion", 0, "rcu"]],
@@ -45,7 +70,7 @@ export function reverseBits32(x) {
   return (((x & 0xaaaaaaaa) >>> 1) | ((x & 0x55555555) << 1)) >>> 0;
 }
 export class GoldfishWireDecoder {
-  #buffer = new Uint8Array(1056);
+  #buffer = new Uint8Array(32800);
   #used = 0;
   #size = 0;
   #sequence = 0;
@@ -83,8 +108,9 @@ export class GoldfishWireDecoder {
     if (!def || !validProfile) throw new Error("unsupported opcode " + op);
     const trailer = this.#version ? 8 : 0;
     const expected = 8 + def[1] + trailer;
-    if (size > this.#buffer.length || (def[1] < 0 ?
-        size < 24 + trailer || (size - trailer) % 4 !== 0 : size !== expected)) throw new Error("invalid packet length");
+    if (size > this.#buffer.length || (def[1] === -1 ?
+        size < 24 + trailer || size > 1056 || (size - trailer) % 4 !== 0 :
+        def[1] === -2 ? size < 16 + trailer : size !== expected)) throw new Error("invalid packet length");
     this.#size = size;
   }
   #dispatch() {
@@ -99,10 +125,60 @@ export class GoldfishWireDecoder {
           v.getUint32(12 + payload, true) !== this.#wireSequence) throw new Error("invalid checksum or sequence");
     }
     const args = [];
-    for (let i = 8; i < 8 + payload; i += 4) {
+    for (let i = 8; type!=="raw" && i < 8 + payload; i += 4) {
       args.push(type === "f" ? v.getFloat32(i, true) : type === "i" ? v.getInt32(i, true) : v.getUint32(i, true));
     }
-    if(type==="pixels"){
+    if(type==="raw"){
+      if(typeof this.#sink[name]!=="function")throw Error("unimplemented host command "+name);
+      const require=cond=>{if(!cond)throw Error("invalid "+name+" layout")};
+      const u=off=>{require(off>=0&&off+4<=payload);return v.getUint32(8+off,true)};
+      const i=off=>u(off)|0;
+      const bytes=(off,n)=>{require(off>=0&&n>=0&&off+n<=payload);return new Uint8Array(v.buffer,v.byteOffset+8+off,n).slice()};
+      const words=a=>{
+        require(Array.isArray(a)&&a.every(x=>Number.isInteger(x)&&x>=-0x80000000&&x<=0xffffffff));
+        const out=new Uint8Array(a.length*4),d=new DataView(out.buffer);
+        a.forEach((x,j)=>d.setUint32(j*4,x>>>0,true));this.#sendReply(out);
+      };
+      const string=(off,n,terminated)=>{
+        require(n>0&&n<=16384);let data=bytes(off,n);
+        if(terminated)require(data.at(-1)===0);
+        if(data.at(-1)===0)data=data.subarray(0,-1);
+        require(!data.includes(0));
+        return new TextDecoder("utf-8",{fatal:true}).decode(data);
+      };
+      if(op===2254){
+        const n=u(4);require(n<=16384&&payload===12+n&&u(8+n)===n);
+        this.#sink[name](u(0),string(8,n,false));
+      }else if(op===2050||op===2105){
+        const off=op===2050?8:4,n=u(off);require(payload===off+4+n);
+        const str=string(off+4,n,true);
+        if(op===2050)this.#sink[name](u(0),u(4),str);else words([this.#sink[name](u(0),str)]);
+      }else if(op===2060){
+        require(payload>=16);const size=u(4),n=u(8);
+        require(size<=32768&&payload===16+n&&(n===0||n===size));
+        this.#sink[name](u(0),size,n?bytes(12,n):null,u(12+n));
+      }else if(op===2076||op===2097){
+        const n=u(0),len=u(4);require(n<=128&&len===n*4&&payload===(op===2076?8+len:8));
+        if(op===2076)this.#sink[name](Array.from({length:n},(_,j)=>u(8+j*4)));
+        else {const result=this.#sink[name](n);require(result.length===n);words(result)}
+      }else if(op===2250){
+        const norm=v.getUint8(20);require(norm<=1);
+        this.#sink[name](u(0),i(4),u(8),Boolean(norm),i(13),u(17));
+      }else if(op===2112||op===2115){
+        require(u(8)===4);words([this.#sink[name](u(0),u(4))]);
+      }else if(op===2111){
+        const n=u(4);require(n>0&&n<=64&&n%4===0);
+        const a=this.#sink[name](u(0));require(a.length===n/4);words(a);
+      }else if(op===2102||op===2103){
+        const [id,index,cap,l,z,t,n]=Array.from({length:7},(_,j)=>u(j*4));
+        require(cap<=4096&&[l,z,t].every(x=>x===0||x===4)&&(n===0||n===cap));
+        const info=this.#sink[name](id,index);if(!info)throw Error("invalid active variable index");
+        const str=new TextEncoder().encode(info.name),copied=Math.min(str.length,Math.max(0,cap-1));
+        const out=new Uint8Array(l+z+t+n),d=new DataView(out.buffer);let pos=0;
+        for(const [size,value] of [[l,copied],[z,info.size],[t,info.type]])if(size){d.setUint32(pos,value,true);pos+=size}
+        if(n)out.set(str.subarray(0,copied),pos);this.#sendReply(out);
+      }else throw Error("unknown raw layout");
+    } else if(type==="pixels"){
       if(!this.#reply||typeof this.#sink[name]!=="function")throw Error("unimplemented pixel readback");
       const [x,y,width,height,format,kind,n]=args;
       if(width<1||height<1||width>1024||height>1024||format!==0x1908||kind!==0x1401||n!==width*height*4||n>65528)throw Error("unsupported pixel readback layout");
@@ -188,7 +264,7 @@ export class GoldfishWireDecoder {
     if (this.#version) this.#replySequence = (this.#replySequence + 1) >>> 0;
   }
   // A connection owns one decoder. Input may be arbitrarily fragmented or
-  // coalesced. Memory stays bounded by the largest supported packet (1056 bytes).
+  // coalesced. Memory stays bounded by 32800 bytes; buffer uploads are limited to 32768.
   push(bytes) {
     if (this.#failed || this.#finished) throw new Error("decoder closed");
     if (!(bytes instanceof Uint8Array)) return this.#die(new TypeError("Uint8Array required"));

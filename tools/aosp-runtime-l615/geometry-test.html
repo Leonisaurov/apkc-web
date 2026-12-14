@@ -1,0 +1,52 @@
+<!doctype html><meta charset=utf-8><title>RUNNING</title><canvas id=display width=64 height=64 style="width:512px;height:512px;image-rendering:pixelated"></canvas><pre id=result></pre>
+<script type=module>
+import {GoldfishWireDecoder,reverseBits32} from './goldfish-wire.mjs';
+import {createGoldfishResourceSession} from './goldfish-resources.mjs';
+const vert='attribute vec2 position; void main(){ gl_Position=vec4(position,0.0,1.0); }';
+const frag='precision mediump float; void main(){ gl_FragColor=vec4(1.0,0.25,0.125,1.0); }';
+const vertices=new Float32Array([-0.75,-0.75,0.75,-0.75,0,0.75]);
+let checks=0;
+function eq(a,b){checks++;if(a!==b)throw Error(checks+': '+a+' != '+b)}
+function ints(...a){const b=new Uint8Array(a.length*4),d=new DataView(b.buffer);a.forEach((x,i)=>d.setUint32(i*4,x,true));return b}
+function floats(...a){const b=new Uint8Array(a.length*4),d=new DataView(b.buffer);a.forEach((x,i)=>d.setFloat32(i*4,x,true));return b}
+function concat(...a){const b=new Uint8Array(a.reduce((n,x)=>n+x.length,0));let i=0;for(const x of a){b.set(x,i);i+=x.length}return b}
+function str(x){return new TextEncoder().encode(x+'\0')}
+const records=[];
+try{
+for(const version of [0,1]){
+const session=createGoldfishResourceSession({createCanvas:()=>document.createElement('canvas'),present:()=>{throw Error('unexpected post')}});
+let seq=0,rs=0,replies=[];
+const decoder=new GoldfishWireDecoder({version,profile:'opengles',sink:session.sink,reply:b=>replies.push(b)});
+function send(op,payload=new Uint8Array(),reply=false){const n=8+payload.length,body=concat(ints(op,n+8*version),payload);const packet=version?concat(body,ints(reverseBits32(n),seq++)):body;
+for(let i=0;i<packet.length;i+=1+(i%11))decoder.push(packet.subarray(i,i+1+(i%11)));
+if(!reply){eq(replies.length,0);return}
+eq(replies.length,1);const out=replies.shift(),n2=out.length-8*version;if(version){const d=new DataView(out.buffer);eq(d.getUint32(n2,true),reverseBits32(n2));eq(d.getUint32(n2+4,true),rs++)}return out.subarray(0,n2)}
+function q(op,...a){return new DataView(send(op,ints(...a),true).buffer).getInt32(0,true)}
+const ctx=q(10008,0,0,2),surface=q(10010,0,64,64);eq(q(10017,ctx,surface,surface),1);
+function shader(t,code){const sh=q(2074,t),src=str(code);send(2254,concat(ints(sh,src.length),src,ints(src.length)));send(2068,ints(sh));eq(q(2115,sh,0x8b81,4),1);return sh}
+const vs=shader(0x8b31,vert),fs=shader(0x8b30,frag),pr=q(2073);send(2049,ints(pr,vs));send(2049,ints(pr,fs));send(2137,ints(pr));eq(q(2112,pr,0x8b82,4),1);eq(q(2112,pr,0x8b89,4),1);
+const pos=str('position'),idx=new DataView(send(2105,concat(ints(pr,pos.length),pos),true).buffer).getInt32(0,true);if(idx<0)throw Error('no attr');
+const active=send(2102,ints(pr,0,32,4,4,4,32),true),activeD=new DataView(active.buffer);eq(active.length,44);eq(activeD.getInt32(0,true),8);eq(activeD.getInt32(4,true),1);eq(activeD.getInt32(8,true),0x8b50);eq(new TextDecoder().decode(active.subarray(12,20)),'position');
+const buf=q(2097,1,4);send(2051,ints(0x8892,buf));const raw=new Uint8Array(vertices.buffer);send(2060,concat(ints(0x8892,raw.length,raw.length),raw,ints(0x88e4)));send(2250,concat(ints(idx,2,0x1406),Uint8Array.of(0),ints(0,0)));send(2091,ints(idx));send(2178,ints(pr));send(0x88d,ints(0,0,64,64));send(0x810,floats(0.0625,0.125,0.25,1));send(0x80f,ints(0x4000));send(2088,ints(4,0,3));eq(q(0x83c),0);
+const pixels=send(2140,ints(0,0,64,64,0x1908,0x1401,16384),true);eq(pixels.length,16384);
+const cv=document.createElement('canvas');cv.width=cv.height=64;const g=cv.getContext('webgl2',{antialias:false,preserveDrawingBuffer:true,depth:false,stencil:false});if(!g)throw Error('reference unavailable');
+function sh(t,s){const h=g.createShader(t);g.shaderSource(h,s);g.compileShader(h);if(!g.getShaderParameter(h,g.COMPILE_STATUS))throw Error(g.getShaderInfoLog(h));return h}
+const p=g.createProgram();g.attachShader(p,sh(g.VERTEX_SHADER,vert));g.attachShader(p,sh(g.FRAGMENT_SHADER,frag));g.linkProgram(p);eq(g.getProgramParameter(p,g.LINK_STATUS),true);g.useProgram(p);const b=g.createBuffer();g.bindBuffer(g.ARRAY_BUFFER,b);g.bufferData(g.ARRAY_BUFFER,vertices,g.STATIC_DRAW);const a=g.getAttribLocation(p,'position');g.vertexAttribPointer(a,2,g.FLOAT,false,0,0);g.enableVertexAttribArray(a);g.viewport(0,0,64,64);g.clearColor(.0625,.125,.25,1);g.clear(g.COLOR_BUFFER_BIT);g.drawArrays(g.TRIANGLES,0,3);const ref=new Uint8Array(16384);g.readPixels(0,0,64,64,g.RGBA,g.UNSIGNED_BYTE,ref);eq(g.getError(),0);
+let covered=0;for(let i=0;i<ref.length;i++){eq(pixels[i],ref[i]);if(i%4===0&&pixels[i]===255)covered++}eq(covered,1152);eq(pixels[(32*64+32)*4],255);eq(pixels[0],16);
+const display=document.getElementById('display').getContext('2d');const topDown=new Uint8ClampedArray(pixels.length);for(let i=0;i<64;i++)topDown.set(pixels.subarray(i*256,(i+1)*256),(63-i)*256);display.putImageData(new ImageData(topDown,64,64),0,0);
+send(2087,ints(idx));send(2051,ints(0x8892,0));send(2076,ints(1,4,buf));send(2178,ints(0));send(2078,ints(pr));send(2080,ints(vs));send(2080,ints(fs));eq(q(10017,0,0,0),1);send(10011,ints(surface));send(10009,ints(ctx));decoder.finish();session.close();g.getExtension('WEBGL_lose_context')?.loseContext();records.push({version,covered,pixels:4096});
+}
+// Reject malformed variable payloads before invoking the sink, both versions.
+for(const v of [0,1])for(const [op,data] of [
+[2254,concat(ints(1,4),str('abc'),ints(3))],
+[2060,ints(0x8892,32769,0,0x88e4)],
+[2250,concat(ints(0,2,0x1406),Uint8Array.of(2),ints(0,0))],
+[2097,ints(129,516)],
+[2105,concat(ints(1,2),Uint8Array.of(65,66))]]){
+let called=false,failed=false;const d=new GoldfishWireDecoder({version:v,profile:'opengles',sink:new Proxy({}, {get(){return ()=>{called=true}}}),reply:()=>{called=true}});
+const n=8+data.length,body=concat(ints(op,n+v*8),data);
+try{d.push(v?concat(body,ints(reverseBits32(n),0)):body)}catch{failed=true}eq(failed,true);eq(called,false);
+}
+document.title='PASS';document.getElementById('result').textContent=JSON.stringify({checks,records,classification:'source-layout synthetic packets; real shaders, vertices, WebGL2; independent direct-WebGL2 differential'});
+}catch(e){document.title='FAIL';document.getElementById('result').textContent=e.stack}
+</script>
