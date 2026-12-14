@@ -25,9 +25,19 @@ jobs:
           git -C "$T/protobuf" show -s --format='%H %T %s' > evidence/protobuf-source.txt
           git -C "$T/protobuf" ls-files --stage > evidence/protobuf-source-index.txt
           # The source tree's host build is used instead of a modern system protoc.
-          test -f "$T/protobuf/cmake/CMakeLists.txt"
-          cmake -S "$T/protobuf/cmake" -B "$T/host" -DCMAKE_BUILD_TYPE=Release -Dprotobuf_BUILD_TESTS=OFF -Dprotobuf_BUILD_SHARED_LIBS=OFF 2>&1 | tee evidence/configure.log
-          cmake --build "$T/host" --target protoc -j2 2>&1 | tee evidence/build.log
+          # Oreo's Android fork includes config.h unconditionally. Generate
+          # the actual host configuration with its autotools build, not a
+          # guessed empty header or a modern prebuilt generator.
+          E="$PWD/evidence"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq autoconf automake libtool
+          test -f "$T/protobuf/configure.ac"
+          (cd "$T/protobuf"; autoreconf -fi) 2>&1 | tee "$E/autoreconf.log"
+          mkdir -p "$T/host"
+          (cd "$T/host"; "$T/protobuf/configure" --disable-shared --enable-static --without-zlib CXXFLAGS="-O2 -std=gnu++11") 2>&1 | tee "$E/configure.log"
+          test -f "$T/host/config.h"
+          cp "$T/host/config.h" "$E/host-config.h"
+          make -C "$T/host/src" -j2 protoc 2>&1 | tee "$E/build.log"
           PROTOC=$(find "$T/host" -type f -name protoc -executable | head -1)
           test -n "$PROTOC"
           "$PROTOC" --version | tee evidence/protoc-version.txt
