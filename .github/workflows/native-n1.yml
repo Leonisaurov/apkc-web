@@ -525,6 +525,22 @@ jobs:
             env "${prefix}_ORACLE=$oracle" go -C apkc test -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-original-${tag,,}-native.log"
             env "${prefix}_ORACLE=$oracle" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-original-${tag,,}-wasm.log"
           done
+      - name: Independent QEMU oracle for NZCV and original FreeType block
+        run: |
+          set -euo pipefail
+          export APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk"
+          for spec in 'NZCV TestN156NZCV 2048' 'ORIGINAL_NZCV TestN156OriginalNZCV 3840'; do
+            read -r tag test size <<< "$spec"
+            prefix="APKC_N156_${tag}"
+            base="$RUNNER_TEMP/n156-${tag,,}"
+            env "${prefix}_ASM=$base.S" go -C apkc test -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-${tag,,}-generate.log"
+            clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$base" "$base.S"
+            oracle="$PWD/evidence/qemu-n156-${tag,,}.bin"
+            qemu-aarch64 "$base" > "$oracle"
+            test "$(wc -c < "$oracle")" = "$size"
+            env "${prefix}_ORACLE=$oracle" go -C apkc test -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-${tag,,}-native.log"
+            env "${prefix}_ORACLE=$oracle" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-${tag,,}-wasm.log"
+          done
       - name: Original APK with actual EGL backend (Mesa diagnostic)
         run: |
           set -euo pipefail

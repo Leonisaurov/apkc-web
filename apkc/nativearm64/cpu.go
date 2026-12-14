@@ -1272,6 +1272,29 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		}
 		return true, nil
 	}
+	// NZCV is accessible at EL0. Only bits 31:28 are architecturally defined.
+	if w&0xffffffe0 == 0xd53b4200 { // MRS Xt, NZCV
+		var value uint64
+		if c.N {
+			value |= 1 << 31
+		}
+		if c.Z {
+			value |= 1 << 30
+		}
+		if c.C {
+			value |= 1 << 29
+		}
+		if c.VFlag {
+			value |= 1 << 28
+		}
+		write(rd, value, 64)
+		return true, nil
+	}
+	if w&0xffffffe0 == 0xd51b4200 { // MSR NZCV, Xt
+		value := readX(rd)
+		c.N, c.Z, c.C, c.VFlag = value&(1<<31) != 0, value&(1<<30) != 0, value&(1<<29) != 0, value&(1<<28) != 0
+		return true, nil
+	}
 	if w&0xffffffe0 == 0xd53bd040 { // MRS TPIDR_EL0
 		c.X[rd] = c.TLS
 		return true, nil
