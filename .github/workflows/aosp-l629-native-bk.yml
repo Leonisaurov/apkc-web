@@ -550,10 +550,10 @@ jobs:
                           assert not version
                           version=struct.unpack_from('<I',body,8)[0];assert version==1
                       pos+=n
-                  required={10012,10025,10020,10022,10023,10024,10014,10010,10015,10017,10016,10011,10009,2153,2090,2086,2111,2093,2249,2088,2073,2074,2254,2068,2137,2177,2172,2058}
+                  required={10012,10025,10020,10022,10023,10024,10014,10010,10015,10017,10016,10011,10009,2153,2090,2086,2111,2093,2249,2088,2073,2074,2254,2068,2137,2177,2161,2058}
                   # glGetError's exact upstream opcode is 2108 (0x83c).
                   assert required<=set(packets),sorted(required-set(packets))
-                  assert packets.count(10012)==6 and packets.count(10025)==6 and packets.count(10020)==6 and packets.count(10023)==3 and packets.count(10016)==9 and packets.count(2088)==6 and packets.count(2153)==1 and packets.count(2073)==24 and packets.count(2249)==12 and packets.count(10024)==3 and packets.count(10008)==3 and packets.count(10010)==3
+                  assert packets.count(10012)==6 and packets.count(10025)==6 and packets.count(10020)==6 and packets.count(10023)==3 and packets.count(10016)==9 and packets.count(2088)==6 and packets.count(2153)==1 and packets.count(2073)==24 and packets.count(2249)==12 and packets.count(10024)==3 and packets.count(10008)==3 and packets.count(10010)==3 and packets.count(10014)==12 and packets.count(10011)==3 and packets.count(10009)==3 and packets.count(2161)==6
                   (E/'packet-audit.json').write_text(json.dumps({'opcodes':packets,'checksum_version':version,'checked_packets':seq,'required':sorted(required)},indent=2))
           finally:
               (E/'browser.log').write_text('\n'.join(logs));(E/'result.json').write_text(json.dumps({'profiles':rows,'classification':'pinned native N15.6bk Go WASM interpreter, isolated AOSP boundary patches and actual source DSO, original QemuPipeStream and original Surface/BufferQueue/GraphicBuffer with two actual GPU producer Surface queues and source RenderEngine compositing into third Surface, EGLImage imports, no CPU writes of source pixels, synchronized host copies; independent pixel reference; exact local graphics service discovery injection; no remote HIDL or compositor through original HostConnection and seven pinned private Goldfish DSOs; isolated guest fd attachment, virtual Goldfish properties and explicit process teardown'},indent=2));print('\n'.join(logs));server.shutdown()
