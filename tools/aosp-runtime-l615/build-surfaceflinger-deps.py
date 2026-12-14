@@ -103,7 +103,7 @@ def declared_array(spec,key):
     m=re.search(r'\b'+re.escape(key)+r'\s*[:=]\s*\[(.*?)\]',spec,re.S)
     assert m,key
     return re.findall(r'"([^"]+)"',m.group(1))
-gr_candidates=[x for parent in (N,I) for x in parent.rglob('GrallocUsageConversion.cpp')]
+gr_candidates=[x for parent in (S,N,I) for x in parent.rglob('GrallocUsageConversion.cpp')]
 assert len(gr_candidates)==1,gr_candidates
 gr=gr_candidates[0];gr_root=gr.parent
 gr_spec=next(x for x in [gr_root/'Android.bp',gr_root/'Android.mk'] if x.is_file())
@@ -114,7 +114,7 @@ report['grallocusage']=gr_row;archive('libgrallocusage',gr_row);save()
 vl=N/'vulkan/libvulkan';vl_spec=(vl/'Android.bp').read_text().split('cc_library_shared {',1)[1]
 assert 'name: "libvulkan"' in vl_spec
 vl_sources=declared_array(vl_spec,'srcs');assert len(vl_sources)==9
-vl_deps=list(dict.fromkeys(declared_array(vl_spec,'shared_libs')+['libc++','libc','libm','libdl']))
+vl_deps=list(dict.fromkeys(declared_array(vl_spec,'shared_libs')+declared_array(gr_spec.read_text(),'shared_libs')+['libc++','libc','libm','libdl']))
 vl_flags=['-DLOG_TAG="vulkan"','-DVK_USE_PLATFORM_ANDROID_KHR','-DVK_NO_PROTOTYPES','-fvisibility=hidden','-I'+str(S/'libziparchive/include'),*['-I'+str(x) for x in gr_inc]]
 vl_row=compile_units('libvulkan',vl,vl_sources,vl_flags)
 vl_row['deps']=vl_deps;report['vulkan']=vl_row;save()

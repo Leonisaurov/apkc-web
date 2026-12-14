@@ -93,10 +93,11 @@ jobs:
           p=pathlib.Path(os.environ['T'])/'bionic/libc/include/malloc.h';s=p.read_text();a='#error "We should enable alloc_size for clang."'
           assert s.count(a)==1;p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
           PY
-          for pair in 'external/eigen eigen' 'external/selinux selinux';do
-            read -r uri name <<< "$pair"
+          for pair in 'external/eigen eigen e648fd8a55e643e5a0db68220352e7b5f4287e25' 'external/selinux selinux 513d660a96626a5e00256986d7a45cff3044b70d';do
+            read -r uri name pin <<< "$pair"
             git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$uri" "$T/$name"
             git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+            grep -qx "$pin" "evidence/$name.commit"
           done
           git -C "$T/bionic" diff > evidence/compiler-compat.patch
           python3 tools/aosp-runtime-l615/build-surfaceflinger-deps.py
