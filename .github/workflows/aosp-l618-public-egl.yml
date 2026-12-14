@@ -314,16 +314,24 @@ jobs:
                   }
                   colors:=[2][3]uint64{{19,87,213},{231,42,105}};color:=colors[v]
                   js.Global().Call("l615Begin")
+                  defer js.Global().Call("l615Finish")
                   im,_,e:=g.LoadLibraryWithResolver("libgoldfishwireprobe.so",blob,resolver);if e!=nil{t.Fatal("app load",e)}
                   if g.renderBridge{t.Fatal("unexpected GLES API bridge")}
                   for _,name:=range []string{"libEGL.so","libGLESv2.so"}{image,ok:=g.LoadedImage(name);if !ok||image==nil{t.Fatal("public provider missing",name)};t.Logf("MAPPED_PUBLIC_PROVIDER %s %#x",name,image.Base)}
                   entry:=im.ExportedSymbols["goldfish_live"];if entry==0{t.Fatal("no entry")}
+                  // L6.18d reached the finite guest pixel verification loop
+                  // (app-relative PC 0x1e60), with all 16384 bytes returned.
+                  // Bound this complete public initialization at 4M steps;
+                  // leave the production engine limit unchanged.
+                  g.cpu.MaxSteps=4_000_000
+                  t.Logf("APP_MAPPING base=%#x entry=%#x end=%#x",im.Base,entry,im.Base+im.MaxVAddr)
                   result,e:=g.Call(entry,[]uint64{uint64(v),color[0],color[1],color[2]},nil)
+                  t.Logf("APP_EXECUTION steps=%d pc=%#x appOffset=%#x",g.cpu.Steps,g.cpu.PC,g.cpu.PC-im.Base)
                   t.Logf("SOURCE_EGL_CALL status=%#x error=%v opens=%d writes=%d reads=%d closed=%d",result,e,opens,writes,reads,closed)
-                  js.Global().Call("l615Finish")
                   if e!=nil||result!=0{t.Fatalf("source public EGL status=%#x err=%v dlerror=%s",result,e,g.dlopenError)}
                   if opens!=2||writes<3||reads<3||len(fds)>2{t.Fatal("transport not exercised",opens,writes,reads,closed,len(fds))}
-                  for fd:=range fds{if js.Global().Call("l615Close",fd).Int()!=0{t.Fatal("process teardown failed")};delete(g.fileDescriptors,fd)}
+                  for fd:=range fds{if js.Global().Call("l615Close",fd).Int()!=0{t.Fatal("process teardown failed")};delete(g.fileDescriptors,fd);delete(fds,fd)}
+                  t.Log("EXPLICIT_DIAGNOSTIC_FD_TEARDOWN_PASS")
                   for _,name:=range []string{"libEGL_emulation.so","libOpenglSystemCommon.so","libGLESv1_CM_emulation.so","libGLESv2_emulation.so","libGLESv1_enc.so","libGLESv2_enc.so","lib_renderControl_enc.so"}{image,ok:=g.LoadedImage(name);if !ok||image==nil{t.Fatal("missing dynamically loaded source GLES driver",name)};t.Logf("MAPPED_SOURCE_DRIVER %s %#x",name,image.Base)}
                   t.Log("GO_WASM_PUBLIC_EGL_PBUFFER_PASS")
               }
@@ -392,7 +400,7 @@ jobs:
                       rows.append(r)
                   b.close()
                   assert code==0 and len(rows)==1 and any('GO_WASM_PUBLIC_EGL_PBUFFER_PASS' in x for x in logs),(code,logs[-20:])
-                  assert rows[0]['created']==1 and len(rows[0]['frames'])==1  ,rows[0]
+                  assert rows[0]['created']==1 and len(rows[0]['frames'])==1 and rows[0]['finished'] is True,rows[0]
                   frame=rows[0]['frames'][0];assert (frame['width'],frame['height'])==(64,64)
                   pixels=bytes(frame.pop('pixels'));assert pixels==bytes([19,87,213,255])*4096
                   (E/'pbuffer.rgba').write_bytes(pixels)
@@ -400,7 +408,7 @@ jobs:
                   frame['sha256']=hashlib.sha256(pixels).hexdigest()
                   frame['pixel_count']=4096
           finally:
-              (E/'browser.log').write_text('\n'.join(logs));(E/'result.json').write_text(json.dumps({'profiles':rows,'classification':'pinned Go WASM interpreter actual source DSO, original QemuPipeStream and source Goldfish EGL pbuffer and GLES2 readback attempt with original HostConnection and seven pinned Goldfish DSOs; isolated guest fd attachment'},indent=2));print('\n'.join(logs));server.shutdown()
+              (E/'browser.log').write_text('\n'.join(logs));(E/'result.json').write_text(json.dumps({'profiles':rows,'classification':'pinned Go WASM interpreter actual source DSO, original QemuPipeStream and public source EGL/GLES2 app pbuffer and readback through original HostConnection and seven pinned private Goldfish DSOs; isolated guest fd attachment, virtual Goldfish properties and explicit process teardown'},indent=2));print('\n'.join(logs));server.shutdown()
           PY
           "$RUNNER_TEMP/venv/bin/python" evidence/browser.py
       - uses: actions/upload-artifact@v4
