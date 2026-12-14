@@ -77,7 +77,7 @@ jobs:
                   struct sockaddr_nl sender={0};struct iovec iov={buf,sizeof(buf)};
                   struct msghdr msg={.msg_name=&sender,.msg_namelen=sizeof(sender),.msg_iov=&iov,.msg_iovlen=1};
                   ssize_t n=recvmsg(fd,&msg,0);REQ(n>0 && !(msg.msg_flags&MSG_TRUNC) && sender.nl_pid==0);
-                  int remaining=(int)n;
+                  unsigned remaining=(unsigned)n;
                   for(struct nlmsghdr *h=(void*)buf;NLMSG_OK(h,remaining);h=NLMSG_NEXT(h,remaining)){
                       REQ(h->nlmsg_seq==26 && h->nlmsg_type!=NLMSG_ERROR);
                       if(h->nlmsg_type==NLMSG_DONE){done=1;break;}
