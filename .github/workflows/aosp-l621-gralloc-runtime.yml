@@ -87,8 +87,15 @@ jobs:
           assert s.count(a)==1
           s=s.replace(a,'"strdup", "open", "access", "fstat", "mmap", "mmap64", "munmap", "__open_2", "grantpt"')
           p.write_text(s)
+          # AOSP HALs use gralloc.goldfish.so rather than a lib-prefixed name.
+          # Admit only this exact basename in the private manifest; the
+          # existing public allowlist and checkAccess remain unchanged.
+          p=pathlib.Path('engine/apkc/nativearm64/android_system_profile.go');s=p.read_text()
+          a='name == "ld-android.so")'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,'name == "ld-android.so" || name == "gralloc.goldfish.so")'))
           PY
-          git -C engine diff -- apkc/nativearm64/guest.go > evidence/isolated-pipe-imports.patch
+          git -C engine diff -- apkc/nativearm64/guest.go apkc/nativearm64/android_system_profile.go > evidence/isolated-pipe-imports.patch
           unzip -q profile/integrated.zip -d "$T/profile"
           curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
           echo '59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  '"$T/ndk.zip" | sha256sum -c -
