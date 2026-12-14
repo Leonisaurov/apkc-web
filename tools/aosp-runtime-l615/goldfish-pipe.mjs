@@ -2,21 +2,26 @@
 // Bounded virtual Goldfish device for the current GLES2 subset. No host FD,
 // external socket, fallback service, fabricated GL result, or implicit context.
 // A process owns a table; each opened pipe owns a separate renderer session.
-// The only implemented service is pipe:opengles, with zero client flags.
+// Graphics service uses zero client flags. Optional process service tracks a live registration.
 // Checksum v0 is the initial wire format; the decoder implements the initial
 // RenderControl capability query and a one-time v1 switch. Unknown commands
 // and nonzero client flags fail closed.
 import {GoldfishWireDecoder} from "./goldfish-wire.mjs";
 
 const handshake = new TextEncoder().encode("pipe:opengles\0");
+const processHandshake = new TextEncoder().encode("pipe:GLProcessPipe\0");
+let nextProcessUid=1n;
 const E = Object.freeze({EBADF:9, EAGAIN:11, EINVAL:22, EMFILE:24, ENOENT:2, EIO:5, ENODEV:19});
 export class GoldfishPipeDevice {
   #fds = new Map();
   #factory;
   #max;
-  constructor({createSession, maxSessions=8}={}) {
+  #processEnabled;
+  #processUid=0n;
+  #processFd=null;
+  constructor({createSession, maxSessions=8, processService=false}={}) {
     if (typeof createSession!=="function" || !Number.isInteger(maxSessions) || maxSessions<1 || maxSessions>64) throw new TypeError("invalid pipe configuration");
-    this.#factory=createSession; this.#max=maxSessions;
+    this.#factory=createSession; this.#max=maxSessions; this.#processEnabled=processService===true;
   }
   // Caller allocates the guest fd, preserving ownership/alias rules in its
   // own descriptor table. The device never opens a host file.
@@ -26,7 +31,7 @@ export class GoldfishPipeDevice {
         (flags&3)!==2 || (flags&~(2|0x80000|0x800|0x8000))!==0) return -E.EINVAL;
     if (this.#fds.has(fd)) return -E.EBADF;
     if (this.#fds.size>=this.#max) return -E.EMFILE;
-    this.#fds.set(fd,{phase:"service",service:0,flags:0,queue:[],session:null,decoder:null,packets:0,failed:false});
+    this.#fds.set(fd,{phase:"service",service:0,choices:this.#processEnabled?[handshake,processHandshake]:[handshake],flags:0,confirm:0,queue:[],session:null,decoder:null,packets:0,failed:false});
     return fd;
   }
   #fail(p) {p.failed=true; p.queue.length=0; return -E.EIO;}
@@ -38,22 +43,41 @@ export class GoldfishPipeDevice {
     let i=0;
     try {
       while(i<bytes.length && p.phase==="service"){
-        if(bytes[i++]!==handshake[p.service++])return this.#fail(p);
-        if(p.service===handshake.length)p.phase="flags";
+        const byte=bytes[i++],offset=p.service++;
+        p.choices=p.choices.filter(h=>h[offset]===byte);
+        if(!p.choices.length)return this.#fail(p);
+        if(p.choices.length===1&&p.service===p.choices[0].length)p.phase=p.choices[0]===handshake?"flags":"process-confirm";
+      }
+      while(i<bytes.length&&p.phase==="process-confirm"){
+        if(bytes[i++]!==(p.confirm===0?100:0))return this.#fail(p);
+        if(++p.confirm===4){
+          if(this.#processFd!==null||nextProcessUid>0xffffffffffffffffn)return this.#fail(p);
+          this.#processUid=nextProcessUid++;this.#processFd=fd;
+          const reply=new Uint8Array(8);
+          new DataView(reply.buffer).setBigUint64(0,this.#processUid,true);
+          p.queue.push(...reply);p.phase="process-live";
+        }
       }
       while(i<bytes.length && p.phase==="flags"){
         if(bytes[i++]!==0)return this.#fail(p);
         if(++p.flags===4){
           p.session=this.#factory(fd);
           if(!p.session||!p.session.sink||typeof p.session.close!=="function")return this.#fail(p);
-          p.decoder=new GoldfishWireDecoder({version:0,profile:"opengles",sink:p.session.sink,reply:reply=>{
+          const sink=Object.create(p.session.sink);
+          if(this.#processEnabled)sink.rcSetPuid=(lo,hi)=>{
+            const uid=(BigInt(hi)<<32n)|BigInt(lo);
+            if(!uid||uid!==this.#processUid||this.#processFd===null||p.uid!==undefined)throw Error("invalid process registration");
+            p.uid=uid;
+          };
+          p.decoder=new GoldfishWireDecoder({version:0,profile:"opengles",sink,reply:reply=>{
             if(p.queue.length+reply.length>65536)throw Error("reply capacity exceeded");
             for(const byte of reply)p.queue.push(byte);
           }});
           p.phase="commands";
         }
       }
-      if(i<bytes.length)p.decoder.push(bytes.subarray(i));
+      if(p.uid!==undefined&&p.uid!==this.#processUid)return this.#fail(p);
+      if(i<bytes.length){if(!p.decoder)return this.#fail(p);p.decoder.push(bytes.subarray(i));}
       if(p.decoder)p.packets=p.decoder.sequence;
       return bytes.length;
     }catch(e){return this.#fail(p);}
@@ -76,7 +100,8 @@ export class GoldfishPipeDevice {
     if(!p)return -E.EBADF;
     this.#fds.delete(fd);
     let rc=p.failed?-E.EIO:0;
-    if(p.phase!=="commands"||p.queue.length)rc=-E.EIO;
+    if(!["commands","process-live"].includes(p.phase)||p.queue.length)rc=-E.EIO;
+    if(this.#processFd===fd){this.#processFd=null;this.#processUid=0n;}
     if(p.decoder&&!p.failed){try{p.decoder.finish()}catch{rc=-E.EIO;}}
     if(p.session){try{p.session.close()}catch{rc=-E.EIO;}}
     return rc;

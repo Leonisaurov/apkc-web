@@ -33,6 +33,7 @@ const commands = new Map([
   [10018, ["rcFBPost",4,"u"]],
   [10003, ["rcGetGLString", 12, "rcstr"]],
   [10028, ["rcSelectChecksumHelper", 8, "rcselect"]],
+  [10033, ["rcSetPuid", 8, "u"]], // generated uint64_t, low and high words
 ]);
 export function reverseBits32(x) {
   x >>>= 0;
@@ -77,7 +78,7 @@ export class GoldfishWireDecoder {
     const def = commands.get(op);
     const validProfile = this.#profile === "gles1" ? op >= 0x400 && op < 0x800 :
       this.#profile === "gles2" ? op >= 0x800 && op < 0x1000 :
-      this.#profile === "opengles" ? (op >= 0x800 && op < 0x1000) || (op >= 10000 && op <= 10006) || op === 10028 || (op >= 10008 && op <= 10018) : op === 0x2722;
+      this.#profile === "opengles" ? (op >= 0x800 && op < 0x1000) || (op >= 10000 && op <= 10006) || op === 10028 || op === 10033 || (op >= 10008 && op <= 10018) : op === 0x2722;
     if (!def || !validProfile) throw new Error("unsupported opcode " + op);
     const trailer = this.#version ? 8 : 0;
     const expected = 8 + def[1] + trailer;

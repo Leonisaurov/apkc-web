@@ -154,9 +154,11 @@ jobs:
           cp "$T/profile/lib/libgoldfishwireprobe.so" evidence/
           cp tools/aosp-runtime-l615/goldfish-{wire,pipe,resources}.mjs browser/
           cp tools/aosp-runtime-l615/goldfish-{wire,pipe,resources}.mjs evidence/
+          node tools/aosp-runtime-l615/process-pipe-test.mjs | tee evidence/process-pipe-unit.log
           q=$(find "$T/goldfish" -name qemu_pipe.h | head -1)
           test -n "$q";cp "$q" evidence/qemu_pipe.h
           cp "$T/goldfish/system/OpenglSystemCommon/HostConnection.cpp" evidence/
+          find "$T/goldfish" -iname "*processpipe*" -type f -exec cp {} evidence/ \;
           cp "$T/goldfish/system/renderControl_enc/renderControl_enc.cpp" "$T/goldfish/system/renderControl_enc/renderControl_opcodes.h" evidence/
           grep -Eq '#define[[:space:]]+OP_rcGetGLString[[:space:]]+10003' evidence/renderControl_opcodes.h
           grep -Eq '#define[[:space:]]+OP_rcSelectChecksumHelper[[:space:]]+10028' evidence/renderControl_opcodes.h
@@ -216,8 +218,8 @@ jobs:
                   rc,ok:=g.LoadedImage("lib_renderControl_enc.so");if !ok||rc==nil{t.Fatal("missing real RenderControl encoder image")}
                   t.Logf("MAPPED_GOLDFISH_ENCODERS gles=%#x rc=%#x",enc.Base,rc.Base)
                   for _,name:=range []string{"libEGL_emulation.so","libOpenglSystemCommon.so","libGLESv1_enc.so"}{image,ok:=g.LoadedImage(name);if !ok||image==nil{t.Fatal("missing mapped source driver",name)};t.Logf("MAPPED_SOURCE_DRIVER %s %#x",name,image.Base)}
-                  fd:=-1
-                  opens,writes,reads,closed:=0,0,0,false
+                  fds:=map[int]bool{}
+                  opens,writes,reads,closed:=0,0,0,0
                   // Diagnostic attachment to the pinned engine, not a change
                   // to the native agent branch. Ordinary descriptors use
                   // the original engine dispatch.
@@ -232,12 +234,11 @@ jobs:
                               newFD,err:=g.OpenVirtualFileDescriptor("goldfish-pipe-diagnostic");if err!=nil{return g.failGuestSyscall(c,24)}
                               rc:=js.Global().Call("l615Open",newFD,path,int(c.X[1])).Int()
                               if rc<0{delete(g.fileDescriptors,newFD);return g.failGuestSyscall(c,uint32(-rc))}
-                              fd=newFD;opens++;c.X[0]=uint64(fd);return nil
+                              fds[newFD]=true;opens++;c.X[0]=uint64(newFD);return nil
                           }
-                          if int(int32(c.X[0]))!=fd||fd<0{return fallback(c)}
-                          if closed{return g.failGuestSyscall(c,9)}
+                          fd:=int(int32(c.X[0]));if !fds[fd]{return fallback(c)}
                           if name=="close"{
-                              rc:=js.Global().Call("l615Close",fd).Int();closed=true
+                              rc:=js.Global().Call("l615Close",fd).Int();closed++;delete(fds,fd)
                               delete(g.fileDescriptors,fd)
                               if rc<0{return g.failGuestSyscall(c,uint32(-rc))}
                               c.X[0]=0;return nil
@@ -264,10 +265,11 @@ jobs:
                   js.Global().Call("l615Begin")
                   entry:=im.ExportedSymbols["goldfish_live"];if entry==0{t.Fatal("no entry")}
                   result,e:=g.Call(entry,[]uint64{uint64(v),color[0],color[1],color[2]},nil)
-                  t.Logf("SOURCE_EGL_CALL status=%#x error=%v opens=%d writes=%d reads=%d closed=%v",result,e,opens,writes,reads,closed)
+                  t.Logf("SOURCE_EGL_CALL status=%#x error=%v opens=%d writes=%d reads=%d closed=%d",result,e,opens,writes,reads,closed)
                   js.Global().Call("l615Finish")
                   if e!=nil||result!=0{t.Fatal("source EGL initialization",result,e)}
-                  if opens!=1||writes<3||reads<3||!closed||g.VirtualFileDescriptorOpen(fd){t.Fatal("transport not exercised",opens,writes,reads,closed)}
+                  if opens!=2||writes<3||reads<3||closed<1||len(fds)>1{t.Fatal("transport not exercised",opens,writes,reads,closed,len(fds))}
+                  for fd:=range fds{if js.Global().Call("l615Close",fd).Int()!=0{t.Fatal("process teardown failed")};delete(g.fileDescriptors,fd)}
                   for _,name:=range []string{"libGLESv1_CM_emulation.so","libGLESv2_emulation.so"}{image,ok:=g.LoadedImage(name);if !ok||image==nil{t.Fatal("missing dynamically loaded source GLES driver",name)};t.Logf("MAPPED_SOURCE_DRIVER %s %#x",name,image.Base)}
                   t.Log("GO_WASM_SOURCE_EGL_INIT_PASS")
               }
@@ -294,7 +296,7 @@ jobs:
           window.l615Begin=()=>{
             if(device)device.dispose();
             errors=[];wire=[];events=[];finished=false;frames=[];created=0;
-            device=new GoldfishPipeDevice({createSession:fd=>{
+            device=new GoldfishPipeDevice({processService:true,createSession:fd=>{
               const session=createGoldfishResourceSession({diagnosticEGLVersion:[1,3],createCanvas:()=>{created++;return document.createElement("canvas")},present:f=>{frames.push(f);display.putImageData(new ImageData(new Uint8ClampedArray(f.pixels),f.width,f.height),0,0)}});
               const query=session.sink.getError;
               session.sink.getError=()=>{const e=query();errors.push(e);return e};
@@ -302,9 +304,9 @@ jobs:
             }});
           };
           window.l615Open=(fd,path,flags)=>{const rc=device.open(fd,path,flags);events.push({op:"open",fd,path,flags,rc});return rc};
-          window.l615Write=(fd,bytes)=>{wire.push(...bytes);const rc=device.write(fd,bytes);events.push({op:"write",length:bytes.length,rc,state:device.state(fd)});return rc};
-          window.l615Read=(fd,n)=>{const r=device.read(fd,n);events.push({op:"read",n,errno:r.errno,length:r.bytes.length});return r};
-          window.l615Close=fd=>{const state=device.state(fd);const rc=device.close(fd);events.push({op:"close",state,rc});return rc};
+          window.l615Write=(fd,bytes)=>{wire.push(...bytes);const rc=device.write(fd,bytes);events.push({op:"write",fd,length:bytes.length,rc,state:device.state(fd)});return rc};
+          window.l615Read=(fd,n)=>{const r=device.read(fd,n);events.push({op:"read",fd,n,errno:r.errno,length:r.bytes.length});return r};
+          window.l615Close=fd=>{const state=device.state(fd);const rc=device.close(fd);events.push({op:"close",fd,state,rc});return rc};
           window.l615Finish=()=>{
             window.results.push({wire,errors,events,created,finished,frames:frames.length});
           };
