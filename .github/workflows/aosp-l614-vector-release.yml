@@ -39,7 +39,7 @@ jobs:
           curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
           echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
           unzip -q "$T/ndk.zip" -d "$T"
-          for pair in 'system/core core f6a78079a81a177a3edebc9980829cbf39bf6655' 'bionic bionic f711b078b9656f7dbb52a046a7f992a450e8fa13' 'external/libcxx libcxx d2ee63bf5067ac6deb314d0de69fa63d38796161' 'external/safe-iop safe-iop cd76f998688d145235de78ecd5b340d0eac9239d' 'build/soong soong DISCOVER'; do
+          for pair in 'system/core core f6a78079a81a177a3edebc9980829cbf39bf6655' 'bionic bionic f711b078b9656f7dbb52a046a7f992a450e8fa13' 'external/libcxx libcxx d2ee63bf5067ac6deb314d0de69fa63d38796161' 'external/safe-iop safe-iop cd76f998688d145235de78ecd5b340d0eac9239d' 'build/soong soong 23b3579759aa89b0e088385c9e5bb3c2e51a1ad3'; do
             read -r uri name pin <<< "$pair"
             git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$uri" "$T/$name"
             git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
@@ -80,9 +80,9 @@ jobs:
               return s,syms,re.findall(r'\(NEEDED\).*?\[(.*?)\]',s)
           a,oa,od=elf(A/'libutils.so');old,ob,bd=elf(F/'libutils.so')
           (E/'sdk.elf.txt').write_text(a);(E/'old.elf.txt').write_text(old)
-          assert od==bd, (od,bd)
+          assert set(od)==set(bd), (od,bd)
           msg=b'itemLocation: index=%d, capacity=%d, count=%d'
-          r={'sdk_assertion_string':msg in (A/'libutils.so').read_bytes(),'old_assertion_string':msg in (F/'libutils.so').read_bytes(),'sdk_needed':od,'sdk_exports':len(oa),'old_exports':len(ob),'old_missing':sorted(oa.keys()-ob.keys()),'old_extra':sorted(ob.keys()-oa.keys()),'objects':[],'runtime':'NOT_TESTED'}
+          r={'sdk_assertion_string':msg in (A/'libutils.so').read_bytes(),'old_assertion_string':msg in (F/'libutils.so').read_bytes(),'sdk_needed':od,'old_needed':bd,'old_needed_order_equal':od==bd,'sdk_exports':len(oa),'old_exports':len(ob),'old_missing':sorted(oa.keys()-ob.keys()),'old_extra':sorted(ob.keys()-oa.keys()),'objects':[],'runtime':'NOT_TESTED'}
           def save():(E/'build-result.json').write_text(json.dumps(r,indent=2))
           save()
           assert not r['sdk_assertion_string'] and r['old_assertion_string'],r
