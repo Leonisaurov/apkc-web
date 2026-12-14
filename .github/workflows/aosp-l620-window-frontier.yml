@@ -28,6 +28,7 @@ jobs:
           set -euxo pipefail
           T="$RUNNER_TEMP/window";mkdir -p "$T" evidence
           echo "T=$T" >> "$GITHUB_ENV"
+          export T
           echo '79e97beb0b0436755ad7275842150347da3ca06dbf025273d5e92fb4fd8c8a8c  profile/integrated.zip' | sha256sum -c -
           unzip -q profile/integrated.zip -d "$T/profile"
           for pair in 'device/generic/goldfish-opengl goldfish e877c8a2a0b1e2a092db0d89d7f4620aef561b7f' 'frameworks/native native 7d951867416234a6f3228eb9d888009184b1d0b7' 'system/core core f6a78079a81a177a3edebc9980829cbf39bf6655' 'hardware/libhardware hardware 233947c19821f78d3e1ea193b2cf893b7ebcdf2c' 'hardware/interfaces interfaces 92fc53371e9160bcc09eb1af4fe71c4309f5ed91' 'bionic bionic f711b078b9656f7dbb52a046a7f992a450e8fa13' 'external/libcxx libcxx d2ee63bf5067ac6deb314d0de69fa63d38796161';do
