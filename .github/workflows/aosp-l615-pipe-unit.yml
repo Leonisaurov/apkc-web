@@ -1,0 +1,107 @@
+name: AOSP L6.15 Goldfish pipe device lifecycle and captured protocol differential
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l615-pipe-unit.yml','tools/aosp-runtime-l615/goldfish-pipe.mjs','tools/aosp-runtime-l615/goldfish-wire.mjs']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l615-live-wire
+          run-id: 49195470370
+          github-token: ${{ github.token }}
+          path: live
+      - name: Test actual captured command sequence through fragmented handshakes and isolated sessions
+        run: |
+          set -euxo pipefail
+          mkdir evidence
+          cp tools/aosp-runtime-l615/goldfish-{wire,pipe}.mjs evidence/
+          cp live/v0.wire live/v0.packets.json evidence/
+          cat > evidence/test.mjs <<'JS'
+          import assert from "node:assert/strict";
+          import fs from "node:fs";
+          import {GoldfishPipeDevice} from "./goldfish-pipe.mjs";
+          const raw=fs.readFileSync("evidence/v0.wire");
+          const handshake=Buffer.from("pipe:opengles\0\0\0\0\0");
+          const data=Buffer.concat([handshake,raw]);
+          const expected=JSON.parse(fs.readFileSync("evidence/v0.packets.json")).replies.flatMap(x=>Array.from(Buffer.from(x.hex,"hex")));
+          assert.equal(expected.length,12);
+          let checks=0;
+          function eq(a,b){assert.deepEqual(a,b);checks++}
+          function fixture(maxSessions=2){
+            const sessions=[];
+            const device=new GoldfishPipeDevice({maxSessions,createSession:fd=>{
+              const s={fd,commands:[],closed:0,errorIndex:0};
+              sessions.push(s);
+              const sink={};
+              for(const name of ["clearColor","clear","viewport"])sink[name]=(...args)=>s.commands.push([name,...args]);
+              sink.getError=()=>{s.commands.push(["getError"]);return [0,1281,0][s.errorIndex++%3]};
+              return {sink,close:()=>s.closed++};
+            }});
+            return {device,sessions};
+          }
+          function consume(device,fd,step){
+            const out=[];
+            while(true){const r=device.read(fd,step);if(r.errno===11)break;eq(r.errno,0);out.push(...r.bytes)}
+            return out;
+          }
+          // All pair splits and every uniform fragment size, including the
+          // service NUL and client flags split across independent writes.
+          let fragmentation=0;
+          for(let split=0;split<=data.length;split++){
+            const {device:d,sessions:s}=fixture();
+            eq(d.open(9,"/dev/qemu_pipe",2),9);
+            eq(d.write(9,data.subarray(0,split)),split);
+            eq(d.write(9,data.subarray(split)),data.length-split);
+            eq(consume(d,9,1),expected);
+            eq(d.state(9),{phase:"commands",packets:7,pending:0,failed:false});
+            eq(d.close(9),0);eq(s[0].closed,1);eq(s[0].commands.length,7);eq(d.state(9),null);fragmentation++;
+          }
+          for(let step=1;step<=data.length;step++){
+            const {device:d}=fixture();eq(d.open(3,"/dev/qemu_pipe",0x80002),3);
+            for(let i=0;i<data.length;i+=step){const b=data.subarray(i,i+step);eq(d.write(3,b),b.length)}
+            eq(consume(d,3,step),expected);eq(d.close(3),0);fragmentation++;
+          }
+          // Independent sessions on two descriptors, with a partial reply
+          // pending on the first while the second completes.
+          const {device:d,sessions:s}=fixture();
+          eq(d.open(3,"/dev/qemu_pipe",2),3);eq(d.open(4,"/dev/qemu_pipe",2),4);
+          eq(d.open(5,"/dev/qemu_pipe",2),-24);eq(d.open(3,"/dev/qemu_pipe",2),-9);
+          eq(d.write(3,data),data.length);eq(d.read(3,1).bytes[0],0);
+          eq(d.write(4,data),data.length);eq(consume(d,4,3),expected);eq(d.close(4),0);
+          eq(s[0].closed,0);eq(s[1].closed,1);eq(consume(d,3,2),expected.slice(1));eq(d.close(3),0);
+          eq(d.open(3,"/dev/qemu_pipe",2),3);eq(d.write(3,data),data.length);eq(consume(d,3,12),expected);eq(d.close(3),0);eq(s[2].closed,1);
+          // Explicit fail-closed lifecycle/limits; no renderer created until
+          // both the service name and client flags are complete.
+          eq(d.open(5,"/dev/null",2),-2);eq(d.open(5,"/dev/qemu_pipe",0),-22);eq(d.open(2,"/dev/qemu_pipe",2),-22);
+          eq(d.read(5,4).errno,9);eq(d.close(5),-9);eq(d.write(5,data),-9);
+          for(const bad of [Buffer.from("pipe:other\0"),Buffer.concat([handshake.subarray(0,-1),Buffer.from([1])]),Buffer.concat([handshake,Buffer.from([255,255,255,255,8,0,0,0])])]){
+            const {device:x}=fixture();eq(x.open(5,"/dev/qemu_pipe",2),5);eq(x.write(5,bad),-5);
+            eq(x.write(5,data),-5);eq(x.read(5,4).errno,5);eq(x.close(5),-5);eq(x.state(5),null);
+          }
+          for(let n=0;n<handshake.length;n++){
+            const {device:x,sessions:y}=fixture();eq(x.open(5,"/dev/qemu_pipe",2),5);eq(x.write(5,handshake.subarray(0,n)),n);
+            eq(y.length,0);eq(x.close(5),-5);eq(x.state(5),null);
+          }
+          const {device:x,sessions:y}=fixture();
+          eq(x.open(6,"/dev/qemu_pipe",2),6);eq(x.write(6,handshake),handshake.length);
+          eq(x.read(6,0).errno,0);eq(x.read(6,65537).errno,22);eq(x.read(6,4).errno,11);
+          eq(x.write(6,new Uint8Array(65537)),-22);eq(x.write(6,raw.subarray(0,7)),7);
+          eq(x.close(6),-5);eq(y[0].closed,1);
+          const result={assertions:checks,fragmentation,source:"actual v0 guest wire capture; unit oracle for query values, no real renderer in this test",independentSessions:"PASS",negativeLifecycle:"PASS"};
+          fs.writeFileSync("evidence/result.json",JSON.stringify(result,null,2));console.log(result);
+          JS
+          node evidence/test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l615-pipe-unit
+          path: evidence/
