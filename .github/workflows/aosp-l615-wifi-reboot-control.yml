@@ -349,7 +349,24 @@ jobs:
               kernel_control=kernel_probe('original')
               stage='unchanged-sdk-reboot'
               print('STAGE',stage,flush=True)
-              before_reboot_hash=adb('shell','sha256sum','/system/bin/hwservicemanager').split()[0]
+              # The SDK's hwservicemanager binary is not shell-readable. Read
+              # only its hash via userdebug adb root; restore unprivileged adb
+              # before reboot and service/kernel measurements. SELinux stays enforcing.
+              def original_manager_hash(label):
+                  assert adb('shell','getprop','ro.build.type')=='userdebug'
+                  assert adb('shell','getenforce')=='Enforcing'
+                  adb('root',timeout=60);adb('wait-for-device',timeout=90)
+                  try:
+                      assert adb('shell','id','-u')=='0' and adb('shell','getenforce')=='Enforcing'
+                      h=adb('shell','sha256sum','/system/bin/hwservicemanager').split()[0]
+                      assert re.fullmatch(r'[0-9a-f]{64}',h)
+                      assert h==pathlib.Path('manager/manager-sdk.sha256').read_text().split()[0]
+                      save(label+'-manager.sha256',h)
+                      return h
+                  finally:
+                      adb('unroot',timeout=60);adb('wait-for-device',timeout=90)
+                      assert adb('shell','id','-u')!='0' and adb('shell','getenforce')=='Enforcing'
+              before_reboot_hash=original_manager_hash('before-reboot')
               adb('reboot',timeout=30);time.sleep(15);start=time.monotonic()
               with (E/'unchanged-sdk-reboot-poll.txt').open('w') as log:
                   while time.monotonic()-start<1000:
@@ -363,7 +380,7 @@ jobs:
                       time.sleep(5)
                   else:raise RuntimeError('unchanged SDK reboot timed out')
               assert adb('shell','id','-u')!='0' and adb('shell','getenforce')=='Enforcing'
-              assert adb('shell','sha256sum','/system/bin/hwservicemanager').split()[0]==before_reboot_hash
+              assert original_manager_hash('after-reboot')==before_reboot_hash
               control=sampled_probe('unchanged-sdk-reboot',set(baseline['services']))
               report['results']['unchanged-sdk-reboot']=control
               report['stages']['unchanged-sdk-reboot']={'services':control['services'],'missing_services':sorted(set(baseline['services'])-set(control['services'])),'pass':control['pass'] and control['services']==baseline['services'],'manager_sha256':before_reboot_hash,'selinux':'Enforcing'}
