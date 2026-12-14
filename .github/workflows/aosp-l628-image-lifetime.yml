@@ -1,0 +1,30 @@
+name: AOSP L6.28 native image lifetime and synchronized WebGL2 copy boundaries
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l628-image-lifetime.yml','tools/aosp-runtime-l615/native-image-test.html','tools/aosp-runtime-l615/goldfish-resources.mjs']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify native image update, retained storage and rejection boundaries
+        run: |
+          set -euxo pipefail
+          mkdir evidence
+          cp tools/aosp-runtime-l615/{goldfish-resources.mjs,native-image-test.html} evidence/
+          python3 -m http.server 8765 --directory evidence > evidence/http.log 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          google-chrome --headless --no-sandbox --disable-dev-shm-usage --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --dump-dom --virtual-time-budget=15000 http://127.0.0.1:8765/native-image-test.html > evidence/result.html 2> evidence/chromium.log
+          cat evidence/result.html
+          grep -q '<title>PASS</title>' evidence/result.html
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l628-image-lifetime
+          path: evidence/
