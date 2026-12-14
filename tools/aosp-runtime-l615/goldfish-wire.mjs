@@ -44,6 +44,12 @@ const commands = new Map([
   // Source GLES2 indexed draw, texture upload and uniform subset.
   [2048, ["activeTexture",4,"u"]],
   [2054, ["bindTexture",8,"u"]],
+  [2058, ["blendFunc",8,"u"]],
+  [2086, ["disable",4,"u"]],
+  [2090, ["enable",4,"u"]],
+  [2144, ["scissor",16,"i"]],
+  [2159, ["uniform1f",8,"raw"]],
+  [2172, ["uniform4fv",-2,"raw"]],
   [2081, ["deleteTextures",-2,"raw"]],
   [2101, ["genTextures",8,"raw"]],
   [2124, ["getUniformLocation",-2,"raw"]],
@@ -194,11 +200,21 @@ export class GoldfishWireDecoder {
         require(payload>=36);
         const a=Array.from({length:8},(_,j)=>u(j*4)),n=u(32);
         const w=op===2153?a[3]:a[4],h=op===2153?a[4]:a[5];
-        require(a[0]===0x0de1&&a[1]===0&&a[6]===0x1908&&a[7]===0x1401&&w>0&&h>0&&w*h*4<=32768);
-        require(payload===36+n&&(n===w*h*4||(op===2153&&n===0)));
-        if(op===2153)require(a[2]===0x1908&&a[5]===0);
+        // Existing RGBA8 subset plus the single RGB565 protected
+        // texture initialized by the original Oreo GLES20RenderEngine.
+        const rgb565=op===2153&&a[2]===0x1907&&a[6]===0x1907&&a[7]===0x8363&&w===1&&h===1;
+        require(a[0]===0x0de1&&a[1]===0&&w>0&&h>0&&w*h*4<=32768&&(rgb565||(a[6]===0x1908&&a[7]===0x1401)));
+        require(payload===36+n&&(n===(rgb565?2:w*h*4)||(op===2153&&n===0)));
+        if(op===2153)require((rgb565||a[2]===0x1908)&&a[5]===0);
         else require(a[2]<=1024&&a[3]<=1024);
         this.#sink[name](...a,n?bytes(36,n):null);
+      }else if(op===2159){
+        this.#sink[name](i(0),v.getFloat32(12,true));
+      }else if(op===2172){
+        const count=u(4),n=u(8);require(count>=1&&count<=16&&n===16*count&&payload===12+n);
+        const values=new Float32Array(count*4);
+        for(let j=0;j<values.length;j++)values[j]=v.getFloat32(20+j*4,true);
+        this.#sink[name](i(0),values);
       }else if(op===2171){
         this.#sink[name](i(0),...Array.from({length:4},(_,j)=>v.getFloat32(12+j*4,true)));
       }else if(op===2177){

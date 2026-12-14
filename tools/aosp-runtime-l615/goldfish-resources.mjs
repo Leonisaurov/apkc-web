@@ -263,7 +263,20 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
       if(![0x0cf5,0x0d05].includes(p)||![1,2,4].includes(v))throw Error("unsupported pixel store alignment");
       glNow().pixelStorei(p,v);
     },
-    texImage2D(...args){glNow().texImage2D(...args)},
+    texImage2D(...args){
+      const [target,level,internal,w,h,border,format,type,bytes]=args;
+      if(type===0x8363){
+        if(internal!==0x1907||format!==0x1907||w!==1||h!==1||bytes&&bytes.length!==2)throw Error("unsupported packed RGB texture");
+        const packed=bytes?new Uint16Array([new DataView(bytes.buffer,bytes.byteOffset,2).getUint16(0,true)]):null;
+        glNow().texImage2D(target,level,internal,w,h,border,format,type,packed);
+      }else glNow().texImage2D(...args);
+    },
+    enable(cap){if(cap!==0x0be2&&cap!==0x0c11)throw Error("unsupported capability");glNow().enable(cap)},
+    disable(cap){if(cap!==0x0be2&&cap!==0x0c11)throw Error("unsupported capability");glNow().disable(cap)},
+    blendFunc(src,dst){glNow().blendFunc(src,dst)},
+    scissor(x,y,w,h){glNow().scissor(x,y,w,h)},
+    uniform1f(id,x){glNow().uniform1f(uniform(id),x)},
+    uniform4fv(id,v){glNow().uniform4fv(uniform(id),v)},
     texSubImage2D(...args){glNow().texSubImage2D(...args)},
     getUniformLocation(p,name){
       const g=glNow(),program=obj("programs",p),m=current.ctx.uniforms;
