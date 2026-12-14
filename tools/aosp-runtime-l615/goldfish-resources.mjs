@@ -2,7 +2,7 @@
 // Experimental single-config GLES2 backend. Each pipe owns its resources.
 // No context is created until an authentic rcCreateContext packet arrives.
 // WebGL has no cross-context sharing; reject it rather than fabricate success.
-export function createGoldfishResourceSession({createCanvas, present, config=0, maxDimension=1024, maxResources=8, diagnosticEGLVersion=null}={}) {
+export function createGoldfishResourceSession({createCanvas, present, config=0, maxDimension=1024, maxResources=8, diagnosticEGLVersion=null, diagnosticWindow=false}={}) {
   if(typeof createCanvas!=="function"||typeof present!=="function"||
      !Number.isInteger(maxDimension)||maxDimension<1||maxDimension>2048||
      !Number.isInteger(maxResources)||maxResources<1||maxResources>16) throw Error("invalid resource options");
@@ -15,7 +15,7 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
     [0x3025,0],[0x3026,0],[0x3027,0x3051],[0x3028,1],[0x3029,0],
     [0x302a,maxDimension],[0x302b,maxDimension*maxDimension],[0x302c,maxDimension],
     [0x302d,0],[0x302e,1],[0x302f,0x3038],[0x3031,0],[0x3032,0],
-    [0x3033,1],[0x3034,0x3038],[0x3035,0],[0x3036,0],[0x3037,0],
+    [0x3033,diagnosticWindow===true?5:1],[0x3034,0x3038],[0x3035,0],[0x3036,0],[0x3037,0],
     [0x3039,0],[0x303a,0],[0x303b,0],[0x303c,0],[0x303d,0],
     [0x303e,0],[0x303f,0x308e],[0x3040,4],[0x3042,0]
   ]);
@@ -257,6 +257,9 @@ export function createGoldfishResourceSession({createCanvas, present, config=0, 
       if(n>65536||![0x1401,0x1403].includes(t)||o>32768)throw Error("unsupported indexed draw");
       glNow().drawElements(m,n,t,o);
     },
+    finish(){glNow().finish()},
+    flush(){glNow().flush()},
+    finishRoundTrip(){glNow().finish();return 0},
     clearColor(...a){glNow().clearColor(...a)},
     clear(...a){glNow().clear(...a)},
     viewport(...a){glNow().viewport(...a)},
