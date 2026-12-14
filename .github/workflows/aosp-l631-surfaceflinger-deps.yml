@@ -64,6 +64,12 @@ jobs:
           run-id: 49289187268
           github-token: ${{ github.token }}
           path: framework
+      - uses: actions/download-artifact@v4
+        with:
+          name: l612-selinux-build
+          run-id: 49179452798
+          github-token: ${{ github.token }}
+          path: selinux-build
       - name: Validate Python build script before source acquisition
         run: python3 -m py_compile tools/aosp-runtime-l615/build-surfaceflinger-deps.py
       - name: Acquire original sources, build dependency candidates and inventory remaining modules

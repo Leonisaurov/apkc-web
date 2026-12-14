@@ -166,16 +166,36 @@ if ds_row['compiled']==ds_row['total']:
     ds_row['strict_link'],ds_row['sha256']=link('libdisplayservicehidl',ds_row['units'],ds_deps)
     if ds_row['strict_link']==0:shutil.copyfile(E/'libdisplayservicehidl/libdisplayservicehidl.so',extra/'libdisplayservicehidl.so')
 save()
-# Strict candidate link uses all original SurfaceFlinger objects, trace and
-# source-built static modules. The original VR static libutils/libbinder and
-# libselinux are supplied as verified profile DSOs for this lab link.
+# The raw SELinux symbols are intentionally hidden by the public DSO's
+# version script. PDX originally whole-links the static libselinux target.
+# Reuse the 42 authentic source-built objects from the certified L6.12 CI.
+sl=pathlib.Path('selinux-build').resolve();slr=json.loads((sl/'build-result.json').read_text())
+assert slr['source_commit']=='513d660a96626a5e00256986d7a45cff3044b70d'
+assert slr['link']==0 and slr['abi']==slr['functional']=='PASS'
+assert sha(sl/'libselinux.so')==sha(F/'libselinux.so')==slr['sha256']
+sl_sources=T/'selinux/libselinux'
+sl_objects=[];sl_manifest=[]
+assert len(slr['objects'])==42
+for row in slr['objects']:
+    src=sl_sources/row['source'];obj=sl/pathlib.Path(row['object']).name
+    assert row['exit']==0 and sha(src)==row['sha256'] and obj.is_file()
+    assert 'AArch64' in subprocess.check_output(['readelf','-h',obj],text=True)
+    sl_objects.append(obj);sl_manifest.append({'source':row['source'],'source_sha256':sha(src),'object':obj.name,'object_sha256':sha(obj)})
+sd=E/'libselinux-static';sd.mkdir();sl_archive=sd/'libselinux.a'
+assert run([cc.parent/'llvm-ar','rcs',sl_archive,*sl_objects],sd/'archive.log')==0
+report['selinux_static']={'artifact_run':49179452798,'compiled':42,'archive_sha256':sha(sl_archive),'source_objects':sl_manifest}
+save()
+# Strict candidate link uses the authentic original module object closure.
+# The original VR static libutils/libbinder are represented by the verified
+# shared providers in this experimental lab; SELinux is whole-linked as declared.
+
 report['surfaceflinger_link']='NOT_ATTEMPTED'
 if all(x.get('archive')==0 for x in [vk,*vr_rows]) and vl_row['strict_link']==0 and fmq['strict_link']==0:
     d=E/'libsurfaceflinger';d.mkdir()
-    sf_deps=list(dict.fromkeys(sf_report['primary_declared_shared_libs']+['libc++','libc','libm','libdl','libnativewindow','libselinux','android.hardware.graphics.common@1.0','android.hidl.base@1.0']))
+    sf_deps=list(dict.fromkeys(sf_report['primary_declared_shared_libs']+['libc++','libc','libm','libdl','libnativewindow','libcrypto','libpcre2','libpackagelistparser','android.hardware.graphics.common@1.0','android.hidl.base@1.0']))
     static=[extra/'trace.pb.o',E/'libvkjson/libvkjson.a',*[E/x['name']/(x['name']+'.a') for x in vr_rows]]
     shutil.copyfile(sf/'surfaceflinger-combined.o',d/'0.o')
-    report['surfaceflinger_link'],report['surfaceflinger_sha256']=link('libsurfaceflinger',[{'object':'0.o'}],sf_deps,['-Wl,--start-group',*static,'-Wl,--end-group'])
+    report['surfaceflinger_link'],report['surfaceflinger_sha256']=link('libsurfaceflinger',[{'object':'0.o'}],sf_deps,['-Wl,--start-group',*static,'-Wl,--whole-archive',sl_archive,'-Wl,--no-whole-archive,--end-group,--exclude-libs,libselinux.a'])
     report['surfaceflinger_link_deps']=sf_deps
     if report['surfaceflinger_link']==0:shutil.copyfile(d/'libsurfaceflinger.so',extra/'libsurfaceflinger.so')
 save()
