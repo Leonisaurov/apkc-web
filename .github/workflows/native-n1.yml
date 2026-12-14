@@ -557,11 +557,11 @@ jobs:
             env "${prefix}_ORACLE=$oracle" go -C apkc test -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-${tag,,}-native.log"
             env "${prefix}_ORACLE=$oracle" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-${tag,,}-wasm.log"
           done
-      - name: Independent QEMU oracle for saturating multiply-high and original WebP block
+      - name: Independent QEMU oracle for saturating multiply-high, halving and original WebP blocks
         run: |
           set -euo pipefail
           export APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk"
-          for spec in 'MUL_HIGH TestN156SaturatingMulHigh 60480' 'ORIGINAL_MUL_HIGH TestN156OriginalMulHigh 1024'; do
+          for spec in 'MUL_HIGH TestN156SaturatingMulHigh 60480' 'ORIGINAL_MUL_HIGH TestN156OriginalMulHigh 1024' 'HALVING TestN156Halving 139968' 'ORIGINAL_HALVING TestN156OriginalHalving 1024'; do
             read -r tag test size <<< "$spec"
             prefix="APKC_N156_${tag}"
             base="$RUNNER_TEMP/n156-${tag,,}"
@@ -604,6 +604,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p evidence/chromium "$RUNNER_TEMP/godot-browser"
+          # This one diagnostic uses a landscape display matching the original
+          # APK manifest. Keep the earlier Mesa baseline and other D20 tests intact.
+          cp apkc/preview.go "$RUNNER_TEMP/n156bf-preview.go"
+          cp apkc/previewinterprete.go "$RUNNER_TEMP/n156bf-previewinterprete.go"
+          trap 'cat "$RUNNER_TEMP/n156bf-preview.go" > apkc/preview.go; cat "$RUNNER_TEMP/n156bf-previewinterprete.go" > apkc/previewinterprete.go; rm -f apkc/preview_n14_browser_test.go' EXIT
+          python3 tools/nativeprofile/n156bf-landscape-lab.py apkc
+          python3 -m unittest discover -s tools/nativeprofile -p 'test_frame_history.py' -v 2>&1 | tee evidence/chromium/frame-history-test.log
+          sha256sum apkc/preview.go apkc/previewinterprete.go > evidence/chromium/landscape-companion.sha256
           cp tools/nativeprofile/n14-browser-godot_test.go.in apkc/preview_n14_browser_test.go
           gofmt -w apkc/preview_n14_browser_test.go
           GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -c -o "$RUNNER_TEMP/godot-browser/apkc.test.wasm" .

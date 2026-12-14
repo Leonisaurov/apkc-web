@@ -1,6 +1,7 @@
 """Run the original APK through the actual D20 + native ARM64 Go/WASM path.
 No screenshot unless a guest swap produces real RGBA pixels."""
-import base64, functools, http.server, json, pathlib, re, struct, sys, threading
+import functools, http.server, json, pathlib, re, sys, threading
+from frame_history import FrameHistory
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 root=pathlib.Path(sys.argv[1]).resolve()
 out=pathlib.Path(sys.argv[2]).resolve()
@@ -8,31 +9,18 @@ out.mkdir(parents=True,exist_ok=True)
 (root/'index.html').write_text("""<!doctype html><meta charset=utf-8><style>body{margin:0;background:#222}canvas{display:block}</style><script src="wasm_exec.js"></script><script>
 globalThis.n14PublishFrame=(w,h,rgba)=>{let c=document.querySelector('canvas');if(!c){c=document.createElement('canvas');document.body.append(c)}c.width=w;c.height=h;c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba),w,h),0,0)};
 globalThis.n14FrameHistory=[];
-globalThis.n14CaptureFrame=(w,h,rgba,sequence,sha256)=>{if(n14FrameHistory.length>=8)return;const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba),w,h),0,0);const f={width:w,height:h,sequence,sha256,png:c.toDataURL('image/png')};n14FrameHistory.push(f);console.info('N14-FRAME '+JSON.stringify(f))};
+globalThis.n14CaptureFrame=(w,h,rgba,sequence,sha256)=>{if(n14FrameHistory.some(f=>f.sha256===sha256||f.sequence===sequence))return;const c=document.createElement('canvas');c.width=w;c.height=h;c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba),w,h),0,0);const f={width:w,height:h,sequence,sha256,png:c.toDataURL('image/png')};n14FrameHistory.push(f);if(n14FrameHistory.length>32)n14FrameHistory.splice(8,1);console.info('N14-FRAME '+JSON.stringify(f))};
 (async()=>{const go=new Go();go.argv=['apkc.test','-test.v','-test.run=^TestN14OriginalGodotChromium$'];go.exit=code=>{window.n14Exit=code};const bytes=async path=>{const r=await fetch(path);if(!r.ok)throw Error(path+': '+r.status);return new Uint8Array(await r.arrayBuffer())};globalThis.n14OriginalAPK=await bytes('godot.apk');globalThis.n14SystemProfile=await bytes('profile.zip');const wasm=await WebAssembly.instantiateStreaming(fetch('apkc.test.wasm'),go.importObject);await go.run(wasm.instance)})().catch(e=>{console.error(String(e));window.n14Exit=255});
 </script>""")
 server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=root))
 threading.Thread(target=server.serve_forever,daemon=True).start()
 logs=[]
-frames=[]
-seen=set()
+history=FrameHistory(out)
+frames=history.frames
 
 def save_frame(frame):
- # Persist each presentation immediately: WASM may never return to JS after
- # a later guest failure or a long-running instruction loop.
- png=frame['png'];assert png.startswith('data:image/png;base64,')
- raw=base64.b64decode(png.split(',',1)[1],validate=True)
- assert raw[:8]==b'\x89PNG\r\n\x1a\n' and raw[12:16]==b'IHDR'
- assert struct.unpack('>II',raw[16:24])==(frame['width'],frame['height'])
- assert re.fullmatch(r'[0-9a-f]{64}',frame['sha256'])
- assert isinstance(frame['sequence'],int) and frame['sequence']>0
- if frame['sha256'] in seen:return
- assert len(frames)<8
- name=f'guest-frame-{len(frames)+1:02d}.png'
- (out/name).write_bytes(raw)
- frames.append({k:v for k,v in frame.items() if k!='png'}|{'path':name})
- seen.add(frame['sha256'])
- (out/'frames.json').write_text(json.dumps(frames,indent=2)+'\n')
+ # Persist immediately: WASM may not return after a later guest failure.
+ return history.save(frame)
 
 def on_console(msg):
  line=msg.text
@@ -71,8 +59,11 @@ try:
    result['renderThreadFailure']=failures[-1] if failures else None
    result['firstFrameGateMet']=result.get('frame') is True and result.get('frameNonuniform') is True
    result['capturedFrames']=frames
+   result['distinctCapturedFrames']=len(frames)
+   result['capturePolicy']='first 8 and latest 24 distinct sampled presentations; actual sequence numbers'
+   result['frameCaptureErrors']=[line for line in logs if line.startswith('FRAME CAPTURE ERROR ')]
    result['nativeStepsReturnedTrue']=sum(bool(re.search(r'JNI-TRACE org/godotengine/godot/GodotLib\.step\(\)Z returned steps=[0-9]+ boolean=true$',line)) for line in logs)
-   result['continuedFrameGateMet']=bool(report is not None and code==0 and not timed_out and not failures and len(frames)>=2 and result['nativeStepsReturnedTrue']>=3)
+   result['continuedFrameGateMet']=bool(report is not None and code==0 and not timed_out and not failures and not result['frameCaptureErrors'] and len(frames)>=2 and result['nativeStepsReturnedTrue']>=3)
    for prefix,key in [('JNI-HEAP ','heapSummary'),('JNI-ASSET ','assetSummary'),('JNI-PROGRESS ','lastProgress')]:
     records=[line for line in logs if line.startswith(prefix)]
     result[key]=records[-1] if records else None

@@ -30,25 +30,31 @@ func TestN14OriginalGodotChromium(t *testing.T) {
     defer func(){data,_:=json.Marshal(report);js.Global().Set("n14Report",string(data));t.Log("N14-GODOT-BROWSER",string(data))}()
     // Observe accepted presentations at their source rather than relying on
     // the last surviving surface. Bound history and never count duplicate pixels.
-    seen:=map[string]bool{}
+    lastHash:=""
+    emitted:=0
     presentations:=0
     capture:=func(st nativearm64.SurfaceState, rgba []byte){
         presentations++
         report["presentationsObserved"]=presentations
-        if len(seen)>=8||!st.Attached||len(rgba)!=st.Width*st.Height*4{return}
+        if !st.Attached||len(rgba)!=st.Width*st.Height*4{return}
+        // Capture all changes for the first 64 presentations; thereafter
+        // sample every eighth presentation to keep the diagnostic bounded.
+        if presentations>64&&presentations%8!=0{return}
         nonuniform:=false
         for i:=4;i<len(rgba);i+=4{if rgba[i]!=rgba[0]||rgba[i+1]!=rgba[1]||rgba[i+2]!=rgba[2]||rgba[i+3]!=rgba[3]{nonuniform=true;break}}
         if !nonuniform{return}
         hash:=fmt.Sprintf("%x",sha256.Sum256(rgba))
-        if seen[hash]{return};seen[hash]=true
+        if hash==lastHash{return};lastHash=hash
         pixels:=js.Global().Get("Uint8Array").New(len(rgba));js.CopyBytesToJS(pixels,rgba)
         js.Global().Get("n14CaptureFrame").Invoke(st.Width,st.Height,pixels,int(st.Sequence),hash)
-        report["distinctCapturedFrames"]=len(seen)
+        emitted++
+        report["captureCandidates"]=emitted
     }
     model,e:=modeloVistaDeAPKConOpciones(apk,opcionesPreview{perfilSistemaBytesN14:profile,frameObserverN156:capture})
     if e!=nil{report["error"]=e.Error();t.Fatal(e)}
     report["activity"]=model.Actividad
     report["nodes"]=model.Nodos
+    report["displayProfile"]=fmt.Sprintf("%dx%d mdpi laboratory",model.Pantalla.Ancho,model.Pantalla.Alto)
     data,_:=json.Marshal(model);js.Global().Set("n14Model",string(data))
     if model.Ejecucion==nil||model.Ejecucion.maquina==nil{t.Fatal("no original DEX execution")}
     m:=model.Ejecucion.maquina
