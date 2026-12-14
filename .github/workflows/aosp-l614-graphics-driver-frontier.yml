@@ -52,6 +52,40 @@ jobs:
           PY
             if [ -s "$T/vendor.img" ];then
               if [[ $(od -An -tx4 -N4 "$T/vendor.img" | tr -d ' ') == ed26ff3a ]];then simg2img "$T/vendor.img" "$T/vendor.raw";else mv "$T/vendor.img" "$T/vendor.raw";fi
+              # The reference vendor.img can itself be a GPT disk. Apply the
+              # same CRC, bounds and ext4 validation as acquire-api26.sh.
+              python3 - <<'PY'
+          import pathlib,os,struct,zlib
+          T=pathlib.Path(os.environ['T']);p=T/'vendor.raw';size=p.stat().st_size
+          with p.open('rb') as f:
+              f.seek(512);h=f.read(512)
+              if h[:8]==b'EFI PART':
+                  hs=struct.unpack_from('<I',h,12)[0];assert 92<=hs<=512
+                  hc=struct.unpack_from('<I',h,16)[0];b=bytearray(h[:hs]);b[16:20]=bytes(4);assert zlib.crc32(b)==hc
+                  lba,count,esz,crc=struct.unpack_from('<QIII',h,72)
+                  assert 0<count<=4096 and 128<=esz<=4096 and lba*512+count*esz<=size
+                  f.seek(lba*512);entries=f.read(count*esz);assert zlib.crc32(entries)==crc
+                  ext=[]
+                  for i in range(count):
+                      e=entries[i*esz:(i+1)*esz]
+                      if not any(e[:16]):continue
+                      start,end=struct.unpack_from('<QQ',e,32);name=e[56:128].decode('utf-16le').rstrip('\0')
+                      assert 0<start<=end and (end+1)*512<=size
+                      f.seek(start*512+1080);valid=f.read(2)==b'\x53\xef'
+                      print('vendor GPT partition',name,start,end,'ext4',valid)
+                      if valid:ext.append((name,start,end))
+                  choices=[x for x in ext if x[0].lower() in ('vendor','vendor_a','vendor_b')] or ext
+                  assert len(choices)==1,choices
+                  _,start,end=choices[0];n=(end-start+1)*512;assert 0<n<=8<<30
+                  f.seek(start*512)
+                  with (T/'vendor.ext4').open('wb') as out:
+                      while n:
+                          data=f.read(min(n,1<<20));assert data;out.write(data);n-=len(data)
+              else:
+                  f.seek(1080);assert f.read(2)==b'\x53\xef'
+          if (T/'vendor.ext4').exists():(T/'vendor.ext4').replace(p)
+          PY
+              debugfs -R "ls -l /" "$T/vendor.raw" >> "$T/vendor-extract.log" 2>&1
               debugfs -R "rdump /lib64 $T/vendor" "$T/vendor.raw" >> "$T/vendor-extract.log" 2>&1 || true
             fi
           fi
