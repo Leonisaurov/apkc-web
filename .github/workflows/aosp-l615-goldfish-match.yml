@@ -220,6 +220,13 @@ jobs:
               logical=re.sub(r'\\\n',' ',mk)
               match=re.search(r'(?m)^(?:commonSources|LOCAL_SRC_FILES)\s*:=\s*([^\n]+)',logical)
               src=match.group(1).split()
+              if name=='libOpenglCodecCommon':
+                  # The guest branch of the historical make recipe adds real
+                  # DMA support. The host-only qemu_pipe_host implementation
+                  # is not part of the Android guest library.
+                  guest=re.search(r'(?ms)^else\s*\n\s*commonSources\s*\+=\s*\\\s*\n\s*(goldfish_dma\.cpp)\b',mk)
+                  assert guest and guest.group(1) not in src
+                  src.append(guest.group(1))
               assert src and all((root/f).is_file() for f in src) and len(set(src))==len(src),(name,src)
               count=len(src)
               r={'sources':src,'objects':[],'link':'NOT_TESTED'};rows[name]=r;save()
