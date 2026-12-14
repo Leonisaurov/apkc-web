@@ -16,8 +16,8 @@ func (c *CPU) execSIMDFP(w uint32, op string, rd, rn, rm int) (bool, error) {
 	if handled, err := c.execSIMDFABD(w, rd, rn, rm); handled {
 		return true, err
 	}
-	// Fixed-direction FRINT vector encodings (FPCR default, no FPSR flags).
-	// These are not the scalar FP-to-GPR conversion or FRINTI/X forms.
+	// FRINT vector encodings (FPCR default, no FPSR flags).
+	// FRINTI/X follow nearest-even in the currently modeled FPCR.
 	round := ""
 	switch w & 0xbfbffc00 {
 	case 0x0e218800:
@@ -30,6 +30,8 @@ func (c *CPU) execSIMDFP(w uint32, op string, rd, rn, rm int) (bool, error) {
 		round = "Z"
 	case 0x2e218800:
 		round = "A"
+	case 0x2ea19800, 0x2e219800:
+		round = "N"
 	}
 	if round != "" {
 		width, size := 4, 8

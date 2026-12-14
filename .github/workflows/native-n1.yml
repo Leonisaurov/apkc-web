@@ -387,6 +387,15 @@ jobs:
           test "$(wc -c < evidence/qemu-n156-fcompare.bin)" = 24000
           APKC_N156_FCOMPARE_ORACLE="$PWD/evidence/qemu-n156-fcompare.bin" go -C apkc test -count=1 -v -run '^TestN156SIMDFCompare$' ./nativearm64 | tee evidence/n156-fcompare-native.log
           APKC_N156_FCOMPARE_ORACLE="$PWD/evidence/qemu-n156-fcompare.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156SIMDFCompare$' ./nativearm64 | tee evidence/n156-fcompare-wasm.log
+      - name: Independent QEMU oracle for FRINTI and FRINTX result registers
+        run: |
+          set -euo pipefail
+          APKC_N156_FRINT_CURRENT_ASM="$RUNNER_TEMP/n156-frint-current.S" go -C apkc test -count=1 -run '^TestN156FRINTCurrent$' ./nativearm64
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-frint-current" "$RUNNER_TEMP/n156-frint-current.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-frint-current" > evidence/qemu-n156-frint-current.bin
+          test "$(wc -c < evidence/qemu-n156-frint-current.bin)" = 5440
+          APKC_N156_FRINT_CURRENT_ORACLE="$PWD/evidence/qemu-n156-frint-current.bin" go -C apkc test -count=1 -v -run '^TestN156FRINTCurrent$' ./nativearm64 | tee evidence/n156-frint-current-native.log
+          APKC_N156_FRINT_CURRENT_ORACLE="$PWD/evidence/qemu-n156-frint-current.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156FRINTCurrent$' ./nativearm64 | tee evidence/n156-frint-current-wasm.log
       - name: Diagnostic real service linkage (does not assert service functions)
         run: |
           set -o pipefail

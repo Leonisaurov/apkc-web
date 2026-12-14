@@ -2196,7 +2196,8 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 	if w&(1<<22) != 0 {
 		fpBytes = 8
 	}
-	// Scalar unary operations. Fixed rounding directions are independent of FPCR.
+	// Scalar unary operations. FRINTI/X use the currently modeled default FPCR.
+	// FPSR exception flags (including FRINTX inexact) are not modeled.
 	// Do not accept SIMD/half-precision encodings through this scalar implementation.
 	if w&0xff200000 == 0x1e200000 && (w>>22)&3 < 2 {
 		raw := readV(rn, fpBytes)
@@ -2210,7 +2211,7 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 			}
 			writeV(rd, fpBytes, raw)
 			return true, nil
-		case "FRINTN", "FRINTP", "FRINTM", "FRINTZ", "FRINTA":
+		case "FRINTN", "FRINTP", "FRINTM", "FRINTZ", "FRINTA", "FRINTI", "FRINTX":
 			var value float64
 			if fpBytes == 4 {
 				value = float64(math.Float32frombits(uint32(raw)))
@@ -2227,7 +2228,7 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 				return true, nil
 			}
 			switch op {
-			case "FRINTN":
+			case "FRINTN", "FRINTI", "FRINTX":
 				value = math.RoundToEven(value)
 			case "FRINTP":
 				value = math.Ceil(value)
