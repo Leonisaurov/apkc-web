@@ -56,11 +56,20 @@ jobs:
               actual[strcspn(actual,"\n")]=0;REQUIRE(!strcmp(c,actual));
               printf("kernel-enforcing=1 policy=%d context=%s\n",policy,c);
               freecon(p);freecon(c);
-              REQUIRE(getfilecon("/system/bin/hwservicemanager",&f)>=0 && f);
-              memset(actual,0,sizeof(actual));
-              ssize_t n=getxattr("/system/bin/hwservicemanager","security.selinux",actual,sizeof(actual)-1);
-              REQUIRE(n>0 && !strcmp(f,actual));printf("kernel-file-context=%s\n",f);freecon(f);
-              errno=0;REQUIRE(getfilecon("/system/apkc-nonexistent-613",&f)<0 && errno==ENOENT);
+              /* Unprivileged shell cannot necessarily read labels of protected
+                 files. Compare the real libselinux result with the kernel's
+                 getxattr, without changing policy or requesting extra rights. */
+              const char *targets[]={"/data/local/tmp/apkc-l610-manager/kernel-probe","/system/bin/hwservicemanager"};
+              int accessible=0;
+              for(int i=0;i<2;i++){
+                  f=NULL;errno=0;int rc=getfilecon(targets[i],&f);int saved=errno;
+                  memset(actual,0,sizeof(actual));errno=0;
+                  ssize_t n=getxattr(targets[i],"security.selinux",actual,sizeof(actual)-1);int kernel_errno=errno;
+                  if(rc>=0){REQUIRE(f && n>0 && !strcmp(f,actual));printf("file-context[%d]=%s\n",i,f);freecon(f);accessible++;}
+                  else {REQUIRE(n<0 && saved==kernel_errno && (saved==EACCES||saved==EPERM));printf("file-context[%d]=denied errno=%d\n",i,saved);}
+              }
+              REQUIRE(accessible>=1);
+              errno=0;REQUIRE(getfilecon("/data/local/tmp/apkc-l610-manager/nonexistent-613",&f)<0 && errno==ENOENT);
               puts("kernel-selinux=PASS");
               provider="/system/lib64/libnetd_client.so";
               h=dlopen(provider,RTLD_NOW|RTLD_LOCAL);REQUIRE(h);
