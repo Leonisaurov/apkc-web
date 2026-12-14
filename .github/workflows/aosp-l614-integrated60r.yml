@@ -1,0 +1,292 @@
+name: AOSP L6.14 repaired libutils full 60 library native differential
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l614-integrated60r.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  profile:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l610-runtime-candidate
+          run-id: 49153539367
+          github-token: ${{ github.token }}
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          name: l611-hidl-utils-build
+          run-id: 49170420591
+          github-token: ${{ github.token }}
+          path: utils
+      - uses: actions/download-artifact@v4
+        with:
+          name: l612-tinyxml2-build
+          run-id: 49171410129
+          github-token: ${{ github.token }}
+          path: xml
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49084253372
+          github-token: ${{ github.token }}
+          path: general
+      - uses: actions/download-artifact@v4
+        with:
+          name: l69-gui-abi
+          run-id: 49078625727
+          github-token: ${{ github.token }}
+          path: exact
+      - uses: actions/download-artifact@v4
+        with:
+          name: l612-crypto-build
+          run-id: 49172224713
+          github-token: ${{ github.token }}
+          path: crypto
+      - uses: actions/download-artifact@v4
+        with:
+          name: l612-crypto-runtime
+          run-id: 49172615306
+          github-token: ${{ github.token }}
+          path: crypto-runtime
+      - name: Require successful exact VINTF prerequisite
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euxo pipefail
+          test "$(gh api repos/Leonisaurov/apkc-web/actions/runs/49181506922 --jq .head_sha)" = df02af5f942a46e55a81c41a1a077c0f54ebdda3
+          timeout 1200 gh run watch 49181506922 --repo Leonisaurov/apkc-web --interval 10 --exit-status
+          test "$(gh api repos/Leonisaurov/apkc-web/actions/runs/49181506922 --jq .conclusion)" = success
+      - uses: actions/download-artifact@v4
+        with:
+          name: l612-pcre2-build
+          run-id: 49178549864
+          github-token: ${{ github.token }}
+          path: pcre
+      - uses: actions/download-artifact@v4
+        with:
+          name: l612-selinux-build
+          run-id: 49179452798
+          github-token: ${{ github.token }}
+          path: selinux
+      - uses: actions/download-artifact@v4
+        with:
+          name: l613-vintf-closed
+          run-id: 49181506922
+          github-token: ${{ github.token }}
+          path: vintf
+      - uses: actions/download-artifact@v4
+        with:
+          name: l613-netd-client-build
+          run-id: 49182329619
+          github-token: ${{ github.token }}
+          path: netd
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-vector-release
+          run-id: 49186148480
+          github-token: ${{ github.token }}
+          path: vector
+      - name: Verify and assemble exact 60 libraries and eleven real probes
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence profile
+          test "$(uname -m)" = aarch64
+          uname -a > evidence/host.txt
+          (cd old; sha256sum -c SHA256SUMS)
+          cp old/system/lib64/*.so profile/
+          cp utils/libhidl-gen-utils.so xml/libtinyxml2.so profile/
+          cp exact/historical-no-inline-exact/bufferqueue-native/libgui/bufferqueue-probe queue-probe
+          cp general/hidl-media/android.hidl.manager@1.0/probe manager-probe
+          cp general/l6-build/libhwbinder/probe hwparcel-probe
+          cp utils/fqname-probe xml/xml-probe crypto-runtime/crypto-probe .
+          cp crypto/libcrypto.so pcre/libpcre2.so selinux/libselinux.so vintf/libvintf.so profile/
+          cp pcre/pcre-probe selinux/selinux-probe vintf/vintf-probe netd/netd-probe .
+          cp netd/libnetd_client.so profile/
+          cp netd/build-result.json evidence/netd-build-result.json
+          cp selinux/file_contexts selinux/invalid_contexts .
+          cp pcre/build-result.json evidence/pcre-build-result.json
+          cp selinux/build-result.json evidence/selinux-build-result.json
+          cp vintf/build-result.json evidence/vintf-build-result.json
+          cp vintf/source-closure.json evidence/vintf-source-closure.json
+          cp crypto-runtime/runtime-result.json evidence/crypto-independent-result.json
+          cp crypto-runtime/crypto-probe.c evidence/crypto-probe.c
+          python3 - <<'PY'
+          import pathlib,json,hashlib,subprocess,re
+          p=pathlib.Path('profile');e=pathlib.Path('evidence')
+          sha=lambda f:hashlib.sha256(f.read_bytes()).hexdigest()
+          m=json.loads(pathlib.Path('old/provenance/profile-manifest.json').read_text())
+          for d,n,h in [('utils','libhidl-gen-utils.so','5fd5b55447588c31740988fd8ff37b8feff69360e87225f9e6fd6a3170577714'),('xml','libtinyxml2.so','d3cb44bd8d43a636dcad64677bd45f9b861f487527136e5189a0a6556ccc9594')]:
+              r=json.loads(pathlib.Path(d,'build-result.json').read_text());assert r['abi']==r['functional']=='PASS' and sha(p/n)==h==r['sha256']
+              m['libraries'][n]={'sha256':h,'needed':r['candidate_needed'],'origin':d}
+          c=json.loads(pathlib.Path('crypto/build-result.json').read_text())
+          v=json.loads(pathlib.Path('crypto-runtime/runtime-result.json').read_text())
+          h='699b3146a7a0d88337ce4c76cdf3dc9c3466ac568420740f802a30b425769ba5'
+          assert c['abi']=='PASS' and c['sdk_exports']==c['candidate_exports']==2089 and not c['missing'] and not c['extra']
+          assert c['sdk_needed']==c['candidate_needed']==['libc.so','libm.so','libdl.so']
+          assert v['pass'] and v['candidate_sha256']==sha(p/'libcrypto.so')==h
+          assert all(x['exit']==0 and x['oracle_match'] and x['provider'] and x['division_provider'] for x in v['results'].values())
+          m['libraries']['libcrypto.so']={'sha256':h,'needed':c['candidate_needed'],'origin':'49172224713 build; 49172615306 independent certification'}
+          for d,n,h,count,runid in [('pcre','libpcre2.so','ecc0836c470d98d1411c22782582b297e246847b82b9e0a928ca87764a64c9bb',91,49178549864),('selinux','libselinux.so','1a24e3dd9feaa90b676452bb0c9ff7d0fc5e15ff79100c09007a3bb84210258d',35,49179452798),('vintf','libvintf.so',None,327,49181506922)]:
+              r=json.loads(pathlib.Path(d,'build-result.json').read_text())
+              assert r['abi']==r['functional']=='PASS' and r['sdk_exports']==r['candidate_exports']==count and not r['missing'] and not r['extra']
+              assert sha(p/n)==r['sha256'] and (h is None or h==r['sha256'])
+              if d=='vintf':assert not r['sdk_frontier'] and r['transitive_providers_verified'] and r['source_commit']=='9bbf288ab95ced1328d7b09c537e0b8e42b7882c'
+              m['libraries'][n]={'sha256':r['sha256'],'needed':r['candidate_needed'],'origin':str(runid)}
+          n='libnetd_client.so'
+          r=json.loads(pathlib.Path('netd/build-result.json').read_text())
+          assert r['abi']==r['functional']=='PASS' and r['sdk_exports']==r['candidate_exports']==19 and not r['missing'] and not r['extra'] and not r['changed_definitions']
+          assert r['source_commit']=='547a49f6f911d3ca486e66e8b89c52165050c5da' and r['providers_verified'] and r['exits']=={'original':0,'candidate':0}
+          assert sha(p/n)==r['sha256']=='384755196feffbc8f4f55315380b39c67e3d4dc7557a3ad8dc56630e4e9cfded'
+          m['libraries'][n]={'sha256':r['sha256'],'needed':r['candidate_needed'],'origin':'49182329619'}
+          n='libutils.so'
+          r=json.loads(pathlib.Path('vector/build-result.json').read_text())
+          v=json.loads(pathlib.Path('vector/runtime-result.json').read_text())
+          assert r['link']==0 and not r['sdk_missing'] and not r['old_missing_after'] and r['candidate_needed']==r['sdk_needed'] and not r['new_assertion_string']
+          assert v['original']['empty']['exit']==v['repaired']['empty']['exit']==0 and v['previous']['empty']['abort']
+          assert all(x['valid']['exit']==0 for x in v.values())
+          f=pathlib.Path('vector/libutils.so')
+          assert sha(f)==r['sha256']=='4927231198f98219ffc8472759f1e96f1a760c36a096f17cb2ab37fecd6701cc'
+          previous=m['libraries'][n].copy()
+          assert sha(p/n)==previous['sha256']
+          (p/n).write_bytes(f.read_bytes())
+          m['libraries'][n]={'sha256':r['sha256'],'needed':r['candidate_needed'],'origin':'49186148480','replaces':previous}
+          (e/'libutils-repair.json').write_text(json.dumps({'build':r,'runtime':v},indent=2))
+          assert len(m['libraries'])==60 and {f.name for f in p.glob('*.so')}==set(m['libraries'])
+          for f in p.glob('*.so'):
+              assert sha(f)==m['libraries'][f.name]['sha256']
+              x=subprocess.check_output(['readelf','-h','-dW',str(f)],text=True)
+              assert 'AArch64' in x and re.findall(r'\(SONAME\).*?\[(.*?)\]',x)==[f.name]
+              deps=re.findall(r'\(NEEDED\).*?\[(.*?)\]',x)
+              assert deps==m['libraries'][f.name]['needed'] and not set(deps)-set(m['libraries']),f
+          v=json.loads(pathlib.Path('vintf/source-closure.json').read_text())
+          assert all(m['libraries'][n]['sha256']==r['sha256'] and m['libraries'][n]['needed']==r['needed'] for n,r in v.items() if n!='libutils.so')
+          if 'libutils.so' in v:
+              assert previous['sha256']==v['libutils.so']['sha256'] and previous['needed']==v['libutils.so']['needed']
+          m['classification']='60 source libraries, source linker; libutils release repair; native local differential only'
+          (e/'profile-manifest.json').write_text(json.dumps(m,indent=2))
+          (e/'probe-hashes.json').write_text(json.dumps({n:sha(pathlib.Path(n)) for n in ['queue-probe','manager-probe','hwparcel-probe','fqname-probe','xml-probe','crypto-probe','pcre-probe','selinux-probe','vintf-probe','netd-probe','file_contexts','invalid_contexts']},indent=2))
+          PY
+      - name: Real native ARM64 chroot differential (local GUI, HIDL descriptor, HW Parcel)
+        run: |
+          set -euxo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils strace
+          SDK="$RUNNER_TEMP/api26"
+          bash tools/nativeprofile/acquire-api26.sh "$SDK" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$SDK/source.sha256"
+          cp "$SDK/source.sha256" evidence/
+          BASE=$(mktemp -d)
+          cleanup() {
+            set +e
+            for p in original candidate; do
+              sudo umount "$BASE/$p/proc" 2>/dev/null
+            done
+            sudo rm -rf "$BASE"
+          }
+          trap cleanup EXIT
+          for p in original candidate; do
+            R="$BASE/$p"
+            mkdir -p "$R/system/lib64" "$R/system/bin" "$R/dev" "$R/proc" "$R/data/local/tmp"
+            if [ "$p" = original ]; then
+              cp -L "$SDK"/extracted/lib64/*.so "$R/system/lib64/"
+              debugfs -R "dump /bin/linker64 $R/system/bin/linker64" "$SDK/system.raw.img" >> evidence/sdk-linker.log 2>&1
+              if ! test -s "$R/system/bin/linker64"; then
+                debugfs -R "dump /system/bin/linker64 $R/system/bin/linker64" "$SDK/system.raw.img" >> evidence/sdk-linker.log 2>&1
+              fi
+            else
+              cp profile/*.so "$R/system/lib64/"
+              cp old/system/bin/linker64 "$R/system/bin/linker64"
+            fi
+            chmod +x "$R/system/bin/linker64"
+            for probe in queue-probe manager-probe hwparcel-probe fqname-probe xml-probe crypto-probe pcre-probe selinux-probe vintf-probe netd-probe; do
+              cp "$probe" "$R/$probe"
+              chmod +x "$R/$probe"
+            done
+            cp file_contexts invalid_contexts "$R/"
+            sudo mknod -m 666 "$R/dev/null" c 1 3
+            sudo mknod -m 666 "$R/dev/zero" c 1 5
+            sudo mknod -m 666 "$R/dev/urandom" c 1 9
+            sudo mount -t proc proc "$R/proc"
+            (cd "$R/system/lib64"; sha256sum *.so) > "evidence/$p-libraries.sha256"
+            run_probe() {
+              name="$1"; shift
+              set +e
+              sudo timeout 30 strace -f -o "evidence/$p-$name.strace" -e trace=openat,ioctl,mmap,exit_group chroot "$R" "$@" >"evidence/$p-$name.stdout" 2>"evidence/$p-$name.stderr"
+              rc=$?
+              set -e
+              echo "$rc" >"evidence/$p-$name.exit"
+            }
+            run_probe load /queue-probe /system/lib64/libgui.so load
+            run_probe queue /queue-probe /system/lib64/libgui.so queue
+            run_probe manager /manager-probe /system/lib64/
+            run_probe hwparcel /hwparcel-probe
+            run_probe fqname /fqname-probe /system/lib64/libhidl-gen-utils.so
+            run_probe xml /xml-probe /system/lib64/libtinyxml2.so
+            run_probe crypto /crypto-probe /system/lib64/libcrypto.so
+            run_probe pcre /pcre-probe /system/lib64/libpcre2.so
+            run_probe selinux /selinux-probe /system/lib64/libselinux.so /file_contexts /missing_contexts /invalid_contexts
+            run_probe vintf /vintf-probe /system/lib64/libvintf.so
+            run_probe netd /netd-probe /system/lib64/libnetd_client.so
+            sudo umount "$R/proc"
+          done
+          python3 - <<'PY'
+          import pathlib,json,hashlib,hmac
+          e=pathlib.Path('evidence'); rows={}
+          for n in ('load','queue','manager','hwparcel','fqname','xml','crypto','pcre','selinux','vintf','netd'):
+              row={p:{'exit':int((e/f'{p}-{n}.exit').read_text()),
+                       'stdout':(e/f'{p}-{n}.stdout').read_text(),
+                       'stderr':(e/f'{p}-{n}.stderr').read_text()} for p in ('original','candidate')}
+              row['pass']=row['original']['exit']==row['candidate']['exit']==0 and row['original']['stdout']==row['candidate']['stdout']
+              if n in ('load','queue'):
+                  row['pass'] &= all('provider=/system/lib64/libgui.so' in row[p]['stderr'] for p in ('original','candidate'))
+              elif n=='manager':
+                  row['pass'] &= all('provider=/system/lib64/android.hidl.manager@1.0.so' in row[p]['stderr'] for p in ('original','candidate'))
+              elif n=='fqname':
+                  row['pass'] &= all('provider=/system/lib64/libhidl-gen-utils.so' in row[p]['stderr'] and 'FQNAME_PASS' in row[p]['stdout'] for p in ('original','candidate'))
+              elif n=='xml':
+                  row['pass'] &= all('provider=/system/lib64/libtinyxml2.so' in row[p]['stderr'] and 'XML_PASS' in row[p]['stdout'] for p in ('original','candidate'))
+              elif n=='crypto':
+                  num=(0x123456789abcdef0<<64)|0xfedcba9876543210
+                  den=(0x1234<<64)|0x56789abcdef01234
+                  expected=hashlib.sha256(b'abc').hexdigest()+'\n'+hmac.new(b'key',b'The quick brown fox jumps over the lazy dog',hashlib.sha256).hexdigest()+f'\n{num//den:032x}\n{num%den:032x}\n'
+                  row['pass'] &= all(row[p]['stdout']==expected and 'provider=/system/lib64/libcrypto.so' in row[p]['stderr'].splitlines() and 'division-provider=/system/lib64/libcrypto.so' in row[p]['stderr'].splitlines() for p in ('original','candidate'))
+              elif n=='pcre':
+                  row['pass'] &= all('PCRE2_PASS' in row[p]['stdout'] and 'provider=/system/lib64/libpcre2.so' in row[p]['stderr'] for p in ('original','candidate'))
+              elif n=='selinux':
+                  pairs={'provider':'libselinux.so','pcre2_compile_8-provider':'libpcre2.so','SHA1-provider':'libcrypto.so','packagelist_parse-provider':'libpackagelistparser.so'}
+                  row['pass'] &= all('SELINUX_LOCAL_PASS' in row[p]['stdout'] and all(k+'=/system/lib64/'+v in row[p]['stderr'] for k,v in pairs.items()) for p in ('original','candidate'))
+              elif n=='vintf':
+                  row['pass'] &= all('VINTF_PASS' in row[p]['stdout'] and 'provider=/system/lib64/libvintf.so' in row[p]['stderr'] and all(v+'-provider=/system/lib64/'+v in row[p]['stderr'] for v in ('libselinux.so','libpcre2.so','libcrypto.so','libtinyxml2.so')) for p in ('original','candidate'))
+              elif n=='netd':
+                  row['pass'] &= all('NETD_CLIENT_LOCAL_PASS' in row[p]['stdout'] and 'provider=/system/lib64/libnetd_client.so' in row[p]['stderr'] for p in ('original','candidate'))
+                  # Confirm the actual DSO was opened, not a simulated provider.
+                  row['pass'] &= all('/system/lib64/libnetd_client.so' in (e/f'{p}-netd.strace').read_text() for p in ('original','candidate'))
+              rows[n]=row
+          (e/'runtime-result.json').write_text(json.dumps({'local_tests':rows,'remote_hidl':'NOT_TESTED','surfaceflinger':'NOT_TESTED','gralloc':'NOT_TESTED','render':'NOT_TESTED'},indent=2))
+          print(json.dumps(rows,indent=2));assert len(rows)==11 and all(r['pass'] for r in rows.values()),rows
+          PY
+      - name: Assemble certified candidate payload
+        run: |
+          set -euxo pipefail
+          mkdir -p payload/system/lib64 payload/system/bin payload/provenance
+          cp profile/*.so payload/system/lib64/
+          cp old/system/bin/linker64 payload/system/bin/
+          cp evidence/profile-manifest.json evidence/runtime-result.json evidence/probe-hashes.json evidence/libutils-repair.json payload/provenance/
+          (cd payload; find system provenance -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS; sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: l614-integrated60r-payload
+          path: payload/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l614-integrated60r-evidence
+          path: evidence/
