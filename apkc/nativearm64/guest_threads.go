@@ -32,6 +32,65 @@ type guestMutex struct {
 	kind, depth uint32
 }
 
+// Bionic API26 encodes the idle mutex type in the first uint16 of
+// pthread_mutex_t. Keep only acquired mutexes in the bounded scheduler table:
+// an unlocked mutex's identity and type live in guest memory, not a host map.
+// This is the cooperative import adapter, not native/host futex interoperation.
+const guestMaxActiveMutexes = 4096
+const guestMutexDestroyed = 0xffff
+
+func (r *Guest) idleMutexKind(addr uint64) (uint32, uint64, error) {
+	word, err := r.memory.ReadUint(addr, 2)
+	if err != nil {
+		return 0, 0, err
+	}
+	switch word {
+	case 0:
+		return 0, 0, nil
+	case 0x4000:
+		return 1, 0, nil
+	case 0x8000:
+		return 2, 0, nil
+	default:
+		return 0, 22, nil // destroyed, shared or unmanaged state
+	}
+}
+
+func (r *Guest) mutexHasWaiters(addr uint64) bool {
+	busy := false
+	r.eachWaiting(func(_ *CPU, w *guestThreadWait) bool {
+		if (w.kind == "mutex" || w.kind == "cond-relock") && w.address == addr || w.kind == "cond" && w.mutex == addr {
+			busy = true
+			return false
+		}
+		return true
+	})
+	return busy
+}
+
+func (r *Guest) acquireIdleMutex(addr, id uint64) (uint64, error) {
+	kind, errno, err := r.idleMutexKind(addr)
+	if err != nil || errno != 0 {
+		return errno, err
+	}
+	region, offset, err := r.memory.region(addr, 2)
+	if err != nil {
+		return 0, err
+	}
+	if err := region.checkProtection(offset, 2, guestWrite); err != nil {
+		return 0, err
+	}
+	if len(r.pthreadMutexes) >= guestMaxActiveMutexes {
+		return 0, fmt.Errorf("guest active mutex limit")
+	}
+	r.pthreadMutexes[addr] = guestMutex{owner: id, kind: kind, depth: 1}
+	r.threads.mutexAcquisitions++
+	if n := uint64(len(r.pthreadMutexes)); n > r.threads.mutexPeak {
+		r.threads.mutexPeak = n
+	}
+	return 0, nil
+}
+
 type guestThreadWait struct {
 	kind                   string
 	address, result, mutex uint64
@@ -54,8 +113,9 @@ type guestThreadScheduler struct {
 	mainWait                                          guestThreadWait
 	mainName                                          guestThreadName
 	next, ticks, cursor, budget                       uint64
-	virtualNS, idleAdvanceNS, mainCPUNS, workerCPUNS uint64
+	virtualNS, idleAdvanceNS, mainCPUNS, workerCPUNS  uint64
 	created, executed, exited, switches, waits, wakes uint64
+	mutexInits, mutexAcquisitions, mutexPeak          uint64
 	fatal                                             error
 	scheduling                                        bool
 }
@@ -424,11 +484,14 @@ func (r *Guest) refreshThreads() error {
 			r.unblockThread(c)
 			c.X[0] = 0 // defer reaping until iteration ends
 		case "mutex", "cond-relock":
-			if m := r.pthreadMutexes[w.address]; m.owner == 0 {
-				m.owner, m.depth = r.threadID(c), 1
-				r.pthreadMutexes[w.address] = m
+			if _, held := r.pthreadMutexes[w.address]; !held {
+				var errno uint64
+				errno, failure = r.acquireIdleMutex(w.address, r.threadID(c))
+				if failure != nil {
+					return false
+				}
 				r.unblockThread(c)
-				c.X[0] = 0
+				c.X[0] = errno
 			}
 		}
 		return true
@@ -603,14 +666,14 @@ func (r *Guest) threadImport(c *CPU, name string) (bool, error) {
 		r.yieldThread(c)
 		c.X[0] = 0
 	case "pthread_mutex_init", "pthread_mutex_destroy", "pthread_mutex_lock", "pthread_mutex_trylock", "pthread_mutex_unlock":
-		if x0 == 0 {
+		if x0 == 0 || x0&3 != 0 {
 			c.X[0] = 22
 			break
 		}
-		if _, err := r.memory.ReadUint(x0, 1); err != nil {
+		if _, err := r.memory.ReadUint(x0, 2); err != nil {
 			return true, err
 		}
-		m, exists := r.pthreadMutexes[x0]
+		m, held := r.pthreadMutexes[x0]
 		switch name {
 		case "pthread_mutex_init":
 			var kind uint32
@@ -626,35 +689,46 @@ func (r *Guest) threadImport(c *CPU, name string) (bool, error) {
 				}
 				kind = uint32(v)
 			}
-			if m.owner != 0 {
+			if held || r.mutexHasWaiters(x0) {
 				c.X[0] = 16
 				break
 			}
-			if !exists && len(r.pthreadMutexes) >= 4096 {
-				return true, fmt.Errorf("guest mutex limit")
+			if err := r.memory.WriteUint(x0, 2, uint64(kind)<<14); err != nil {
+				return true, err
 			}
-			r.pthreadMutexes[x0] = guestMutex{kind: kind}
+			r.threads.mutexInits++
 			c.X[0] = 0
 		case "pthread_mutex_destroy":
-			if m.owner != 0 {
+			if held || r.mutexHasWaiters(x0) {
 				c.X[0] = 16
 				break
 			}
-			delete(r.pthreadMutexes, x0)
+			_, errno, err := r.idleMutexKind(x0)
+			if err != nil {
+				return true, err
+			}
+			if errno != 0 {
+				c.X[0] = errno
+				break
+			}
+			if err := r.memory.WriteUint(x0, 2, guestMutexDestroyed); err != nil {
+				return true, err
+			}
 			c.X[0] = 0
 		case "pthread_mutex_unlock":
-			if m.owner != id || m.depth == 0 {
+			if !held || m.owner != id || m.depth == 0 {
 				c.X[0] = 1
 				break
 			}
 			m.depth--
 			if m.depth == 0 {
-				m.owner = 0
+				delete(r.pthreadMutexes, x0)
+			} else {
+				r.pthreadMutexes[x0] = m
 			}
-			r.pthreadMutexes[x0] = m
 			c.X[0] = 0
 		default:
-			if m.owner != 0 {
+			if held {
 				if m.owner == id && m.kind == 1 {
 					if m.depth == 65535 {
 						c.X[0] = 11
@@ -674,24 +748,11 @@ func (r *Guest) threadImport(c *CPU, name string) (bool, error) {
 				}
 				return true, r.blockThread(c, guestThreadWait{kind: "mutex", address: x0})
 			}
-			if !exists && len(r.pthreadMutexes) >= 4096 {
-				return true, fmt.Errorf("guest mutex limit")
+			var err error
+			c.X[0], err = r.acquireIdleMutex(x0, id)
+			if err != nil {
+				return true, err
 			}
-			// Recognize Bionic's static recursive/error-check initializers.
-			if !exists && r.bionicStackPointer != 0 {
-				v, err := r.memory.ReadUint(x0, 2)
-				if err != nil {
-					return true, err
-				}
-				if v == 0x4000 {
-					m.kind = 1
-				} else if v == 0x8000 {
-					m.kind = 2
-				}
-			}
-			m.owner, m.depth = id, 1
-			r.pthreadMutexes[x0] = m
-			c.X[0] = 0
 		}
 	case "pthread_cond_init", "pthread_cond_destroy", "pthread_cond_signal", "pthread_cond_broadcast":
 		if x0 == 0 || x0&3 != 0 {
@@ -752,10 +813,11 @@ func (r *Guest) threadImport(c *CPU, name string) (bool, error) {
 			c.X[0] = 22
 			break
 		}
-		m := r.pthreadMutexes[x1]
-		m.owner, m.depth = 0, 0
-		r.pthreadMutexes[x1] = m
-		return true, r.blockThread(c, guestThreadWait{kind: "cond", address: x0, mutex: x1})
+		if err := r.blockThread(c, guestThreadWait{kind: "cond", address: x0, mutex: x1}); err != nil {
+			return true, err
+		}
+		delete(r.pthreadMutexes, x1)
+		return true, nil
 	default:
 		return false, nil
 	}

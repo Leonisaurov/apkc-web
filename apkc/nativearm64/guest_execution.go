@@ -77,6 +77,9 @@ func (r *Guest) observeJNIExecution(entry uint64, value uint64, err error) {
 		fmt.Fprintf(os.Stderr, "JNI-FAIL %s.%s%s: %v\n", method.Class, method.Name, method.Signature, err)
 		r.writeJNIFailureDetails(os.Stderr)
 	}
+	if s := &r.threads; s.mutexAcquisitions != 0 || s.mutexInits != 0 {
+		fmt.Fprintf(os.Stderr, "JNI-MUTEX active=%d peak=%d inits=%d acquisitions=%d\n", len(r.pthreadMutexes), s.mutexPeak, s.mutexInits, s.mutexAcquisitions)
+	}
 	if s := &r.threads; s.created > 0 {
 		fmt.Fprintf(os.Stderr, "JNI-THREADS created=%d executed=%d exited=%d switches=%d waits=%d wakes=%d live=%d\n", s.created, s.executed, s.exited, s.switches, s.waits, s.wakes, len(s.workers))
 		fmt.Fprintf(os.Stderr, "JNI-THREAD-MAIN pc=%#x lr=%#x wait=%q\n", r.cpu.PC, r.cpu.X[30], s.mainWait.kind)
