@@ -1,0 +1,53 @@
+name: AOSP L6.26 original SurfaceFlinger trace protobuf generation
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l626-trace-proto.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  generate:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Build source protoc for Oreo and generate SurfaceFlinger trace classes
+        shell: bash
+        run: |
+          set -euxo pipefail
+          T="$RUNNER_TEMP/trace-proto";mkdir -p "$T" evidence
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/frameworks/native "$T/native"
+          test "$(git -C "$T/native" rev-parse HEAD)" = 7d951867416234a6f3228eb9d888009184b1d0b7
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/external/protobuf "$T/protobuf"
+          git -C "$T/protobuf" rev-parse HEAD | tee evidence/protobuf.commit
+          git -C "$T/native" rev-parse HEAD | tee evidence/native.commit
+          git -C "$T/protobuf" show -s --format='%H %T %s' > evidence/protobuf-source.txt
+          git -C "$T/protobuf" ls-files --stage > evidence/protobuf-source-index.txt
+          # The source tree's host build is used instead of a modern system protoc.
+          test -f "$T/protobuf/cmake/CMakeLists.txt"
+          cmake -S "$T/protobuf/cmake" -B "$T/host" -DCMAKE_BUILD_TYPE=Release -Dprotobuf_BUILD_TESTS=OFF -Dprotobuf_BUILD_SHARED_LIBS=OFF 2>&1 | tee evidence/configure.log
+          cmake --build "$T/host" --target protoc -j2 2>&1 | tee evidence/build.log
+          PROTOC=$(find "$T/host" -type f -name protoc -executable | head -1)
+          test -n "$PROTOC"
+          "$PROTOC" --version | tee evidence/protoc-version.txt
+          sha256sum "$PROTOC" > evidence/protoc.sha256
+          ldd "$PROTOC" > evidence/protoc-ldd.txt
+          src="$T/native/cmds/surfacereplayer/proto/src"
+          test -f "$src/trace.proto"
+          out="$PWD/evidence/generated/frameworks/native/cmds/surfacereplayer/proto/src"
+          mkdir -p "$out"
+          cp "$src/trace.proto" evidence/
+          "$PROTOC" --proto_path="$src" --cpp_out="$out" "$src/trace.proto"
+          test -s "$out/trace.pb.h";test -s "$out/trace.pb.cc"
+          # Retain matching source headers for the later ARM64 object build.
+          mkdir -p evidence/protobuf-headers
+          (cd "$T/protobuf/src"; find google/protobuf -type f \( -name '*.h' -o -name '*.inc' \) -exec cp --parents '{}' "$OLDPWD/evidence/protobuf-headers/" \;)
+          (cd evidence;find generated protobuf-headers -type f -print0 | sort -z | xargs -0 sha256sum) > evidence/generated.sha256
+          (cd evidence;sha256sum -c generated.sha256)
+          printf '%s\n' 'PASS_SOURCE_PROTO_GENERATION' > evidence/status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l626-trace-proto
+          path: evidence/
