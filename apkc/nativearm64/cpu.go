@@ -744,6 +744,9 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		if handled, err := c.execSIMDWidenAddSub(w, rd, rn, rm); handled {
 			return true, err
 		}
+		if handled, err := c.execSIMDPairwiseLong(w, rd, rn); handled {
+			return true, err
+		}
 		if handled, err := c.execSIMDWidenMultiply(w, rd, rn, rm); handled {
 			return true, err
 		}
