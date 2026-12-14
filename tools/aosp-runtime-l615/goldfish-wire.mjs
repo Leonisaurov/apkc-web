@@ -13,6 +13,7 @@ const commands = new Map([
   [0x810, ["clearColor", 16, "f"]],
   [0x80f, ["clear", 4, "u"]],
   [0x88d, ["viewport", 16, "i"]],
+  [0x83c, ["getError", 0, "q"]], // verified OP_glGetError, upstream generated gl2_enc.cpp
   [0x2722, ["postColorBuffer", 4, "u"]],
 ]);
 export function reverseBits32(x) {
@@ -28,18 +29,22 @@ export class GoldfishWireDecoder {
   #used = 0;
   #size = 0;
   #sequence = 0;
+  #replySequence = 0;
+  #reply;
   #failed = false;
   #finished = false;
   #sink;
   #version;
   #profile;
-  constructor({version = 0, profile, sink} = {}) {
+  constructor({version = 0, profile, sink, reply} = {}) {
     if (![0, 1].includes(version)) throw new Error("unsupported checksum version");
     if (!["gles1", "gles2", "renderControl"].includes(profile)) throw new Error("explicit profile required");
     if (!sink || typeof sink !== "object") throw new Error("explicit renderer sink required");
     this.#version = version;
     this.#profile = profile;
     this.#sink = sink;
+    if (reply !== undefined && typeof reply !== "function") throw new TypeError("invalid reply sink");
+    this.#reply = reply;
   }
   get sequence() { return this.#sequence; }
   #die(error) { this.#failed = true; throw error instanceof Error ? error : new Error(String(error)); }
@@ -67,7 +72,20 @@ export class GoldfishWireDecoder {
       args.push(type === "f" ? v.getFloat32(i, true) : type === "i" ? v.getInt32(i, true) : v.getUint32(i, true));
     }
     if (typeof this.#sink[name] !== "function") throw new Error("unimplemented host command " + name);
-    this.#sink[name](...args);
+    if (type === "q") {
+      if (!this.#reply) throw new Error("query requires explicit reply transport");
+      const value = this.#sink[name]();
+      if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) throw new Error("invalid renderer query result");
+      const reply = new Uint8Array(this.#version ? 12 : 4);
+      const view = new DataView(reply.buffer);
+      view.setUint32(0, value, true);
+      if (this.#version) {
+        view.setUint32(4, reverseBits32(4), true);
+        view.setUint32(8, this.#replySequence, true);
+      }
+      this.#reply(reply);
+      this.#replySequence = (this.#replySequence + 1) >>> 0;
+    } else this.#sink[name](...args);
     this.#sequence = (this.#sequence + 1) >>> 0;
     this.#used = 0;
     this.#size = 0;
