@@ -12,7 +12,7 @@ import (
 type JNIExecutionPolicy interface{ JNIInstructionBudget() uint64 }
 
 // Laboratory cap only: the default CPU budget remains unchanged.
-const maxJNIInstructionBudget = uint64(400_000_000)
+const maxJNIInstructionBudget = uint64(800_000_000)
 
 func (r *Guest) jniCallBudget() (uint64, error) {
 	limit := r.cpu.MaxSteps
@@ -76,6 +76,7 @@ func (r *Guest) observeJNIExecution(entry uint64, value uint64, err error) {
 	r.observeGuestStdio(os.Stderr)
 	if err != nil || method.Name == "step" || method.Name == "setup" || method.Name == "initialize" {
 		r.writeHeapDiagnostics(os.Stderr)
+		r.writeAssetDiagnostics(os.Stderr)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "JNI-FAIL %s.%s%s: %v\n", method.Class, method.Name, method.Signature, err)
@@ -98,9 +99,10 @@ func (r *Guest) observeJNIExecution(entry uint64, value uint64, err error) {
 // Periodic main-thread samples, bounded by the existing JNI instruction limit.
 // No guest memory is read and the budget is not changed.
 func (r *Guest) writeJNIProgress(c *CPU) {
-	fmt.Fprintf(os.Stderr, "JNI-PROGRESS steps=%d pc=%#x image=%q lr=%#x image=%q x19=%#x x20=%#x x21=%#x x22=%#x x23=%#x x24=%#x x25=%#x x26=%#x x27=%#x x28=%#x switches=%d live=%d\n",
+	fmt.Fprintf(os.Stderr, "JNI-PROGRESS steps=%d pc=%#x image=%q lr=%#x image=%q x19=%#x x20=%#x x21=%#x x22=%#x x23=%#x x24=%#x x25=%#x x26=%#x x27=%#x x28=%#x switches=%d live=%d heap_blocks=%d heap_low_used=%d heap_extra_used=%d asset_opens=%d asset_read_bytes=%d asset_last=%q asset_pos=%d\n",
 		c.Steps, c.PC, r.jniFailureLocation(c.PC), c.X[30], r.jniFailureLocation(c.X[30]),
-		c.X[19], c.X[20], c.X[21], c.X[22], c.X[23], c.X[24], c.X[25], c.X[26], c.X[27], c.X[28], r.threads.switches, len(r.threads.workers))
+		c.X[19], c.X[20], c.X[21], c.X[22], c.X[23], c.X[24], c.X[25], c.X[26], c.X[27], c.X[28], r.threads.switches, len(r.threads.workers),
+		len(r.heapAllocs), r.heapNext-probeHeap, r.heapExtraNext-guestExtraHeapBase, r.assets.opened, r.assets.readBytes, clipAssetDiagnosticName(r.assets.lastAccess), r.assets.lastPos)
 }
 
 // Resolve an address against the loaded guest images, not the host address space.

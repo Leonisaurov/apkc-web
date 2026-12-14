@@ -2,6 +2,7 @@ package nativearm64
 
 import (
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"path"
@@ -24,15 +25,20 @@ const (
 )
 
 type guestAsset struct {
+	name   string
 	data   []byte
 	pos    uint64
 	buffer uint64
 }
 type guestAssets struct {
-	managers map[uint64]any
-	open     map[uint64]*guestAsset
-	bytes    uint64
-	next     uint64
+	managers                                        map[uint64]any
+	open                                            map[uint64]*guestAsset
+	bytes                                           uint64
+	next                                            uint64
+	opened, closed, openedBytes                     uint64
+	readCalls, readBytes, bufferCopies, bufferBytes uint64
+	lastOpened, lastAccess                          string
+	lastPos, lastLength                             uint64
 }
 
 func (a *guestAssets) handle() (uint64, error) {
@@ -136,7 +142,11 @@ func (r *Guest) callAssetImport(c *CPU, name string) error {
 		if a.open == nil {
 			a.open = map[uint64]*guestAsset{}
 		}
-		a.open[h] = &guestAsset{data: data}
+		a.open[h] = &guestAsset{name: p, data: data}
+		a.opened++
+		a.openedBytes += uint64(len(data))
+		a.lastOpened = p
+		a.noteAssetAccess(a.open[h])
 		a.bytes += uint64(len(data))
 		c.X[0] = h
 		return nil
@@ -153,6 +163,8 @@ func (r *Guest) callAssetImport(c *CPU, name string) error {
 		}
 		a.bytes -= length
 		delete(a.open, x0)
+		a.closed++
+		a.noteAssetAccess(asset)
 		c.X[0] = 0
 	case "AAsset_read":
 		n := minU64(x2, length-asset.pos)
@@ -165,6 +177,9 @@ func (r *Guest) callAssetImport(c *CPU, name string) error {
 			}
 			asset.pos += n
 		}
+		a.readCalls++
+		a.readBytes += n
+		a.noteAssetAccess(asset)
 		c.X[0] = n
 	case "AAsset_seek", "AAsset_seek64":
 		base := int64(0)
@@ -183,6 +198,7 @@ func (r *Guest) callAssetImport(c *CPU, name string) error {
 			return fail()
 		}
 		asset.pos = uint64(base + offset)
+		a.noteAssetAccess(asset)
 		c.X[0] = asset.pos
 	case "AAsset_getLength", "AAsset_getLength64":
 		c.X[0] = length
@@ -202,7 +218,10 @@ func (r *Guest) callAssetImport(c *CPU, name string) error {
 				}
 			}
 			asset.buffer = p
+			a.bufferCopies++
+			a.bufferBytes += length
 		}
+		a.noteAssetAccess(asset)
 		c.X[0] = asset.buffer
 	case "AAsset_isAllocated":
 		c.X[0] = 1 // this implementation buffers the APK entry in allocated memory
@@ -210,6 +229,25 @@ func (r *Guest) callAssetImport(c *CPU, name string) error {
 		return fmt.Errorf("unimplemented asset import %q", name)
 	}
 	return nil
+}
+
+// Counters describe actual successful provider reads and guest transfers.
+// They do not infer that a resource is decoded or that a frame was rendered.
+func (a *guestAssets) noteAssetAccess(asset *guestAsset) {
+	a.lastAccess, a.lastPos, a.lastLength = asset.name, asset.pos, uint64(len(asset.data))
+}
+
+func clipAssetDiagnosticName(s string) string {
+	if len(s) > 256 {
+		return s[:256] + "..."
+	}
+	return s
+}
+
+func (r *Guest) writeAssetDiagnostics(w io.Writer) {
+	a := &r.assets
+	fmt.Fprintf(w, "JNI-ASSET opens=%d closes=%d active=%d active_bytes=%d opened_bytes=%d reads=%d read_bytes=%d buffer_copies=%d buffer_bytes=%d last_opened=%q last_access=%q pos=%d length=%d\n",
+		a.opened, a.closed, len(a.open), a.bytes, a.openedBytes, a.readCalls, a.readBytes, a.bufferCopies, a.bufferBytes, clipAssetDiagnosticName(a.lastOpened), clipAssetDiagnosticName(a.lastAccess), a.lastPos, a.lastLength)
 }
 
 func containsGuestDependency(names []string, want string) bool {

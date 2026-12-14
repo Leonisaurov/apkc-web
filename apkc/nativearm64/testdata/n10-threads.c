@@ -96,3 +96,33 @@ __attribute__((visibility("default"))) u64 n10_mutex_lifecycle(void) {
  }
  return 42;
 }
+
+/* Heap ABI regression across the configured low/high arena boundary. */
+extern void *malloc(u64);
+extern void *calloc(u64,u64);
+extern void *realloc(void *,u64);
+extern void free(void *);
+__attribute__((visibility("default"))) u64 n10_heap_lifecycle(u64 low) {
+ if(low < (16UL<<20))return 1;
+ volatile unsigned char *a=malloc(low-(16UL<<20));
+ volatile unsigned char *b=malloc(8UL<<20);
+ if(!a||!b)return 2;
+ a[0]=0x4d;a[low-(16UL<<20)-1]=0xe7;
+ free((void*)b);
+ b=malloc(16UL<<20);
+ if(!b)return 3;
+ b[0]=0xa3;b[(16UL<<20)-1]=0x21;
+ free((void*)b);
+ volatile unsigned char *r=realloc((void*)a,low);
+ if(r!=a || r[0]!=0x4d || r[low-(16UL<<20)-1]!=0xe7)return 4;
+ volatile unsigned char *p=calloc(96,1);
+ if(!p || ((u64)p)>>32==0)return 5;
+ for(u64 i=0;i<96;i++)if(p[i]!=0)return 6;
+ for(u64 i=0;i<96;i++)p[i]=(unsigned char)(i^0x4d);
+ volatile unsigned char *q=realloc((void*)p,1UL<<20);
+ if(q!=p)return 7;
+ for(u64 i=0;i<96;i++)if(q[i]!=(unsigned char)(i^0x4d))return 8;
+ if(malloc(1)!=0 || *__errno()!=12)return 9;
+ free((void*)q);free((void*)r);
+ return 42;
+}

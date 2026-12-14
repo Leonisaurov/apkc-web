@@ -50,7 +50,7 @@ try:
   page.goto(f'http://127.0.0.1:{server.server_port}/')
   try:
    timed_out=False
-   try:page.wait_for_function('window.n14Exit !== undefined',timeout=480000)
+   try:page.wait_for_function('window.n14Exit !== undefined',timeout=900000)
    except PlaywrightTimeoutError:timed_out=True
    code=report=model=None
    if not timed_out:
@@ -71,6 +71,11 @@ try:
    result['renderThreadFailure']=failures[-1] if failures else None
    result['firstFrameGateMet']=result.get('frame') is True and result.get('frameNonuniform') is True
    result['capturedFrames']=frames
+   result['nativeStepsReturnedTrue']=sum(bool(re.search(r'JNI-TRACE org/godotengine/godot/GodotLib\.step\(\)Z returned steps=[0-9]+ boolean=true$',line)) for line in logs)
+   result['continuedFrameGateMet']=bool(report is not None and code==0 and not timed_out and not failures and len(frames)>=2 and result['nativeStepsReturnedTrue']>=3)
+   for prefix,key in [('JNI-HEAP ','heapSummary'),('JNI-ASSET ','assetSummary'),('JNI-PROGRESS ','lastProgress')]:
+    records=[line for line in logs if line.startswith(prefix)]
+    result[key]=records[-1] if records else None
    (out/'result.json').write_text(json.dumps(result,indent=2)+'\n')
    if not timed_out and result.get('frame') and page.locator('canvas').count()==1:
     page.locator('canvas').screenshot(path=str(out/'real-frame.png'))

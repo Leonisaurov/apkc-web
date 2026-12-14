@@ -132,6 +132,15 @@ func TestN9AssetOperations(t *testing.T) {
 	if g.assets.bytes != 0 || len(g.assets.open) != 0 || g.heapAllocs[ptr] != 0 {
 		t.Fatal("asset leak")
 	}
+	if a := &g.assets; a.opened != 2 || a.closed != 2 || a.openedBytes != 20 || a.readCalls != 3 || a.readBytes != 6 || a.bufferCopies != 1 || a.bufferBytes != 10 || a.lastOpened != "fixture.bin" || a.lastAccess != "fixture.bin" || a.lastPos != 0 || a.lastLength != 10 {
+		t.Fatalf("asset diagnostics mismatch: %+v", a)
+	}
+	var diag bytes.Buffer
+	g.writeAssetDiagnostics(&diag)
+	if !strings.Contains(diag.String(), "opens=2 closes=2 active=0 active_bytes=0 opened_bytes=20 reads=3 read_bytes=6 buffer_copies=1 buffer_bytes=10") {
+		t.Fatal(diag.String())
+	}
+
 	if _, e := g.Call(g.stub("AAsset_read"), []uint64{a, dst, 1}, nil); e == nil {
 		t.Fatal("stale handle accepted")
 	}
@@ -156,9 +165,17 @@ func TestN9InstructionBudget(t *testing.T) {
 	if g.cpu.MaxSteps != old {
 		t.Fatal("budget not restored")
 	}
-	if old != 2_000_000 { t.Fatalf("default JNI budget changed: %d", old) }
+	if old != 2_000_000 {
+		t.Fatalf("default JNI budget changed: %d", old)
+	}
 	host.budget = 400_000_000
-	if limit,e:=g.jniCallBudget();e!=nil||limit!=host.budget { t.Fatal("opt-in diagnostic budget", limit,e) }
+	if limit, e := g.jniCallBudget(); e != nil || limit != host.budget {
+		t.Fatal("opt-in diagnostic budget", limit, e)
+	}
+	host.budget = 800_000_000
+	if limit, e := g.jniCallBudget(); e != nil || limit != host.budget {
+		t.Fatal("bounded startup diagnostic", limit, e)
+	}
 	host.budget = maxJNIInstructionBudget + 1
 	if _, _, e = g.CallWithFP(addr, nil, nil); e == nil || !strings.Contains(e.Error(), "exceeds limit") {
 		t.Fatalf("oversized budget %v", e)
