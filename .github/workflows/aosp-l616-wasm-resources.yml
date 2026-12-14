@@ -123,8 +123,21 @@ jobs:
               if(!checksum.setVersion(version))return 11;
               memset(full,0,sizeof(full));
               if(rc.rcGetGLString(&rc,0x1f03,full,sizeof(full))!=(int)sizeof(extension)||memcmp(full,extension,sizeof(extension)))return 32;
-              unsigned ctx=rc.rcCreateContext(&rc,0,0,2);
-              unsigned surf=rc.rcCreateWindowSurface(&rc,0,64,64);
+              if(rc.rcGetRendererVersion(&rc)!=1)return 50;
+              EGLint major=0,minor=0;
+              if(rc.rcGetEGLVersion(&rc,&major,&minor)!=1||major!=1||minor!=3)return 51;
+              uint32_t numAttrs=0;
+              if(rc.rcGetNumConfigs(&rc,&numAttrs)!=1||numAttrs<20||numAttrs>64)return 52;
+              GLuint table[128]={};
+              if(rc.rcGetConfigs(&rc,numAttrs*2*sizeof(GLuint),table)!=1)return 53;
+              auto attr=[&](GLuint key)->GLuint{for(unsigned i=0;i<numAttrs;i++)if(table[i]==key)return table[numAttrs+i];return ~0u;};
+              if(attr(EGL_RED_SIZE)!=8||attr(EGL_SURFACE_TYPE)!=EGL_PBUFFER_BIT||attr(EGL_RENDERABLE_TYPE)!=EGL_OPENGL_ES2_BIT||attr(EGL_CONFORMANT)!=0)return 54;
+              EGLint attrs[]={EGL_SURFACE_TYPE,EGL_PBUFFER_BIT,EGL_RENDERABLE_TYPE,EGL_OPENGL_ES2_BIT,EGL_NONE};
+              uint32_t config=~0u;
+              if(rc.rcChooseConfig(&rc,attrs,sizeof(attrs),&config,1)!=1||config!=0)return 55;
+              char ext[1]={1};if(rc.rcQueryEGLString(&rc,EGL_EXTENSIONS,ext,1)!=1||ext[0]!=0)return 56;
+              unsigned ctx=rc.rcCreateContext(&rc,config,0,2);
+              unsigned surf=rc.rcCreateWindowSurface(&rc,config,64,64);
               unsigned color=rc.rcCreateColorBuffer(&rc,64,64,0x1908);
               if(!ctx||!surf||!color)return 40;
               rc.rcSetWindowColorBuffer(&rc,surf,color);
@@ -293,7 +306,7 @@ jobs:
             if(device)device.dispose();
             errors=[];wire=[];events=[];finished=false;frames=[];created=0;
             device=new GoldfishPipeDevice({createSession:fd=>{
-              const session=createGoldfishResourceSession({createCanvas:()=>{created++;return document.createElement("canvas")},present:f=>{frames.push(f);display.putImageData(new ImageData(new Uint8ClampedArray(f.pixels),f.width,f.height),0,0)}});
+              const session=createGoldfishResourceSession({diagnosticEGLVersion:[1,3],createCanvas:()=>{created++;return document.createElement("canvas")},present:f=>{frames.push(f);display.putImageData(new ImageData(new Uint8ClampedArray(f.pixels),f.width,f.height),0,0)}});
               const query=session.sink.getError;
               session.sink.getError=()=>{const e=query();errors.push(e);return e};
               return {sink:session.sink,close:()=>{session.close();finished=true}};
@@ -304,7 +317,7 @@ jobs:
           window.l615Read=(fd,n)=>{const r=device.read(fd,n);events.push({op:"read",n,errno:r.errno,length:r.bytes.length});return r};
           window.l615Close=fd=>{const state=device.state(fd);const rc=device.close(fd);events.push({op:"close",state,rc});return rc};
           window.l615Finish=()=>{
-            if(!finished||String(errors)!=="0,1281,0"||created!==1||frames.length!==1||events.at(-1).state.packets!==22||events.at(-1).state.pending!==0||events.at(-1).rc!==0)throw Error("incomplete session");
+            if(!finished||String(errors)!=="0,1281,0"||created!==1||frames.length!==1||events.at(-1).state.packets!==28||events.at(-1).state.pending!==0||events.at(-1).rc!==0)throw Error("incomplete session");
             const pix=frames[0].pixels;
             window.results.push({pixels:Array.from(pix),wire,errors,events,created});return pix;
           };
@@ -337,14 +350,14 @@ jobs:
                       packets=[];off=len(hello)
                       while off<len(wire):
                           op,size=struct.unpack_from('<II',wire,off)
-                          assert 8<=size<=32 and off+size<=len(wire)
+                          assert 8<=size<=1056 and off+size<=len(wire)
                           packets.append((op,size));off+=size
                       assert off==len(wire) and [x[0] for x in packets[:4]]==[10003,10003,10028,10003]
                       assert [x[1] for x in packets[:4]]==[20,20,16,20+8*i]
-                      assert len(packets)==22 and [x[0] for x in packets[4:9]]==[10008,10010,10012,10015,10017] and [x[0] for x in packets[-6:]]==[10016,10018,10017,10011,10014,10009]
+                      assert len(packets)==28 and [x[0] for x in packets[4:10]]==[10000,10001,10004,10005,10006,10002] and [x[0] for x in packets[10:15]]==[10008,10010,10012,10015,10017] and [x[0] for x in packets[-6:]]==[10016,10018,10017,10011,10014,10009]
                       r['packet_layout']=packets
                       assert r['events'][0]['path']=='/dev/qemu_pipe' and r['events'][0]['op']=='open' and r['events'][-1]['op']=='close'
-                      assert r['events'][-1]['state']['packets']==22 and r['events'][-1]['rc']==0
+                      assert r['events'][-1]['state']['packets']==28 and r['events'][-1]['rc']==0
                       (E/f'v{i}.rgba').write_bytes(pixels);(E/f'v{i}.wire').write_bytes(wire)
                       r.update(pixels_verified=4096,rgba_sha256=hashlib.sha256(pixels).hexdigest(),wire_sha256=hashlib.sha256(wire).hexdigest());rows.append(r)
                   if len(rows)==2:
@@ -353,7 +366,7 @@ jobs:
                   b.close()
                   assert code==0 and len(rows)==2 and sum('GO_WASM_GOLDFISH_RESOURCES_PASS' in x for x in logs)==2,(code,logs[-20:])
           finally:
-              (E/'browser.log').write_text('\n'.join(logs));(E/'result.json').write_text(json.dumps({'profiles':rows,'classification':'pinned Go WASM interpreter actual source DSO, original QemuPipeStream and generated RenderControl lifecycle; real lazily created WebGL2 context and surface; isolated guest fd attachment, not full EGL driver'},indent=2));print('\n'.join(logs));server.shutdown()
+              (E/'browser.log').write_text('\n'.join(logs));(E/'result.json').write_text(json.dumps({'profiles':rows,'classification':'pinned Go WASM interpreter actual source DSO, original QemuPipeStream and generated RenderControl config discovery and lifecycle; explicit non-conformant diagnostic EGL negotiation target; real lazily created WebGL2 context and surface; isolated guest fd attachment, not full EGL driver'},indent=2));print('\n'.join(logs));server.shutdown()
           PY
           "$RUNNER_TEMP/venv/bin/python" evidence/browser.py
       - uses: actions/upload-artifact@v4
