@@ -14,7 +14,6 @@ const commands = new Map([
   [0x80f, ["clear", 4, "u"]],
   [0x88d, ["viewport", 16, "i"]],
   [0x83c, ["getError", 0, "q"]], // verified OP_glGetError, upstream generated gl2_enc.cpp
-  [0x2722, ["postColorBuffer", 4, "u"]],
   [10008, ["rcCreateContext",12,"rcu"]],
   [10009, ["rcDestroyContext",4,"u"]],
   [10010, ["rcCreateWindowSurface",12,"rcu"]],
@@ -80,7 +79,9 @@ export class GoldfishWireDecoder {
   }
   #dispatch() {
     const v = new DataView(this.#buffer.buffer, 0, this.#size);
-    const [name, payload, type] = commands.get(v.getUint32(0, true));
+    const op = v.getUint32(0, true);
+    const [wireName, payload, type] = commands.get(op);
+    const name = this.#profile === "renderControl" && op === 10018 ? "postColorBuffer" : wireName;
     const checked = this.#version === 1;
     if (this.#version) {
       if (v.getUint32(8 + payload, true) !== reverseBits32(8 + payload) ||
