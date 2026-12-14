@@ -123,21 +123,8 @@ jobs:
           git -C engine diff -- apkc/nativearm64/guest_threads.go > evidence/isolated-futex-bitset.patch
           export L631_FMQ_PROFILE="$PWD/candidate.zip"
           cd engine/apkc
-          go test ./nativearm64 -run '^TestL631(FMQ|FutexBitset) -count=1 -v | tee ../../evidence/native.log
-          GOOS=js GOARCH=wasm go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./nativearm64 -run '^TestL631FMQ$' -count=1 -v | tee ../../evidence/wasm.log
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: l631-fmq-runtime
-          path: evidence/
- -count=1 -v | tee ../../evidence/native.log
-          GOOS=js GOARCH=wasm go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./nativearm64 -run '^TestL631(FMQ|FutexBitset) -count=1 -v | tee ../../evidence/wasm.log
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: l631-fmq-runtime
-          path: evidence/
- -count=1 -v | tee ../../evidence/wasm.log
+          go test ./nativearm64 -run '^TestL631(FMQ|FutexBitset)$' -count=1 -v | tee ../../evidence/native.log
+          GOOS=js GOARCH=wasm go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./nativearm64 -run '^TestL631(FMQ|FutexBitset)$' -count=1 -v | tee ../../evidence/wasm.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
