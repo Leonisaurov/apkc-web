@@ -24,7 +24,10 @@ assert json.loads((C/'results.json').read_text())[-1]['status']=='PASS'
 # This is the source-defined default only. Property reading and live
 # compositor configuration still belong to the real daemon.
 src=R/'SurfaceFlinger_hwc1.cpp';s=src.read_text()
-matches=re.findall(r'(?m)^\s*bool\s+SurfaceFlinger::useContextPriority\s*=\s*(?:true|false)\s*;',s)
+# Static data with no explicit initializer is zero-initialized by C++.
+# Preserve the exact original spelling, including that case.
+matches=re.findall(r'(?m)^\s*bool\s+SurfaceFlinger::useContextPriority\s*(?:=\s*(?:true|false)\s*)?;',s)
+(E/'context-priority-source-lines.txt').write_text('\n'.join(x for x in s.splitlines() if 'useContextPriority' in x)+'\n')
 assert len(matches)==1,matches
 definition=matches[0].strip()
 (E/'context-priority-source.txt').write_text(str(src.relative_to(R))+'\n'+sha(src)+'\n'+definition+'\n')
