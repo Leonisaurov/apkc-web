@@ -148,7 +148,9 @@ jobs:
               for v:=0;v<=1;v++ {
                   g,e:=NewGuest(26);if e!=nil{t.Fatal(e)}
                   if e=g.SetAndroidSystemProfile(p);e!=nil{t.Fatal(e)}
-                  blob,e:=p.OpenLibrary("libgoldfishwireprobe.so");if e!=nil{t.Fatal(e)}
+                  if _,e=p.OpenLibrary("libgoldfishwireprobe.so");e==nil{t.Fatal("public accessor exposed private diagnostic")}
+                  blob:=append([]byte(nil),p.libraries["libgoldfishwireprobe.so"]...)
+                  if len(blob)==0{t.Fatal("missing trusted private bytes")}
                   resolver:=func(n string)([]byte,error){return nil,fmt.Errorf("unexpected external provider %s",n)}
                   if _,_,e=g.LoadLibraryWithResolver("libgoldfishwireprobe.so",blob,resolver);e==nil{t.Fatal("app loaded private diagnostic")}
                   g.libraryResolver=resolver
