@@ -149,9 +149,29 @@ jobs:
           name: android-stub-34
           path: dist
 
+      # Solo la rama de integración usa la pareja de código verificada con Native.
+      # El gitlink de Studio y la ruta de las demás ramas no cambian.
+      - name: Obtener el emulador de integración fijado
+        if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/integracion-apkc-web'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: 6d7b6269b1b624a46d89f383ce590436468b9619
+          path: .ci-emulator-integration
+          persist-credentials: false
+
+      - name: Materializar el emulador de integración
+        if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/integracion-apkc-web'
+        env:
+          EXPECTED_EMULATOR: 6d7b6269b1b624a46d89f383ce590436468b9619
+        run: |
+          set -eu
+          source_dir="$GITHUB_WORKSPACE/.ci-emulator-integration"
+          test "$(git -C "$source_dir" rev-parse HEAD)" = "$EXPECTED_EMULATOR"
+          sh "$source_dir/laboratorio/materializar-preview.sh" "$source_dir" "$GITHUB_WORKSPACE"
+
       - name: Materializar las fuentes del emulador
-        #Los 35 ficheros apkc/preview*.go se copian del submódulo y están ignorados: sin este
-        #paso el checkout no los trae y `go build` falla con `undefined: previewSesion`.
+        if: github.repository != 'Leonisaurov/apkc-web' || github.ref != 'refs/heads/integracion-apkc-web'
         run: sh tools/materializar-emulador.sh . studio/apkc-emulador
 
       - name: Compilar apkc
