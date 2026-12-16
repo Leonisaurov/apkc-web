@@ -772,7 +772,7 @@ func TestProcessSyscallFaccessatChecksGuestModeAndOwnership(t *testing.T) {
 		{name: "owner execute", path: "/app/owner-executable", number: linuxSysFaccessat, mode: 1, want: 0},
 		{name: "group read", path: "/app/group-readable", number: linuxSysFaccessat, mode: 4, want: 0},
 		{name: "other read", path: "/app/other-readable", number: linuxSysFaccessat2, mode: 4, want: 0},
-		{name: "permission denied", path: "/app/group-readable", number: linuxSysFaccessat, mode: 1, want: ^uint64(13)},
+		{name: "permission denied", path: "/app/group-readable", number: linuxSysFaccessat, mode: 1, want: ^uint64(12)},
 		{name: "missing path", path: "/app/missing", number: linuxSysFaccessat, mode: 1, want: ^uint64(1)},
 		{name: "invalid flags", path: "/app/group-readable", number: linuxSysFaccessat2, mode: 4, flags: 1, want: ^uint64(21)},
 	} {
@@ -1175,7 +1175,7 @@ func TestProcessSyscallMmapFixedReplacesAndNoReplaceRejects(t *testing.T) {
 	}
 	cpu := NewCPU(memory)
 	result := &ProcessResult{}
-	cpu.X[8], cpu.X[0], cpu.X[1], cpu.X[3] = linuxSysMmap, base, 0x1000, 0x32 // MAP_FIXED | PRIVATE | ANONYMOUS
+	cpu.X[8], cpu.X[0], cpu.X[1], cpu.X[2], cpu.X[3] = linuxSysMmap, base, 0x1000, 3, 0x32 // MAP_FIXED | PRIVATE | ANONYMOUS
 	if stop, err := handleProcessSyscall(cpu, result); stop || err != nil || cpu.X[0] != base {
 		t.Fatalf("fixed mmap result=%#x stop=%v err=%v", cpu.X[0], stop, err)
 	}

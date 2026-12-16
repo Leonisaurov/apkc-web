@@ -123,6 +123,7 @@ type guestFileDescriptor struct {
 	kind    string
 	pty     *guestPTY
 	ptySide guestPTYSide
+	binder  *guestBinderDevice
 }
 
 type guestProcess struct {
@@ -414,6 +415,14 @@ type JNIStaticFieldAccess interface {
 	SetJNIStaticField(owner, name, signature string, value any) error
 }
 
+// GuestClass identifies an interned guest class, not a host Java class.
+type GuestClass struct{ Name string }
+
+// JNIClassLoaderAccess is an optional DEX-host adapter for existing class-loader semantics.
+type JNIClassLoaderAccess interface {
+	InvokeJNIClassLoaderMethod(owner, name, signature string, receiver any, args []any) (any, bool, error)
+}
+
 // JNIStaticFieldInitializer initializes a declaring class before its first active JNI access to a
 // static field. Hosts without class-initialization semantics can omit this optional interface.
 type JNIStaticFieldInitializer interface {
@@ -434,6 +443,12 @@ type JNIExceptionObject interface {
 // must be a non-nil pointer and class must be an internal JVM name, such as java/lang/Object.
 type JNIObjectField interface {
 	JNIObjectField() (identity any, class string, err error)
+}
+
+// JNIStringValue exposes the UTF-16 code units of a host-backed java/lang/String
+// while keeping the original object identity (including across JNI callbacks).
+type JNIStringValue interface {
+	JNIStringUTF16() ([]uint16, error)
 }
 
 // JNIArrayField exposes the length of a DEX array passed through a JNI object handle.
@@ -563,85 +578,107 @@ type GuestLibraryResolver func(name string) ([]byte, error)
 // Guest is a bounded Go-only ARM64 process with a small JNI/Bionic host surface. It is an execution
 // layer for native DSO work; callers still need to adapt their Java object model to JNI handles.
 type Guest struct {
-	image                 *Image
-	imageBytes            uint64
-	imageMemoryLimit      uint64
-	loaded                map[string]*Image
-	loadErrors            map[string]error
-	loadVersions          map[string]uint32
-	jniLoaded             map[string]bool
-	initDone              map[string]bool
-	libraryNeeded         map[string][]string
-	libraryInitializers   map[string]processELFInitializers
-	pinnedLibraries       map[string]bool
-	finiDone              map[string]bool
-	finiProgress          map[string]guestFiniProgress
-	libraryResolver       GuestLibraryResolver
-	systemProfile         *AndroidGuestSystemProfile
-	targetSDK             uint32
-	errnoAddress          uint64
-	bionicStackPointer    uint64
-	libraryOrder          []string
-	globalLibraries       []string
-	dlopenReferences      map[string]uint32
-	dlopenError           string
-	dlopenErrorStorage    uint64
-	pthreadKeys           map[uint32]uint64
-	pthreadValues         map[uint32]uint64
-	nextPthreadKey        uint32
-	freePthreadKeys       []uint32
-	pthreadMutexes        map[uint64]bool
-	nativeSymbols         map[string][]loadedNativeSymbol
-	nativeMethodCache     map[nativeMethodKey]NativeMethod
-	jniMethodIDs          map[uint64]jniMethodID
-	jniMethodByKey        map[jniMethodKey]uint64
-	jniFieldIDs           map[uint64]jniFieldID
-	jniFieldByKey         map[jniFieldKey]uint64
-	nextBase              uint64
-	memory                *Memory
-	cpu                   *CPU
-	stubs                 map[string]uint64
-	classes               map[uint64]string
-	classRefs             map[string]uint64
-	objectRefs            map[uint64]guestObjectRef
-	globalRefs            map[uint64]bool
-	staticFields          JNIStaticFieldAccess
-	assignability         JNIReferenceAssignability
-	instanceMethodInvoker JNIInstanceMethodInvoker
-	constructorInvoker    JNIConstructorInvoker
-	staticMethodInvoker   JNIStaticMethodInvoker
-	pendingException      *guestPendingException
-	deletedArrayRefs      map[uint64]bool
-	arrayRoots            map[uint64]uint64
-	localRefFrames        [][]uint64
-	localRefPositions     map[uint64]localRefPosition
-	localRefLive          map[uint64]bool
-	arrays                map[uint64][]float32
-	byteArrays            map[uint64][]byte
-	intArrays             map[uint64][]int32
-	longArrays            map[uint64][]int64
-	shortArrays           map[uint64][]uint16
-	doubleArrays          map[uint64][]float64
-	arrayData             map[uint64]uint64
-	stringBuffers         map[uint64]any
-	fileDescriptors       map[int]guestFileDescriptor
-	nextFileDescriptor    int
-	ptys                  map[uint32]*guestPTY
-	nextPTYNumber         uint32
-	processes             map[int]guestProcess
-	nextProcessID         int
-	nextSubprocess        *VirtualSubprocessRequest
-	virtualSubprocesses   []VirtualSubprocessExecution
-	subprocessPTYMasterFD int
-	registered            []NativeMethod
-	logs                  []GuestLog
-	nextRef               uint64
-	freeRefs              []uint64
-	heapNext              uint64
-	heapLimit             uint64
-	freeHeap              []heapBlock
-	heapAllocs            map[uint64]uint64
-	api                   int
+	renderDevice           *RenderDevice
+	renderBridge           bool
+	renderBindingSuspended bool // EGL logical unbind; host context retains its resources
+	audioUnavailable       bool // explicitly selected no-device diagnostic
+	renderStrings          map[uint32]uint64
+	nativeWindows          map[uint64]*guestNativeWindow
+	image                  *Image
+	imageBytes             uint64
+	imageMemoryLimit       uint64
+	loaded                 map[string]*Image
+	loadErrors             map[string]error
+	loadVersions           map[string]uint32
+	jniLoaded              map[string]bool
+	initDone               map[string]bool
+	libraryNeeded          map[string][]string
+	libraryInitializers    map[string]processELFInitializers
+	pinnedLibraries        map[string]bool
+	finiDone               map[string]bool
+	finiProgress           map[string]guestFiniProgress
+	libraryResolver        GuestLibraryResolver
+	systemProfile          *AndroidGuestSystemProfile
+	workingDirectoryFS     VirtualFileSystem
+	guestProcessState      ProcessResult
+	targetSDK              uint32
+	errnoAddress           uint64
+	bionicStackPointer     uint64
+	libraryOrder           []string
+	globalLibraries        []string
+	dlopenReferences       map[string]uint32
+	dlopenError            string
+	dlopenErrorStorage     uint64
+	pthreadKeys            map[uint32]uint64
+	pthreadValues          map[uint32]uint64
+	nextPthreadKey         uint32
+	freePthreadKeys        []uint32
+	pthreadMutexes         map[uint64]guestMutex
+	threads                guestThreadScheduler
+	emulatedTLS            map[emutlsKey]emutlsAllocation
+	emulatedTLSBytes       uint64
+	nativeTLSBlocks        map[uint64]nativeTLSAllocation
+	nativeSymbols          map[string][]loadedNativeSymbol
+	nativeMethodCache      map[nativeMethodKey]NativeMethod
+	jniMethodIDs           map[uint64]jniMethodID
+	jniMethodByKey         map[jniMethodKey]uint64
+	jniFieldIDs            map[uint64]jniFieldID
+	jniFieldByKey          map[jniFieldKey]uint64
+	nextBase               uint64
+	memory                 *Memory
+	cpu                    *CPU
+	callDepth              int // synchronous native -> Java -> native reentry
+	stubs                  map[string]uint64
+	classes                map[uint64]string
+	classRefs              map[string]uint64
+	objectRefs             map[uint64]guestObjectRef
+	globalRefs             map[uint64]bool
+	staticFields           JNIStaticFieldAccess
+	assignability          JNIReferenceAssignability
+	instanceMethodInvoker  JNIInstanceMethodInvoker
+	constructorInvoker     JNIConstructorInvoker
+	staticMethodInvoker    JNIStaticMethodInvoker
+	pendingException       *guestPendingException
+	deletedArrayRefs       map[uint64]bool
+	arrayRoots             map[uint64]uint64
+	localRefFrames         [][]uint64
+	localRefPositions      map[uint64]localRefPosition
+	localRefLive           map[uint64]bool
+	arrays                 map[uint64][]float32
+	byteArrays             map[uint64][]byte
+	intArrays              map[uint64][]int32
+	longArrays             map[uint64][]int64
+	shortArrays            map[uint64][]uint16
+	doubleArrays           map[uint64][]float64
+	arrayData              map[uint64]uint64
+	stringBuffers          map[uint64]any
+	fileDescriptors        map[int]guestFileDescriptor
+	stdioErrors            [3]bool
+	stdioObserved          [2]int
+	nextFileDescriptor     int
+	ptys                   map[uint32]*guestPTY
+	nextPTYNumber          uint32
+	processes              map[int]guestProcess
+	nextProcessID          int
+	nextSubprocess         *VirtualSubprocessRequest
+	virtualSubprocesses    []VirtualSubprocessExecution
+	subprocessPTYMasterFD  int
+	registered             []NativeMethod
+	logs                   []GuestLog
+	guestDiagnostics       []string
+	assets                 guestAssets
+	nextRef                uint64
+	freeRefs               []uint64
+	heapNext               uint64
+	heapBudget             uint64
+	heapExtraNext          uint64
+	heapExtraLimit         uint64
+	heapFailures           uint64
+	heapLastFailure        string
+	heapLimit              uint64
+	freeHeap               []heapBlock
+	heapAllocs             map[uint64]uint64
+	api                    int
 }
 
 type heapBlock struct{ base, size uint64 }
@@ -650,6 +687,10 @@ type localRefPosition struct{ frame, index int }
 
 // NewGuest creates a fresh process with a deterministic API level, stack, TLS, heap, and JNI tables.
 func NewGuest(api int) (*Guest, error) {
+	budget, err := guestHeapBudgetFromEnvironment()
+	if err != nil {
+		return nil, err
+	}
 	r := &Guest{
 		stubs:   map[string]uint64{},
 		classes: map[uint64]string{}, classRefs: map[string]uint64{}, objectRefs: map[uint64]guestObjectRef{}, globalRefs: map[uint64]bool{},
@@ -668,12 +709,12 @@ func NewGuest(api int) (*Guest, error) {
 		finiDone: map[string]bool{}, finiProgress: map[string]guestFiniProgress{},
 		dlopenReferences: map[string]uint32{},
 		pthreadKeys:      map[uint32]uint64{}, pthreadValues: map[uint32]uint64{}, nextPthreadKey: 1,
-		pthreadMutexes: map[uint64]bool{},
+		pthreadMutexes: map[uint64]guestMutex{},
 		nativeSymbols:  map[string][]loadedNativeSymbol{}, nativeMethodCache: map[nativeMethodKey]NativeMethod{},
 		jniMethodIDs: map[uint64]jniMethodID{}, jniMethodByKey: map[jniMethodKey]uint64{},
 		jniFieldIDs: map[uint64]jniFieldID{}, jniFieldByKey: map[jniFieldKey]uint64{},
 		nextRef: probeRefs, targetSDK: uint32(api), errnoAddress: probeTLS + probeErrnoOffset,
-		heapNext: probeHeap, heapLimit: probeHeap + probeHeapSize, heapAllocs: map[uint64]uint64{}, nextBase: imageBase, api: api, imageMemoryLimit: maxGuestImageMemory,
+		heapNext: probeHeap, heapLimit: probeHeap + probeHeapSize, heapBudget: budget, heapExtraNext: guestExtraHeapBase, heapExtraLimit: guestExtraHeapBase, heapAllocs: map[uint64]uint64{}, nextBase: imageBase, api: api, imageMemoryLimit: maxGuestImageMemory,
 	}
 	r.memory = NewMemory()
 	for _, mapSpec := range []struct {
@@ -694,8 +735,10 @@ func NewGuest(api int) (*Guest, error) {
 			return nil, err
 		}
 	}
+	r.audioUnavailable = guestAudioUnavailablePolicy()
 	r.cpu = NewCPU(r.memory)
 	r.cpu.TLS = probeTLS
+	r.cpu.guestSafePoint = r.threadSafePoint
 	if err := r.installJNITables(); err != nil {
 		return nil, err
 	}
@@ -741,7 +784,7 @@ func (r *Guest) LoadELF(data []byte) (*Image, error) {
 		if address, ok := platformDataSymbolAddress(name); ok {
 			return address, true
 		}
-		if !resolvableGuestImport(name) {
+		if !resolvableGuestImport(name) && !r.renderImportAddress(requirement, nil) {
 			return 0, false
 		}
 		return r.stub(name), true
@@ -753,7 +796,7 @@ func (r *Guest) LoadELF(data []byte) (*Image, error) {
 		return nil, fmt.Errorf("guest ELF memory budget exceeded: requested %d bytes, %d remain",
 			len(img.Memory), r.remainingImageMemory())
 	}
-	if err := r.memory.Map(img.Base+img.MinVAddr, img.Memory); err != nil {
+	if err := r.memory.MapImage(img); err != nil {
 		return nil, err
 	}
 	r.image = img
@@ -763,6 +806,9 @@ func (r *Guest) LoadELF(data []byte) (*Image, error) {
 }
 
 func supportedGuestImport(name string) bool {
+	if guestAssetImport(name) || guestStdioImport(name) {
+		return true
+	}
 	if _, ok := jniInstanceMethodReturnType(name); ok {
 		return true
 	}
@@ -770,7 +816,7 @@ func supportedGuestImport(name string) bool {
 		return true
 	}
 	switch name {
-	case "JavaVM.GetEnv", "JNIEnv.GetVersion", "JNIEnv.FindClass", "JNIEnv.IsSameObject",
+	case "JavaVM.GetEnv", "JavaVM.AttachCurrentThread", "JavaVM.AttachCurrentThreadAsDaemon", "JavaVM.DetachCurrentThread", "JNIEnv.GetJavaVM", "JNIEnv.GetVersion", "JNIEnv.FindClass", "JNIEnv.IsSameObject",
 		"JNIEnv.NewLocalRef", "JNIEnv.GetObjectClass", "JNIEnv.DeleteLocalRef",
 		"JNIEnv.NewGlobalRef", "JNIEnv.DeleteGlobalRef",
 		"JNIEnv.GetMethodID", "JNIEnv.GetStaticMethodID", "JNIEnv.NewObject", "JNIEnv.NewObjectV", "JNIEnv.NewObjectA",
@@ -800,10 +846,11 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.GetByteArrayRegion", "JNIEnv.SetByteArrayRegion", "JNIEnv.GetIntArrayElements",
 		"JNIEnv.ReleaseIntArrayElements", "JNIEnv.GetIntArrayRegion", "JNIEnv.SetIntArrayRegion",
 		"JNIEnv.GetLongArrayElements", "JNIEnv.ReleaseLongArrayElements", "JNIEnv.GetLongArrayRegion", "JNIEnv.SetLongArrayRegion", "JNIEnv.ExceptionCheck",
-		"JNIEnv.Throw", "JNIEnv.ThrowNew", "JNIEnv.ExceptionOccurred", "JNIEnv.ExceptionClear",
+		"JNIEnv.Throw", "JNIEnv.ThrowNew", "JNIEnv.ExceptionOccurred", "JNIEnv.ExceptionDescribe", "JNIEnv.ExceptionClear",
 		"__android_log_print", "android_get_application_target_sdk_version", "calloc", "memcpy", "memmove", "memset", "memcmp",
-		"realloc", "strlen", "strcmp", "strncmp",
+		"realloc", "strlen", "strcmp", "strncmp", "__emutls_get_address",
 		"pthread_mutex_init", "pthread_mutex_destroy", "pthread_mutex_lock", "pthread_mutex_unlock",
+		"pthread_create", "pthread_join", "pthread_detach", "pthread_self", "pthread_equal", "pthread_exit", "pthread_mutex_trylock", "pthread_cond_wait", "pthread_cond_init", "pthread_cond_destroy", "pthread_cond_signal", "pthread_cond_broadcast", "sched_yield",
 		"JNIEnv.CallStaticObjectMethod", "JNIEnv.CallStaticObjectMethodV", "JNIEnv.CallStaticObjectMethodA",
 		"JNIEnv.CallObjectMethod", "JNIEnv.CallObjectMethodV", "JNIEnv.CallObjectMethodA",
 		"JNIEnv.CallBooleanMethodA", "JNIEnv.CallByteMethodA", "JNIEnv.CallCharMethodA", "JNIEnv.CallShortMethodA", "JNIEnv.CallIntMethodA", "JNIEnv.CallLongMethodA", "JNIEnv.CallFloatMethodA", "JNIEnv.CallDoubleMethodA", "JNIEnv.CallVoidMethodA",
@@ -813,7 +860,7 @@ func supportedGuestImport(name string) bool {
 		"JNIEnv.GetFloatArrayRegion", "JNIEnv.SetFloatArrayRegion",
 		"pthread_getspecific", "pthread_key_create", "pthread_key_delete", "pthread_setspecific",
 		"dlopen", "dlsym", "dlclose", "dlerror",
-		"__errno", "__system_property_get", "atoi", "malloc", "free", "close", "ioctl", "read", "write", "waitpid", "fork", "strdup", "__open_2", "grantpt", "ptsname_r", "unlockpt", "__cxa_atexit",
+		"chdir", "__errno", "__system_property_get", "atoi", "malloc", "free", "close", "ioctl", "read", "write", "waitpid", "fork", "strdup", "__open_2", "grantpt", "ptsname_r", "unlockpt", "__cxa_atexit",
 		"__cxa_finalize", "__stack_chk_fail":
 		return true
 	default:
@@ -828,9 +875,8 @@ func deferredGuestImport(name string) bool {
 	switch name {
 	case "__google_potentially_blocking_region_begin",
 		"__google_potentially_blocking_region_end", "__register_atfork", "__sF", "_exit",
-		"abort", "asprintf", "chdir", "clearenv", "closedir", "dirfd",
-		"dl_iterate_phdr", "dup2", "execvp", "exit", "fflush", "fputc", "fputs",
-		"fwrite", "opendir", "perror", "putenv", "readdir",
+		"abort", "asprintf", "clearenv", "closedir", "dirfd",
+		"dl_iterate_phdr", "dup2", "execvp", "exit", "opendir", "perror", "putenv", "readdir",
 		"setsid", "sigfillset", "sigprocmask", "pthread_cond_destroy",
 		"pthread_cond_init", "pthread_cond_signal", "pthread_cond_wait", "pthread_create",
 		"pthread_join", "pthread_once", "pthread_setspecific", "sprintf", "strerror", "syscall", "vsnprintf":
@@ -1013,14 +1059,14 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 	var stagedBytes uint64
 	for _, library := range order {
 		var resolveErr error
-		image, err := loadAtVersionedWithLimit(library.data, base, r.remainingImageMemory()-stagedBytes, func(requirement ImportRequirement) (uint64, bool) {
+		image, err := loadAtVersionedWithTLS(library.data, base, r.remainingImageMemory()-stagedBytes, func(requirement ImportRequirement) (uint64, bool) {
 			address, ok, linkErr := r.resolveLibraryImport(library, requirement, pending)
 			if linkErr != nil {
 				resolveErr = linkErr
 				return 0, false
 			}
 			return address, ok
-		})
+		}, r.nativeTLSResolver())
 		if err != nil {
 			if resolveErr != nil {
 				err = resolveErr
@@ -1046,7 +1092,7 @@ func (r *Guest) loadLibraryResolved(name string, data []byte, resolveLibrary Gue
 		}
 	}
 	for _, library := range order {
-		if err := r.memory.Map(library.image.Base+library.image.MinVAddr, library.image.Memory); err != nil {
+		if err := r.memory.MapImage(library.image); err != nil {
 			return failed(fmt.Errorf("map %s: %w", library.name, err))
 		}
 	}
@@ -1172,6 +1218,12 @@ func legacyGuestPlatformLibrary(name string) bool {
 
 func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement ImportRequirement, pending map[string]*pendingGuestLibrary) (uint64, bool, error) {
 	symbol := requirement.Name
+	if r.audioUnavailableImport(requirement, current.needed) {
+		return r.stub("audio-unavailable:slCreateEngine"), true, nil
+	}
+	if r.renderImportAddress(requirement, current.needed) {
+		return r.stub(symbol), true, nil
+	}
 	if address, ok := platformDataSymbolAddress(symbol); ok {
 		return address, true, nil
 	}
@@ -1193,13 +1245,65 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 			return r.stub(symbol), true, nil
 		}
 	}
-	profileLibdl := r.usesRealProfileLibdl(current, requirement, pending)
-	if requirement.Library != "" && r.systemProfile != nil &&
-		r.systemProfile.HasLibrary(requirement.Library) && resolvableGuestImport(symbol) &&
-		!profileLibdl {
+	// NDK asset functions require the Java host's actual AssetManager. An Android
+	// process-internal AssetManager pointer is not available to this JNI model.
+	// Restrict the adapter to libandroid consumers (not arbitrary app symbols).
+	if guestAssetImport(symbol) && (requirement.Library == "libandroid.so" || (requirement.Library == "" && containsGuestDependency(current.needed, "libandroid.so"))) {
 		return r.stub(symbol), true, nil
 	}
+	profileLibdl := r.usesRealProfileLibdl(current, requirement, pending)
+	// Use actual API26 Bionic for nonblocking thread helpers and strerror.
+	// Blocking wait and creation use the cooperative guest scheduler.
+	realBionicImport := r.systemProfile.strict() && requirement.Library == "libc.so" &&
+		r.systemProfile.HasLibrary("libc.so") && (guestRealBionicThreadImport(symbol) || symbol == "strerror")
+	if requirement.Library != "" && r.systemProfile != nil &&
+		r.systemProfile.HasLibrary(requirement.Library) && resolvableGuestImport(symbol) &&
+		!profileLibdl && !realBionicImport {
+		return r.stub(symbol), true, nil
+	}
+	// Android API 23+ searches the local group breadth-first in DT_NEEDED order.
+	// Strict profile namespace boundaries prevent APK code from importing private
+	// platform definitions; system code cannot resolve against the app's objects.
+	// Exact version/provider restrictions remain in effect.
+	if r.systemProfile.strict() {
+		systemRequester := r.systemProfile.HasLibrary(current.name)
+		queue := append([]string(nil), current.needed...)
+		seen := map[string]bool{}
+		for len(queue) != 0 {
+			name := queue[0]
+			queue = queue[1:]
+			if seen[name] || (systemRequester && !r.systemProfile.HasLibrary(name)) || (!systemRequester && r.systemProfile.isPrivate(name)) {
+				continue
+			}
+			seen[name] = true
+			image, deps := r.loaded[name], r.libraryNeeded[name]
+			if node := pending[name]; node != nil {
+				image, deps = node.image, node.needed
+			}
+			queue = append(queue, deps...)
+			if image == nil {
+				continue
+			}
+			if requirement.Library != "" && image.SONAME != requirement.Library {
+				continue
+			}
+			if definition, ok := ResolveDynamicImport(requirement, image); ok && definition.Address != 0 {
+				if r.unavailableRenderExport(symbol, name, definition.Type) {
+					return r.renderUnavailableStub(symbol, name), true, nil
+				}
+				return definition.Address, true, nil
+			}
+		}
+		if resolvableGuestImport(symbol) && !profileLibdl && !realBionicImport {
+			return r.stub(symbol), true, nil
+		}
+		if requirement.Binding == elf.STB_WEAK {
+			return 0, true, nil
+		}
+		return 0, false, nil
+	}
 	var matches []uint64
+	var unavailableProvider string
 	seenLibraries := map[string]bool{}
 	var visit func(string)
 	visit = func(name string) {
@@ -1239,6 +1343,9 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 			}
 			if !found {
 				matches = append(matches, address)
+				if defined && r.unavailableRenderExport(symbol, name, definition.Type) {
+					unavailableProvider = name
+				}
 			}
 		}
 		for _, dependency := range dependencies {
@@ -1252,6 +1359,9 @@ func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement I
 		return 0, false, fmt.Errorf("ambiguous ELF import %q for %s resolves from multiple DT_NEEDED libraries", symbol, current.name)
 	}
 	if len(matches) == 1 {
+		if unavailableProvider != "" {
+			return r.renderUnavailableStub(symbol, unavailableProvider), true, nil
+		}
 		return matches[0], true, nil
 	}
 	if resolvableGuestImport(symbol) && !profileLibdl {
@@ -1420,16 +1530,20 @@ func (r *Guest) runInitArrayWith(data []byte, img *Image, call func(uint64, stri
 }
 
 func (r *Guest) installJNITables() error {
-	vmGetEnv := r.stub("JavaVM.GetEnv")
-	if err := r.memory.WriteUint(probeVMTable+6*8, 8, vmGetEnv); err != nil {
-		return err
+	// One attached JNI thread. These entries operate on that thread only;
+	// they do not create or schedule a new native thread.
+	for i, name := range []string{"JavaVM.AttachCurrentThread", "JavaVM.DetachCurrentThread", "JavaVM.GetEnv", "JavaVM.AttachCurrentThreadAsDaemon"} {
+		index := i + 4
+		if err := r.memory.WriteUint(probeVMTable+uint64(index*8), 8, r.stub(name)); err != nil {
+			return err
+		}
 	}
 	if err := r.memory.WriteUint(probeVM, 8, probeVMTable); err != nil {
 		return err
 	}
 	known := map[int]string{
 		4: "JNIEnv.GetVersion", 6: "JNIEnv.FindClass", 13: "JNIEnv.Throw", 14: "JNIEnv.ThrowNew",
-		15: "JNIEnv.ExceptionOccurred", 17: "JNIEnv.ExceptionClear",
+		15: "JNIEnv.ExceptionOccurred", 16: "JNIEnv.ExceptionDescribe", 17: "JNIEnv.ExceptionClear",
 		21: "JNIEnv.NewGlobalRef", 22: "JNIEnv.DeleteGlobalRef",
 		23: "JNIEnv.DeleteLocalRef",
 		24: "JNIEnv.IsSameObject", 25: "JNIEnv.NewLocalRef", 28: "JNIEnv.NewObject", 29: "JNIEnv.NewObjectV",
@@ -1454,7 +1568,7 @@ func (r *Guest) installJNITables() error {
 		163: "JNIEnv.NewString", 164: "JNIEnv.GetStringLength", 165: "JNIEnv.GetStringChars",
 		166: "JNIEnv.ReleaseStringChars", 167: "JNIEnv.NewStringUTF", 168: "JNIEnv.GetStringUTFLength",
 		169: "JNIEnv.GetStringUTFChars", 170: "JNIEnv.ReleaseStringUTFChars",
-		220: "JNIEnv.GetStringRegion", 221: "JNIEnv.GetStringUTFRegion",
+		219: "JNIEnv.GetJavaVM", 220: "JNIEnv.GetStringRegion", 221: "JNIEnv.GetStringUTFRegion",
 		224: "JNIEnv.GetStringCritical", 225: "JNIEnv.ReleaseStringCritical",
 		183: "JNIEnv.GetBooleanArrayElements", 184: "JNIEnv.GetByteArrayElements", 185: "JNIEnv.GetCharArrayElements", 186: "JNIEnv.GetShortArrayElements", 187: "JNIEnv.GetIntArrayElements", 188: "JNIEnv.GetLongArrayElements", 189: "JNIEnv.GetFloatArrayElements", 190: "JNIEnv.GetDoubleArrayElements",
 		191: "JNIEnv.ReleaseBooleanArrayElements", 192: "JNIEnv.ReleaseByteArrayElements", 193: "JNIEnv.ReleaseCharArrayElements", 194: "JNIEnv.ReleaseShortArrayElements", 195: "JNIEnv.ReleaseIntArrayElements", 196: "JNIEnv.ReleaseLongArrayElements", 199: "JNIEnv.GetBooleanArrayRegion", 200: "JNIEnv.GetByteArrayRegion", 201: "JNIEnv.GetCharArrayRegion", 202: "JNIEnv.GetShortArrayRegion", 206: "JNIEnv.GetDoubleArrayRegion",
@@ -1503,10 +1617,7 @@ func (r *Guest) registerImport(name string, addr uint64) {
 }
 
 func (r *Guest) failGuestSyscall(c *CPU, errno uint32) error {
-	address := r.errnoAddress
-	if address == 0 {
-		address = c.TLS + probeErrnoOffset
-	}
+	address := r.threadErrno(c)
 	if err := c.Memory.WriteUint(address, 4, uint64(errno)); err != nil {
 		return fmt.Errorf("write guest errno %d: %w", errno, err)
 	}
@@ -1514,8 +1625,34 @@ func (r *Guest) failGuestSyscall(c *CPU, errno uint32) error {
 	return nil
 }
 
+// recordGuestDiagnostic retains bounded, opt-in failure context without changing guest results.
+func (r *Guest) recordGuestDiagnostic(message string) {
+	if r == nil || message == "" || len(r.guestDiagnostics) >= 32 {
+		return
+	}
+	if len(message) > 512 {
+		message = message[:512] + "..."
+	}
+	r.guestDiagnostics = append(r.guestDiagnostics, message)
+}
+
 func (r *Guest) callImport(c *CPU, name string) error {
+	if strings.HasPrefix(name, "render-unavailable:") {
+		return fmt.Errorf("graphics export %s has no implementation in the current render bridge", strings.TrimPrefix(name, "render-unavailable:"))
+	}
+	if name == "audio-unavailable:slCreateEngine" {
+		return r.rejectUnavailableAudio(c)
+	}
+	if renderImport(name) && r.renderBridge {
+		return r.callRenderImport(c, name)
+	}
 	x0, x1, x2, x3, x4 := c.X[0], c.X[1], c.X[2], c.X[3], c.X[4]
+	if c != r.cpu && (strings.HasPrefix(name, "JNIEnv.") || strings.HasPrefix(name, "JavaVM.") || name == "dlopen" || name == "dlclose" || name == "__loader_dlopen" || name == "__loader_android_dlopen_ext" || name == "__cxa_finalize" || name == "fork") {
+		return fmt.Errorf("guest worker import %s requires per-thread JNI/loader/process support", name)
+	}
+	if handled, err := r.threadImport(c, name); handled {
+		return err
+	}
 	if class, message, pending := r.PendingException(); pending && strings.HasPrefix(name, "JNIEnv.") && !jniAllowedWhileExceptionPending(name) {
 		return fmt.Errorf("JNI %s called while %s is pending: %s", name, class, message)
 	}
@@ -1554,9 +1691,28 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		return writeJNIStaticMethodResult(c, name, result, r.jniMethodIDs[x2].signature)
 	}
+	if guestAssetImport(name) {
+		return r.callAssetImport(c, name)
+	}
+	if guestStdioImport(name) {
+		return r.callStdioImport(c, name)
+	}
 	switch name {
+	case guestTLSDescName:
+		return r.guestNativeTLSDescriptor(c)
 	case "dlopen":
 		return r.guestDlopen(c)
+	case "__loader_android_get_exported_namespace":
+		// Profiles currently inventory ELFs and access restrictions, but do not
+		// declare exported namespaces. Android returns NULL for an absent name.
+		// Never alias an unknown namespace to the default or relax checkAccess.
+		if x0 != 0 {
+			if _, err := readCStringLimit(c.Memory, x0, 4096); err != nil {
+				return fmt.Errorf("read exported namespace name: %w", err)
+			}
+		}
+		c.X[0] = 0
+		return nil
 	case "__loader_dlopen", "__loader_android_dlopen_ext":
 		// Android libdl forwards the real caller PC, not libdl's return address.
 		caller := c.X[2]
@@ -1575,6 +1731,30 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		return r.guestDlclose(c)
 	case "dlerror":
 		return r.guestDlerror(c)
+	case "JNIEnv.GetJavaVM":
+		if x0 != probeJNIEnv {
+			return fmt.Errorf("GetJavaVM on unknown JNIEnv %#x", x0)
+		}
+		if err := c.Memory.WriteUint(x1, 8, probeVM); err != nil {
+			return err
+		}
+		c.X[0] = 0
+	case "JavaVM.AttachCurrentThread", "JavaVM.AttachCurrentThreadAsDaemon":
+		if x0 != probeVM {
+			return fmt.Errorf("attach on unknown JavaVM %#x", x0)
+		}
+		// JNI attach is idempotent for an already attached thread. No new thread.
+		if err := c.Memory.WriteUint(x1, 8, probeJNIEnv); err != nil {
+			return err
+		}
+		c.X[0] = 0
+	case "JavaVM.DetachCurrentThread":
+		if x0 != probeVM {
+			return fmt.Errorf("detach on unknown JavaVM %#x", x0)
+		}
+		// Calls currently execute on the Java-owned thread with an active frame.
+		// It cannot be detached safely (JNI_ERR).
+		c.X[0] = uint64(^uint32(0))
 	case "JavaVM.GetEnv":
 		if err := c.Memory.WriteUint(x1, 8, probeJNIEnv); err != nil {
 			return err
@@ -1598,6 +1778,16 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return fmt.Errorf("JNI ExceptionOccurred: %w", err)
 		}
 		c.X[0] = ref
+	case "JNIEnv.ExceptionDescribe":
+		// JNI specifies that this diagnostic also clears the pending exception.
+		// No fabricated stack trace: record only the class and message we have.
+		if class, message, pending := r.PendingException(); pending {
+			if len(r.logs) < 1024 {
+				r.logs = append(r.logs, GuestLog{Priority: 6, Tag: "JNI.ExceptionDescribe", Format: class + ": " + message})
+			}
+			r.ClearPendingException()
+		}
+		c.X[0] = 0
 	case "JNIEnv.ExceptionClear":
 		r.ClearPendingException()
 		c.X[0] = 0
@@ -1686,32 +1876,27 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			r.logs = append(r.logs, GuestLog{Priority: int32(x0), Tag: tag, Format: format})
 		}
 		c.X[0] = 0
+	case "__emutls_get_address":
+		return r.guestEmutlsGetAddress(c)
 	case "calloc":
-		if x1 != 0 && x0 > probeHeapSize/x1 {
-			return fmt.Errorf("guest calloc size overflows the %d-byte heap", probeHeapSize)
+		if x1 != 0 && x0 > math.MaxUint64/x1 {
+			return r.failAllocation(c, name, x0, fmt.Errorf("calloc product overflow: %d * %d", x0, x1))
 		}
 		size := x0 * x1
-		if size == 0 {
-			size = 1
-		}
 		ptr, err := r.allocate(size)
 		if err != nil {
-			return err
+			return r.failAllocation(c, name, size, err)
 		}
-		if err := c.Memory.Write(ptr, make([]byte, int(size))); err != nil {
+		if err := r.clearAllocation(ptr, r.heapAllocs[ptr]); err != nil {
+			r.release(ptr)
 			return err
 		}
 		c.X[0] = ptr
 	case "realloc":
-		if x1 == 0 {
-			r.release(x0)
-			c.X[0] = 0
-			return nil
-		}
 		if x0 == 0 {
 			ptr, err := r.allocate(x1)
 			if err != nil {
-				return err
+				return r.failAllocation(c, name, x1, err)
 			}
 			c.X[0] = ptr
 			return nil
@@ -1720,23 +1905,35 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		if oldSize == 0 {
 			return fmt.Errorf("guest realloc received unknown allocation %#x", x0)
 		}
+		if x1 == 0 {
+			r.release(x0)
+			c.X[0] = 0
+			return nil
+		}
+		// Shrink or grow in place whenever the adjacent space permits it. A
+		// failed growth must leave the old allocation and payload intact.
+		if x1 > math.MaxUint64-15 {
+			return r.failAllocation(c, name, x1, fmt.Errorf("guest heap allocation size overflows: %d", x1))
+		}
+		if r.resizeHeapInPlace(x0, oldSize, (x1+15)&^15) {
+			c.X[0] = x0
+			return nil
+		}
 		ptr, err := r.allocate(x1)
 		if err != nil {
-			return err
+			return r.failAllocation(c, name, x1, err)
 		}
-		count := minU64(oldSize, x1)
-		data := make([]byte, int(count))
-		if err := c.Memory.Read(x0, data); err != nil {
-			r.release(ptr)
-			return err
-		}
-		if err := c.Memory.Write(ptr, data); err != nil {
+		if err := r.copyAllocation(ptr, x0, oldSize); err != nil {
 			r.release(ptr)
 			return err
 		}
 		r.release(x0)
 		c.X[0] = ptr
 	case "memset":
+		if x2 == 0 {
+			c.X[0] = x0
+			return nil
+		}
 		size, err := guestMemorySize(x2)
 		if err != nil {
 			return fmt.Errorf("guest memset: %w", err)
@@ -1750,6 +1947,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		c.X[0] = x0
 	case "memcpy", "memmove":
+		if x2 == 0 {
+			c.X[0] = x0
+			return nil
+		}
 		size, err := guestMemorySize(x2)
 		if err != nil {
 			return fmt.Errorf("guest %s: %w", name, err)
@@ -1763,6 +1964,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		c.X[0] = x0
 	case "memcmp":
+		if x2 == 0 {
+			c.X[0] = 0
+			return nil
+		}
 		size, err := guestMemorySize(x2)
 		if err != nil {
 			return fmt.Errorf("guest memcmp: %w", err)
@@ -1788,15 +1993,18 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = uint64(len(value))
-	case "strcmp", "strncmp":
-		limit := int(probeHeapSize)
-		if name == "strncmp" {
-			var err error
-			limit, err = guestMemorySize(x2)
-			if err != nil {
-				return fmt.Errorf("guest strncmp: %w", err)
-			}
+	case "strncmp":
+		limit, err := guestMemorySize(x2)
+		if err != nil {
+			return fmt.Errorf("guest strncmp: %w", err)
 		}
+		result, err := compareBoundedGuestStrings(c.Memory, x0, x1, limit)
+		if err != nil {
+			return err
+		}
+		c.X[0] = uint64(int64(result))
+	case "strcmp":
+		limit := int(probeHeapSize)
 		left, err := readCStringLimit(c.Memory, x0, limit)
 		if err != nil {
 			return err
@@ -3384,11 +3592,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			return err
 		}
 		c.X[0] = uint64(len(value))
+	case "chdir":
+		return r.guestChdir(c)
 	case "__errno":
-		c.X[0] = r.errnoAddress
-		if c.X[0] == 0 {
-			c.X[0] = c.TLS + probeErrnoOffset
-		}
+		c.X[0] = r.threadErrno(c)
 	case "close":
 		fd := int(int32(x0))
 		file, open := r.fileDescriptors[fd]
@@ -3399,6 +3606,10 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			break
 		}
 		delete(r.fileDescriptors, fd)
+		if file.binder != nil {
+			delete(r.guestProcessState.openFiles, uint64(fd))
+			delete(r.guestProcessState.fdCloseOnExec, uint64(fd))
+		}
 		if file.pty != nil {
 			if r.subprocessPTYMasterFD == fd {
 				r.subprocessPTYMasterFD = 0
@@ -3421,6 +3632,17 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			break
 		}
 		switch {
+		case path == "/dev/binder":
+			fd, errno := r.openGuestBinderDevice(path, x1)
+			if errno != 0 {
+				r.recordGuestDiagnostic(fmt.Sprintf("open path=%q flags=%#x errno=%d", path, x1, errno))
+				if writeErr := r.failGuestSyscall(c, errno); writeErr != nil {
+					return fmt.Errorf("open(%q): %w", path, writeErr)
+				}
+				break
+			}
+			r.recordGuestDiagnostic(fmt.Sprintf("open path=%q flags=%#x fd=%d result=0", path, x1, fd))
+			c.X[0] = uint64(uint32(fd))
 		case path == "/dev/ptmx":
 			if len(r.ptys) >= maxGuestPTYs || len(r.fileDescriptors)+2 > maxGuestFileDescriptors {
 				if err := r.failGuestSyscall(c, 24); err != nil { // EMFILE
@@ -3466,6 +3688,9 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			r.fileDescriptors[fd] = guestFileDescriptor{kind: "pty-slave", pty: pty, ptySide: guestPTYSlave}
 			c.X[0] = uint64(uint32(fd))
 		default:
+			if strings.HasPrefix(path, "/dev/") {
+				r.recordGuestDiagnostic(fmt.Sprintf("open path=%q flags=%#x result=-ENOENT", path, x1))
+			}
 			if err := r.failGuestSyscall(c, 2); err != nil { // ENOENT: filesystem is not mounted
 				return fmt.Errorf("open(%q): %w", path, err)
 			}
@@ -3587,6 +3812,17 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		c.X[0] = count
 	case "write":
 		fd := int(int32(x0))
+		if fd == 1 || fd == 2 {
+			if _, open := r.fileDescriptors[fd]; !open {
+				return r.failGuestSyscall(c, 9)
+			}
+			n := processWrite(c, &r.guestProcessState, r.workingDirectoryFS, uint64(fd), x1, x2)
+			if int64(n) < 0 {
+				return r.failGuestSyscall(c, uint32(-int64(n)))
+			}
+			c.X[0] = n
+			break
+		}
 		file, open := r.fileDescriptors[fd]
 		if !open {
 			if err := r.failGuestSyscall(c, 9); err != nil { // EBADF
@@ -3687,12 +3923,31 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		fd := int(int32(x0))
 		file, open := r.fileDescriptors[fd]
 		if !open {
+			r.recordGuestDiagnostic(fmt.Sprintf("ioctl fd=%d request=%#x result=-EBADF", fd, x1))
 			if err := r.failGuestSyscall(c, 9); err != nil { // EBADF
 				return fmt.Errorf("ioctl(%d): %w", fd, err)
 			}
 			break
 		}
+		if file.binder != nil {
+			if x1 == guestBinderIoctlWriteRead {
+				return r.binderWriteReadImport(c, file.binder, x2, false)
+			}
+			file.binder.threadState(r.threadID(c)).seen = true
+			errno := file.binder.ioctl(c.Memory, x1, x2)
+			if errno != 0 {
+				r.recordGuestDiagnostic(fmt.Sprintf("binder ioctl path=%q request=%#x errno=%d", file.binder.path, x1, errno))
+				if writeErr := r.failGuestSyscall(c, errno); writeErr != nil {
+					return fmt.Errorf("binder ioctl(%#x): %w", x1, writeErr)
+				}
+				break
+			}
+			r.recordGuestDiagnostic(fmt.Sprintf("binder ioctl path=%q request=%#x result=0", file.binder.path, x1))
+			c.X[0] = 0
+			break
+		}
 		if file.pty == nil {
+			r.recordGuestDiagnostic(fmt.Sprintf("ioctl fd=%d request=%#x kind=%q result=-ENOTTY", fd, x1, file.kind))
 			if err := r.failGuestSyscall(c, 25); err != nil { // ENOTTY
 				return fmt.Errorf("ioctl(%d, %#x): %w", fd, x1, err)
 			}
@@ -3800,7 +4055,7 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		ptr, err := r.allocate(size)
 		if err != nil {
-			return err
+			return r.failAllocation(c, name, size, err)
 		}
 		c.X[0] = ptr
 	case "__cxa_atexit":
@@ -3828,73 +4083,14 @@ func (r *Guest) callImport(c *CPU, name string) error {
 			c.X[0] = 0
 			break
 		}
-		c.X[0] = r.pthreadValues[key]
-	case "pthread_mutex_init":
-		if x0 == 0 {
-			c.X[0] = 22 // EINVAL
-			break
-		}
-		if _, err := c.Memory.ReadUint(x0, 1); err != nil {
-			return fmt.Errorf("pthread_mutex_init address: %w", err)
-		}
-		if r.pthreadMutexes[x0] {
-			c.X[0] = 16 // EBUSY
-			break
-		}
-		r.pthreadMutexes[x0] = false
-		c.X[0] = 0
-	case "pthread_mutex_destroy":
-		if x0 == 0 {
-			c.X[0] = 22
-			break
-		}
-		if _, err := c.Memory.ReadUint(x0, 1); err != nil {
-			return fmt.Errorf("pthread_mutex_destroy address: %w", err)
-		}
-		if r.pthreadMutexes[x0] {
-			c.X[0] = 16 // EBUSY
-			break
-		}
-		delete(r.pthreadMutexes, x0)
-		c.X[0] = 0
-	case "pthread_mutex_lock":
-		if x0 == 0 {
-			c.X[0] = 22
-			break
-		}
-		if _, err := c.Memory.ReadUint(x0, 1); err != nil {
-			return fmt.Errorf("pthread_mutex_lock address: %w", err)
-		}
-		if r.pthreadMutexes[x0] {
-			c.X[0] = 16 // EBUSY: the single guest thread cannot block on itself.
-			break
-		}
-		if len(r.pthreadMutexes) >= 4096 {
-			return fmt.Errorf("guest pthread mutex limit exceeded")
-		}
-		r.pthreadMutexes[x0] = true
-		c.X[0] = 0
-	case "pthread_mutex_unlock":
-		if x0 == 0 {
-			c.X[0] = 22
-			break
-		}
-		if _, err := c.Memory.ReadUint(x0, 1); err != nil {
-			return fmt.Errorf("pthread_mutex_unlock address: %w", err)
-		}
-		if !r.pthreadMutexes[x0] {
-			c.X[0] = 1 // EPERM
-			break
-		}
-		r.pthreadMutexes[x0] = false
-		c.X[0] = 0
+		c.X[0] = r.threadValues(c)[key]
 	case "pthread_setspecific":
 		key := uint32(x0)
 		if _, ok := r.pthreadKeys[key]; !ok {
 			c.X[0] = 22 // EINVAL
 			break
 		}
-		r.pthreadValues[key] = x1
+		r.threadValues(c)[key] = x1
 		c.X[0] = 0
 	case "pthread_key_delete":
 		key := uint32(x0)
@@ -3904,6 +4100,9 @@ func (r *Guest) callImport(c *CPU, name string) error {
 		}
 		delete(r.pthreadKeys, key)
 		delete(r.pthreadValues, key)
+		for _, t := range r.threads.workers {
+			delete(t.values, key)
+		}
 		r.freePthreadKeys = append(r.freePthreadKeys, key)
 		c.X[0] = 0
 	case "__stack_chk_fail":
@@ -4153,7 +4352,7 @@ func jniAllowedWhileExceptionPending(name string) bool {
 	// These are the recovery calls whose semantics this guest currently implements.
 	switch name {
 	case "JNIEnv.DeleteGlobalRef", "JNIEnv.DeleteLocalRef", "JNIEnv.ExceptionCheck", "JNIEnv.ExceptionClear",
-		"JNIEnv.ExceptionOccurred", "JNIEnv.ReleasePrimitiveArrayCritical",
+		"JNIEnv.ExceptionOccurred", "JNIEnv.ExceptionDescribe", "JNIEnv.ReleasePrimitiveArrayCritical",
 		"JNIEnv.ReleaseStringChars", "JNIEnv.ReleaseStringCritical", "JNIEnv.ReleaseStringUTFChars":
 		return true
 	}
@@ -4183,8 +4382,14 @@ func (r *Guest) callInstanceMethod(c *CPU, variant string, receiverRef, methodRe
 		return nil, fmt.Errorf("JNI %s has no Java instance-method host", variant)
 	}
 	receiver, ok := r.objectRefs[receiverRef]
-	if receiverRef == 0 || !ok || receiver.identity == nil {
-		return nil, fmt.Errorf("JNI %s received null or unknown receiver %#x", variant, receiverRef)
+	var identity any
+	if ok {
+		identity = receiver.identity
+	} else if name := r.classes[receiverRef]; name != "" {
+		identity = GuestClass{Name: name}
+	}
+	if receiverRef == 0 || identity == nil {
+		return nil, fmt.Errorf("JNI %s %s.%s%s received null or unknown receiver %#x", variant, method.class, method.name, method.signature, receiverRef)
 	}
 	kinds, err := jniParameterKinds(method.signature)
 	if err != nil {
@@ -4209,7 +4414,17 @@ func (r *Guest) callInstanceMethod(c *CPU, variant string, receiverRef, methodRe
 	if err != nil {
 		return nil, fmt.Errorf("JNI %s arguments: %w", variant, err)
 	}
-	return r.instanceMethodInvoker(method.class, method.name, method.signature, receiver.identity, arguments)
+	if host, ok := r.staticFields.(JNIClassLoaderAccess); ok {
+		value, handled, err := host.InvokeJNIClassLoaderMethod(method.class, method.name, method.signature, identity, arguments)
+		if handled || err != nil {
+			return value, err
+		}
+	}
+	value, err := r.instanceMethodInvoker(method.class, method.name, method.signature, identity, arguments)
+	if err != nil {
+		return nil, fmt.Errorf("JNI %s callback %s.%s%s: %w", variant, method.class, method.name, method.signature, err)
+	}
+	return value, nil
 }
 
 func (r *Guest) newObject(c *CPU, variant string, classRef, methodRef, argumentPointer uint64) (uint64, error) {
@@ -4310,6 +4525,12 @@ func jniInstanceMethodMode(variant string) byte {
 }
 
 func (r *Guest) newInstanceMethodObjectRef(value any) (uint64, error) {
+	if class, ok := value.(GuestClass); ok {
+		if class.Name == "" {
+			return 0, fmt.Errorf("empty guest class identity")
+		}
+		return r.NewLocalRef(r.EnsureClassRef(class.Name))
+	}
 	if value == nil {
 		return 0, nil
 	}
@@ -4338,12 +4559,17 @@ func (r *Guest) validateJNIObjectMethodReturn(variant, signature string, ref uin
 	if ref == 0 {
 		return nil
 	}
-	object, ok := r.objectRefs[ref]
-	if !ok || object.identity == nil {
-		return fmt.Errorf("returned reference %#x has no runtime object", ref)
-	}
 	target := signature[close+1:]
-	source := jniObjectReferenceDescriptor(object.class)
+	var source string
+	if r.classes[ref] != "" {
+		source = "Ljava/lang/Class;"
+	} else {
+		object, ok := r.objectRefs[ref]
+		if !ok || object.identity == nil {
+			return fmt.Errorf("returned reference %#x has no runtime object", ref)
+		}
+		source = jniObjectReferenceDescriptor(object.class)
+	}
 	assignable, known := r.referenceAssignable(target, source)
 	if !known {
 		return fmt.Errorf("cannot verify that returned %s is assignable to %s", source, target)
@@ -4574,7 +4800,49 @@ func (r *Guest) bitmapFromRef(ref uint64) (*GuestBitmap, error) {
 	return bitmap, nil
 }
 
+// Allocation failure is an ordinary C ABI result, not an emulator trap.
+func (r *Guest) failAllocation(c *CPU, name string, requested uint64, cause error) error {
+	r.heapFailures++
+	r.heapLastFailure = fmt.Sprintf("%s request=%d lr=%#x: %v", name, requested, c.X[30], cause)
+	if err := r.failGuestSyscall(c, 12); err != nil {
+		return err
+	}
+	c.X[0] = 0
+	return nil
+}
+
+// Use a fixed buffer so calloc/realloc cannot double the host allocation size.
+func (r *Guest) clearAllocation(ptr, size uint64) error {
+	var zero [4096]byte
+	for off := uint64(0); off < size; {
+		n := minU64(uint64(len(zero)), size-off)
+		if err := r.memory.Write(ptr+off, zero[:int(n)]); err != nil {
+			return err
+		}
+		off += n
+	}
+	return nil
+}
+func (r *Guest) copyAllocation(dst, src, size uint64) error {
+	var buf [4096]byte
+	for off := uint64(0); off < size; {
+		n := minU64(uint64(len(buf)), size-off)
+		if err := r.memory.Read(src+off, buf[:int(n)]); err != nil {
+			return err
+		}
+		if err := r.memory.Write(dst+off, buf[:int(n)]); err != nil {
+			return err
+		}
+		off += n
+	}
+	return nil
+}
 func (r *Guest) allocate(size uint64) (uint64, error) {
+	// malloc(0), calloc(0,n), realloc(NULL,0) still return distinct freeable blocks.
+	if size == 0 {
+		size = 1
+	}
+
 	if size > math.MaxUint64-15 {
 		return 0, fmt.Errorf("guest heap allocation size overflows: %d", size)
 	}
@@ -4597,10 +4865,12 @@ func (r *Guest) allocate(size uint64) (uint64, error) {
 		return 0, fmt.Errorf("guest heap pointer overflows")
 	}
 	ptr := (r.heapNext + 15) &^ 15
+	// Keep the original low arena and all ABI/platform addresses stable. An
+	// explicitly larger budget provides a second, non-overlapping ARM64 arena.
+	if ptr > probeHeap+maxGuestHeapSize || size > probeHeap+maxGuestHeapSize-ptr {
+		return r.allocateExtraHeap(size)
+	}
 	if ptr > r.heapLimit || size > r.heapLimit-ptr {
-		if size > math.MaxUint64-ptr {
-			return 0, fmt.Errorf("guest heap allocation size overflows: %d", size)
-		}
 		if err := r.growHeap(ptr + size); err != nil {
 			return 0, fmt.Errorf("guest heap exhausted: requested %d bytes, %d remain (%v)",
 				size, r.heapLimit-minU64(ptr, r.heapLimit), err)
@@ -4650,8 +4920,7 @@ func (r *Guest) release(ptr uint64) {
 		return
 	}
 	delete(r.heapAllocs, ptr)
-	r.freeHeap = append(r.freeHeap, heapBlock{base: ptr, size: size})
-	r.coalesceFreeHeap()
+	r.insertFreeHeap(heapBlock{base: ptr, size: size})
 }
 
 // DeleteFloatArray ends a JNI local reference and returns any pinned element buffer to the
@@ -4686,23 +4955,6 @@ func (r *Guest) DeleteFloatArray(ref uint64) {
 	delete(r.deletedArrayRefs, ref)
 	delete(r.arrayRoots, ref)
 	r.freeRefs = append(r.freeRefs, ref)
-}
-
-func (r *Guest) coalesceFreeHeap() {
-	for i := 1; i < len(r.freeHeap); i++ {
-		for j := i; j > 0 && r.freeHeap[j].base < r.freeHeap[j-1].base; j-- {
-			r.freeHeap[j], r.freeHeap[j-1] = r.freeHeap[j-1], r.freeHeap[j]
-		}
-	}
-	merged := r.freeHeap[:0]
-	for _, block := range r.freeHeap {
-		if n := len(merged); n != 0 && merged[n-1].base+merged[n-1].size == block.base {
-			merged[n-1].size += block.size
-		} else {
-			merged = append(merged, block)
-		}
-	}
-	r.freeHeap = merged
 }
 
 func minU64(a, b uint64) uint64 {
@@ -4843,6 +5095,26 @@ func readCStringLimit(m *Memory, addr uint64, limit int) (string, error) {
 		data = append(data, byte(v))
 	}
 	return "", fmt.Errorf("unterminated guest string at %#x within %d bytes", addr, limit)
+}
+
+// strncmp compares at most n unsigned bytes. Neither argument needs a NUL
+// inside those n bytes, and a mismatch/NUL terminates the read immediately.
+// Keep strict readCStringLimit for APIs that actually require a C string.
+func compareBoundedGuestStrings(m *Memory, left, right uint64, n int) (int, error) {
+	for i := 0; i < n; i++ {
+		a, err := m.ReadUint(left+uint64(i), 1)
+		if err != nil {
+			return 0, fmt.Errorf("guest strncmp left byte %d: %w", i, err)
+		}
+		b, err := m.ReadUint(right+uint64(i), 1)
+		if err != nil {
+			return 0, fmt.Errorf("guest strncmp right byte %d: %w", i, err)
+		}
+		if a != b || a == 0 {
+			return int(a) - int(b), nil
+		}
+	}
+	return 0, nil
 }
 
 func compareGuestStrings(left, right string, limit int) int {
@@ -5004,7 +5276,7 @@ func (r *Guest) call(entry uint64, args []uint64, floats []float32) (uint64, err
 	for index, value := range floats {
 		fpArgs[index] = Float32Argument(value)
 	}
-	v, _, err := r.callWithFP(entry, args, fpArgs)
+	v, _, err := r.callWithFP(entry, args, fpArgs, nil)
 	if err != nil {
 		return 0, fmt.Errorf("%w (pc=%#x x0=%#x sp=%#x)", err, r.cpu.PC, r.cpu.X[0], r.cpu.SP)
 	}
@@ -5016,7 +5288,7 @@ func (r *Guest) callFloat32(entry uint64, args []uint64, floats []float32) (floa
 	for index, value := range floats {
 		fpArgs[index] = Float32Argument(value)
 	}
-	_, bits, err := r.callWithFP(entry, args, fpArgs)
+	_, bits, err := r.callWithFP(entry, args, fpArgs, nil)
 	if err != nil {
 		return 0, fmt.Errorf("%w (pc=%#x x0=%#x sp=%#x)", err, r.cpu.PC, r.cpu.X[0], r.cpu.SP)
 	}
@@ -5036,16 +5308,82 @@ func (r *Guest) CallFloat32(entry uint64, args []uint64, floats []float32) (floa
 // CallWithFP executes guest code with mixed scalar float/double arguments and returns both x0 and
 // the low 64 bits of v0. JNI uses the latter for float and double method results.
 func (r *Guest) CallWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgument) (uint64, uint64, error) {
-	integer, fp, err := r.callWithFP(entry, args, fpArgs)
+	limit, err := r.jniCallBudget()
+	if err != nil {
+		return 0, 0, err
+	}
+	oldLimit := r.cpu.MaxSteps
+	if r.callDepth == 0 {
+		r.cpu.MaxSteps = limit
+	}
+	defer func() { r.cpu.MaxSteps = oldLimit }()
+	oldInterval, oldObserver := r.cpu.progressInterval, r.cpu.progressObserver
+	defer func() { r.cpu.progressInterval, r.cpu.progressObserver = oldInterval, oldObserver }()
+	if observer, ok := r.staticFields.(JNIExecutionObserver); ok && observer.JNIExecutionDiagnosticsEnabled() {
+		r.cpu.progressInterval = 8_000_000
+		r.cpu.progressObserver = r.writeJNIProgress
+	}
+	integer, fp, err := r.callWithFP(entry, args, fpArgs, r.observeJNIExecution)
 	if err != nil {
 		return 0, 0, fmt.Errorf("%w (pc=%#x x0=%#x sp=%#x)", err, r.cpu.PC, r.cpu.X[0], r.cpu.SP)
 	}
 	return integer, fp, nil
 }
 
-func (r *Guest) callWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgument) (uint64, uint64, error) {
+func (r *Guest) callWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgument, observe func(uint64, uint64, error)) (integer, fp uint64, err error) {
+	// Java callbacks can call another native method synchronously. Both calls
+	// are on the same guest thread, but the suspended machine frame must survive.
+	// Share memory, JNI references, TLS memory and scheduler state; only preserve
+	// registers and the caller's stack. Charge nested work to the outer budget.
+	const maxCallDepth = 32
+	if r.callDepth >= maxCallDepth {
+		return 0, 0, fmt.Errorf("guest native call depth limit %d", maxCallDepth)
+	}
+	nested := r.callDepth != 0
+	stackCeiling := probeStack + 0x100000 - 0x100
+	if nested {
+		outer := cpuSnapshot(r.cpu)
+		if outer.steps >= outer.maxSteps {
+			return 0, 0, fmt.Errorf("AArch64 instruction limit %d exhausted before nested call", outer.maxSteps)
+		}
+		if outer.sp < probeStack+0x1000 || outer.sp > stackCeiling || outer.sp&15 != 0 {
+			return 0, 0, fmt.Errorf("invalid suspended guest stack %#x", outer.sp)
+		}
+		stackCeiling = outer.sp
+		r.cpu.MaxSteps = outer.maxSteps - outer.steps
+		tls := r.cpu.TLS
+		// Only charge work after the nested CPU actually starts. Validation
+		// errors must not charge the caller's preexisting instruction count.
+		started := false
+		defer func() {
+			used := uint64(0)
+			if started {
+				used = r.cpu.Steps
+			}
+			if err != nil {
+				err = fmt.Errorf("nested native at %#x (pc=%#x sp=%#x): %w", entry, r.cpu.PC, r.cpu.SP, err)
+			}
+			restoreCPUSnapshot(r.cpu, outer)
+			r.cpu.Steps = outer.steps + used
+			r.cpu.TLS = tls
+			// Calls are not atomic with respect to the exclusive monitor.
+			r.cpu.exclusiveValid = false
+		}()
+		// Starting is deferred until the shared validation below succeeds.
+		return r.runCallFrame(entry, args, fpArgs, stackCeiling, true, &started, observe)
+	}
+	started := false
+	return r.runCallFrame(entry, args, fpArgs, stackCeiling, false, &started, observe)
+}
+
+func (r *Guest) runCallFrame(entry uint64, args []uint64, fpArgs []ScalarFloatArgument, stackCeiling uint64, nested bool, started *bool, observe func(uint64, uint64, error)) (uint64, uint64, error) {
 	if len(fpArgs) > 8 {
 		return 0, 0, fmt.Errorf("guest calls with more than eight scalar floating-point arguments are not supported")
+	}
+	for _, arg := range fpArgs {
+		if arg.width != 4 && arg.width != 8 {
+			return 0, 0, fmt.Errorf("invalid scalar FP argument width %d", arg.width)
+		}
 	}
 	const stackCapacity = uint64(64 * 1024)
 	var stackArgs []uint64
@@ -5057,7 +5395,10 @@ func (r *Guest) callWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgu
 	}
 	stackBytes := uint64(len(stackArgs) * 8)
 	stackBytes = (stackBytes + 15) &^ 15
-	stackTop := probeStack + 0x100000 - 0x100 - stackBytes
+	if stackBytes > stackCeiling-probeStack {
+		return 0, 0, fmt.Errorf("guest call stack arguments exceed the reserved stack area")
+	}
+	stackTop := stackCeiling - stackBytes
 	if stackTop < probeStack+0x1000 {
 		return 0, 0, fmt.Errorf("guest call stack arguments exceed the reserved stack area")
 	}
@@ -5070,7 +5411,24 @@ func (r *Guest) callWithFP(entry uint64, args []uint64, fpArgs []ScalarFloatArgu
 	if len(registerArgs) > 8 {
 		registerArgs = registerArgs[:8]
 	}
-	return r.cpu.CallWithFP(entry, probeStop, stackTop, registerArgs, fpArgs)
+	if r.threads.fatal != nil {
+		return 0, 0, r.threads.fatal
+	}
+	if !nested {
+		r.threads.budget = r.cpu.MaxSteps
+		r.threads.idleAdvanceNS = 0
+	}
+	r.callDepth++
+	defer func() { r.callDepth-- }()
+	*started = true
+	integer, fp, err := r.cpu.CallWithFP(entry, probeStop, stackTop, registerArgs, fpArgs)
+	if err != nil && len(r.threads.workers) != 0 {
+		r.threads.fatal = err
+	}
+	if observe != nil {
+		observe(entry, integer, err)
+	}
+	return integer, fp, err
 }
 
 // CallFloat64 invokes guest code with double-precision arguments and returns scalar d0.
@@ -6073,15 +6431,24 @@ func (r *Guest) guestString(ref uint64) (*GuestString, any, error) {
 	if !ok {
 		return nil, nil, fmt.Errorf("JNI string function received unknown reference %#x", ref)
 	}
-	value, ok := identity.(*GuestString)
-	if !ok || value == nil {
-		class := "unknown"
-		if object, exists := r.objectRefs[ref]; exists {
-			class = object.class
-		}
+	class := r.objectRefs[ref].class
+	if jniClassNameForField(class) != "java/lang/String" {
 		return nil, nil, fmt.Errorf("JNI string function expected java/lang/String, got %s", class)
 	}
-	return value, identity, nil
+	if value, ok := identity.(*GuestString); ok && value != nil {
+		return value, identity, nil
+	}
+	if host, ok := identity.(JNIStringValue); ok {
+		units, err := host.JNIStringUTF16()
+		if err != nil {
+			return nil, nil, fmt.Errorf("JNI host String UTF-16: %w", err)
+		}
+		if uint64(len(units)) > probeHeapSize/2 {
+			return nil, nil, fmt.Errorf("JNI string length %d exceeds guest limit", len(units))
+		}
+		return &GuestString{UTF16: append([]uint16(nil), units...)}, identity, nil
+	}
+	return nil, nil, fmt.Errorf("JNI java/lang/String identity %T has no UTF-16 adapter", identity)
 }
 
 func modifiedUTF8(value *GuestString) []byte {

@@ -306,7 +306,7 @@ func (r *processLibdlRuntime) load(process *LinkedProcess, cpu *CPU, name string
 	mapped := make([]*Image, 0, len(ordered))
 	for _, node := range ordered {
 		image := newImages[node.soname]
-		if err := cpu.Memory.Map(image.Base+image.MinVAddr, image.Memory); err != nil {
+		if err := cpu.Memory.MapImage(image); err != nil {
 			for _, previous := range mapped {
 				_ = cpu.Memory.Unmap(previous.Base+previous.MinVAddr, uint64(len(previous.Memory)))
 			}
@@ -572,6 +572,7 @@ type processCPUSnapshot struct {
 	sp, pc, steps  uint64
 	maxSteps       uint64
 	n, z, c, vFlag bool
+	qc             bool
 	halted         bool
 	exclusiveAddr  uint64
 	exclusiveSize  uint8
@@ -580,7 +581,7 @@ type processCPUSnapshot struct {
 
 func cpuSnapshot(cpu *CPU) processCPUSnapshot {
 	return processCPUSnapshot{x: cpu.X, v: cpu.V, sp: cpu.SP, pc: cpu.PC, steps: cpu.Steps,
-		maxSteps: cpu.MaxSteps, n: cpu.N, z: cpu.Z, c: cpu.C, vFlag: cpu.VFlag, halted: cpu.halted,
+		maxSteps: cpu.MaxSteps, n: cpu.N, z: cpu.Z, c: cpu.C, vFlag: cpu.VFlag, qc: cpu.QC, halted: cpu.halted,
 		exclusiveAddr: cpu.exclusiveAddr, exclusiveSize: cpu.exclusiveSize, exclusiveValid: cpu.exclusiveValid}
 }
 
@@ -588,5 +589,6 @@ func restoreCPUSnapshot(cpu *CPU, snapshot processCPUSnapshot) {
 	cpu.X, cpu.V = snapshot.x, snapshot.v
 	cpu.SP, cpu.PC, cpu.MaxSteps = snapshot.sp, snapshot.pc, snapshot.maxSteps
 	cpu.N, cpu.Z, cpu.C, cpu.VFlag, cpu.halted = snapshot.n, snapshot.z, snapshot.c, snapshot.vFlag, snapshot.halted
+	cpu.QC = snapshot.qc
 	cpu.exclusiveAddr, cpu.exclusiveSize, cpu.exclusiveValid = snapshot.exclusiveAddr, snapshot.exclusiveSize, snapshot.exclusiveValid
 }

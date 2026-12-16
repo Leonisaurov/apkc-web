@@ -682,8 +682,8 @@ func TestAArch64MultiplyAccumulateAndMulAlias(t *testing.T) {
 		want uint64
 	}{
 		{name: "mul w", word: 0x1b0a7d68, want: 42},
-		{name: "madd x", word: 0x9b0a3168, want: 47},                      // x8 = x11*x10 + x12
-		{name: "msub x", word: 0x9b0ab168, want: 37},                      // x8 = x11*x10 - x12
+		{name: "madd x", word: 0x9b0a3168, op: "MADD", want: 47},          // x8 = x11*x10 + x12
+		{name: "msub x", word: 0x9b0ab168, op: "MSUB", want: ^uint64(36)}, // x8 = x12 - x11*x10
 		{name: "mneg x", word: 0x9b0afd68, op: "MNEG", want: ^uint64(41)}, // x8 = -(x11*x10)
 		{name: "mneg w", word: 0x1b0afd68, op: "MNEG", want: 0xffffffd6},
 	} {

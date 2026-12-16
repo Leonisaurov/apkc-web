@@ -153,6 +153,13 @@ func (r *Guest) guestDlsymFrom(cpu *CPU, caller uint64) error {
 		}
 		if image := r.loaded[library]; image != nil {
 			if address := image.ExportedSymbols[name]; address != 0 {
+				if r.audioUnavailableImport(ImportRequirement{Name:name, Library:library}, nil) {
+					address = r.stub("audio-unavailable:slCreateEngine")
+				} else if r.renderBridge && renderImport(name) && renderLibrary(name, library) {
+					address = r.stub(name)
+				} else if d, ok := ResolveDynamicImport(ImportRequirement{Name: name}, image); ok && r.unavailableRenderExport(name, library, d.Type) {
+					address = r.renderUnavailableStub(name, library)
+				}
 				cpu.X[0] = address
 				return nil
 			}
@@ -253,6 +260,8 @@ func (r *Guest) unloadLibrary(name string) error {
 	if err := r.memory.Unmap(image.Base+image.MinVAddr, uint64(len(image.Memory))); err != nil {
 		return fmt.Errorf("unmap %q after dlclose: %w", name, err)
 	}
+	r.releaseEmutlsImage(image)
+	r.releaseNativeTLSImage(image)
 	delete(r.loaded, name)
 	delete(r.libraryNeeded, name)
 	delete(r.libraryInitializers, name)

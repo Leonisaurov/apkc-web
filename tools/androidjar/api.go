@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -30,6 +31,8 @@ type apiClase struct {
 	esInterfaz  bool
 	esEnum      bool
 	esAnotacion bool
+	innerAccess uint16
+	vars        map[string]string
 }
 
 type apiCampo struct {
@@ -41,9 +44,10 @@ type apiCampo struct {
 }
 
 type apiMetodo struct {
-	nombre string
-	desc   string
-	access uint16
+	signature string
+	nombre    string
+	desc      string
+	access    uint16
 }
 
 type apiValor struct {
@@ -190,6 +194,10 @@ func arreglaDescriptor(desc string, clases map[string]*apiClase) string {
 				nombre = "java/lang/" + nombre
 			}
 		}
+		canonical := strings.ReplaceAll(strings.ReplaceAll(nombre, "/", "."), "$", ".")
+		if _, known := clases[canonical]; known {
+			nombre = internoDe(canonical, clases)
+		}
 		b.WriteString("L" + nombre + ";")
 		i = j + 1
 	}
@@ -217,14 +225,6 @@ func interpretaCabecera(texto, paquete string, indent int) *apiClase {
 	}
 	c := &apiClase{nombre: nombre}
 	prefijo := strings.TrimSpace(t[:strings.Index(t, m[1])])
-	for _, mod := range strings.Fields(prefijo) {
-		if mod == "abstract" {
-			c.access |= 0x0400
-		}
-		if mod == "final" {
-			c.access |= 0x0010
-		}
-	}
 	switch m[1] {
 	case "interface":
 		c.esInterfaz = true
@@ -239,7 +239,28 @@ func interpretaCabecera(texto, paquete string, indent int) *apiClase {
 	default:
 		c.access = 0x0021 // public super
 	}
+	for _, mod := range strings.Fields(prefijo) {
+		switch mod {
+		case "abstract":
+			c.access |= 0x0400
+		case "final":
+			c.access |= 0x0010
+		case "static":
+			c.innerAccess |= 8
+		case "protected":
+			c.access &^= 1
+			c.innerAccess |= 4
+		case "private":
+			c.access &^= 1
+			c.innerAccess |= 2
+		}
+	}
+	c.innerAccess |= c.access &^ 0x0020
+	if c.esInterfaz || c.esEnum {
+		c.innerAccess |= 8
+	}
 	resto := strings.TrimSpace(m[3])
+	resto, c.vars = quitaGenericosDeMetodoConVars(resto)
 	resto = sinGenericos(resto)
 	if strings.Contains(resto, "extends") {
 		em := reExtends.FindStringSubmatch(resto)
@@ -290,7 +311,7 @@ func interpretaCampo(c *apiClase, cuerpo string, clases map[string]*apiClase) er
 	if nombre == "" || tipo == "" {
 		return fmt.Errorf("campo sin nombre o sin tipo: %q", cuerpo)
 	}
-	desc, err := descriptorDe(tipo, clases)
+	desc, err := descriptorDeCon(tipo, clases, c.vars)
 	if err != nil {
 		return err
 	}
@@ -311,6 +332,8 @@ func interpretaMetodo(c *apiClase, cuerpo string, clases map[string]*apiClase) e
 	mods, resto := separaMods(cuerpo)
 	vars := map[string]string{}
 	resto, vars = quitaGenericosDeMetodoConVars(resto)
+	methodVars := vars
+	vars = mergeVarsD18(c.vars, vars)
 	abre := strings.Index(resto, "(")
 	cierra := cierreParentesis(resto, abre)
 	if abre < 0 || cierra < 0 {
@@ -326,7 +349,10 @@ func interpretaMetodo(c *apiClase, cuerpo string, clases map[string]*apiClase) e
 		return err
 	}
 	desc = "(" + descriptorDeListaCon(resto[abre+1:cierra], clases, vars) + ")" + desc
-	m := &apiMetodo{nombre: nombre, desc: desc, access: mods}
+	if esVarargsD18(resto[abre+1 : cierra]) {
+		mods |= 0x0080
+	}
+	m := &apiMetodo{nombre: nombre, desc: desc, access: mods, signature: methodSignatureD18(devuelve, resto[abre+1:cierra], clases, methodVars)}
 	c.metodos = append(c.metodos, m)
 	return nil
 }
@@ -340,7 +366,10 @@ func interpretaConstructor(c *apiClase, cuerpo string, clases map[string]*apiCla
 	if abre < 0 || cierra < 0 {
 		return fmt.Errorf("constructor sin parentesis: %q", cuerpo)
 	}
-	desc := "(" + descriptorDeLista(resto[abre+1:cierra], clases) + ")V"
+	desc := "(" + descriptorDeListaCon(resto[abre+1:cierra], clases, c.vars) + ")V"
+	if esVarargsD18(resto[abre+1 : cierra]) {
+		mods |= 0x0080
+	}
 	c.metodos = append(c.metodos, &apiMetodo{nombre: "<init>", desc: desc, access: mods})
 	return nil
 }
@@ -447,7 +476,8 @@ func descriptorDeCon(tipo string, clases map[string]*apiClase, vars map[string]s
 	default:
 		if vars != nil {
 			if bound, ok := vars[tipo]; ok {
-				return descriptorDeCon(bound, clases, nil)
+				d, err := descriptorDeCon(bound, clases, nil)
+				return strings.Repeat("[", dim) + d, err
 			}
 		}
 		base = "L" + internoDe(tipo, clases) + ";"
@@ -471,7 +501,7 @@ func internoDe(nombre string, clases map[string]*apiClase) string {
 		p := strings.Join(partes[:i], ".")
 		if _, ok := clases[p]; ok {
 			resto := strings.Join(partes[i:], "$")
-			return strings.ReplaceAll(p, ".", "/") + "$" + resto
+			return internoDe(p, clases) + "$" + resto
 		}
 	}
 	return strings.ReplaceAll(nombre, ".", "/")
@@ -521,7 +551,7 @@ func quitaGenericosDeMetodoConVars(s string) (string, map[string]string) {
 		nombre := campos[0]
 		cota := "java.lang.Object"
 		if len(campos) >= 3 && campos[1] == "extends" {
-			cota = strings.Join(campos[2:], " ")
+			cota = strings.TrimSpace(strings.SplitN(strings.Join(campos[2:], " "), "&", 2)[0])
 		}
 		vars[nombre] = cota
 	}
@@ -680,4 +710,73 @@ func valorDe(s string) (apiValor, bool) {
 		return apiValor{tag: 6, f: v}, true
 	}
 	return apiValor{}, false
+}
+
+func mergeVarsD18(a, b map[string]string) map[string]string {
+	v := map[string]string{}
+	for k, x := range a {
+		v[k] = x
+	}
+	for k, x := range b {
+		v[k] = x
+	}
+	return v
+}
+func esVarargsD18(p string) bool {
+	a := parteLista(p)
+	return len(a) > 0 && strings.HasSuffix(strings.TrimSpace(a[len(a)-1]), "...")
+}
+func methodSignatureD18(ret, params string, clases map[string]*apiClase, vars map[string]string) string {
+	if len(vars) != 1 {
+		return ""
+	}
+	if strings.ContainsAny(ret+params, "<>") {
+		return ""
+	}
+	typ := func(t string) string {
+		t = strings.TrimSpace(limpiarAnotaciones(t))
+		t = strings.TrimSuffix(t, "...") + map[bool]string{true: "[]", false: ""}[strings.HasSuffix(t, "...")]
+		dim := ""
+		for strings.HasSuffix(t, "[]") {
+			dim += "["
+			t = strings.TrimSuffix(t, "[]")
+		}
+		if _, ok := vars[t]; ok {
+			return dim + "T" + t + ";"
+		}
+		d, e := descriptorDe(t, clases)
+		if e != nil {
+			return ""
+		}
+		return dim + d
+	}
+	names := make([]string, 0, len(vars))
+	for k := range vars {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	out := "<"
+	for _, k := range names {
+		b := typ(vars[k])
+		if b == "" {
+			return ""
+		}
+		out += k + ":" + b
+	}
+	out += ">("
+	for _, p := range parteLista(params) {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		d := typ(p)
+		if d == "" {
+			return ""
+		}
+		out += d
+	}
+	r := typ(ret)
+	if r == "" {
+		return ""
+	}
+	return out + ")" + r
 }

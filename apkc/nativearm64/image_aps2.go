@@ -11,6 +11,10 @@ import (
 // of entries in a few bytes). The result feeds the existing AArch64 RELA engine.
 const maxAPS2Relocations = 1 << 20
 
+// Legacy AOSP relocation_packer pads APS2 to a page boundary. Do not interpret
+// trailing padding as another group, and do not accept arbitrary trailing bytes.
+const maxAPS2Padding = 16383
+
 func decodeAndroidAPS2(data []byte) ([]byte, error) {
 	if len(data) < 4 || string(data[:4]) != "APS2" {
 		return nil, fmt.Errorf("invalid Android APS2 magic")
@@ -91,6 +95,12 @@ func decodeAndroidAPS2(data []byte) ([]byte, error) {
 			if e != nil {
 				return nil, e
 			}
+			// Bionic applies a grouped addend delta once per group, not once
+			// per relocation. All entries in this group share the new addend.
+			addend, e = add(addend, addDelta)
+			if e != nil {
+				return nil, e
+			}
 		}
 		for i := int64(0); i < size; i++ {
 			if flags&2 == 0 {
@@ -115,12 +125,10 @@ func decodeAndroidAPS2(data []byte) ([]byte, error) {
 			if info < 0 {
 				return nil, fmt.Errorf("negative APS2 relocation info")
 			}
-			if flags&8 != 0 {
-				if flags&4 == 0 {
-					addDelta, e = read()
-					if e != nil {
-						return nil, e
-					}
+			if flags&8 != 0 && flags&4 == 0 {
+				addDelta, e = read()
+				if e != nil {
+					return nil, e
 				}
 				addend, e = add(addend, addDelta)
 				if e != nil {
@@ -134,8 +142,13 @@ func decodeAndroidAPS2(data []byte) ([]byte, error) {
 			done++
 		}
 	}
-	if pos != len(data) {
-		return nil, fmt.Errorf("trailing APS2 data: %d bytes", len(data)-pos)
+	if len(data)-pos > maxAPS2Padding {
+		return nil, fmt.Errorf("excessive APS2 padding: %d bytes", len(data)-pos)
+	}
+	for _, b := range data[pos:] {
+		if b != 0 {
+			return nil, fmt.Errorf("nonzero trailing APS2 data: %d bytes", len(data)-pos)
+		}
 	}
 	return out, nil
 }

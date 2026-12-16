@@ -401,6 +401,7 @@ type processGuestFile struct {
 	socket        bool
 	socketDomain  uint64
 	socketType    uint64
+	binder        *guestBinderDevice
 }
 
 type processStatTimes struct {
@@ -502,7 +503,7 @@ func RunStaticPIE(data []byte, argv, envp []string) (*ProcessResult, error) {
 		return nil, fmt.Errorf("load standalone PIE: %w", err)
 	}
 	memory := NewMemory()
-	if err := memory.Map(image.Base+image.MinVAddr, image.Memory); err != nil {
+	if err := memory.MapImage(image); err != nil {
 		return nil, fmt.Errorf("map standalone PIE: %w", err)
 	}
 	stack := make([]byte, processStackSize)
@@ -882,8 +883,10 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 			cpu.X[0] = ^uint64(12) // -ENOMEM
 			return false, nil
 		}
-		// Memory mappings are not permission-enforced by the current guest CPU, so this validates
-		// Android's page range and protection bits while preserving the bounded mapping unchanged.
+		if err := cpu.Memory.Protect(address, mappedSize, uint8(protection)); err != nil {
+			cpu.X[0] = ^uint64(12) // -ENOMEM
+			return false, nil
+		}
 		cpu.X[0] = 0
 		return false, nil
 	case linuxSysClockGetTime:
@@ -929,7 +932,7 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 		stat, ok := filesystem.(VirtualStatFileSystem)
 		if !ok {
 			appendMissingProcessPath(result, resolvedPath)
-			cpu.X[0] = ^uint64(2) // -ENOENT
+			cpu.X[0] = ^uint64(1) // -ENOENT
 			return false, nil
 		}
 		info, err := stat.Stat(resolvedPath)
@@ -1015,8 +1018,18 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 		fixed := flags&linuxMAPFixed != 0
 		noReplace := flags&linuxMAPFixedNoReplace != 0
 		allowedFlags := linuxMAPPrivate | linuxMAPAnonymous | linuxMAPNoReserve | linuxMAPFixed | linuxMAPFixedNoReplace
-		if length == 0 || flags&(linuxMAPPrivate|linuxMAPAnonymous) != (linuxMAPPrivate|linuxMAPAnonymous) ||
-			flags&^allowedFlags != 0 || fixed && noReplace {
+		fd := uint64(uint32(cpu.X[4]))
+		var binder *guestBinderDevice
+		if file := result.openFiles[fd]; file != nil {
+			binder = file.binder
+		}
+		anonymousMapping := flags&(linuxMAPPrivate|linuxMAPAnonymous) == (linuxMAPPrivate | linuxMAPAnonymous)
+		binderMapping := binder != nil &&
+			flags&(linuxMAPPrivate|linuxMAPNoReserve) == (linuxMAPPrivate|linuxMAPNoReserve) &&
+			flags&linuxMAPAnonymous == 0 && flags&^(linuxMAPPrivate|linuxMAPNoReserve) == 0 &&
+			cpu.X[2] == 1 && length == guestBinderVMSize && cpu.X[5] == 0 && !fixed && !noReplace
+		if cpu.X[2]&^uint64(guestAll) != 0 || length == 0 || flags&^allowedFlags != 0 ||
+			(!anonymousMapping && !binderMapping) || fixed && noReplace {
 			cpu.X[0] = ^uint64(21) // -EINVAL
 			return false, nil
 		}
@@ -1063,10 +1076,16 @@ func handleProcessSyscallWithFilesystem(cpu *CPU, result *ProcessResult, filesys
 			}
 			return false, nil
 		}
+		// A newly reserved region has uniform permissions, including PROT_NONE.
+		cpu.Memory.regions[len(cpu.Memory.regions)-1].protection = uint8(cpu.X[2])
 		if !fixed && !noReplace {
 			result.mmapNext = alignUp(base+mappedSize+pageSize, pageSize)
 		}
 		result.trackMapping(base, mappedSize)
+		if binderMapping {
+			binder.mappedBase = base
+			binder.mappedSize = mappedSize
+		}
 		cpu.X[0] = base
 		return false, nil
 	case linuxSysOpenAt:
@@ -1326,7 +1345,7 @@ func processReadlinkAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSy
 	if target == "" {
 		readlinkFilesystem, ok := filesystem.(VirtualReadlinkFileSystem)
 		if !ok {
-			return ^uint64(22) // -EINVAL for paths whose final component is not modeled as a symlink.
+			return ^uint64(21) // -EINVAL for paths whose final component is not modeled as a symlink.
 		}
 		var err error
 		target, err = readlinkFilesystem.Readlink(resolvedPath)
@@ -1338,7 +1357,7 @@ func processReadlinkAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSy
 		target = target[:size]
 	}
 	if err := cpu.Memory.Write(buffer, []byte(target)); err != nil {
-		return ^uint64(14) // -EFAULT
+		return ^uint64(13) // -EFAULT
 	}
 	return uint64(len(target))
 }
@@ -1362,6 +1381,14 @@ func processFadvise64(result *ProcessResult, fd, offset, length, advice uint64) 
 }
 
 func processRtSigprocmask(cpu *CPU, result *ProcessResult, how, setAddress, oldSetAddress, setSize uint64) uint64 {
+	if result == nil {
+		return ^uint64(14)
+	}
+	return guestRtSigprocmask(cpu, &result.signalMask, how, setAddress, oldSetAddress, setSize)
+}
+
+// Model the kernel mask in guest memory only; never change host signals.
+func guestRtSigprocmask(cpu *CPU, mask *uint64, how, setAddress, oldSetAddress, setSize uint64) uint64 {
 	if setSize != 8 {
 		return ^uint64(21) // -EINVAL: AArch64 kernel sigset_t is 64 bits
 	}
@@ -1373,11 +1400,8 @@ func processRtSigprocmask(cpu *CPU, result *ProcessResult, how, setAddress, oldS
 		}
 		nextMask = value
 	}
-	if result == nil {
-		return ^uint64(14) // -EFAULT
-	}
 	if oldSetAddress != 0 {
-		if err := cpu.Memory.WriteUint(oldSetAddress, 8, result.signalMask); err != nil {
+		if err := cpu.Memory.WriteUint(oldSetAddress, 8, *mask); err != nil {
 			return ^uint64(13) // -EFAULT
 		}
 	}
@@ -1388,11 +1412,11 @@ func processRtSigprocmask(cpu *CPU, result *ProcessResult, how, setAddress, oldS
 	nextMask &^= (uint64(1) << (9 - 1)) | (uint64(1) << (19 - 1))
 	switch how {
 	case 0: // SIG_BLOCK
-		result.signalMask |= nextMask
+		*mask |= nextMask
 	case 1: // SIG_UNBLOCK
-		result.signalMask &^= nextMask
+		*mask &^= nextMask
 	case 2: // SIG_SETMASK
-		result.signalMask = nextMask
+		*mask = nextMask
 	default:
 		return ^uint64(21) // -EINVAL
 	}
@@ -2750,7 +2774,7 @@ func processFaccessAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSys
 			}
 			guestPath = file.path
 			if guestPath == "" {
-				return ^uint64(2) // -ENOENT
+				return ^uint64(1) // -ENOENT
 			}
 		}
 	}
@@ -2767,7 +2791,7 @@ func processFaccessAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSys
 	if flags&linuxATSymlinkNoFollow != 0 {
 		lstat, ok := filesystem.(VirtualLstatFileSystem)
 		if !ok {
-			return ^uint64(95) // -EOPNOTSUPP
+			return ^uint64(94) // -EOPNOTSUPP
 		}
 		info, err = lstat.Lstat(resolvedPath)
 	} else if stat, ok := filesystem.(VirtualStatFileSystem); ok {
@@ -2791,7 +2815,7 @@ func processFaccessAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSys
 		if mode&(linuxROK|linuxWOK) != 0 || permissions&0o111 != 0 {
 			return 0
 		}
-		return ^uint64(13) // -EACCES
+		return ^uint64(12) // -EACCES
 	}
 	shift := uint(6)
 	if result == nil || processResultUID(result) != info.UID {
@@ -2804,7 +2828,7 @@ func processFaccessAt(cpu *CPU, result *ProcessResult, filesystem VirtualFileSys
 	available := (permissions >> shift) & 0o7
 	wanted := uint32(mode)
 	if available&wanted != wanted {
-		return ^uint64(13) // -EACCES
+		return ^uint64(12) // -EACCES
 	}
 	return 0
 }

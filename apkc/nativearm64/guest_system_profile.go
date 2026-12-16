@@ -78,19 +78,37 @@ func (r *Guest) initializeBionicGuestState() error {
 		return fmt.Errorf("initialize API 26 Bionic JNI stack guard: %w", err)
 	}
 	r.cpu.TLS = processTLSBase
-	r.errnoAddress = processTLSBase + probeErrnoOffset
+	// API 26 __errno returns TPIDR_EL0 + 0x10 (slot 2). The old
+	// probe offset aliases pthread key_data in the real Bionic layout.
+	r.errnoAddress = processTLSBase + processTLSErrnoOffset
 	r.bionicStackPointer = stackPointer
 	process := &LinkedProcess{Memory: r.memory, StackPointer: stackPointer, TLS: processTLSBase,
 		GuestUID: 10000, GuestGID: 10000, GuestPID: 1000, GuestPPID: 1,
 		WorkingDirectory: "/", linkOptions: ProcessLinkOptions{WorkingDirectory: "/"}}
-	result := &ProcessResult{WorkingDirectory: "/", GuestUID: 10000, GuestGID: 10000,
+	cwd := r.guestProcessState.WorkingDirectory
+	if cwd == "" {
+		cwd = "/"
+	}
+	r.guestProcessState = ProcessResult{WorkingDirectory: cwd, GuestUID: 10000, GuestGID: 10000,
 		GuestPID: 1000, GuestPPID: 1, clearTIDAddress: processThreadBase + processThreadTIDOffset,
 		signalStack: processSignalStack{sp: processAltSignalStackBase + processAltSignalStackGuard,
 			size: processAltSignalStackSize - processAltSignalStackGuard}}
+	result := &r.guestProcessState
 	ids := &guestProcessIDAllocator{next: 1001, count: 1}
 	r.cpu.linkedProcess = process
 	r.cpu.syscallHandler = func(cpu *CPU, immediate uint16) (bool, error) {
+		if handled, err := r.threadSyscall(cpu, immediate); handled {
+			return false, err
+		}
+		binderMmapFD := uint64(uint32(cpu.X[4]))
+		binderMmapFile := result.openFiles[binderMmapFD]
+		traceBinderMmap := cpu.X[8] == linuxSysMmap && binderMmapFile != nil && binderMmapFile.binder != nil
+		binderMmapLength, binderMmapProt, binderMmapFlags := cpu.X[1], cpu.X[2], cpu.X[3]
 		stop, err := runLinkedProcessSyscall(process, cpu, result, ids, 0, immediate)
+		if traceBinderMmap {
+			r.recordGuestDiagnostic(fmt.Sprintf("binder mmap fd=%d length=%d prot=%#x flags=%#x result=%#x",
+				binderMmapFD, binderMmapLength, binderMmapProt, binderMmapFlags, cpu.X[0]))
+		}
 		if err != nil {
 			return false, fmt.Errorf("API 26 Bionic JNI syscall %d: %w", cpu.X[8], err)
 		}

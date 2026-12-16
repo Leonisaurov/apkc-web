@@ -85,12 +85,9 @@ func main() {
 			}
 		}
 	}
-	clases := []*apiClase{}
-	for _, n := range apiCompleta.orden {
-		if len(seleccion) > 0 && !seleccion[n] {
-			continue
-		}
-		clases = append(clases, apiCompleta.clases[n])
+	clases, err := cierreClasesD19(apiCompleta, seleccion)
+	if err != nil {
+		fatal(err.Error())
 	}
 	if len(clases) == 0 {
 		fatal("no hay clases que generar")

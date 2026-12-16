@@ -172,6 +172,9 @@ func processEnterSignalWithMask(cpu *CPU, result *ProcessResult, signal uint64, 
 	reserved := linuxSignalContextReservedOffset
 	put32(reserved, linuxFPSIMDContextMagic)
 	put32(reserved+4, linuxFPSIMDContextBytes)
+	if cpu.QC {
+		put32(reserved+8, 1<<27)
+	}
 	for index := range cpu.V {
 		copy(raw[reserved+16+index*16:], cpu.V[index][:])
 	}
@@ -237,6 +240,7 @@ func processRtSigreturn(cpu *CPU, result *ProcessResult) bool {
 	reserved := linuxSignalContextReservedOffset
 	if binary.LittleEndian.Uint32(raw[reserved:reserved+4]) == linuxFPSIMDContextMagic &&
 		binary.LittleEndian.Uint32(raw[reserved+4:reserved+8]) == linuxFPSIMDContextBytes {
+		cpu.QC = binary.LittleEndian.Uint32(raw[reserved+8:reserved+12])&(1<<27) != 0
 		for index := range cpu.V {
 			copy(cpu.V[index][:], raw[reserved+16+index*16:reserved+32+index*16])
 		}

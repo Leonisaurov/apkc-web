@@ -13,17 +13,21 @@ import (
 // anonymous reservations use zero-filled pages allocated on first write. It never exposes guest
 // pointers to the host process.
 type Memory struct {
-	regions     []memoryRegion
+	regions []memoryRegion
+	// Hint only: a cached index is always checked against the live mapping.
+	regionCache [16]int
 	sparseBytes uint64
 	sparseLimit uint64
 }
 
 type memoryRegion struct {
-	base        uint64
-	size        uint64
-	data        []byte
-	pages       map[uint64][]byte
-	copyOnWrite bool
+	base            uint64
+	size            uint64
+	data            []byte
+	pages           map[uint64][]byte
+	copyOnWrite     bool
+	protection      uint8
+	pageProtections []uint8
 }
 
 const maxSparseMemoryResidentBytes = uint64(256 << 20)
@@ -40,6 +44,7 @@ func (m *Memory) Clone() (*Memory, error) {
 	clone := &Memory{sparseLimit: m.sparseLimit, sparseBytes: m.sparseBytes,
 		regions: append([]memoryRegion(nil), m.regions...)}
 	for i := range m.regions {
+		clone.regions[i].pageProtections = append([]uint8(nil), m.regions[i].pageProtections...)
 		if m.regions[i].pages != nil {
 			pages := make(map[uint64][]byte, len(m.regions[i].pages))
 			for offset, page := range m.regions[i].pages {
@@ -58,7 +63,7 @@ func (m *Memory) Map(base uint64, data []byte) error {
 	if err := m.checkMap(base, len(data)); err != nil {
 		return err
 	}
-	m.regions = append(m.regions, memoryRegion{base: base, size: uint64(len(data)), data: data})
+	m.regions = append(m.regions, memoryRegion{base: base, size: uint64(len(data)), data: data, protection: guestAll})
 	return nil
 }
 
@@ -72,7 +77,7 @@ func (m *Memory) Reserve(base, size uint64) error {
 	if err := m.checkMapRange(base, size); err != nil {
 		return err
 	}
-	m.regions = append(m.regions, memoryRegion{base: base, size: size, pages: make(map[uint64][]byte)})
+	m.regions = append(m.regions, memoryRegion{base: base, size: size, pages: make(map[uint64][]byte), protection: guestAll})
 	return nil
 }
 
@@ -86,6 +91,9 @@ func (m *Memory) Grow(base uint64, size int) error {
 		region := &m.regions[i]
 		if region.base != base {
 			continue
+		}
+		if region.pageProtections != nil {
+			return fmt.Errorf("protected guest region cannot grow")
 		}
 		if region.pages != nil {
 			return fmt.Errorf("sparse guest region at %#x cannot grow in place", base)
@@ -141,19 +149,19 @@ func (m *Memory) Unmap(base, size uint64) error {
 			leftEnd := base
 			if region.pages == nil {
 				left := append([]byte(nil), region.data[:int(leftEnd-region.base)]...)
-				remaining = append(remaining, memoryRegion{base: region.base, size: leftEnd - region.base, data: left})
+				remaining = append(remaining, memoryRegion{base: region.base, size: leftEnd - region.base, data: left, protection: region.protection, pageProtections: region.clippedProtections(region.base, leftEnd)})
 			} else {
 				remaining = append(remaining, memoryRegion{base: region.base, size: leftEnd - region.base,
-					pages: selectSparsePages(region.pages, region.base, leftEnd)})
+					pages: selectSparsePages(region.pages, region.base, leftEnd), protection: region.protection, pageProtections: region.clippedProtections(region.base, leftEnd)})
 			}
 		}
 		if regionEnd > end {
 			if region.pages == nil {
 				right := append([]byte(nil), region.data[int(end-region.base):]...)
-				remaining = append(remaining, memoryRegion{base: end, size: regionEnd - end, data: right})
+				remaining = append(remaining, memoryRegion{base: end, size: regionEnd - end, data: right, protection: region.protection, pageProtections: region.clippedProtections(end, regionEnd)})
 			} else {
 				remaining = append(remaining, memoryRegion{base: end, size: regionEnd - end,
-					pages: selectSparsePages(region.pages, end, regionEnd)})
+					pages: selectSparsePages(region.pages, end, regionEnd), protection: region.protection, pageProtections: region.clippedProtections(end, regionEnd)})
 			}
 		}
 	}
@@ -189,6 +197,23 @@ func (m *Memory) region(addr uint64, size int) (*memoryRegion, uint64, error) {
 	}
 	// Android AArch64 enables top-byte-ignore for tagged user pointers.
 	addr &= 0x00ffffffffffffff
+	// Positive-length nonoverlapping mappings have a unique direct match.
+	// Never cache zero-length boundary choices or the Bionic alias fallback.
+	// Indices (not pointers) tolerate append, unmap, remap and clone; every
+	// hit validates the complete requested range against the current slice.
+	slot := (addr>>12 ^ addr>>20) & 15
+	if size > 0 {
+		i := m.regionCache[slot] - 1
+		if i >= 0 && i < len(m.regions) {
+			r := &m.regions[i]
+			if addr >= r.base {
+				off := addr - r.base
+				if off <= r.size && uint64(size) <= r.size-off {
+					return r, off, nil
+				}
+			}
+		}
+	}
 	for i := range m.regions {
 		r := &m.regions[i]
 		if addr < r.base {
@@ -196,6 +221,9 @@ func (m *Memory) region(addr uint64, size int) (*memoryRegion, uint64, error) {
 		}
 		off := addr - r.base
 		if off <= r.size && uint64(size) <= r.size-off {
+			if size > 0 {
+				m.regionCache[slot] = i + 1
+			}
 			return r, off, nil
 		}
 	}
@@ -250,8 +278,15 @@ func (m *Memory) Covers(addr, size uint64) bool {
 }
 
 func (m *Memory) Read(addr uint64, dst []byte) error {
+	return m.readWithProtection(addr, dst, guestRead)
+}
+
+func (m *Memory) readWithProtection(addr uint64, dst []byte, permission uint8) error {
 	r, off, err := m.region(addr, len(dst))
 	if err != nil {
+		return err
+	}
+	if err := r.checkProtection(off, uint64(len(dst)), permission); err != nil {
 		return err
 	}
 	if r.pages == nil {
@@ -265,6 +300,9 @@ func (m *Memory) Read(addr uint64, dst []byte) error {
 func (m *Memory) Write(addr uint64, src []byte) error {
 	r, off, err := m.region(addr, len(src))
 	if err != nil {
+		return err
+	}
+	if err := r.checkProtection(off, uint64(len(src)), guestWrite); err != nil {
 		return err
 	}
 	if r.pages == nil {
@@ -460,6 +498,7 @@ type CPU struct {
 	PC             uint64
 	TLS            uint64
 	N, Z, C, VFlag bool
+	QC             bool // FPSR cumulative saturation bit (other FPSR flags unmodeled)
 	Imports        map[uint64]ImportFunc
 	linkedProcess  *LinkedProcess
 	Steps          uint64
@@ -470,6 +509,13 @@ type CPU struct {
 	exclusiveAddr  uint64
 	exclusiveSize  uint8
 	exclusiveValid bool
+	// Optional bounded diagnostic observer; nil in normal execution.
+	traceInstruction func(*CPU, uint32, bool)
+	// Public JNI diagnostic sampling; zero interval or nil observer disables it.
+	progressInterval uint64
+	progressObserver func(*CPU)
+	// JNI guest scheduler safe point, not used by standalone Linux processes.
+	guestSafePoint func(*CPU) error
 }
 
 // ScalarFloatArgument is one AAPCS64 scalar argument in the SIMD/FP register bank.
@@ -510,6 +556,7 @@ func (c *CPU) Run(entry, stackPointer uint64, syscalls SyscallHandler) error {
 		c.V[i] = Vector{}
 	}
 	c.N, c.Z, c.C, c.VFlag = false, false, false, false
+	c.QC = false
 	c.SP, c.PC, c.Steps = stackPointer, entry, 0
 	c.exclusiveValid = false
 	c.syscallHandler = syscalls
@@ -534,6 +581,9 @@ func (c *CPU) runFromState(syscalls SyscallHandler) error {
 			return nil
 		}
 		if fn := c.Imports[c.PC]; fn != nil {
+			if c.traceInstruction != nil {
+				c.traceInstruction(c, 0, true)
+			}
 			if err := fn(c); err != nil {
 				return fmt.Errorf("guest import at %#x (lr=%#x x0=%#x x1=%#x x2=%#x x3=%#x sp=%#x): %w",
 					c.PC, c.X[30], c.X[0], c.X[1], c.X[2], c.X[3], c.SP, err)
@@ -603,11 +653,30 @@ func (c *CPU) CallWithFP(entry, stop, stackTop uint64, args []uint64, fpArgs []S
 	}
 	c.SP, c.PC, c.X[30], c.Steps = stackTop, entry, stop, 0
 	c.exclusiveValid = false
+	var imports uint64
+	interval, observe := c.progressInterval, c.progressObserver
+	nextSample := interval
 	for c.Steps < c.MaxSteps {
+		if observe != nil && interval != 0 && c.Steps >= nextSample {
+			observe(c)
+			nextSample = c.Steps + interval
+		}
+		if c.guestSafePoint != nil {
+			if err := c.guestSafePoint(c); err != nil {
+				return 0, 0, err
+			}
+		}
 		if c.PC == stop {
 			return c.X[0], binary.LittleEndian.Uint64(c.V[0][:8]), nil
 		}
 		if fn := c.Imports[c.PC]; fn != nil {
+			imports++
+			if imports > c.MaxSteps {
+				return 0, 0, fmt.Errorf("AArch64 import limit %d reached at PC=%#x", c.MaxSteps, c.PC)
+			}
+			if c.traceInstruction != nil {
+				c.traceInstruction(c, 0, true)
+			}
 			if err := fn(c); err != nil {
 				return 0, 0, fmt.Errorf("guest import at %#x (lr=%#x x0=%#x x1=%#x x2=%#x x3=%#x sp=%#x): %w",
 					c.PC, c.X[30], c.X[0], c.X[1], c.X[2], c.X[3], c.SP, err)
@@ -625,10 +694,13 @@ func (c *CPU) CallWithFP(entry, stop, stackTop uint64, args []uint64, fpArgs []S
 
 func (c *CPU) step() error {
 	var b [4]byte
-	if err := c.Memory.Read(c.PC, b[:]); err != nil {
+	if err := c.Memory.readWithProtection(c.PC, b[:], guestExecute); err != nil {
 		return fmt.Errorf("fetch at %#x: %w", c.PC, err)
 	}
 	w := binary.LittleEndian.Uint32(b[:])
+	if c.traceInstruction != nil {
+		c.traceInstruction(c, w, false)
+	}
 	pc := c.PC
 	op := ""
 	if cached, ok := c.decoded[pc]; ok && cached.word == w {
@@ -658,17 +730,73 @@ func (c *CPU) step() error {
 
 func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	rd, rn, rm := int(w&31), int((w>>5)&31), int((w>>16)&31)
-	if op == "LD1" {
-		return c.execSIMDStructureLoad(w, rn, rm, rd)
+	// A64 data processing SIMD/FP has op0[2:0]=111. Avoid running
+	// vector decoders for scalar ALU, branches, and load/store instructions.
+	// SIMD structure/lane loads remain below in the load/store path.
+	if w&0x0e000000 == 0x0e000000 {
+		if handled, err := c.execSIMDModifiedImmediate(w, rd); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDCopy(w, rd, rn); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDPermute(w, op, rd, rn, rm); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDWidenAddSub(w, rd, rn, rm); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDPairwiseLong(w, rd, rn); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDAbsDiff(w, rd, rn, rm); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDSaturatingNarrow(w, rd, rn); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDShiftNarrow(w, rd, rn); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDHalving(w, rd, rn, rm); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDSaturatingMulHigh(w, op, rd, rn, rm); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDWidenMultiply(w, rd, rn, rm); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDInteger(w, rd, rn, rm); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDLogic(w, rd, rn, rm); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDExtendedFP(w, op, rd, rn, rm); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDIntegerUnary(w, rd, rn); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDFP(w, op, rd, rn, rm); handled {
+			return true, err
+		}
+		if handled, err := c.execSIMDIntegerCompare(w, rd, rn, rm); handled {
+			return true, err
+		}
+	}
+	if handled, err := c.execSIMDSingleLane(w, op, rn, rm, rd); handled {
+		return true, err
+	}
+	if handled, err := c.execSIMDMultipleStructures(w, op, rn, rm, rd); handled || err != nil {
+		return handled, err
 	}
 	if op == "LD1R" {
 		return c.execSIMDLoadReplicate(w, rn, rd)
 	}
 	if op == "USHL" || op == "SSHL" {
 		return c.execSIMDShiftByVector(w, op, rd, rn, rm)
-	}
-	if op == "CMEQ" {
-		return c.execVectorCompareEqual(w, rn, rm, rd)
 	}
 	if op == "ADDP" {
 		return c.execVectorPairwiseAdd(w, rn, rm, rd)
@@ -733,6 +861,16 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		case 8:
 			binary.LittleEndian.PutUint64(c.V[r][:8], v)
 		}
+	}
+	if op == "DMB" {
+		// All guest loads/stores and host import callbacks complete synchronously
+		// on one cooperative CPU. Their program order already satisfies DMB.
+		// This is not an implementation of cross-thread/device memory ordering.
+		option := (w >> 8) & 15
+		if option&3 == 0 {
+			return false, fmt.Errorf("unsupported DMB option %#x", option)
+		}
+		return true, nil
 	}
 	if op == "HINT" { // BTI and other architectural hints have no guest-state effect here
 		return true, nil
@@ -857,6 +995,28 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	}
 
 	// Integer arithmetic, compares, logical operations and bitfield aliases.
+	if w&0x1fe0fc00 == 0x1a000000 { // ADC/ADCS/SBC/SBCS (including NGC/NGCS aliases)
+		a, b := readX(rn)&mask, readX(rm)&mask
+		if w&(1<<30) != 0 {
+			b = (^b) & mask
+		}
+		carry := uint64(0)
+		if c.C {
+			carry = 1
+		}
+		result, cout := bits.Add64(a, b, carry)
+		if width == 32 {
+			cout = result >> 32
+			result &= mask
+		}
+		if w&(1<<29) != 0 {
+			sign := uint64(1) << (width - 1)
+			c.N, c.Z, c.C = result&sign != 0, result == 0, cout != 0
+			c.VFlag = (^(a ^ b))&(a^result)&sign != 0
+		}
+		write(rd, result, width)
+		return true, nil
+	}
 	if w&0x1f000000 == 0x11000000 { // ADD/SUB immediate
 		imm := uint64((w >> 10) & 0xfff)
 		if w&(1<<22) != 0 {
@@ -977,38 +1137,25 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		write(rd, result, width)
 		return true, nil
 	}
-	if w&0x1f800000 == 0x13000000 { // SBFM/BFM/UBFM (including BFI and LSL aliases)
+	if w&0x1f800000 == 0x13000000 { // SBFM/BFM/UBFM and aliases
 		immr, imms := int((w>>16)&63), int((w>>10)&63)
-		n := width
-		a := readX(rn) & mask
 		opc := (w >> 29) & 3
-		var result uint64
-		if opc == 1 { // BFM; common alias BFI
-			lsb := (n - immr) % n
-			fieldWidth := imms + 1
-			if imms >= immr {
-				fieldWidth = imms - immr + 1
-				lsb = 0
-			}
-			fieldMask := bitRangeMask(fieldWidth) << lsb
-			result = (readX(rd) &^ fieldMask) | ((a << lsb) & fieldMask)
-		} else {
-			rot := rotateRight(a, uint(immr), n)
-			if imms >= immr {
-				result = rot & bitRangeMask(imms-immr+1)
-			} else {
-				lsb := (n - immr) % n
-				result = (a << lsb) & (bitRangeMask(imms+1) << lsb)
-			}
-			if opc == 0 { // sign-extend the selected field
-				bits := imms + 1
-				if imms < immr {
-					bits = imms + 1
-				}
-				if bits < n && result&(uint64(1)<<(bits-1)) != 0 {
-					result |= ^bitRangeMask(bits)
-				}
-			}
+		if int((w>>22)&1) != width/64 || immr >= width || imms >= width || opc == 3 {
+			return true, fmt.Errorf("reserved AArch64 bitfield encoding %#08x", w)
+		}
+		// Extract when S >= R; otherwise insert low source bits into the
+		// upper destination field. In both cases the signed result extends
+		// from the most significant *destination* bit of the selected field.
+		srcLSB, dstLSB, fieldWidth := immr, 0, imms-immr+1
+		if imms < immr {
+			srcLSB, dstLSB, fieldWidth = 0, width-immr, imms+1
+		}
+		fieldMask := bitRangeMask(fieldWidth) << dstLSB
+		result := ((readX(rn) >> srcLSB) << dstLSB) & fieldMask
+		if opc == 1 {
+			result |= readX(rd) &^ fieldMask
+		} else if opc == 0 {
+			result = uint64(signExtend(result, uint(dstLSB+fieldWidth)))
 		}
 		write(rd, result, width)
 		return true, nil
@@ -1081,28 +1228,33 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		write(rd, high, 64)
 		return true, nil
 	}
-	if w&0x1f000000 == 0x1b000000 { // MADD / MSUB and MUL alias
+	// A64 integer multiply-accumulate: MSUB is Ra - Rn*Rm, not its inverse.
+	// Long variants take two W registers and a full-width X accumulator.
+	switch op {
+	case "MADD", "MSUB", "MUL", "MNEG", "SMADDL", "SMSUBL", "SMULL", "SMNEGL", "UMADDL", "UMSUBL", "UMULL", "UMNEGL":
 		accumulator := int((w >> 10) & 31)
 		left, right := readX(rn), readX(rm)
-		if width == 32 {
+		switch op {
+		case "SMADDL", "SMSUBL", "SMULL", "SMNEGL":
+			left, right = uint64(int64(int32(left))), uint64(int64(int32(right)))
+			width = 64
+		case "UMADDL", "UMSUBL", "UMULL", "UMNEGL":
 			left, right = uint64(uint32(left)), uint64(uint32(right))
+			width = 64
+		default:
+			if width == 32 {
+				left, right = uint64(uint32(left)), uint64(uint32(right))
+			}
+		}
+		acc := readX(accumulator)
+		if width == 32 {
+			acc = uint64(uint32(acc))
 		}
 		value := left * right
-		subtract := w&(1<<15) != 0
-		if accumulator == 31 {
-			if subtract { // MNEG alias: 0 - (left * right).
-				value = 0 - value
-			}
+		if w&(1<<15) != 0 {
+			value = acc - value
 		} else {
-			acc := readX(accumulator)
-			if width == 32 {
-				acc = uint64(uint32(acc))
-			}
-			if subtract {
-				value -= acc
-			} else {
-				value += acc
-			}
+			value = acc + value
 		}
 		write(rd, value, width)
 		return true, nil
@@ -1125,6 +1277,42 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 		} else {
 			write(rd, dividend/divisor, width)
 		}
+		return true, nil
+	}
+	// FPSR: only the cumulative saturation bit is currently modeled.
+	if w&0xffffffe0 == 0xd53b4420 { // MRS Xt, FPSR
+		var value uint64
+		if c.QC {
+			value = 1 << 27
+		}
+		write(rd, value, 64)
+		return true, nil
+	}
+	if w&0xffffffe0 == 0xd51b4420 { // MSR FPSR, Xt
+		c.QC = readX(rd)&(1<<27) != 0
+		return true, nil
+	}
+	// NZCV is accessible at EL0. Only bits 31:28 are architecturally defined.
+	if w&0xffffffe0 == 0xd53b4200 { // MRS Xt, NZCV
+		var value uint64
+		if c.N {
+			value |= 1 << 31
+		}
+		if c.Z {
+			value |= 1 << 30
+		}
+		if c.C {
+			value |= 1 << 29
+		}
+		if c.VFlag {
+			value |= 1 << 28
+		}
+		write(rd, value, 64)
+		return true, nil
+	}
+	if w&0xffffffe0 == 0xd51b4200 { // MSR NZCV, Xt
+		value := readX(rd)
+		c.N, c.Z, c.C, c.VFlag = value&(1<<31) != 0, value&(1<<30) != 0, value&(1<<29) != 0, value&(1<<28) != 0
 		return true, nil
 	}
 	if w&0xffffffe0 == 0xd53bd040 { // MRS TPIDR_EL0
@@ -1350,49 +1538,6 @@ func (c *CPU) exec(w uint32, op string, pc uint64) (bool, error) {
 	return false, nil
 }
 
-func (c *CPU) execSIMDStructureLoad(w uint32, rn, rm, firstVector int) (bool, error) {
-	vectorCount := 0
-	switch w & 0xf000 {
-	case 0x7000:
-		vectorCount = 1
-	case 0xa000:
-		vectorCount = 2
-	case 0x6000:
-		vectorCount = 3
-	case 0x2000:
-		vectorCount = 4
-	default:
-		return false, nil
-	}
-	vectorSize := 8
-	if w&(1<<30) != 0 {
-		vectorSize = 16
-	}
-	address := c.X[rn]
-	if rn == 31 {
-		address = c.SP
-	}
-	for index := 0; index < vectorCount; index++ {
-		var value [16]byte
-		if err := c.Memory.Read(address+uint64(index*vectorSize), value[:vectorSize]); err != nil {
-			return false, fmt.Errorf("LD1 read vector %d at %#x: %w", index, address+uint64(index*vectorSize), err)
-		}
-		c.V[(firstVector+index)&31] = Vector(value)
-	}
-	if w&(1<<23) != 0 { // Post-indexed form; Rm=31 selects the immediate increment.
-		increment := uint64(vectorCount * vectorSize)
-		if rm != 31 {
-			increment = c.X[rm]
-		}
-		if rn == 31 {
-			c.SP += increment
-		} else {
-			c.X[rn] += increment
-		}
-	}
-	return true, nil
-}
-
 func (c *CPU) execSIMDLoadReplicate(w uint32, rn, vectorReg int) (bool, error) {
 	elementBytes := 1 << ((w >> 10) & 3)
 	vectorBytes := 8
@@ -1444,49 +1589,16 @@ func (c *CPU) execSIMDShiftByVector(w uint32, op string, rd, rn, rm int) (bool, 
 	return true, nil
 }
 
-func (c *CPU) execVectorCompareEqual(w uint32, rn, rm, rd int) (bool, error) {
-	vectorBytes := 8
-	if w&(1<<30) != 0 {
-		vectorBytes = 16
-	}
-	elementBytes := 1 << ((w >> 22) & 3)
-	zeroCompare := w&0xbf3ffc00 == 0x0e209800
-	registerCompare := w&0xbf20fc00 == 0x2e208c00
-	if !zeroCompare && !registerCompare {
-		return false, nil
-	}
-	readElement := func(vector Vector, offset int) uint64 {
-		value := vector[offset : offset+elementBytes]
-		switch elementBytes {
-		case 1:
-			return uint64(value[0])
-		case 2:
-			return uint64(binary.LittleEndian.Uint16(value))
-		case 4:
-			return uint64(binary.LittleEndian.Uint32(value))
-		default:
-			return binary.LittleEndian.Uint64(value)
-		}
-	}
-	var output Vector
-	for offset := 0; offset < vectorBytes; offset += elementBytes {
-		left := readElement(c.V[rn], offset)
-		equal := left == 0
-		if registerCompare {
-			right := readElement(c.V[rm], offset)
-			equal = left == right
-		}
-		if equal {
-			for index := 0; index < elementBytes; index++ {
-				output[offset+index] = 0xff
-			}
-		}
-	}
-	c.V[rd] = output
-	return true, nil
-}
-
 func (c *CPU) execVectorPairwiseAdd(w uint32, rn, rm, rd int) (bool, error) {
+	// Scalar ADDP Dd, Vn.2D: reduce the two 64-bit lanes modulo 2^64.
+	// Scalar SIMD writes clear the upper half, including when Dd aliases Vn.
+	if w&0xfffffc00 == 0x5ef1b800 {
+		source := c.V[rn]
+		var output Vector
+		writeVectorLane(&output, 0, 8, readVectorLane(source, 0, 8)+readVectorLane(source, 8, 8))
+		c.V[rd] = output
+		return true, nil
+	}
 	if w&0xbf20fc00 != 0x0e20bc00 {
 		return false, nil
 	}
@@ -1632,6 +1744,8 @@ func (c *CPU) execPair(w uint32, readBase func(int) uint64, write func(int, uint
 	rt1, rt2 := int(w&31), int((w>>10)&31)
 	rn := int((w >> 5) & 31)
 	elem := 4
+	// LDPSW loads two 32-bit words but writes two sign-extended X registers.
+	signedWord := !vector && load && (w>>30)&3 == 1
 	if vector {
 		switch (w >> 30) & 3 {
 		case 0:
@@ -1654,10 +1768,10 @@ func (c *CPU) execPair(w uint32, readBase func(int) uint64, write func(int, uint
 	} else if mode == 0 {
 		return fmt.Errorf("unsupported non-temporal pair operation")
 	}
-	if err := c.pairOne(addr, rt1, elem, load, vector, write); err != nil {
+	if err := c.pairOne(addr, rt1, elem, load, vector, signedWord, write); err != nil {
 		return err
 	}
-	if err := c.pairOne(addr+uint64(elem), rt2, elem, load, vector, write); err != nil {
+	if err := c.pairOne(addr+uint64(elem), rt2, elem, load, vector, signedWord, write); err != nil {
 		return err
 	}
 	if mode == 1 || mode == 3 {
@@ -1670,7 +1784,7 @@ func (c *CPU) execPair(w uint32, readBase func(int) uint64, write func(int, uint
 	return nil
 }
 
-func (c *CPU) pairOne(addr uint64, r, elem int, load, vector bool, write func(int, uint64, int)) error {
+func (c *CPU) pairOne(addr uint64, r, elem int, load, vector, signedWord bool, write func(int, uint64, int)) error {
 	if vector {
 		if load {
 			if err := c.Memory.Read(addr, c.V[r][:elem]); err != nil {
@@ -1695,7 +1809,11 @@ func (c *CPU) pairOne(addr uint64, r, elem int, load, vector bool, write func(in
 	if err != nil {
 		return err
 	}
-	write(r, v, elem*8)
+	if signedWord {
+		write(r, uint64(signExtend(v, 32)), 64)
+	} else {
+		write(r, v, elem*8)
+	}
 	return nil
 }
 
@@ -1973,7 +2091,84 @@ func vectorElementSize(w uint32) int {
 	}
 }
 func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int) uint64, readV func(int, int) uint64, write func(int, uint64, int), writeV func(int, int, uint64)) (bool, error) {
-	if op == "FCVTZU" || op == "FCVTZS" {
+	if op == "FNMUL" {
+		if w&0xffa0fc00 != 0x1e208800 {
+			return true, fmt.Errorf("unsupported FNMUL scalar encoding %#08x", w)
+		}
+		n := 4
+		if w&(1<<22) != 0 {
+			n = 8
+		}
+		writeV(rd, n, fpNegativeMultiplyBits(readV(rn, n), readV(rm, n), n))
+		return true, nil
+	}
+	if op == "FMIN" || op == "FMAX" || op == "FMINNM" || op == "FMAXNM" {
+		if w&0xff200c00 != 0x1e200800 || (w>>22)&3 > 1 {
+			return true, fmt.Errorf("unsupported %s scalar encoding %#08x", op, w)
+		}
+		n := 4
+		if w&(1<<22) != 0 {
+			n = 8
+		}
+		writeV(rd, n, fpMinMaxBits(readV(rn, n), readV(rm, n), n, op == "FMIN" || op == "FMINNM", op == "FMINNM" || op == "FMAXNM"))
+		return true, nil
+	}
+	// FCCMP/FCCMPE compare scalar S/D when the incoming condition holds;
+	// otherwise they load the instruction's four-bit NZCV immediate.
+	// Like existing FCMP/FCMPE, this models NZCV, not FP exception traps.
+	if op == "FCCMP" || op == "FCCMPE" {
+		if w&0xff200c00 != 0x1e200400 || (w>>22)&3 > 1 {
+			return true, fmt.Errorf("unsupported %s scalar encoding %#08x", op, w)
+		}
+		nzcv := uint8(w & 15)
+		if c.condition(uint8((w >> 12) & 15)) {
+			var a, b float64
+			if w&(1<<22) != 0 {
+				a, b = math.Float64frombits(readV(rn, 8)), math.Float64frombits(readV(rm, 8))
+			} else {
+				a, b = float64(math.Float32frombits(uint32(readV(rn, 4)))), float64(math.Float32frombits(uint32(readV(rm, 4))))
+			}
+			switch {
+			case math.IsNaN(a) || math.IsNaN(b):
+				nzcv = 3
+			case a < b:
+				nzcv = 8
+			case a == b:
+				nzcv = 6
+			default:
+				nzcv = 2
+			}
+		}
+		c.N, c.Z, c.C, c.VFlag = nzcv&8 != 0, nzcv&4 != 0, nzcv&2 != 0, nzcv&1 != 0
+		return true, nil
+	}
+	// FCSEL selects the raw scalar bits using NZCV, without FP arithmetic.
+	// Preserve NaN payloads and signed zero; scalar writes clear upper lanes.
+	if op == "FCSEL" {
+		if w&0xff200c00 != 0x1e200c00 || (w>>22)&3 > 1 {
+			return true, fmt.Errorf("unsupported FCSEL scalar encoding %#08x", w)
+		}
+		n := 4
+		if w&(1<<22) != 0 {
+			n = 8
+		}
+		src := rm
+		if c.condition(uint8((w >> 12) & 15)) {
+			src = rn
+		}
+		writeV(rd, n, readV(src, n))
+		return true, nil
+	}
+	// AArch64 scalar FP -> W/X conversions: round first, then saturate to
+	// the destination width. Fixed-point and SIMD encodings are distinct
+	// forms and must not accidentally write a general-purpose register.
+	if op == "FCVTZU" || op == "FCVTZS" || op == "FCVTPU" || op == "FCVTPS" ||
+		op == "FCVTMU" || op == "FCVTMS" || op == "FCVTNU" || op == "FCVTNS" ||
+		op == "FCVTAU" || op == "FCVTAS" {
+		fixed := w&0x7f200000 == 0x1e000000 && (op == "FCVTZU" || op == "FCVTZS")
+		if (!fixed && w&0x7f200000 != 0x1e200000) || (w>>22)&3 > 1 {
+			return true, fmt.Errorf("unsupported %s non-GPR scalar encoding %#08x", op, w)
+		}
 		integerWidth := 4
 		if w&(1<<31) != 0 {
 			integerWidth = 8
@@ -1988,46 +2183,23 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 		} else {
 			value = math.Float64frombits(readV(rn, 8))
 		}
-		var result uint64
-		if op == "FCVTZU" {
-			limit := math.Ldexp(1, integerWidth*8)
-			if math.IsNaN(value) || value <= 0 {
-				result = 0
-			} else if value >= limit {
-				if integerWidth == 4 {
-					result = math.MaxUint32
-				} else {
-					result = math.MaxUint64
-				}
-			} else {
-				result = uint64(math.Trunc(value))
+		if fixed {
+			fbits := 64 - int((w>>10)&63)
+			if fbits > integerWidth*8 {
+				return true, fmt.Errorf("reserved fixed conversion scale")
 			}
-		} else {
-			limit := math.Ldexp(1, integerWidth*8-1)
-			if math.IsNaN(value) {
-				result = 0
-			} else if value >= limit {
-				if integerWidth == 4 {
-					result = math.MaxInt32
-				} else {
-					result = math.MaxInt64
-				}
-			} else if value <= -limit {
-				if integerWidth == 4 {
-					result = uint64(uint32(1 << 31))
-				} else {
-					result = uint64(1 << 63)
-				}
-			} else if integerWidth == 4 {
-				result = uint64(uint32(int32(math.Trunc(value))))
-			} else {
-				result = uint64(int64(math.Trunc(value)))
-			}
+			value = math.Ldexp(value, fbits)
 		}
+		result := floatToInteger(value, integerWidth, op)
+
 		write(rd, result, integerWidth*8)
 		return true, nil
 	}
 	if op == "UCVTF" || op == "SCVTF" {
+		fixed := w&0x7f200000 == 0x1e000000
+		if (!fixed && w&0x7f200000 != 0x1e200000) || (w>>22)&3 > 1 {
+			return true, fmt.Errorf("unsupported %s scalar encoding %#08x", op, w)
+		}
 		integerWidth := 4
 		if w&(1<<31) != 0 {
 			integerWidth = 8
@@ -2036,26 +2208,17 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 		if w&(1<<22) != 0 {
 			floatWidth = 8
 		}
-		integer := readX(rn)
-		var value float64
-		if op == "SCVTF" {
-			if integerWidth == 4 {
-				value = float64(int32(integer))
-			} else {
-				value = float64(int64(integer))
+		fbits := 0
+		if fixed {
+			fbits = 64 - int((w>>10)&63)
+			if fbits > integerWidth*8 {
+				return true, fmt.Errorf("reserved fixed conversion scale")
 			}
-		} else if integerWidth == 4 {
-			value = float64(uint32(integer))
-		} else {
-			value = float64(integer)
 		}
-		if floatWidth == 4 {
-			writeV(rd, 4, uint64(math.Float32bits(float32(value))))
-		} else {
-			writeV(rd, 8, math.Float64bits(value))
-		}
+		writeV(rd, floatWidth, integerToFloat(readX(rn), integerWidth, floatWidth, op == "SCVTF", fbits))
 		return true, nil
 	}
+
 	if op == "FCVT" {
 		switch w & 0xfffffc00 {
 		case 0x1e22c000: // FCVT Dd, Sn
@@ -2073,7 +2236,8 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 	if w&(1<<22) != 0 {
 		fpBytes = 8
 	}
-	// Scalar unary operations. Fixed rounding directions are independent of FPCR.
+	// Scalar unary operations. FRINTI/X use the currently modeled default FPCR.
+	// FPSR exception flags (including FRINTX inexact) are not modeled.
 	// Do not accept SIMD/half-precision encodings through this scalar implementation.
 	if w&0xff200000 == 0x1e200000 && (w>>22)&3 < 2 {
 		raw := readV(rn, fpBytes)
@@ -2087,7 +2251,7 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 			}
 			writeV(rd, fpBytes, raw)
 			return true, nil
-		case "FRINTN", "FRINTP", "FRINTM", "FRINTZ", "FRINTA":
+		case "FRINTN", "FRINTP", "FRINTM", "FRINTZ", "FRINTA", "FRINTI", "FRINTX":
 			var value float64
 			if fpBytes == 4 {
 				value = float64(math.Float32frombits(uint32(raw)))
@@ -2104,7 +2268,7 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 				return true, nil
 			}
 			switch op {
-			case "FRINTN":
+			case "FRINTN", "FRINTI", "FRINTX":
 				value = math.RoundToEven(value)
 			case "FRINTP":
 				value = math.Ceil(value)
@@ -2242,19 +2406,6 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 		return true, nil
 	}
 	if op == "FMOV" {
-		if w&0x9f00fc00 == 0x0f00f400 { // AdvSIMD FMOV immediate, repeated float32 lane.
-			imm := (((w >> 16) & 7) << 5) | ((w >> 5) & 31)
-			bits := expandFPImmediate(imm)
-			c.V[rd] = Vector{}
-			lanes := 2
-			if w&(1<<30) != 0 {
-				lanes = 4
-			}
-			for lane := 0; lane < lanes; lane++ {
-				binary.LittleEndian.PutUint32(c.V[rd][lane*4:], bits)
-			}
-			return true, nil
-		}
 		if w&0xffe01fe0 == 0x1e201000 || w&0xffe01fe0 == 0x1e601000 { // FMOV scalar, immediate
 			imm := uint32((w >> 13) & 0xff)
 			if fpBytes == 8 {
@@ -2278,25 +2429,6 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 			return true, nil
 		}
 		return true, fmt.Errorf("unsupported FMOV encoding")
-	}
-	umovEncoding := w & 0xffe0fc00
-	if (op == "MOV" || op == "UMOV") && (umovEncoding == 0x0e003c00 || umovEncoding == 0x4e003c00) { // UMOV aliases to MOV in some disassemblers.
-		imm5 := int((w >> 16) & 31)
-		if imm5 == 0 {
-			return true, fmt.Errorf("invalid UMOV element encoding")
-		}
-		elementBytes := 1 << bits.TrailingZeros(uint(imm5))
-		if elementBytes > 8 {
-			return true, fmt.Errorf("unsupported UMOV element width %d", elementBytes)
-		}
-		lane := imm5 >> (bits.TrailingZeros(uint(imm5)) + 1)
-		value := readVectorLane(c.V[rn], lane*elementBytes, elementBytes)
-		gprWidth := 32
-		if elementBytes == 8 {
-			gprWidth = 64
-		}
-		write(rd, value, gprWidth)
-		return true, nil
 	}
 	if op == "SHL" && w&0x1f800000 == 0x0f000000 { // AdvSIMD SHL by an immediate lane count.
 		immh := (w >> 19) & 15
@@ -2327,133 +2459,6 @@ func (c *CPU) execFP(w uint32, op string, rd, rn, rm, width int, readX func(int)
 			value := readVectorLane(c.V[rn], offset, elementBytes)
 			writeVectorLane(&out, offset, elementBytes, (value<<shift)&laneMask)
 		}
-		c.V[rd] = out
-		return true, nil
-	}
-	if op == "MOV" && w&0x9fe0fc00 == 0x0e001c00 { // INS alias: MOV Vd.D[0/1], Xn
-		imm5 := int((w >> 16) & 31)
-		lane := -1
-		switch imm5 {
-		case 8:
-			lane = 0
-		case 24:
-			lane = 1
-		default:
-			return true, fmt.Errorf("unsupported SIMD GPR-to-vector lane encoding %#x", w)
-		}
-		binary.LittleEndian.PutUint64(c.V[rd][lane*8:], readX(rn))
-		return true, nil
-	}
-	vectorLogicBase := uint32(0)
-	switch op {
-	case "AND":
-		vectorLogicBase = 0x0e201c00
-	case "ORR":
-		vectorLogicBase = 0x0ea01c00
-	case "EOR":
-		vectorLogicBase = 0x2e201c00
-	}
-	if vectorLogicBase != 0 && w&0xbfe0fc00 == vectorLogicBase { // AdvSIMD bitwise logic by byte.
-		vectorBytes := 8
-		if w&(1<<30) != 0 {
-			vectorBytes = 16
-		}
-		var out Vector
-		for i := 0; i < vectorBytes; i++ {
-			switch op {
-			case "AND":
-				out[i] = c.V[rn][i] & c.V[rm][i]
-			case "ORR":
-				out[i] = c.V[rn][i] | c.V[rm][i]
-			case "EOR":
-				out[i] = c.V[rn][i] ^ c.V[rm][i]
-			}
-		}
-		c.V[rd] = out
-		return true, nil
-	}
-	if op == "MOV" && w&0x9fa0fc00 == 0x0ea01c00 { // AdvSIMD ORR alias: MOV Vd.8B/16B, Vn.8B/16B
-		if rn != rm {
-			return true, fmt.Errorf("invalid AdvSIMD MOV alias with Rn=%d and Rm=%d", rn, rm)
-		}
-		c.V[rd] = Vector{}
-		width := 16
-		if w&(1<<30) == 0 {
-			width = 8
-		}
-		copy(c.V[rd][:width], c.V[rn][:width])
-		return true, nil
-	}
-	if op == "MOVI" { // zero/vector constants, including the all-zero vector used by this library
-		if w&0x00ffffff == 0x0000e400 {
-			c.V[rd] = Vector{}
-			return true, nil
-		}
-		imm8 := uint64((((w >> 16) & 7) << 5) | ((w >> 5) & 31))
-		cmode := int((w >> 12) & 15)
-		laneBytes := 0
-		var laneValue uint64
-		switch cmode {
-		case 0, 2, 4, 6: // 32-bit lane, LSL #0/#8/#16/#24
-			laneBytes = 4
-			laneValue = (imm8 << uint((cmode/2)*8)) & math.MaxUint32
-		case 8, 9: // 16-bit lane, LSL #0/#8
-			laneBytes = 2
-			laneValue = (imm8 << uint((cmode&1)*8)) & math.MaxUint16
-		case 12, 13: // 32-bit lane with MSL #8/#16
-			laneBytes = 4
-			shift := uint((cmode - 11) * 8)
-			laneValue = (imm8 << shift) | ((uint64(1) << shift) - 1)
-		case 14: // byte lane
-			laneBytes = 1
-			laneValue = imm8
-		default:
-			return true, fmt.Errorf("unsupported MOVI cmode %d", cmode)
-		}
-		vectorBytes := 8
-		if w&(1<<30) != 0 {
-			vectorBytes = 16
-		}
-		c.V[rd] = Vector{}
-		for offset := 0; offset < vectorBytes; offset += laneBytes {
-			for i := 0; i < laneBytes; i++ {
-				c.V[rd][offset+i] = byte(laneValue >> (8 * i))
-			}
-		}
-		return true, nil
-	}
-	if op == "DUP" && w&0xbfe0fc00 == 0x0e000c00 { // AdvSIMD DUP Vd.<T>, Rn
-		imm5 := int((w >> 16) & 31)
-		if imm5 == 0 {
-			return true, fmt.Errorf("invalid AdvSIMD DUP element size")
-		}
-		elementBytes := 1 << bits.TrailingZeros(uint(imm5))
-		if elementBytes > 8 {
-			return true, fmt.Errorf("unsupported AdvSIMD DUP element size %d", elementBytes)
-		}
-		vectorBytes := 8
-		if w&(1<<30) != 0 {
-			vectorBytes = 16
-		}
-		value := readX(rn)
-		if elementBytes < 8 {
-			value &= (uint64(1) << (elementBytes * 8)) - 1
-		}
-		c.V[rd] = Vector{}
-		for offset := 0; offset < vectorBytes; offset += elementBytes {
-			for i := 0; i < elementBytes; i++ {
-				c.V[rd][offset+i] = byte(value >> (8 * i))
-			}
-		}
-		return true, nil
-	}
-	if op == "EXT" {
-		imm := int((w >> 11) & 15)
-		var out Vector
-		src := [32]byte{}
-		copy(src[:16], c.V[rn][:])
-		copy(src[16:], c.V[rm][:])
-		copy(out[:], src[imm:imm+16])
 		c.V[rd] = out
 		return true, nil
 	}
