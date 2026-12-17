@@ -60,7 +60,7 @@ type apiValor struct {
 
 var (
 	reAnotacion  = regexp.MustCompile(`@[A-Za-z0-9_.$]+(?:\([^)]*\))?`)
-	reCabecera   = regexp.MustCompile(`^(?:(?:public|protected|private|static|final|abstract|sealed|non-sealed|strictfp)\s+)*(class|interface|enum|__ANOTACION__)\s+([A-Za-z0-9_.$]+)(.*)\{$`)
+	reCabecera   = regexp.MustCompile(`^(?:(?:public|protected|private|static|final|abstract|sealed|non-sealed|strictfp|deprecated)\s+)*(class|interface|enum|__ANOTACION__)\s+([A-Za-z0-9_.$]+)(.*)\{$`)
 	reExtends    = regexp.MustCompile(`\bextends\s+(.+?)(?:\s+implements\s+(.+))?$`)
 	reImplements = regexp.MustCompile(`\bimplements\s+(.+)$`)
 	reThrows     = regexp.MustCompile(`\bthrows\s+(.+)$`)
@@ -417,6 +417,8 @@ func separaMods(s string) (uint16, string) {
 			access |= 0x0040
 		case "strictfp":
 			access |= 0x0800
+		case "deprecated":
+			// Doclava lo emite como modificador, no como parte del tipo JVM.
 		case "default":
 			// un metodo default de interface no se emite como abstract; el
 			// stub no ejecuta, pero `apkc` solo lee el descriptor.

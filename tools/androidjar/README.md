@@ -40,8 +40,8 @@ dictamen sobre la cláusula 3.5 de la licencia de la SDK.
 
 | API | Etiqueta AOSP | Clases generadas | Alcance |
 | --- | --- | --- | --- |
-| 27 | `android-8.1.0_r1` | 4.032 | Candidato local Doclava, no publicado |
-| 28 | `android-9.0.0_r1` | 4.160 | Candidato local Doclava, no publicado |
+| 27 | `android-8.1.0_r1` | 4.201 | Candidato local Doclava, no publicado |
+| 28 | `android-9.0.0_r1` | 4.330 | Candidato local Doclava, no publicado |
 | 29 | `android-10.0.0_r1` | 4.526 | Candidato local, no publicado |
 | 30 | `android-11.0.0_r1` | 4.742 | Candidato local, no publicado |
 | 31 | `android-12.0.0_r1` | 4.567 | Candidato local, no publicado |
@@ -136,8 +136,8 @@ ninguno de esos ficheros se incorpora al JAR.
 
 | API | Clases coincidentes | Clases ausentes / adicionales | Miembros declarados coincidentes | Miembros ausentes con clase / por clase |
 | --- | --- | --- | --- | --- |
-| 27 | 4.010 / 4.192 | 182 / 22 | 56.064 | 1.320 / 1.568 |
-| 28 | 4.148 / 4.330 | 182 / 12 | 57.712 | 1.532 / 1.624 |
+| 27 | 4.192 / 4.192 | 0 / 9 | 58.821 | 131 / 0 |
+| 28 | 4.330 / 4.330 | 0 / 0 | 60.735 | 133 / 0 |
 | 29 | 4.526 / 4.526 | 0 / 0 | 63.738 | 0 / 0 |
 | 30 | 4.742 / 4.742 | 0 / 0 | 67.084 | 0 / 0 |
 | 31 | 4.567 / 5.065 | 498 / 0 | 63.649 | 0 / 6.760 |
@@ -192,7 +192,10 @@ generan todas las clases públicas (varios MB).
 
 ## Diseño
 
-- `api.go`: lee el formato de firma 2.0. Resuelve clases anidadas a `Outer$Inner`
+- `api.go`: lee Metalava 2.0 y la sintaxis Doclava fijada, incluida la marca
+  `deprecated` antes de nombres de clases y tipos de miembros. La marca no
+  altera el descriptor JVM y no se promete emitir el atributo de obsolescencia.
+  Resuelve clases anidadas a `Outer$Inner`
   y borra los parámetros de tipo de los métodos a su cota.
 - `classfile.go`: escribe un ClassFile con pool, campos, `ConstantValue` y
   métodos sin `Code` (marcados `native`). Los constructores llevan un `Code`

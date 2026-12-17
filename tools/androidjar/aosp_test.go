@@ -127,3 +127,27 @@ func TestNivelFuenteNoAceptaVecinoNiDuplicado(t *testing.T) {
 		}
 	}
 }
+
+func TestDoclavaDeprecatedNoPierdeClasesNiDescriptores(t *testing.T) {
+	a, err := leeAPI(strings.NewReader(`package caja {
+  public class Barra {
+  }
+  public static deprecated class Barra.Pestana {
+    ctor protected deprecated Barra.Pestana();
+    method public deprecated java.lang.String nombre();
+    field public static final deprecated int ESTILO = 1;
+  }
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := a.clases["caja.Barra.Pestana"]
+	if p == nil || p.interno != "caja/Barra$Pestana" || len(p.metodos) != 2 || len(p.campos) != 1 {
+		t.Fatalf("se perdió una declaración obsoleta: %+v", p)
+	}
+	if p.metodos[0].desc != "()V" || p.metodos[0].access != 4 ||
+		p.metodos[1].desc != "()Ljava/lang/String;" || p.campos[0].desc != "I" {
+		t.Fatalf("la marca deprecated alteró la firma JVM: %+v", p)
+	}
+}
