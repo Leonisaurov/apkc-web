@@ -22,7 +22,21 @@ func loadWifi35Public(a *api, dir string, level int) ([]string, error) {
 	return loadFrozenPublicModule(a, dir, level, "wifi35", "Wi-Fi", "android.net.wifi.")
 }
 
+func loadConnectivity34Public(a *api, dir string, level int) ([]string, error) {
+	if level != 34 {
+		return nil, fmt.Errorf("el perfil de Connectivity de Android 14 solo se admite en API 34")
+	}
+	return loadFrozenPublicModuleFiles(a, dir, level, "conn34", "Connectivity",
+		[]string{"-current.txt", "-t-current.txt"}, []string{"-framework-license.bp", "-framework-t-license.bp", "-soong-license.bp", "-license.txt"},
+		"android.net.", "android.app.usage.")
+}
+
 func loadFrozenPublicModule(a *api, dir string, level int, profile, label, namespace string) ([]string, error) {
+	return loadFrozenPublicModuleFiles(a, dir, level, profile, label, []string{"-current.txt"},
+		[]string{"-framework-license.bp", "-soong-license.bp", "-license.txt"}, namespace)
+}
+
+func loadFrozenPublicModuleFiles(a *api, dir string, level int, profile, label string, decls, attribution []string, namespaces ...string) ([]string, error) {
 	man, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-%s.sha256", level, profile))
 	if err != nil {
 		return nil, err
@@ -30,27 +44,29 @@ func loadFrozenPublicModule(a *api, dir string, level int, profile, label, names
 	if err := verificaFuentes(dir, string(man)); err != nil {
 		return nil, err
 	}
-	load := func(name string) (*api, error) {
+	load := func(out *api, name string) error {
 		f, err := os.Open(filepath.Join(dir, name))
 		if err != nil {
-			return nil, err
+			return err
 		}
 		defer f.Close()
-		return leeAPI(f)
+		return leeAPIEn(f, out)
 	}
-	src, err := load(profile + "-current.txt")
-	if err != nil {
+	src := &api{clases: map[string]*apiClase{}}
+	for _, file := range decls {
+		if err := load(src, profile+file); err != nil {
+			return nil, err
+		}
+	}
+	public := &api{clases: map[string]*apiClase{}}
+	if err := load(public, profile+"-public-oracle.txt"); err != nil {
 		return nil, err
 	}
-	public, err := load(profile + "-public-oracle.txt")
-	if err != nil {
-		return nil, err
-	}
-	if agregaModuloPublicoFijado(a, src, public, namespace) == 0 {
+	if agregaModuloPublicoFijado(a, src, public, namespaces...) == 0 {
 		return nil, fmt.Errorf("ninguna clase pública nueva de %s", label)
 	}
 	var notices []string
-	for _, file := range []string{"-framework-license.bp", "-soong-license.bp", "-license.txt"} {
+	for _, file := range attribution {
 		notices = append(notices, filepath.Join(dir, profile+file))
 	}
 	return notices, nil
@@ -58,12 +74,13 @@ func loadFrozenPublicModule(a *api, dir string, level int, profile, label, names
 
 // Keep declarations from source only. The frozen public API is exclusively
 // an allowlist, never a generator input for members or class metadata.
-func agregaModuloPublicoFijado(dst, src, public *api, namespace string) int {
+func agregaModuloPublicoFijado(dst, src, public *api, namespaces ...string) int {
 	n := 0
 	for _, key := range src.orden {
 		c := src.clases[key]
 		p := public.clases[key]
-		if !strings.HasPrefix(key, namespace) || dst.clases[key] != nil || p == nil ||
+		inScope := slices.ContainsFunc(namespaces, func(ns string) bool { return strings.HasPrefix(key, ns) })
+		if !inScope || dst.clases[key] != nil || p == nil ||
 			c.interno != p.interno || c.super != p.super || !slices.Equal(c.interfaces, p.interfaces) ||
 			c.access != p.access || c.innerAccess != p.innerAccess {
 			continue

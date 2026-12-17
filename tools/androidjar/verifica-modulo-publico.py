@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Verifica que el perfil público como una ampliación es estrictamente aditivo."""
+"""Comprueba que un perfil público amplía el JAR de forma estrictamente aditiva."""
 import argparse
 import json
 from pathlib import Path
 from zipfile import ZipFile
 
 PERFILES = {
-    "health": ("android/health/", {34: (153, 802), 35: (182, 925)}),
-    "wifi35": ("android/net/wifi/", {35: (114, 1238)}),
+    "health": (("android/health/",), {34: (153, 802), 35: (182, 925)}),
+    "conn34": (("android/net/", "android/app/usage/"), {34: (81, 673)}),
+    "wifi35": (("android/net/wifi/",), {35: (114, 1238)}),
 }
 
 def main():
@@ -20,11 +21,13 @@ def main():
     p.add_argument("perfil_jar", type=Path)
     a = p.parse_args()
     old, new = (json.loads(x.read_text())["total"] for x in (a.base, a.perfil))
-    prefix, additions = PERFILES[a.tipo_perfil]
+    namespaces, additions = PERFILES[a.tipo_perfil]
     if a.api not in additions:
         p.error("el perfil no está fijado para esta API")
     classes, signatures = additions[a.api]
     notices = {a.tipo_perfil + n for n in ("-framework-license.bp", "-soong-license.bp", "-license.txt")}
+    if a.tipo_perfil == "conn34":
+        notices.add("conn34-framework-t-license.bp")
     for metric, delta in {
         "clases_iguales": classes, "clases_faltantes": -classes,
         "clases_solo_jar": 0, "miembros_iguales": signatures, "miembros_solo_jar": 0,
@@ -41,7 +44,7 @@ def main():
         if not notices <= ns - os:
             p.error("faltan los avisos del perfil")
         extra = ns - os - notices
-        if len(extra) != classes or any(not (n.startswith(prefix) and n.endswith(".class")) for n in extra):
+        if len(extra) != classes or any(not (n.startswith(namespaces) and n.endswith(".class")) for n in extra):
             p.error("entradas nuevas ajenas al perfil")
     print(f"API {a.api}: +{classes} clases, +{signatures} firmas, ninguna entrada base modificada")
 

@@ -711,3 +711,35 @@ y Wi-Fi Direct; compila con el nuevo perfil, pero no con el JAR previo
 de 35 ni, por la constante de cancelación de WifiP2pManager, con el JAR
 propio de 34. El perfil no cambia el Wi-Fi anterior de API 31–34, las
 salidas predeterminadas ni la configuración de Studio.
+
+### API 34: Connectivity público opcional
+
+`descarga-connectivity-aosp34.sh 34 DIR` fija las firmas públicas de
+`framework` y `framework-t` del módulo Connectivity AOSP en
+`android-14.0.0_r75`. Conserva las dos declaraciones
+`Android-Apache-2.0`, la definición Soong y su texto original. El
+inventario público AOSP congelado para 34 solo filtra los nombres y
+firmas; no genera clases ni se incluye en el resultado. No se incluyen
+la implementación de red, librerías nativas ni servicios.
+
+```sh
+bash tools/androidjar/descarga-connectivity-aosp34.sh 34 "$TMP/conn34"
+go -C tools/androidjar run . -api 34 -tag android-14.0.0_r75 \
+  -in "$TMP/aosp34" -connectivity34-aosp "$TMP/conn34" -out "$TMP/con-conn34"
+```
+
+Incluye 81 clases nuevas y 673 descriptores: 44/419 en `android.net`,
+27/177 en `android.net.http`, 6/43 en `android.net.nsd` y 4/34 en
+`android.app.usage`. Las clases nuevas aún tienen 145 descriptores del
+inventario sin emitir; no se completan a partir del oráculo. Sumado a
+ICU y HealthFitness, API 34 queda en 5.447/5.716 clases y 75.837/78.216
+descriptores coincidentes: faltan 269 clases y 2.379 descriptores. Las
+116 clases y 5.223 descriptores fuera del inventario ya existían; ninguna
+entrada previa se modifica.
+
+`verifica-modulo-publico.py --perfil conn34 34 BASE.json PERFIL.json
+BASE.jar PERFIL.jar` verifica el resultado como ampliación. La prueba
+`pruebas/Connectivity34Witness.java` compila llamadas a
+ConnectivityManager, HttpEngine, NSD y NetworkStatsManager, y falla en
+el JAR anterior del mismo nivel. No certifica ejecución, genéricos,
+recursos ni equivalencia con el SDK; tampoco cambia Studio.
