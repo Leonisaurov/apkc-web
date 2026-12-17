@@ -34,7 +34,7 @@ func main() {
 		nfcInherited  = flag.String("nfc-inherited-aosp", "", "proyección opcional de firmas NFC públicas (API 28)")
 		platformDir   = flag.String("platform-modules-aosp", "", "seis firmas públicas de módulos de plataforma fijadas para API 33")
 		connDir       = flag.String("connectivity-aosp", "", "firmas públicas y licencias fijadas de Connectivity y Connectivity-T (API 33)")
-		wifiDir       = flag.String("wifi-aosp", "", "directorio opcional con firmas públicas y licencia fijadas de Wi-Fi (API 33)")
+		wifiDir       = flag.String("wifi-aosp", "", "directorio opcional con firmas públicas y licencia fijadas de Wi-Fi (API 32 y 33)")
 		entrada       = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
 		salida        = flag.String("out", "dist", "directorio de salida")
 		apiNum        = flag.Int("api", 34, "nivel de API que se declara en PROCEDENCIA.md")
@@ -90,7 +90,7 @@ func main() {
 		}
 	}
 	if *wifiDir != "" {
-		if err := verificaWiFiAOSP33(*wifiDir, *apiNum); err != nil {
+		if err := verificaWiFiAOSP(*wifiDir, *apiNum); err != nil {
 			fatal(err.Error())
 		}
 	}
@@ -697,13 +697,13 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 	}
 
 	if wifi {
-		fmt.Fprintf(&b, "\n## Firmas opcionales de Wi-Fi para API 33\n\n")
+		fmt.Fprintf(&b, "\n## Firmas opcionales de Wi-Fi para API %d\n\n", api)
 		fmt.Fprintf(&b, "Solo API pública. Sigue la declaración Android-Apache-2.0 del framework de Wi-Fi; el JAR conserva ambas declaraciones y la licencia original indicada, sin suplantar un NOTICE.\n\n")
-		fuentes, err := aospFijado.ReadFile("aosp/33-wifi.fuentes")
+		fuentes, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-wifi.fuentes", api))
 		if err != nil {
 			return err
 		}
-		hashes, err := aospFijado.ReadFile("aosp/33-wifi.sha256")
+		hashes, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-wifi.sha256", api))
 		if err != nil {
 			return err
 		}

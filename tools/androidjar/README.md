@@ -510,3 +510,21 @@ avisos originales de AOSP Android 12L. Activa `-icu-aosp /ruta/icu32` con
 `-api 32 -tag android-12.1.0_r1`. El perfil conserva el NOTICE original de ICU;
 no incorpora su implementación, datos Unicode o un SDK de Google.
 `pruebas/ICU32.java` comprueba resolución de DateFormat, NumberFormatter y ULocale.
+
+### API 32: firmas públicas de Wi-Fi (perfil opcional)
+
+Con las entradas versionadas de Android 12L ya preparadas en `$BASE`:
+
+```sh
+bash tools/androidjar/descarga-wifi-aosp32.sh "$TMP/wifi-32"
+go -C tools/androidjar run . -api 32 -tag android-12.1.0_r1 \
+  -in "$BASE" -wifi-aosp "$TMP/wifi-32" -out "$TMP/jar-wifi-32"
+```
+
+Se puede combinar con `-icu-aosp`. El perfil conserva los archivos de
+atribución fijados por hash; no incluye SDK ni código operativo de Wi-Fi.
+La API pública de Wi-Fi agrega 96 clases y 1048 declaraciones al resultado.
+`WifiInfo.getDetailedStateOf` queda explícitamente omitido mientras no se
+resuelva `NetworkInfo.DetailedState` con la fuente pública de Connectivity de
+la misma versión. Con ICU, la auditoría de nombres y descriptores verifica
+4866 de 5071 clases y 69052 de 70489 miembros públicos. El SDK 32 sigue parcial.

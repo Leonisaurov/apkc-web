@@ -49,11 +49,11 @@ func verificaICUAOSP(dir string, api int) error {
 	return verificaFuentes(dir, string(man))
 }
 
-func verificaWiFiAOSP33(dir string, api int) error {
-	if api != 33 {
-		return fmt.Errorf("la entrada pública de Wi-Fi está fijada solo para API 33")
+func verificaWiFiAOSP(dir string, api int) error {
+	if api != 32 && api != 33 {
+		return fmt.Errorf("la entrada pública de Wi-Fi está fijada solo para API 32 y 33")
 	}
-	man, err := aospFijado.ReadFile("aosp/33-wifi.sha256")
+	man, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-wifi.sha256", api))
 	if err != nil {
 		return err
 	}

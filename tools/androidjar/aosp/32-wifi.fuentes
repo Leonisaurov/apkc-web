@@ -1,0 +1,4 @@
+wifi-current.txt packages/modules/Wifi framework/api/current.txt
+wifi-framework-license.bp packages/modules/Wifi framework/Android.bp
+wifi-soong-license.bp build/soong licenses/Android.bp
+wifi-license.txt build/soong licenses/LICENSE
