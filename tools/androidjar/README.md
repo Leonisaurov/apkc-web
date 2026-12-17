@@ -177,6 +177,40 @@ marcadores. Los atributos conservan metadatos de enlace de formato y
 enum/flags, no la implementación Android. No se han copiado layouts,
 drawables ni otros recursos ejecutables.
 
+### Experimento de herencia de estilos en API 29
+
+El perfil opcional no reemplaza el JAR normal. Utiliza el `styles.xml` base
+de `frameworks/base` en `android-10.0.0_r1`, cuyo encabezado declara
+Apache-2.0 y atribución de AOSP, junto al inventario de IDs público ya
+fijado. La atribución y licencia se conservan en el JAR; el XML original
+no se empaqueta. Un XML adulterado o una API distinta se rechazan.
+
+```sh
+tag=android-10.0.0_r1
+curl -fLsS "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/$tag/core/res/res/values/styles.xml?format=TEXT" |
+  base64 -d > "$TMP/styles-29.xml"
+go -C tools/androidjar run . -api 29 -tag "$tag" -in "$TMP/aosp-29" \
+  -out "$TMP/estilos-29" -estilos-aosp "$TMP/styles-29.xml"
+python tools/androidjar/audita-recursos.py "$TMP/aosp-29/public-final.xml" "$TMP/estilos-29/android-stub-29.jar" --estilos
+```
+
+La proyección confirma los 2.563 IDs públicos de API 29 y escribe solo tres
+bolsas completas en este subconjunto de tipos (booleanos, referencias
+públicas a recursos/atributos), ordenadas por ID. Conserva la arista
+`Widget.ActionBar.TabBar` (`0x010300f4`) → `Widget` (`0x01030012`);
+la bolsa del padre registra `textAppearance` (`0x01010034`) con tipo
+referencia a atributo y el mismo ID de destino, tal como lo pide el XML.
+Los estilos con un ítem no soportado, atributos privados o un padre que
+no se pueda proyectar se dejan como estaban; 738 siguen sin valor. No se
+añaden configuraciones alternas, valores de recursos de ejecución ni alias
+escalares.
+
+Un APK de Studio/WASM de la plantilla Hola, con ese estilo en su
+`LinearLayout`, compiló y verificó su firma en Chromium. Su XML binario
+retuvo el ID público exacto con tipo referencia y conservó el estilo propio
+del `TextView`. No se probó la apariencia o la ejecución en Android, ni
+se afirma que el compilador use esas bolsas para renderizar.
+
 ## Uso local
 
 ```sh

@@ -2,6 +2,7 @@
 """Audita el formato de recursos mínimo emitido por androidjar, no cualquier ARSC."""
 import argparse
 import collections
+import json
 import struct
 import xml.etree.ElementTree as ET
 import zipfile
@@ -40,6 +41,7 @@ def inventario(b):
     conf = set()
     entradas = {}
     detalle = collections.Counter()
+    estilos = {}
     for t, p, cab, largo in chunks(cab, total):
         if t == 1:
             detalle["textos_globales"] = len(pool(p))
@@ -65,19 +67,27 @@ def inventario(b):
                 entradas[0x01000000 | (tipo << 16) | n] = (nombre, claves[u32(e+4)])
                 if u16(e) == 16:
                     detalle[f"{nombre}_complejos"] += 1
+                    if nombre == "style":
+                        registros = []
+                        for nreg in range(u32(e+12)):
+                            r = e+16+12*nreg
+                            registros.append([u32(r), b[r+7], u32(r+8)])
+                        estilos[0x01000000 | (tipo << 16) | n] = {
+                            "flags": u16(e+2), "padre": u32(e+8), "items": registros}
                 else:
                     detalle[f"{nombre}_nulos" if b[e+11] == 0 else f"{nombre}_con_valor"] += 1
                     if b[e+11] == 1:
                         detalle["alias_simples"] += 1
     detalle["tipos"] = len(tipos)
     detalle["configuraciones_no_default"] = sum(any(c) for c in conf)
-    return entradas, detalle
+    return entradas, detalle, estilos
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("public_xml")
     p.add_argument("jar")
+    p.add_argument("--estilos", action="store_true", help="imprime bolsas normalizadas como JSON")
     args = p.parse_args()
     esperado = {
         int(e.get("id"), 16): (e.get("type"), e.get("name"))
@@ -85,13 +95,15 @@ def main():
         if e.get("id") and e.get("type") and e.get("name")
     }
     with zipfile.ZipFile(args.jar) as jar:
-        real, d = inventario(jar.read("resources.arsc"))
+        real, d, estilos = inventario(jar.read("resources.arsc"))
     f = sum(esp != real.get(i) for i, esp in esperado.items())
     print(f"IDs públicos explícitos exactos: {len(esperado)-f}/{len(esperado)}; "
           f"IDs presentes sin entrada pública explícita: {len(real.keys()-esperado.keys())}")
     for k in sorted(d):
         print(f"{k}: {d[k]}")
     print("No valida valores de ejecución de la plataforma ni IDs sintéticos.")
+    if args.estilos:
+        print(json.dumps(estilos, sort_keys=True))
     if f:
         raise SystemExit(1)
 
