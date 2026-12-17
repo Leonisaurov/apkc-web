@@ -46,7 +46,7 @@ dictamen sobre la cláusula 3.5 de la licencia de la SDK.
 | 30 | `android-11.0.0_r1` | 4.742 | Candidato local, no publicado |
 | 31 | `android-12.0.0_r1` | 4.567 | Candidato local, no publicado |
 | 32 | `android-12.1.0_r1` | 4.573 | Candidato local, no publicado |
-| 33 | `android-13.0.0_r1` | 4.713 | Candidato local Metalava, no publicado |
+| 33 | `android-13.0.0_r1` | 4.774 | Candidato local Metalava, no publicado |
 | 34 | `android-14.0.0_r75` | 5.124 | Subconjunto compilable; no es paridad con el SDK |
 | 35 | `android-15.0.0_r1` | 5.020 | Subconjunto experimental; no está listo para activar en Studio |
 
@@ -120,8 +120,16 @@ el inventario de Java y no se toma uno de otro nivel. El `build/core/version_def
 la declaración numérica del SDK: se rechazan ausencia, duplicado y nivel
 distinto. El testigo de `AudioManager.getSpatializer()` y `Spatializer`
 compila con 32 y debe ser rechazado por 31.
-Para 33, las firmas de `libcore`, framework y Bluetooth son independientes;
-se usa solo la superficie pública de Bluetooth y su aviso original.
+Para 33, las firmas de `libcore`, framework, Bluetooth y AppSearch son
+independientes. Solo se usa la superficie pública. El módulo AppSearch,
+en la misma etiqueta `android-13.0.0_r1`, declara Apache-2.0 y su propio
+`NOTICE` en los archivos `Android.bp` de raíz y framework, ambos con
+hashes fijados; el JAR conserva el aviso original además de los anteriores.
+Al añadir AppSearch se conservaron, byte por byte, los contenidos de todas
+las entradas previas del JAR: hay 61 clases públicas nuevas y el aviso del
+módulo. La prueba `pruebas/AppSearch33.java` compila con el JAR nuevo y
+falla con el anterior por falta de `android.app.appsearch`. No se han
+copiado firmas de sistema, de módulos internos ni de la SDK de Google.
 Todos conservan `NOTICE`, `NOTICE-libcore`, `NOTICE-core-res` y la licencia
 Apache-2.0. Los hashes y rutas concretas aparecen en `aosp/` y
 en la procedencia emitida. No se cambia el selector de Studio ni su publicación.
@@ -142,7 +150,7 @@ ninguno de esos ficheros se incorpora al JAR.
 | 30 | 4.742 / 4.742 | 0 / 0 | 67.084 | 0 / 0 |
 | 31 | 4.567 / 5.065 | 498 / 0 | 63.649 | 0 / 6.760 |
 | 32 | 4.573 / 5.071 | 498 / 0 | 63.729 | 0 / 6.760 |
-| 33 | 4.713 / 5.272 | 559 / 0 | 66.292 | 0 / 7.401 |
+| 33 | 4.774 / 5.272 | 498 / 0 | 66.614 | 0 / 7.079 |
 
 SHA-256 de los oráculos: API 27
 `567626dc67883b592a86a636a20f0701c09decae9577d591368861eb443dc6a3`,

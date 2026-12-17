@@ -109,6 +109,10 @@ func main() {
 		firmas = append(firmas, "bluetooth-current.txt")
 		atribucion = append(atribucion, "NOTICE-bluetooth")
 	}
+	if *apiNum == 33 {
+		firmas = append(firmas, "appsearch-current.txt")
+		atribucion = append(atribucion, "NOTICE-appsearch")
+	}
 	if *apiNum >= 34 {
 		firmas = append(firmas, "appsearch-current.txt")
 		atribucion = []string{"NOTICE-bluetooth", "NOTICE-libcore", "NOTICE-core-res", "NOTICE-appsearch"}
