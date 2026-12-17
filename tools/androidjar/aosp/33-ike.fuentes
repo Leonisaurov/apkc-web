@@ -1,0 +1,4 @@
+ike-current.txt packages/modules/IPsec api/current.txt
+ike-framework-license.bp packages/modules/IPsec Android.bp
+ike-soong-license.bp build/soong licenses/Android.bp
+ike-license.txt build/soong licenses/LICENSE

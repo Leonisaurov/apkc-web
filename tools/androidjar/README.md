@@ -291,6 +291,20 @@ compilación `pruebas/MediaProviderWitness.java` referencia
 Sin la opción de MediaProvider se conserva el JAR existente.
 No cambia el selector público ni demuestra acceso a archivos en Android.
 
+### IKE público de API 33 (perfil opcional)
+
+`-ike-aosp <directorio>` se limita a las firmas públicas que AOSP
+publica en `packages/modules/IPsec/api/current.txt` con la etiqueta
+`android-13.0.0_r1`. Conserva el `Android.bp` que declara la biblioteca SDK
+`android.net.ipsec.ike` bajo `Android-Apache-2.0`, y la licencia original
+indicada por Soong. Las rutas y hashes están fijados en
+`aosp/33-ike.fuentes` y `aosp/33-ike.sha256`.
+
+No incluye implementación ni configuración de red. La prueba
+`pruebas/IkeTypeWitness.java` solo comprueba que `javac` puede nombrar
+un tipo público. Es un perfil opcional e independiente y no modifica
+el selector público.
+
 ### Recursos compilables, no recursos de ejecución
 
 La auditoría del `resources.arsc` generado contrasta cada ID explícito,

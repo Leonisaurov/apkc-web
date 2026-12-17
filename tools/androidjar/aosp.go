@@ -127,3 +127,14 @@ func verificaMediaProviderAOSP33(dir string, api int) error {
 	}
 	return verificaFuentes(dir, string(man))
 }
+
+func verificaIKEAOSP33(dir string, api int) error {
+	if api != 33 {
+		return fmt.Errorf("la entrada pública de IKE está fijada solo para API 33")
+	}
+	man, err := aospFijado.ReadFile("aosp/33-ike.sha256")
+	if err != nil {
+		return err
+	}
+	return verificaFuentes(dir, string(man))
+}
