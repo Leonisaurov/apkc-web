@@ -646,3 +646,37 @@ Los perfiles reconstruidos contienen las 205 clases y 4,432 declaraciones públi
 de ICU de API 34, y las 214 clases y 4,527 declaraciones públicas de API 35,
 medidas por nombres y descriptores. No incluyen ni distribuyen bibliotecas
 originales. La auditoría completa del JAR sigue mostrando brechas fuera de ICU.
+
+### API 34 y 35: HealthFitness público opcional
+
+`descarga-health-aosp-actual.sh API DIR` descarga únicamente la API pública
+del módulo de lanzamiento de HealthFitness, la declaración Soong de la
+licencia Android-Apache-2.0 y su texto originales, y el inventario de API
+pública AOSP congelado para ese nivel. Las revisiones y los SHA-256 están
+fijados en `aosp/{34,35}-health.{fuentes,sha256}`. El inventario congelado solo
+limita las declaraciones que se aceptan: no aporta clases ni miembros al
+generador y no se incluye en el JAR. Tampoco se incluyen JAR de Google,
+servicios de Health Connect ni datos de usuarios.
+
+```sh
+bash tools/androidjar/descarga-health-aosp-actual.sh 34 "$TMP/health34"
+go -C tools/androidjar run . -api 34 -tag android-14.0.0_r75 \
+  -in "$TMP/aosp34" -icu-aosp "$TMP/icu34" -health-aosp "$TMP/health34" \
+  -out "$TMP/con-health34"
+```
+
+El perfil puede usarse sin ICU. Este cuadro compara contra la base con
+ICU; no mide ejecución, recursos, genéricos completos ni paridad con el
+SDK. `verifica-health-aosp.py` exige también que cada entrada anterior
+del ZIP conserve su contenido y que no aparezca ninguna entrada de oráculo.
+
+| API | Clases coincidentes | Descriptores coincidentes | Clases/descriptores que faltan | Clases/descriptores extra, todos de la base |
+| --- | ---: | ---: | ---: | ---: |
+| 34 | 5.366 / 5.716 (+153) | 75.164 / 78.216 (+802) | 350 / 3.052 | 116 / 5.223 |
+| 35 | 5.391 / 5.972 (+182) | 75.974 / 81.183 (+925) | 581 / 5.209 | 25 / 3.227 |
+
+`pruebas/HealthPublicWitness.java` comprueba compilación de pasos e
+inserción de registros en ambos niveles; el receptor se usa sin
+parametrización porque el stub base de `OutcomeReceiver` no conserva
+esa firma genérica. `pruebas/HealthPublic35Witness.java` compila en 35
+y no en 34. Esto no cambia la configuración ni la publicación de Studio.

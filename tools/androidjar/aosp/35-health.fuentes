@@ -1,0 +1,5 @@
+health-current.txt packages/modules/HealthFitness 37f52da6d15b630868ff4338652a9f9e225e2bc6 framework/api/current.txt
+health-framework-license.bp packages/modules/HealthFitness 37f52da6d15b630868ff4338652a9f9e225e2bc6 framework/Android.bp
+health-license.txt build/soong 3fe78dc9b32f1ac3f7eb279ae9376d7037b18452 licenses/LICENSE
+health-public-oracle.txt prebuilts/sdk 1f359de81be0287e8be26dfb0af2a694423e728c 35/public/api/android.txt
+health-soong-license.bp build/soong 3fe78dc9b32f1ac3f7eb279ae9376d7037b18452 licenses/Android.bp
