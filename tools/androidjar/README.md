@@ -528,3 +528,14 @@ La API pública de Wi-Fi agrega 96 clases y 1048 declaraciones al resultado.
 resuelva `NetworkInfo.DetailedState` con la fuente pública de Connectivity de
 la misma versión. Con ICU, la auditoría de nombres y descriptores verifica
 4866 de 5071 clases y 69052 de 70489 miembros públicos. El SDK 32 sigue parcial.
+
+### API 31: perfiles de ICU y Wi-Fi de Android 12
+
+Para combinar ambos, usa las entradas de API 31 preparadas con
+`descarga-aosp-anterior.sh 31` (no las de API 32), junto con lo que descargan
+`descarga-icu-aosp31.sh` y `descarga-wifi-aosp31.sh`. Pasa las salidas de estos
+dos scripts a `-icu-aosp` y `-wifi-aosp`. Las declaraciones y los avisos de los
+dos módulos coinciden byte por byte con los de Android 12L, pero se fijan y
+atribuyen a sus respectivos commits de Android 12. Se conserva la omisión
+explícita del retorno anidado de Connectivity. Este perfil es para
+compilación, no incluye una implementación de ICU ni de Wi-Fi.
