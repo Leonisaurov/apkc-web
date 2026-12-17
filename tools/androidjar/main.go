@@ -25,6 +25,7 @@ func main() {
 		temasXML = flag.String("estilos-aosp", "", "proyección opcional de styles.xml público fijado (API 29)")
 		material = flag.String("temas-material-aosp", "", "proyección opcional de themes_material.xml fijado (API 29)")
 		icuDir   = flag.String("icu-aosp", "", "directorio opcional con las firmas y avisos públicos fijados de ICU (API 33)")
+		wifiDir  = flag.String("wifi-aosp", "", "directorio opcional con firmas públicas y licencia fijadas de Wi-Fi (API 33)")
 		entrada  = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
 		salida   = flag.String("out", "dist", "directorio de salida")
 		apiNum   = flag.Int("api", 34, "nivel de API que se declara en PROCEDENCIA.md")
@@ -51,6 +52,11 @@ func main() {
 	}
 	if *icuDir != "" {
 		if err := verificaICUAOSP33(*icuDir, *apiNum); err != nil {
+			fatal(err.Error())
+		}
+	}
+	if *wifiDir != "" {
+		if err := verificaWiFiAOSP33(*wifiDir, *apiNum); err != nil {
 			fatal(err.Error())
 		}
 	}
@@ -149,6 +155,23 @@ func main() {
 			fatal("icu-current.txt: " + err.Error())
 		}
 	}
+	var omitidosWiFi []string
+	if *wifiDir != "" {
+		f, err := os.Open(filepath.Join(*wifiDir, "wifi-current.txt"))
+		if err != nil {
+			fatal(err.Error())
+		}
+		antes := make(map[string]bool, len(apiCompleta.clases))
+		for nombre := range apiCompleta.clases {
+			antes[nombre] = true
+		}
+		err = leeAPIEn(f, apiCompleta)
+		_ = f.Close()
+		if err != nil {
+			fatal("wifi-current.txt: " + err.Error())
+		}
+		omitidosWiFi = omiteMiembrosConTipoAnidadoIncierto(apiCompleta, antes)
+	}
 	seleccion := map[string]bool{}
 	if *only != "" {
 		for _, n := range strings.Split(*only, ",") {
@@ -177,11 +200,16 @@ func main() {
 	if *icuDir != "" {
 		atribucion = append(atribucion, filepath.Join(*icuDir, "NOTICE-icu"))
 	}
+	if *wifiDir != "" {
+		for _, nombre := range []string{"wifi-framework-license.bp", "wifi-soong-license.bp", "wifi-license.txt"} {
+			atribucion = append(atribucion, filepath.Join(*wifiDir, nombre))
+		}
+	}
 	if err := escribeJar(jar, clases, apiCompleta.clases, arsc, *notice, *license, atribucion...); err != nil {
 		fatal("jar: " + err.Error())
 	}
 	prov := filepath.Join(*salida, "PROCEDENCIA.md")
-	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != ""); err != nil {
+	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi); err != nil {
 		fatal("PROCEDENCIA.md: " + err.Error())
 	}
 	fmt.Printf("android-stub-%d.jar: %d clases, %d recursos, %d atributos\n", *apiNum, len(clases), len(recursos), len(attrs))
@@ -451,7 +479,7 @@ type fuenteEstilo struct {
 	cantidad     int
 }
 
-func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu bool) error {
+func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Procedencia del android-stub-%d.jar\n\n", api)
 	if icu {
@@ -514,6 +542,30 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 			}
 			fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/refs/tags/%s/%s\n",
 				f[0], f[1], tag, f[2])
+		}
+	}
+
+	if wifi {
+		fmt.Fprintf(&b, "\n## Firmas opcionales de Wi-Fi para API 33\n\n")
+		fmt.Fprintf(&b, "Solo API pública. Sigue la declaración Android-Apache-2.0 del framework de Wi-Fi; el JAR conserva ambas declaraciones y la licencia original indicada, sin suplantar un NOTICE.\n\n")
+		fuentes, err := aospFijado.ReadFile("aosp/33-wifi.fuentes")
+		if err != nil {
+			return err
+		}
+		hashes, err := aospFijado.ReadFile("aosp/33-wifi.sha256")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "```\n%s```\n\n", hashes)
+		for _, linea := range strings.Split(strings.TrimSpace(string(fuentes)), "\n") {
+			f := strings.Fields(linea)
+			if len(f) != 3 {
+				return fmt.Errorf("ruta de origen de Wi-Fi no válida")
+			}
+			fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/refs/tags/%s/%s\n", f[0], f[1], tag, f[2])
+		}
+		for _, firma := range omitidosWiFi {
+			fmt.Fprintf(&b, "- declaración no emitida por tipo anidado incierto: `%s`\n", firma)
 		}
 	}
 

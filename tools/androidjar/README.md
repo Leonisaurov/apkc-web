@@ -197,6 +197,36 @@ la opción. La prueba `pruebas/Icu33.java` compila con la opción y falla
 por clases desconocidas sin ella. No es una implementación de ICU, no
 activa el selector de Studio y no publica ningún JAR.
 
+### Wi-Fi público de API 33 (perfil opcional)
+
+`-wifi-aosp <directorio>` se puede usar por separado o junto a
+`-icu-aosp` en API 33. Lee solo `framework/api/current.txt` de
+`packages/modules/Wifi`, en `android-13.0.0_r1`. El
+`framework/Android.bp` declara `Android-Apache-2.0`; la definición en
+`build/soong/licenses/Android.bp` apunta al `LICENSE` original de Soong.
+El JAR opcional conserva esas dos declaraciones y la licencia indicada,
+sin inventar un aviso adicional. Las rutas y hashes están fijados en
+`aosp/33-wifi.fuentes` y `aosp/33-wifi.sha256`. No se integran
+implementaciones, módulos de conectividad ni firmas de extensiones.
+
+La auditoría del oráculo oficial de API 33 mide 106 clases nuevas sin
+extras, con 1.236 de sus 1.237 descriptores declarados. Queda fuera
+`WifiInfo.getDetailedStateOf`: el retorno anidado de `NetworkInfo`
+no pertenece a los módulos presentes, y el generador no adivina el ABI.
+La omisión se anota en la procedencia. Los bytes de las entradas previas
+y los JAR sin Wi-Fi (normal o con ICU únicamente) se conservan.
+
+| Perfil API 33 | Clases coincidentes / 5.272 | Descriptores coincidentes | Ausentes con clase / por clase |
+| --- | --- | --- | --- |
+| Wi-Fi | 4.880 | 67.850 | 1 / 5.842 |
+| ICU + Wi-Fi | 5.082 | 72.211 | 1 / 1.481 |
+
+`pruebas/WifiWitness.java` compila referencias a `WifiManager`,
+`WifiInfo` y `WifiP2pManager` con el módulo; sin él falla por paquete
+ausente. Eso demuestra compilación, no descubrimiento, conexión ni Wi-Fi
+en ejecución. Los perfiles no modifican el selector público de Studio
+ni se publican como JARs.
+
 ### Recursos compilables, no recursos de ejecución
 
 La auditoría del `resources.arsc` generado contrasta cada ID explícito,
