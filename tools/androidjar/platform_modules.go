@@ -7,20 +7,31 @@ import (
 	"strings"
 )
 
-var platformModules33 = []struct{ file, class string }{
+type platformModule struct{ file, class string }
+
+var platformModules12 = []platformModule{
 	{"graphics-current.txt", "android.graphics.ColorMatrix"},
 	{"stats-current.txt", "android.util.StatsLog"},
 	{"role-current.txt", "android.app.role.RoleManager"},
-	{"extensions-current.txt", "android.os.ext.SdkExtensions"},
-	{"adservices-current.txt", "android.adservices.AdServicesVersion"},
-	{"sdksandbox-current.txt", "android.app.sdksandbox.SdkSandboxManager"},
 }
 
-func loadPlatformModules33(a *api, directory string, level int) ([]string, error) {
-	if level != 33 {
-		return nil, fmt.Errorf("los módulos públicos de plataforma están fijados solo para API 33")
+var platformModules33 = append(append([]platformModule(nil), platformModules12...),
+	platformModule{"extensions-current.txt", "android.os.ext.SdkExtensions"},
+	platformModule{"adservices-current.txt", "android.adservices.AdServicesVersion"},
+	platformModule{"sdksandbox-current.txt", "android.app.sdksandbox.SdkSandboxManager"},
+)
+
+func loadPlatformModules(a *api, directory string, level int) ([]string, error) {
+	var modules []platformModule
+	switch level {
+	case 31, 32:
+		modules = platformModules12
+	case 33:
+		modules = platformModules33
+	default:
+		return nil, fmt.Errorf("los módulos públicos de plataforma están fijados solo para API 31, 32 y 33")
 	}
-	manifest, err := aospFijado.ReadFile("aosp/33-platform-modules.sha256")
+	manifest, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-platform-modules.sha256", level))
 	if err != nil {
 		return nil, err
 	}
@@ -37,8 +48,8 @@ func loadPlatformModules33(a *api, directory string, level int) ([]string, error
 			noticePaths = append(noticePaths, filepath.Join(directory, fields[1]))
 		}
 	}
-	fresh := make(map[string]*apiClase, len(platformModules33))
-	for _, input := range platformModules33 {
+	fresh := make(map[string]*apiClase, len(modules))
+	for _, input := range modules {
 		f, err := os.Open(filepath.Join(directory, input.file))
 		if err != nil {
 			return nil, err
@@ -52,6 +63,9 @@ func loadPlatformModules33(a *api, directory string, level int) ([]string, error
 			return nil, fmt.Errorf("%s: clase pública esperada no es única o ya existe", input.file)
 		}
 		class := parsed.clases[input.class]
+		if level < 33 {
+			class.soloConstructoresDeclarados = true
+		}
 		// These pinned fragments omit imports for implicit java.lang types.
 		// Resolve only new declarations against the existing full catalog.
 		for _, field := range class.campos {
@@ -62,7 +76,7 @@ func loadPlatformModules33(a *api, directory string, level int) ([]string, error
 		}
 		fresh[input.class] = class
 	}
-	for _, input := range platformModules33 {
+	for _, input := range modules {
 		a.clases[input.class] = fresh[input.class]
 		a.orden = append(a.orden, input.class)
 	}

@@ -376,6 +376,37 @@ rutas de las firmas y avisos del tag exacto están en
 `aosp/33-conscrypt.sha256` y `aosp/33-conscrypt.fuentes`.
 No incluye implementación de TLS, y no altera el perfil sin la opción.
 
+### Cierre de firmas públicas de Android 12 y 12L (perfiles opcionales)
+
+`descarga-modulos-aosp12.sh 31|32 <directorio-nuevo>` obtiene las firmas
+exactas de `ColorMatrix`, `StatsLog` y `RoleManager`, junto con sus
+declaraciones de licencia y avisos originales. Pasa el directorio a
+`-platform-modules-aosp`. La versión 33 mantiene su kit separado.
+
+Con todos los perfiles de Android 12 y 12L activados, se cotejan contra
+el inventario público de la versión todas las clases y los miembros
+públicos/protegidos por nombre y descriptor JVM. El inventario oficial se
+usa solo para comparar; no entra en el generador.
+
+| API | Clases coincidentes | Firmas coincidentes | Firmas adicionales preexistentes |
+|---|---:|---:|---:|
+| 31 | 5.065 / 5.065 | 70.409 / 70.409 | 2.525 |
+| 32 | 5.071 / 5.071 | 70.489 / 70.489 | 2.528 |
+
+Estos módulos no añaden extras; la diferencia global del generador
+existente se conserva y se enumera por separado. Esto no significa
+equivalencia binaria, cobertura de toda la metadata de Java ni
+funcionamiento de servicios o APIs durante la ejecución. El selector
+de Studio, el JAR predeterminado y los recursos no cambian.
+
+Con dos informes de `-audit-json` del mismo nivel, antes y después
+de activar este kit, se puede verificar el cierre y las diferencias.
+`--jars` también comprueba que las entradas previas conserven sus bytes.
+
+```sh
+python3 tools/androidjar/verifica-cierre-aosp12.py 31 antes.json despues.json
+```
+
 ### Módulos públicos de plataforma API 33
 
 `-platform-modules-aosp <directorio>` incorpora seis declaraciones públicas

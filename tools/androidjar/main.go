@@ -33,7 +33,7 @@ func main() {
 		conscryptDir  = flag.String("conscrypt-aosp", "", "firmas públicas y avisos fijados de android.net.ssl (API 31 a 33)")
 		textInherited = flag.String("text-inherited-aosp", "", "proyección opcional de firmas de texto (API 28)")
 		nfcInherited  = flag.String("nfc-inherited-aosp", "", "proyección opcional de firmas NFC públicas (API 28)")
-		platformDir   = flag.String("platform-modules-aosp", "", "seis firmas públicas de módulos de plataforma fijadas para API 33")
+		platformDir   = flag.String("platform-modules-aosp", "", "firmas públicas de módulos de plataforma fijadas (API 31 a 33)")
 		connDir       = flag.String("connectivity-aosp", "", "firmas públicas y licencias fijadas de Connectivity (API 31 a 33; Connectivity-T solo en 33)")
 		wifiDir       = flag.String("wifi-aosp", "", "directorio opcional con firmas públicas y licencia fijadas de Wi-Fi (API 31, 32 y 33)")
 		entrada       = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
@@ -344,7 +344,7 @@ func main() {
 	var platformNotices []string
 	if *platformDir != "" {
 		var err error
-		platformNotices, err = loadPlatformModules33(apiCompleta, *platformDir, *apiNum)
+		platformNotices, err = loadPlatformModules(apiCompleta, *platformDir, *apiNum)
 		if err != nil {
 			fatal(err.Error())
 		}
@@ -1007,7 +1007,12 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 		}
 	}
 
-	if platformModules {
+	if platformModules && api < 33 {
+		if err := escribeProcedenciaModuloAndroid12(&b, api, "platform-modules", "módulos de plataforma",
+			"Solo las firmas públicas de ColorMatrix, StatsLog y RoleManager, sin implementación.", nil); err != nil {
+			return err
+		}
+	} else if platformModules {
 		fmt.Fprint(&b, "\n## Firmas públicas de módulos de plataforma API 33\n\n")
 		fmt.Fprint(&b, "Graphics, StatsD, Permission, SDK Extensions, AdServices y SDK Sandbox: solo declaraciones públicas para compilar y sus avisos fijados. No incluye servicios de Android.\n\n")
 		files, err := aospFijado.ReadFile("aosp/33-platform-modules.fuentes")
