@@ -680,3 +680,34 @@ inserción de registros en ambos niveles; el receptor se usa sin
 parametrización porque el stub base de `OutcomeReceiver` no conserva
 esa firma genérica. `pruebas/HealthPublic35Witness.java` compila en 35
 y no en 34. Esto no cambia la configuración ni la publicación de Studio.
+
+### API 35: Wi-Fi público opcional
+
+`descarga-wifi-aosp35.sh 35 DIR` fija por revisión y SHA-256 el
+`framework/api/current.txt` público de `packages/modules/Wifi` de Android 15,
+su declaración de licencia Android-Apache-2.0, la definición Soong y su
+texto originales. El inventario público congelado de API 35 solo actúa
+como filtro: el generador nunca toma declaraciones de él ni lo empaqueta.
+El perfil no incluye código ni servicios de Wi-Fi.
+
+```sh
+bash tools/androidjar/descarga-wifi-aosp35.sh 35 "$TMP/wifi35"
+go -C tools/androidjar run . -api 35 -tag android-15.0.0_r1 \
+  -in "$TMP/aosp35" -wifi35-aosp "$TMP/wifi35" -out "$TMP/con-wifi35"
+```
+
+Emite las 114 clases públicas de Wi-Fi del inventario congelado y 1.238
+de sus 1.465 descriptores declarados públicos/protegidos; los otros 227
+no se inventan. Sumado a ICU y HealthFitness, el total sube a 5.505/5.972
+clases y 77.212/81.183 descriptores coincidentes. Quedan 467 clases y 3.971
+descriptores ausentes en el conjunto y lo mismo fuera del inventario que
+ya existía (25 clases y 3.227 miembros). No es una garantía de genéricos,
+flags, recursos o ejecución.
+
+`verifica-modulo-publico.py --perfil wifi35 35 BASE.json PERFIL.json BASE.jar
+PERFIL.jar` comprueba esas adiciones sin modificar ninguna entrada del
+JAR de base. `pruebas/Wifi35Witness.java` usa Wi-Fi 7, roaming, Wi-Fi Aware
+y Wi-Fi Direct; compila con el nuevo perfil, pero no con el JAR previo
+de 35 ni, por la constante de cancelación de WifiP2pManager, con el JAR
+propio de 34. El perfil no cambia el Wi-Fi anterior de API 31–34, las
+salidas predeterminadas ni la configuración de Studio.

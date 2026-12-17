@@ -52,7 +52,7 @@ func TestHealthFiltraSinCopiarNiModificarBase(t *testing.T) {
   }
 }`)
 	orig := base.clases["android.health.test.Existing"]
-	if n := agregaHealthPublic(base, src, public); n != 1 {
+	if n := agregaModuloPublicoFijado(base, src, public, "android.health."); n != 1 {
 		t.Fatalf("clases nuevas: %d", n)
 	}
 	c := base.clases["android.health.test.Record"]
@@ -62,13 +62,19 @@ func TestHealthFiltraSinCopiarNiModificarBase(t *testing.T) {
 	if base.clases["android.health.test.Existing"] != orig || len(orig.metodos) != 1 || orig.metodos[0].nombre != "base" {
 		t.Fatal("alteró una clase del JAR base")
 	}
-	if n := agregaHealthPublic(base, src, public); n != 0 {
+	if n := agregaModuloPublicoFijado(base, src, public, "android.health."); n != 0 {
 		t.Fatalf("una segunda invocación modificó %d clases", n)
 	}
 }
 
 func TestHealthRechazaNivelAjeno(t *testing.T) {
 	if _, err := loadHealthPublic(nil, t.TempDir(), 33); err == nil || !strings.Contains(err.Error(), "34 y 35") {
+		t.Fatalf("error de nivel: %v", err)
+	}
+}
+
+func TestWifi35RechazaNivelAjeno(t *testing.T) {
+	if _, err := loadWifi35Public(nil, t.TempDir(), 34); err == nil || !strings.Contains(err.Error(), "API 35") {
 		t.Fatalf("error de nivel: %v", err)
 	}
 }
