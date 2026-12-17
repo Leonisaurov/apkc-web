@@ -49,6 +49,7 @@ func main() {
 		license       = flag.String("license", "", "texto de la licencia Apache-2.0 que se copia al jar")
 	)
 	annotationsDir := flag.String("annotations-aosp", "", "anotaciones públicas verificadas de Android 8.1 y 9 (API 27 y 28)")
+	viewdebugDir := flag.String("viewdebug-aosp", "", "anotaciones públicas ViewDebug verificadas (API 27 y 28)")
 	flag.Parse()
 	if *auditAPI != "" || *auditJar != "" || *auditJSON {
 		if *auditAPI == "" || *auditJar == "" {
@@ -105,7 +106,7 @@ func main() {
 			fatal(err.Error())
 		}
 	}
-	if *healthDir == "" && *wifi35Dir == "" && *conn34Dir == "" && *legacy27Dir == "" && *annotationsDir == "" {
+	if *healthDir == "" && *wifi35Dir == "" && *conn34Dir == "" && *legacy27Dir == "" && *annotationsDir == "" && *viewdebugDir == "" {
 		if err := os.MkdirAll(*salida, 0o755); err != nil {
 			fatal(err.Error())
 		}
@@ -379,6 +380,11 @@ func main() {
 			fatal(err.Error())
 		}
 	}
+	if *viewdebugDir != "" {
+		if err := loadViewDebugPublic(apiCompleta, *viewdebugDir, *apiNum); err != nil {
+			fatal(err.Error())
+		}
+	}
 	var platformNotices []string
 	if *platformDir != "" {
 		var err error
@@ -481,7 +487,7 @@ func main() {
 	atribucion = append(atribucion, healthNotices...)
 	atribucion = append(atribucion, wifi35Notices...)
 	atribucion = append(atribucion, conn34Notices...)
-	if *healthDir != "" || *wifi35Dir != "" || *conn34Dir != "" || *legacy27Dir != "" || *annotationsDir != "" {
+	if *healthDir != "" || *wifi35Dir != "" || *conn34Dir != "" || *legacy27Dir != "" || *annotationsDir != "" || *viewdebugDir != "" {
 		if err := os.MkdirAll(*salida, 0o755); err != nil {
 			fatal(err.Error())
 		}
@@ -490,7 +496,7 @@ func main() {
 		fatal("jar: " + err.Error())
 	}
 	prov := filepath.Join(*salida, "PROCEDENCIA.md")
-	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi, *connDir != "", omitidosConn, *mediaDir != "", omitidosMedia, *providerDir != "", omitidosProvider, *ikeDir != "", omitidosIKE, *appSearchDir != "", omitidosAppSearch, *conscryptDir != "", omitidosConscrypt, *platformDir != "", *nfcInherited != "", *textInherited != "", *healthDir != "", *wifi35Dir != "", *conn34Dir != "", *legacy27Dir != "", *annotationsDir != ""); err != nil {
+	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi, *connDir != "", omitidosConn, *mediaDir != "", omitidosMedia, *providerDir != "", omitidosProvider, *ikeDir != "", omitidosIKE, *appSearchDir != "", omitidosAppSearch, *conscryptDir != "", omitidosConscrypt, *platformDir != "", *nfcInherited != "", *textInherited != "", *healthDir != "", *wifi35Dir != "", *conn34Dir != "", *legacy27Dir != "", *annotationsDir != "", *viewdebugDir != ""); err != nil {
 		fatal("PROCEDENCIA.md: " + err.Error())
 	}
 	fmt.Printf("android-stub-%d.jar: %d clases, %d recursos, %d atributos\n", *apiNum, len(clases), len(recursos), len(attrs))
@@ -792,7 +798,7 @@ func escribeProcedenciaModuloAndroid12(b *strings.Builder, api int, modulo, etiq
 	return nil
 }
 
-func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string, media bool, omitidosMedia []string, provider bool, omitidosProvider []string, ike bool, omitidosIKE []string, appSearch bool, omitidosAppSearch []string, conscrypt bool, omitidosConscrypt []string, platformModules, nfcInherited, textInherited, health, wifi35, conn34, legacy27, annotations bool) error {
+func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string, media bool, omitidosMedia []string, provider bool, omitidosProvider []string, ike bool, omitidosIKE []string, appSearch bool, omitidosAppSearch []string, conscrypt bool, omitidosConscrypt []string, platformModules, nfcInherited, textInherited, health, wifi35, conn34, legacy27, annotations, viewdebug bool) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Procedencia del android-stub-%d.jar\n\n", api)
 	if icu {
@@ -1128,6 +1134,12 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 	if annotations {
 		if err := escribeProcedenciaModuloAndroid12(&b, api, "annotations", "anotaciones de Lint",
 			"Anotaciones de Lint públicas leídas de fuentes framework AOSP fijadas, con destino y retención declarados. El inventario solo verifica y no se copia. El NOTICE de frameworks/base se conserva en el JAR.", nil); err != nil {
+			return err
+		}
+	}
+	if viewdebug {
+		if err := escribeProcedenciaModuloAndroid12(&b, api, "viewdebug", "anotaciones de ViewDebug",
+			"Cuatro anotaciones anidadas públicas con destinos, retención y predeterminados leídos de AOSP. El inventario solo verifica. El NOTICE original de frameworks/base se conserva.", nil); err != nil {
 			return err
 		}
 	}

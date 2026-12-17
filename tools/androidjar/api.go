@@ -47,6 +47,8 @@ type apiCampo struct {
 }
 
 type apiMetodo struct {
+	annotationDefault string
+
 	exceptions []string
 	signature  string
 	nombre     string

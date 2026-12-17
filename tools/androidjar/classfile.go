@@ -206,6 +206,14 @@ func claseDeStub(c *apiClase, todas map[string]*apiClase) ([]byte, error) {
 		cuerpos = append(cuerpos, u2be(uint16(p.utf8(m.desc)))...)
 		var attrs []byte
 		count := uint16(0)
+		if m.annotationDefault != "" {
+			def := attrAnnotationDefault(p, m.annotationDefault)
+			if def == nil {
+				return nil, fmt.Errorf("predeterminado de anotación no soportado")
+			}
+			attrs = append(attrs, def...)
+			count++
+		}
 		if m.signature != "" {
 			attrs = append(attrs, attr(p, "Signature", u2be(uint16(p.utf8(m.signature))))...)
 			count++

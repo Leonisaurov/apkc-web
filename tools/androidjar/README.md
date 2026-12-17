@@ -805,3 +805,27 @@ también se contrasta el consumidor con la compilación directa de las
 fuentes AOSP, incluido `RuntimeInvisibleAnnotations` para retención
 `CLASS`. La verificación rechaza un uso de `TargetApi` en un parámetro
 o una anotación sin su elemento requerido.
+
+### API 27 y 28: anotaciones opcionales de ViewDebug
+
+`descarga-viewdebug-aosp.sh API DIR` prepara la fuente Apache-2.0
+`frameworks/base/core/java/android/view/ViewDebug.java`, fijada al nivel,
+y el inventario público AOSP congelado del mismo nivel. Pasa
+`-viewdebug-aosp DIR` al generador. El inventario comprueba la fuente;
+no se copia ni aporta implementaciones. Se conservan los avisos originales.
+
+El perfil restaura las cuatro anotaciones públicas anidadas:
+`ExportedProperty`, `CapturedViewProperty`, `IntToString` y
+`FlagToString`. Lee 16 elementos de la fuente y conserva destinos,
+retención `RUNTIME`, elementos requeridos y predeterminados booleanos,
+de texto vacío y de lista vacía. Elimina cuatro constructores ficticios.
+Solo cambian esas cuatro clases y los indicadores en la tabla
+`InnerClasses` de `ViewDebug`; no se construyen los métodos privados.
+
+Con las proyecciones anteriores de NFC/texto y Lint, quedan 56
+descriptores pendientes en API 27 y 58 en API 28. Esto no cambia las
+salidas predeterminadas ni las admitidas por Studio. El testigo
+`pruebas/ViewDebugAnnotationsWitness.java` verifica la compilación y
+la reflexión JVM; la compilación directa de las declaraciones AOSP
+produce el mismo consumidor. No se prueba el funcionamiento del
+servicio de depuración de vistas de Android.
