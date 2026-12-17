@@ -20,27 +20,28 @@ import (
 
 func main() {
 	var (
-		auditAPI     = flag.String("audit-api", "", "inventario Metalava público solo para auditar el JAR")
-		auditJSON    = flag.Bool("audit-json", false, "devuelve el inventario de firmas como JSON")
-		auditJar     = flag.String("audit-jar", "", "JAR a auditar (solo lectura)")
-		temasXML     = flag.String("estilos-aosp", "", "proyección opcional de styles.xml público fijado (API 29)")
-		material     = flag.String("temas-material-aosp", "", "proyección opcional de themes_material.xml fijado (API 29)")
-		icuDir       = flag.String("icu-aosp", "", "directorio opcional con las firmas y avisos públicos fijados de ICU (API 33)")
-		mediaDir     = flag.String("media-aosp", "", "firmas públicas y licencia fijadas de framework-media (API 33)")
-		providerDir  = flag.String("mediaprovider-aosp", "", "firmas públicas y licencia fijadas de framework-mediaprovider (API 33)")
-		ikeDir       = flag.String("ike-aosp", "", "firmas públicas y licencia fijadas de android.net.ipsec.ike (API 33)")
-		conscryptDir = flag.String("conscrypt-aosp", "", "firmas públicas y avisos fijados de android.net.ssl (API 33)")
-		nfcInherited = flag.String("nfc-inherited-aosp", "", "proyección opcional de firmas NFC públicas (API 28)")
-		platformDir  = flag.String("platform-modules-aosp", "", "seis firmas públicas de módulos de plataforma fijadas para API 33")
-		connDir      = flag.String("connectivity-aosp", "", "firmas públicas y licencias fijadas de Connectivity y Connectivity-T (API 33)")
-		wifiDir      = flag.String("wifi-aosp", "", "directorio opcional con firmas públicas y licencia fijadas de Wi-Fi (API 33)")
-		entrada      = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
-		salida       = flag.String("out", "dist", "directorio de salida")
-		apiNum       = flag.Int("api", 34, "nivel de API que se declara en PROCEDENCIA.md")
-		tag          = flag.String("tag", "android-14.0.0_r75", "etiqueta de AOSP")
-		only         = flag.String("only", "", "lista de clases separadas por comas; vacio = toda la API publica")
-		notice       = flag.String("notice", "", "fichero NOTICE de AOSP que se copia al jar")
-		license      = flag.String("license", "", "texto de la licencia Apache-2.0 que se copia al jar")
+		auditAPI      = flag.String("audit-api", "", "inventario Metalava público solo para auditar el JAR")
+		auditJSON     = flag.Bool("audit-json", false, "devuelve el inventario de firmas como JSON")
+		auditJar      = flag.String("audit-jar", "", "JAR a auditar (solo lectura)")
+		temasXML      = flag.String("estilos-aosp", "", "proyección opcional de styles.xml público fijado (API 29)")
+		material      = flag.String("temas-material-aosp", "", "proyección opcional de themes_material.xml fijado (API 29)")
+		icuDir        = flag.String("icu-aosp", "", "directorio opcional con las firmas y avisos públicos fijados de ICU (API 33)")
+		mediaDir      = flag.String("media-aosp", "", "firmas públicas y licencia fijadas de framework-media (API 33)")
+		providerDir   = flag.String("mediaprovider-aosp", "", "firmas públicas y licencia fijadas de framework-mediaprovider (API 33)")
+		ikeDir        = flag.String("ike-aosp", "", "firmas públicas y licencia fijadas de android.net.ipsec.ike (API 33)")
+		conscryptDir  = flag.String("conscrypt-aosp", "", "firmas públicas y avisos fijados de android.net.ssl (API 33)")
+		textInherited = flag.String("text-inherited-aosp", "", "proyección opcional de firmas de texto (API 28)")
+		nfcInherited  = flag.String("nfc-inherited-aosp", "", "proyección opcional de firmas NFC públicas (API 28)")
+		platformDir   = flag.String("platform-modules-aosp", "", "seis firmas públicas de módulos de plataforma fijadas para API 33")
+		connDir       = flag.String("connectivity-aosp", "", "firmas públicas y licencias fijadas de Connectivity y Connectivity-T (API 33)")
+		wifiDir       = flag.String("wifi-aosp", "", "directorio opcional con firmas públicas y licencia fijadas de Wi-Fi (API 33)")
+		entrada       = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
+		salida        = flag.String("out", "dist", "directorio de salida")
+		apiNum        = flag.Int("api", 34, "nivel de API que se declara en PROCEDENCIA.md")
+		tag           = flag.String("tag", "android-14.0.0_r75", "etiqueta de AOSP")
+		only          = flag.String("only", "", "lista de clases separadas por comas; vacio = toda la API publica")
+		notice        = flag.String("notice", "", "fichero NOTICE de AOSP que se copia al jar")
+		license       = flag.String("license", "", "texto de la licencia Apache-2.0 que se copia al jar")
 	)
 	flag.Parse()
 	if *auditAPI != "" || *auditJar != "" || *auditJSON {
@@ -287,6 +288,11 @@ func main() {
 			fatal(err.Error())
 		}
 	}
+	if *textInherited != "" {
+		if err := loadTextInherited28(apiCompleta, *textInherited, *apiNum); err != nil {
+			fatal(err.Error())
+		}
+	}
 	seleccion := map[string]bool{}
 	if *only != "" {
 		for _, n := range strings.Split(*only, ",") {
@@ -350,7 +356,7 @@ func main() {
 		fatal("jar: " + err.Error())
 	}
 	prov := filepath.Join(*salida, "PROCEDENCIA.md")
-	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi, *connDir != "", omitidosConn, *mediaDir != "", omitidosMedia, *providerDir != "", omitidosProvider, *ikeDir != "", omitidosIKE, *conscryptDir != "", omitidosConscrypt, *platformDir != "", *nfcInherited != ""); err != nil {
+	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi, *connDir != "", omitidosConn, *mediaDir != "", omitidosMedia, *providerDir != "", omitidosProvider, *ikeDir != "", omitidosIKE, *conscryptDir != "", omitidosConscrypt, *platformDir != "", *nfcInherited != "", *textInherited != ""); err != nil {
 		fatal("PROCEDENCIA.md: " + err.Error())
 	}
 	fmt.Printf("android-stub-%d.jar: %d clases, %d recursos, %d atributos\n", *apiNum, len(clases), len(recursos), len(attrs))
@@ -620,7 +626,7 @@ type fuenteEstilo struct {
 	cantidad     int
 }
 
-func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string, media bool, omitidosMedia []string, provider bool, omitidosProvider []string, ike bool, omitidosIKE []string, conscrypt bool, omitidosConscrypt []string, platformModules, nfcInherited bool) error {
+func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string, media bool, omitidosMedia []string, provider bool, omitidosProvider []string, ike bool, omitidosIKE []string, conscrypt bool, omitidosConscrypt []string, platformModules, nfcInherited, textInherited bool) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Procedencia del android-stub-%d.jar\n\n", api)
 	if icu {
@@ -855,6 +861,17 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 			return err
 		}
 		fmt.Fprintf(&b, "`frameworks/base` revisión `%s`, carpeta `core/java/android/nfc/tech`.\n\n", nfcAOSP28Revision)
+		fmt.Fprintf(&b, "```\n%s```\n", h)
+	}
+
+	if textInherited {
+		fmt.Fprint(&b, "\n## Proyección pública de texto API 28\n\n")
+		fmt.Fprint(&b, "Firmas públicas heredadas por SpannableString y SpannedString, sin incorporar la clase interna ni su implementación. Se conserva la firma genérica de Spanned.getSpans.\n\n")
+		h, err := aospFijado.ReadFile("aosp/28-text-inherited.sha256")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "`frameworks/base` revisión `%s`, carpeta `core/java/android/text`. Aviso y licencia corresponden a frameworks/base.\n\n", textAOSP28Revision)
 		fmt.Fprintf(&b, "```\n%s```\n", h)
 	}
 

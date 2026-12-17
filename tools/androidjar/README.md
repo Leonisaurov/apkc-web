@@ -490,3 +490,15 @@ Restablece cuatro declaraciones públicas heredadas por cada clase concreta:
 `throws IOException` en esas clases, no en otros tipos. No se incorpora la
 clase interna ni una implementación de NFC. La salida predeterminada no cambia.
 `pruebas/NFC28.java` es un testigo de compilación con JDK 17 y `--release 8`.
+
+### Proyección optativa de texto para API 28
+
+Prepara las fuentes Apache fijadas con `descarga-text-aosp28.sh /ruta/nueva`
+y activa `-text-inherited-aosp /ruta/nueva`. El perfil conserva las firmas
+públicas heredadas de `SpannableString` y `SpannedString`, y el tipo genérico
+de `getSpans` tanto en ambas clases como en `Spanned`. No emite la clase base
+interna ni su implementación. Puede combinarse con el perfil NFC.
+
+Incluye `SpannedString.toString()` porque está en la clase base de AOSP,
+aunque el inventario de comparación lo trate como heredado. El testigo
+`pruebas/Spans28.java` verifica llamadas directas y asignación a `String[]`.
