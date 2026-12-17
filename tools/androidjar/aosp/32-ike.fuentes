@@ -1,0 +1,4 @@
+ike-current.txt packages/modules/IPsec 64f28433f7852f092032958ab92993980b834013 api/current.txt
+ike-framework-license.bp packages/modules/IPsec 64f28433f7852f092032958ab92993980b834013 Android.bp
+ike-soong-license.bp build/soong ca3328fb3c28ecf5a10a17abda2337ac1733c286 licenses/Android.bp
+ike-license.txt build/soong ca3328fb3c28ecf5a10a17abda2337ac1733c286 licenses/LICENSE

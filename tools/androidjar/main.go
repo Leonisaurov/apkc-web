@@ -28,7 +28,7 @@ func main() {
 		icuDir        = flag.String("icu-aosp", "", "directorio opcional con las firmas y avisos públicos fijados de ICU (API 31 a 35)")
 		mediaDir      = flag.String("media-aosp", "", "firmas públicas y licencia fijadas de framework-media (API 33)")
 		providerDir   = flag.String("mediaprovider-aosp", "", "firmas públicas y licencia fijadas de framework-mediaprovider (API 33)")
-		ikeDir        = flag.String("ike-aosp", "", "firmas públicas y licencia fijadas de android.net.ipsec.ike (API 33)")
+		ikeDir        = flag.String("ike-aosp", "", "firmas públicas y licencia fijadas de IKE/EAP (API 31 a 33)")
 		conscryptDir  = flag.String("conscrypt-aosp", "", "firmas públicas y avisos fijados de android.net.ssl (API 33)")
 		textInherited = flag.String("text-inherited-aosp", "", "proyección opcional de firmas de texto (API 28)")
 		nfcInherited  = flag.String("nfc-inherited-aosp", "", "proyección opcional de firmas NFC públicas (API 28)")
@@ -80,7 +80,7 @@ func main() {
 		}
 	}
 	if *ikeDir != "" {
-		if err := verificaIKEAOSP33(*ikeDir, *apiNum); err != nil {
+		if err := verificaIKEAOSP(*ikeDir, *apiNum); err != nil {
 			fatal(err.Error())
 		}
 	}
@@ -260,6 +260,15 @@ func main() {
 			fatal("ike-current.txt: " + err.Error())
 		}
 		omitidosIKE = omiteMiembrosConTipoAnidadoIncierto(apiCompleta, antes)
+		// Android 12/12L has an exact IKE/EAP signature inventory. Keep
+		// inaccessible constructors inaccessible, without changing other profiles.
+		if *apiNum < 33 {
+			for nombre, c := range apiCompleta.clases {
+				if !antes[nombre] {
+					c.soloConstructoresDeclarados = true
+				}
+			}
+		}
 	}
 	var omitidosConscrypt []string
 	if *conscryptDir != "" {
@@ -802,23 +811,26 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 		}
 	}
 	if ike {
-		fmt.Fprint(&b, "\n## Firmas opcionales de IKE para API 33\n\n")
-		fmt.Fprint(&b, "API pública de android.net.ipsec.ike. El JAR conserva la declaración Android-Apache-2.0 y la licencia original indicada; no incluye implementación, configuración ni servicios.\n\n")
-		fuentes, err := aospFijado.ReadFile("aosp/33-ike.fuentes")
+		fmt.Fprintf(&b, "\n## Firmas opcionales de IKE para API %d\n\n", api)
+		fmt.Fprint(&b, "Firmas públicas del módulo IPsec (IKE/EAP). El JAR conserva la declaración Android-Apache-2.0 y la licencia original indicada; no incluye implementación, configuración ni servicios.\n\n")
+		fuentes, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-ike.fuentes", api))
 		if err != nil {
 			return err
 		}
-		hashes, err := aospFijado.ReadFile("aosp/33-ike.sha256")
+		hashes, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-ike.sha256", api))
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(&b, "```\n%s```\n\n", hashes)
 		for _, linea := range strings.Split(strings.TrimSpace(string(fuentes)), "\n") {
 			f := strings.Fields(linea)
-			if len(f) != 3 {
+			if api == 33 && len(f) == 3 {
+				fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/refs/tags/%s/%s\n", f[0], f[1], tag, f[2])
+			} else if api < 33 && len(f) == 4 {
+				fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/%s/%s\n", f[0], f[1], f[2], f[3])
+			} else {
 				return fmt.Errorf("ruta de origen de IKE no válida")
 			}
-			fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/refs/tags/%s/%s\n", f[0], f[1], tag, f[2])
 		}
 		for _, firma := range omitidosIKE {
 			fmt.Fprintf(&b, "- declaración no emitida por tipo anidado incierto: `%s`\n", firma)

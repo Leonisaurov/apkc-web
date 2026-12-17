@@ -151,3 +151,40 @@ func TestDoclavaDeprecatedNoPierdeClasesNiDescriptores(t *testing.T) {
 		t.Fatalf("la marca deprecated alteró la firma JVM: %+v", p)
 	}
 }
+
+func TestStubExactoConservaSoloConstructoresDeclarados(t *testing.T) {
+	a, err := leeAPI(strings.NewReader(`package caja {
+  public final class SinConstructor {
+  }
+  public final class ConstructorConArgumento {
+    ctor public ConstructorConArgumento(int);
+  }
+}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for nombre, c := range a.clases {
+		t.Run(nombre, func(t *testing.T) {
+			check := func(exacto bool) map[string]bool {
+				c.soloConstructoresDeclarados = exacto
+				b, err := claseDeStub(c, a.clases)
+				if err != nil {
+					t.Fatal(err)
+				}
+				m, err := miembrosClase(b)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return m
+			}
+			if !check(false)["m <init> ()V"] {
+				t.Fatal("el perfil anterior perdió el constructor auxiliar")
+			}
+			m := check(true)
+			if m["m <init> ()V"] || m["m <init> (I)V"] != strings.HasSuffix(nombre, ".ConstructorConArgumento") {
+				t.Fatalf("constructores distintos a la declaración: %v", m)
+			}
+		})
+	}
+}

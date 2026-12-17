@@ -305,6 +305,20 @@ No incluye implementación ni configuración de red. La prueba
 un tipo público. Es un perfil opcional e independiente y no modifica
 el selector público.
 
+### IKE/EAP público de Android 12 y 12L (perfil opcional)
+
+`descarga-ike-aosp12.sh 31|32 <directorio-nuevo>` descarga solo las firmas
+`packages/modules/IPsec/api/current.txt` y su atribución Apache-2.0 desde
+los commits exactos de `android-12.0.0_r1` y `android-12.1.0_r1`.
+Ambas versiones tienen el mismo árbol del módulo y los mismos bytes en
+el conjunto fijado; cada manifiesto conserva su procedencia propia.
+Usa el resultado con `-ike-aosp` y el `-api` y `-tag` correspondientes.
+En estos dos niveles no se generan constructores públicos sin declaración.
+Los mismos perfiles pueden combinarse con ICU y Wi-Fi sin modificar el
+JAR predeterminado. `pruebas/IkeEap12Witness.java` comprueba que javac
+acepta declaraciones de IKE, su excepción pública y EAP. No añade
+implementación de red ni activa estos niveles en el selector.
+
 ### Conscrypt público de API 33 (perfil opcional)
 
 `-conscrypt-aosp <directorio>` añade solo las dos clases públicas de

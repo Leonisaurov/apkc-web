@@ -172,7 +172,7 @@ func claseDeStub(c *apiClase, todas map[string]*apiClase) ([]byte, error) {
 			tieneVacio = true
 		}
 	}
-	if !c.esInterfaz && !tieneVacio {
+	if !c.esInterfaz && !tieneVacio && !c.soloConstructoresDeclarados {
 		metodos = append(metodos, &apiMetodo{nombre: "<init>", desc: "()V", access: 0x0001})
 	}
 	metodos = append(metodos, c.metodos...)

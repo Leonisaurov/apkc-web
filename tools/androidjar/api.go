@@ -33,6 +33,8 @@ type apiClase struct {
 	esAnotacion bool
 	innerAccess uint16
 	vars        map[string]string
+
+	soloConstructoresDeclarados bool
 }
 
 type apiCampo struct {
