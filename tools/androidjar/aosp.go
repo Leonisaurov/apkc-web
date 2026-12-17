@@ -38,11 +38,11 @@ func verificaAOSP(dir string, api int, tag string) error {
 	return nil
 }
 
-func verificaICUAOSP33(dir string, api int) error {
-	if api != 33 {
-		return fmt.Errorf("la entrada pública de ICU está fijada solo para API 33")
+func verificaICUAOSP(dir string, api int) error {
+	if api != 32 && api != 33 {
+		return fmt.Errorf("la entrada pública de ICU está fijada solo para API 32 y 33")
 	}
-	man, err := aospFijado.ReadFile("aosp/33-icu.sha256")
+	man, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-icu.sha256", api))
 	if err != nil {
 		return err
 	}

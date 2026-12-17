@@ -502,3 +502,11 @@ interna ni su implementación. Puede combinarse con el perfil NFC.
 Incluye `SpannedString.toString()` porque está en la clase base de AOSP,
 aunque el inventario de comparación lo trate como heredado. El testigo
 `pruebas/Spans28.java` verifica llamadas directas y asignación a `String[]`.
+
+### ICU opcional para API 32
+
+`descarga-icu-aosp32.sh /ruta/icu32` obtiene las declaraciones públicas y los
+avisos originales de AOSP Android 12L. Activa `-icu-aosp /ruta/icu32` con
+`-api 32 -tag android-12.1.0_r1`. El perfil conserva el NOTICE original de ICU;
+no incorpora su implementación, datos Unicode o un SDK de Google.
+`pruebas/ICU32.java` comprueba resolución de DateFormat, NumberFormatter y ULocale.
