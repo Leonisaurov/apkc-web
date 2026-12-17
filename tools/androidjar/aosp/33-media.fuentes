@@ -1,0 +1,4 @@
+media-current.txt packages/modules/Media apex/framework/api/current.txt
+media-framework-license.bp packages/modules/Media apex/framework/Android.bp
+media-soong-license.bp build/soong licenses/Android.bp
+media-license.txt build/soong licenses/LICENSE

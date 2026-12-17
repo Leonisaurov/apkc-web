@@ -257,6 +257,23 @@ combinado quedaron 137 clases y 881 descriptores del inventario público
 sin cubrir. Estas cifras son de superficie de compilación, no de
 Android en ejecución ni un aval para publicar los JARs.
 
+### Media público de API 33 (perfil opcional)
+
+`-media-aosp <directorio>` lee únicamente las firmas públicas de
+`packages/modules/Media/apex/framework/api/current.txt` en
+`android-13.0.0_r1`. El `Android.bp` de ese framework declara la
+biblioteca SDK `framework-media` y `Android-Apache-2.0`. Se conservan
+esa declaración y la licencia original de Soong con sus hashes (ver
+`aosp/33-media.fuentes` y `aosp/33-media.sha256`). No incluye
+MediaProvider, implementaciones, codecs ni firmas de extensiones.
+
+La opción añade 28 clases y 178 descriptores que coinciden con el
+inventario público de API 33; conserva los bytes de las entradas
+anteriores. El perfil ICU + Wi-Fi + Connectivity + Media llega a 5.163
+de 5.272 clases y 72.990 de 73.693 descriptores del inventario, aún
+parcial. `pruebas/MediaWitness.java` compila con la opción y falla sin
+ella. No hay cambios al selector ni garantía de ejecución.
+
 ### Recursos compilables, no recursos de ejecución
 
 La auditoría del `resources.arsc` generado contrasta cada ID explícito,

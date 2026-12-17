@@ -26,6 +26,7 @@ func main() {
 		temasXML  = flag.String("estilos-aosp", "", "proyección opcional de styles.xml público fijado (API 29)")
 		material  = flag.String("temas-material-aosp", "", "proyección opcional de themes_material.xml fijado (API 29)")
 		icuDir    = flag.String("icu-aosp", "", "directorio opcional con las firmas y avisos públicos fijados de ICU (API 33)")
+		mediaDir  = flag.String("media-aosp", "", "firmas públicas y licencia fijadas de framework-media (API 33)")
 		connDir   = flag.String("connectivity-aosp", "", "firmas públicas y licencias fijadas de Connectivity y Connectivity-T (API 33)")
 		wifiDir   = flag.String("wifi-aosp", "", "directorio opcional con firmas públicas y licencia fijadas de Wi-Fi (API 33)")
 		entrada   = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
@@ -54,6 +55,11 @@ func main() {
 	}
 	if *icuDir != "" {
 		if err := verificaICUAOSP33(*icuDir, *apiNum); err != nil {
+			fatal(err.Error())
+		}
+	}
+	if *mediaDir != "" {
+		if err := verificaMediaAOSP33(*mediaDir, *apiNum); err != nil {
 			fatal(err.Error())
 		}
 	}
@@ -192,6 +198,20 @@ func main() {
 		}
 		omitidosWiFi = omiteMiembrosConTipoAnidadoIncierto(apiCompleta, antes)
 	}
+	var omitidosMedia []string
+	if *mediaDir != "" {
+		antes := clasesExistentes(apiCompleta)
+		f, err := os.Open(filepath.Join(*mediaDir, "media-current.txt"))
+		if err != nil {
+			fatal(err.Error())
+		}
+		err = leeAPIEn(f, apiCompleta)
+		_ = f.Close()
+		if err != nil {
+			fatal("media-current.txt: " + err.Error())
+		}
+		omitidosMedia = omiteMiembrosConTipoAnidadoIncierto(apiCompleta, antes)
+	}
 	seleccion := map[string]bool{}
 	if *only != "" {
 		for _, n := range strings.Split(*only, ",") {
@@ -230,11 +250,16 @@ func main() {
 			atribucion = append(atribucion, filepath.Join(*wifiDir, nombre))
 		}
 	}
+	if *mediaDir != "" {
+		for _, nombre := range []string{"media-framework-license.bp", "media-soong-license.bp", "media-license.txt"} {
+			atribucion = append(atribucion, filepath.Join(*mediaDir, nombre))
+		}
+	}
 	if err := escribeJar(jar, clases, apiCompleta.clases, arsc, *notice, *license, atribucion...); err != nil {
 		fatal("jar: " + err.Error())
 	}
 	prov := filepath.Join(*salida, "PROCEDENCIA.md")
-	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi, *connDir != "", omitidosConn); err != nil {
+	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi, *connDir != "", omitidosConn, *mediaDir != "", omitidosMedia); err != nil {
 		fatal("PROCEDENCIA.md: " + err.Error())
 	}
 	fmt.Printf("android-stub-%d.jar: %d clases, %d recursos, %d atributos\n", *apiNum, len(clases), len(recursos), len(attrs))
@@ -504,7 +529,7 @@ type fuenteEstilo struct {
 	cantidad     int
 }
 
-func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string) error {
+func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string, media bool, omitidosMedia []string) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Procedencia del android-stub-%d.jar\n\n", api)
 	if icu {
@@ -614,6 +639,29 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 			fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/refs/tags/%s/%s\n", f[0], f[1], tag, f[2])
 		}
 		for _, firma := range omitidosConn {
+			fmt.Fprintf(&b, "- declaración no emitida por tipo anidado incierto: `%s`\n", firma)
+		}
+	}
+	if media {
+		fmt.Fprint(&b, "\n## Firmas opcionales de Media para API 33\n\n")
+		fmt.Fprint(&b, "API pública de framework-media. El JAR conserva la declaración Android-Apache-2.0 y la licencia original indicada; no incluye implementación ni codecs.\n\n")
+		fuentes, err := aospFijado.ReadFile("aosp/33-media.fuentes")
+		if err != nil {
+			return err
+		}
+		hashes, err := aospFijado.ReadFile("aosp/33-media.sha256")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "```\n%s```\n\n", hashes)
+		for _, linea := range strings.Split(strings.TrimSpace(string(fuentes)), "\n") {
+			f := strings.Fields(linea)
+			if len(f) != 3 {
+				return fmt.Errorf("ruta de origen de Media no válida")
+			}
+			fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/refs/tags/%s/%s\n", f[0], f[1], tag, f[2])
+		}
+		for _, firma := range omitidosMedia {
 			fmt.Fprintf(&b, "- declaración no emitida por tipo anidado incierto: `%s`\n", firma)
 		}
 	}
