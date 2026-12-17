@@ -539,3 +539,16 @@ dos módulos coinciden byte por byte con los de Android 12L, pero se fijan y
 atribuyen a sus respectivos commits de Android 12. Se conserva la omisión
 explícita del retorno anidado de Connectivity. Este perfil es para
 compilación, no incluye una implementación de ICU ni de Wi-Fi.
+
+### API 34 y 35: ICU público opcional
+
+Descarga el perfil con `bash tools/androidjar/descarga-icu-aosp-actual.sh API DIR`
+y pasa `DIR` a `-icu-aosp`. En 34 se usa el módulo de lanzamiento de Android 14
+con su NOTICE completo aunque la base sea 14 r75: la revisión tardía del módulo
+declara clases posteriores fuera del SDK 34 congelado. En 35, el aviso original
+de ICU es LICENSE y se conserva completo, incluido Unicode License V3.
+
+Los perfiles reconstruidos contienen las 205 clases y 4,432 declaraciones públicas
+de ICU de API 34, y las 214 clases y 4,527 declaraciones públicas de API 35,
+medidas por nombres y descriptores. No incluyen ni distribuyen bibliotecas
+originales. La auditoría completa del JAR sigue mostrando brechas fuera de ICU.

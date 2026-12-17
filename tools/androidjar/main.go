@@ -25,7 +25,7 @@ func main() {
 		auditJar      = flag.String("audit-jar", "", "JAR a auditar (solo lectura)")
 		temasXML      = flag.String("estilos-aosp", "", "proyección opcional de styles.xml público fijado (API 29)")
 		material      = flag.String("temas-material-aosp", "", "proyección opcional de themes_material.xml fijado (API 29)")
-		icuDir        = flag.String("icu-aosp", "", "directorio opcional con las firmas y avisos públicos fijados de ICU (API 31, 32 y 33)")
+		icuDir        = flag.String("icu-aosp", "", "directorio opcional con las firmas y avisos públicos fijados de ICU (API 31 a 35)")
 		mediaDir      = flag.String("media-aosp", "", "firmas públicas y licencia fijadas de framework-media (API 33)")
 		providerDir   = flag.String("mediaprovider-aosp", "", "firmas públicas y licencia fijadas de framework-mediaprovider (API 33)")
 		ikeDir        = flag.String("ike-aosp", "", "firmas públicas y licencia fijadas de android.net.ipsec.ike (API 33)")
@@ -324,7 +324,7 @@ func main() {
 		}
 	}
 	if *icuDir != "" {
-		atribucion = append(atribucion, filepath.Join(*icuDir, "NOTICE-icu"))
+		atribucion = append(atribucion, filepath.Join(*icuDir, avisoICU(*apiNum)))
 	}
 	if *wifiDir != "" {
 		for _, nombre := range []string{"wifi-framework-license.bp", "wifi-soong-license.bp", "wifi-license.txt"} {
@@ -626,6 +626,13 @@ type fuenteEstilo struct {
 	cantidad     int
 }
 
+func avisoICU(api int) string {
+	if api == 35 {
+		return "LICENSE-icu"
+	}
+	return "NOTICE-icu"
+}
+
 func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string, media bool, omitidosMedia []string, provider bool, omitidosProvider []string, ike bool, omitidosIKE []string, conscrypt bool, omitidosConscrypt []string, platformModules, nfcInherited, textInherited bool) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Procedencia del android-stub-%d.jar\n\n", api)
@@ -672,7 +679,7 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 
 	if icu {
 		fmt.Fprintf(&b, "\n## Firmas opcionales de ICU para API %d\n\n", api)
-		fmt.Fprintf(&b, "Solo API pública. `NOTICE-icu` es el aviso original completo declarado por el módulo; no se incluye código, datos Unicode ni binarios originales de ICU.\n\n")
+		fmt.Fprintf(&b, "Solo API pública. `%s` es el aviso original completo declarado por el módulo; no se incluye código, datos Unicode ni binarios originales de ICU.\n\n", avisoICU(api))
 		fuentes, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-icu.fuentes", api))
 		if err != nil {
 			return err
@@ -687,12 +694,17 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 			if len(f) != 3 {
 				return fmt.Errorf("ruta de origen de ICU no válida")
 			}
-			if api == 32 {
-				fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/ad6f46bf612dd9babe50f6ba3382b5509f32d7a9/%s\n", f[0], f[1], f[2])
-			} else {
-				fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/refs/tags/%s/%s\n",
-					f[0], f[1], tag, f[2])
+			revision := "refs/tags/" + tag
+			switch api {
+			case 32:
+				revision = "ad6f46bf612dd9babe50f6ba3382b5509f32d7a9"
+			case 34:
+				// The launch branch holds the API34 frozen ICU public surface.
+				revision = "29f149a06ec84c4da6da53f36a354042140a7af6"
+			case 35:
+				revision = "cf305aeb6df416fa81cfc98bd73d913ee781175d"
 			}
+			fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/%s/%s\n", f[0], f[1], revision, f[2])
 		}
 	}
 

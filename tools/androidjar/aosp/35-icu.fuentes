@@ -1,0 +1,4 @@
+LICENSE-icu external/icu LICENSE
+icu-current.txt external/icu android_icu4j/api/public/current.txt
+icu-framework-license.bp external/icu android_icu4j/Android.bp
+icu-license.bp external/icu Android.bp
