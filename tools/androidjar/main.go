@@ -24,6 +24,7 @@ func main() {
 		auditJar = flag.String("audit-jar", "", "JAR a auditar (solo lectura)")
 		temasXML = flag.String("estilos-aosp", "", "proyección opcional de styles.xml público fijado (API 29)")
 		material = flag.String("temas-material-aosp", "", "proyección opcional de themes_material.xml fijado (API 29)")
+		icuDir   = flag.String("icu-aosp", "", "directorio opcional con las firmas y avisos públicos fijados de ICU (API 33)")
 		entrada  = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
 		salida   = flag.String("out", "dist", "directorio de salida")
 		apiNum   = flag.Int("api", 34, "nivel de API que se declara en PROCEDENCIA.md")
@@ -47,6 +48,11 @@ func main() {
 	}
 	if err := verificaAOSP(*entrada, *apiNum, *tag); err != nil {
 		fatal(err.Error())
+	}
+	if *icuDir != "" {
+		if err := verificaICUAOSP33(*icuDir, *apiNum); err != nil {
+			fatal(err.Error())
+		}
 	}
 	if err := os.MkdirAll(*salida, 0o755); err != nil {
 		fatal(err.Error())
@@ -132,6 +138,17 @@ func main() {
 			fatal(n + ": " + err.Error())
 		}
 	}
+	if *icuDir != "" {
+		f, err := os.Open(filepath.Join(*icuDir, "icu-current.txt"))
+		if err != nil {
+			fatal(err.Error())
+		}
+		err = leeAPIEn(f, apiCompleta)
+		_ = f.Close()
+		if err != nil {
+			fatal("icu-current.txt: " + err.Error())
+		}
+	}
 	seleccion := map[string]bool{}
 	if *only != "" {
 		for _, n := range strings.Split(*only, ",") {
@@ -157,11 +174,14 @@ func main() {
 	for i, n := range atribucion {
 		atribucion[i] = filepath.Join(*entrada, n)
 	}
+	if *icuDir != "" {
+		atribucion = append(atribucion, filepath.Join(*icuDir, "NOTICE-icu"))
+	}
 	if err := escribeJar(jar, clases, apiCompleta.clases, arsc, *notice, *license, atribucion...); err != nil {
 		fatal("jar: " + err.Error())
 	}
 	prov := filepath.Join(*salida, "PROCEDENCIA.md")
-	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo); err != nil {
+	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != ""); err != nil {
 		fatal("PROCEDENCIA.md: " + err.Error())
 	}
 	fmt.Printf("android-stub-%d.jar: %d clases, %d recursos, %d atributos\n", *apiNum, len(clases), len(recursos), len(attrs))
@@ -431,10 +451,14 @@ type fuenteEstilo struct {
 	cantidad     int
 }
 
-func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo) error {
+func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu bool) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Procedencia del android-stub-%d.jar\n\n", api)
-	fmt.Fprintf(&b, "Generado por `tools/androidjar` desde fuentes Apache-2.0 de AOSP.\n\n")
+	if icu {
+		fmt.Fprintf(&b, "Generado por `tools/androidjar` desde firmas públicas de AOSP con sus avisos originales (incluido ICU).\n\n")
+	} else {
+		fmt.Fprintf(&b, "Generado por `tools/androidjar` desde fuentes Apache-2.0 de AOSP.\n\n")
+	}
 	fmt.Fprintf(&b, "- etiqueta: `%s`\n", tag)
 	fmt.Fprintf(&b, "- API: %d\n", api)
 	fmt.Fprintf(&b, "- clases: %d\n", len(clases))
@@ -468,6 +492,28 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 		for _, fuente := range estilos {
 			fmt.Fprintf(&b, "- origen: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/%s/core/res/res/values/%s\n", tag, fuente.nombre)
 			fmt.Fprintf(&b, "- SHA-256: `%s`\n- estilos proyectados: %d\n", fuente.hash, fuente.cantidad)
+		}
+	}
+
+	if icu {
+		fmt.Fprintf(&b, "\n## Firmas opcionales de ICU para API 33\n\n")
+		fmt.Fprintf(&b, "Solo API pública. `NOTICE-icu` es el aviso original completo declarado por el módulo; no se incluye código, datos Unicode ni binarios originales de ICU.\n\n")
+		fuentes, err := aospFijado.ReadFile("aosp/33-icu.fuentes")
+		if err != nil {
+			return err
+		}
+		hashes, err := aospFijado.ReadFile("aosp/33-icu.sha256")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "```\n%s```\n\n", hashes)
+		for _, linea := range strings.Split(strings.TrimSpace(string(fuentes)), "\n") {
+			f := strings.Fields(linea)
+			if len(f) != 3 {
+				return fmt.Errorf("ruta de origen de ICU no válida")
+			}
+			fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/refs/tags/%s/%s\n",
+				f[0], f[1], tag, f[2])
 		}
 	}
 

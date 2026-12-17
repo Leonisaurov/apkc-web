@@ -162,6 +162,41 @@ API 32 `3c116c1901afe1df3301f8d67ebf30cbf9d23c195b0578d14078d67f09d0dccf`,
 API 33 `53f60936a86966168c9f60f4661ef29e42b7ab94d8f9110781f3f6ff38111852`.
 No es cobertura completa; la auditoría no certifica herencia, flags ni recursos.
 
+### ICU público de API 33 (perfil opcional)
+
+El AOSP fijado en `android-13.0.0_r1` declara el destino
+`i18n.module.public.api` con `api_dir: "api/public"` y `api_only: true`.
+Este perfil lee únicamente `external/icu/android_icu4j/api/public/current.txt`.
+No consume las listas de sistema, módulo o internas, ni incluye código,
+tablas Unicode, datos de idioma ni binarios de ICU.
+
+El `Android.bp` de raíz aplica un conjunto de identificadores de licencia
+(Apache-2.0, BSD, EPL, ICU, ISC, MIT y Unicode-DFS, además de la marca
+histórica `legacy_unencumbered`). Esa declaración agregada no significa
+que cada archivo tenga todas las licencias. El `Android.bp` de
+`android_icu4j` referencia el mismo conjunto, que designa `NOTICE` como
+texto aplicable. Las cabeceras de código fuente consultadas contienen
+atribución Unicode y, donde corresponde, IBM. El JAR opcional conserva
+el `NOTICE-icu` íntegro del mismo tag junto a los avisos previos, sin
+presentarlo como código exclusivamente Apache-2.0.
+
+Los cuatro ficheros de entrada y sus rutas exactas quedan en
+`aosp/33-icu.sha256` y `aosp/33-icu.fuentes`. Al reconstruirlos en un
+directorio local, se verifica el hash de cada uno antes de generar:
+
+```sh
+go -C tools/androidjar run . -api 33 -tag android-13.0.0_r1 \
+  -in "$TMP/aosp-33" -icu-aosp "$TMP/icu-33" -out "$TMP/dist-33-icu"
+```
+
+Suma 202 clases y 4.361 descriptores públicos del oráculo de API 33. El
+perfil opcional pasa a 4.976/5.272 clases y 70.975 descriptores declarados
+coincidentes, con 296 clases y 2.718 miembros pendientes. Preserva
+todos los contenidos previos del JAR, y el JAR normal es idéntico sin
+la opción. La prueba `pruebas/Icu33.java` compila con la opción y falla
+por clases desconocidas sin ella. No es una implementación de ICU, no
+activa el selector de Studio y no publica ningún JAR.
+
 ### Recursos compilables, no recursos de ejecución
 
 La auditoría del `resources.arsc` generado contrasta cada ID explícito,

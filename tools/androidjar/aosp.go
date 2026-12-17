@@ -38,6 +38,17 @@ func verificaAOSP(dir string, api int, tag string) error {
 	return nil
 }
 
+func verificaICUAOSP33(dir string, api int) error {
+	if api != 33 {
+		return fmt.Errorf("la entrada pública de ICU está fijada solo para API 33")
+	}
+	man, err := aospFijado.ReadFile("aosp/33-icu.sha256")
+	if err != nil {
+		return err
+	}
+	return verificaFuentes(dir, string(man))
+}
+
 func verificaFuentes(dir, man string) error {
 	for _, linea := range strings.Split(strings.TrimSpace(man), "\n") {
 		partes := strings.Fields(linea)
