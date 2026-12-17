@@ -352,6 +352,22 @@ compilación de esquemas y filtros sin agregar constructores públicos
 sintéticos. No añade un servicio ni una entrada al selector público;
 el JAR predeterminado y la importación de AppSearch de API 33 no cambian.
 
+### Media y Conscrypt públicos de Android 12 y 12L (perfiles opcionales)
+
+`descarga-media-conscrypt-aosp12.sh 31|32 media|conscrypt <directorio-nuevo>`
+fija las firmas y los archivos de atribución por versión. Media proviene de
+`frameworks/base/apex/media/framework/api/current.txt` en las dos versiones
+de Android 12; se conservan sus tres declaraciones de licencia heredada y
+el `NOTICE` original. Conscrypt se limita al archivo público
+`external/conscrypt/api/public/current.txt` y conserva su `Android.bp`,
+`LICENSE`, `NOTICE` y textos de licencia de Harmony y Netty.
+
+Pasa estos directorios a `-media-aosp` y `-conscrypt-aosp` respectivamente.
+`pruebas/MediaWitness.java` y `pruebas/Conscrypt12Witness.java` comprueban
+compilación, no reproducción multimedia ni conexiones. No se añaden
+constructores públicos sintéticos a las clases nuevas en estos niveles.
+No se modifica el selector público ni se cambia la salida sin estas opciones.
+
 ### Conscrypt público de API 33 (perfil opcional)
 
 `-conscrypt-aosp <directorio>` añade solo las dos clases públicas de

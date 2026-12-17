@@ -106,11 +106,11 @@ func verificaConnectivityAOSP(dir string, api int) error {
 	return verificaFuentes(dir, string(man))
 }
 
-func verificaMediaAOSP33(dir string, api int) error {
-	if api != 33 {
-		return fmt.Errorf("la entrada pública de Media está fijada solo para API 33")
+func verificaMediaAOSP(dir string, api int) error {
+	if api < 31 || api > 33 {
+		return fmt.Errorf("la entrada pública de Media está fijada solo para API 31, 32 y 33")
 	}
-	man, err := aospFijado.ReadFile("aosp/33-media.sha256")
+	man, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-media.sha256", api))
 	if err != nil {
 		return err
 	}
@@ -150,11 +150,11 @@ func verificaIKEAOSP(dir string, api int) error {
 	return verificaFuentes(dir, string(man))
 }
 
-func verificaConscryptAOSP33(dir string, api int) error {
-	if api != 33 {
-		return fmt.Errorf("la entrada pública de Conscrypt está fijada solo para API 33")
+func verificaConscryptAOSP(dir string, api int) error {
+	if api < 31 || api > 33 {
+		return fmt.Errorf("la entrada pública de Conscrypt está fijada solo para API 31, 32 y 33")
 	}
-	man, err := aospFijado.ReadFile("aosp/33-conscrypt.sha256")
+	man, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-conscrypt.sha256", api))
 	if err != nil {
 		return err
 	}

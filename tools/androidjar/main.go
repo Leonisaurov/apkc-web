@@ -26,11 +26,11 @@ func main() {
 		temasXML      = flag.String("estilos-aosp", "", "proyección opcional de styles.xml público fijado (API 29)")
 		material      = flag.String("temas-material-aosp", "", "proyección opcional de themes_material.xml fijado (API 29)")
 		icuDir        = flag.String("icu-aosp", "", "directorio opcional con las firmas y avisos públicos fijados de ICU (API 31 a 35)")
-		mediaDir      = flag.String("media-aosp", "", "firmas públicas y licencia fijadas de framework-media (API 33)")
+		mediaDir      = flag.String("media-aosp", "", "firmas públicas y licencia fijadas de framework-media (API 31 a 33)")
 		providerDir   = flag.String("mediaprovider-aosp", "", "firmas públicas y licencia fijadas de framework-mediaprovider (API 31 a 33)")
 		appSearchDir  = flag.String("appsearch-aosp12", "", "firmas públicas y avisos fijados de AppSearch (API 31 y 32)")
 		ikeDir        = flag.String("ike-aosp", "", "firmas públicas y licencia fijadas de IKE/EAP (API 31 a 33)")
-		conscryptDir  = flag.String("conscrypt-aosp", "", "firmas públicas y avisos fijados de android.net.ssl (API 33)")
+		conscryptDir  = flag.String("conscrypt-aosp", "", "firmas públicas y avisos fijados de android.net.ssl (API 31 a 33)")
 		textInherited = flag.String("text-inherited-aosp", "", "proyección opcional de firmas de texto (API 28)")
 		nfcInherited  = flag.String("nfc-inherited-aosp", "", "proyección opcional de firmas NFC públicas (API 28)")
 		platformDir   = flag.String("platform-modules-aosp", "", "seis firmas públicas de módulos de plataforma fijadas para API 33")
@@ -66,7 +66,7 @@ func main() {
 		}
 	}
 	if *mediaDir != "" {
-		if err := verificaMediaAOSP33(*mediaDir, *apiNum); err != nil {
+		if err := verificaMediaAOSP(*mediaDir, *apiNum); err != nil {
 			fatal(err.Error())
 		}
 	}
@@ -91,7 +91,7 @@ func main() {
 		}
 	}
 	if *conscryptDir != "" {
-		if err := verificaConscryptAOSP33(*conscryptDir, *apiNum); err != nil {
+		if err := verificaConscryptAOSP(*conscryptDir, *apiNum); err != nil {
 			fatal(err.Error())
 		}
 	}
@@ -249,6 +249,13 @@ func main() {
 			fatal("media-current.txt: " + err.Error())
 		}
 		omitidosMedia = omiteMiembrosConTipoAnidadoIncierto(apiCompleta, antes)
+		if *apiNum < 33 {
+			for nombre, c := range apiCompleta.clases {
+				if !antes[nombre] {
+					c.soloConstructoresDeclarados = true
+				}
+			}
+		}
 	}
 	var omitidosProvider []string
 	if *providerDir != "" {
@@ -326,6 +333,13 @@ func main() {
 			fatal("conscrypt-current.txt: " + err.Error())
 		}
 		omitidosConscrypt = omiteMiembrosConTipoAnidadoIncierto(apiCompleta, antes)
+		if *apiNum < 33 {
+			for nombre, c := range apiCompleta.clases {
+				if !antes[nombre] {
+					c.soloConstructoresDeclarados = true
+				}
+			}
+		}
 	}
 	var platformNotices []string
 	if *platformDir != "" {
@@ -389,7 +403,13 @@ func main() {
 		}
 	}
 	if *mediaDir != "" {
-		for _, nombre := range []string{"media-framework-license.bp", "media-soong-license.bp", "media-license.txt"} {
+		nombres := []string{"media-framework-license.bp"}
+		if *apiNum == 33 {
+			nombres = append(nombres, "media-soong-license.bp", "media-license.txt")
+		} else {
+			nombres = append(nombres, "media-apex-license.bp", "media-base-license.bp", "NOTICE-media12")
+		}
+		for _, nombre := range nombres {
 			atribucion = append(atribucion, filepath.Join(*mediaDir, nombre))
 		}
 	}
@@ -853,7 +873,12 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 			fmt.Fprintf(&b, "- declaración no emitida por tipo anidado incierto: `%s`\n", firma)
 		}
 	}
-	if media {
+	if media && api < 33 {
+		if err := escribeProcedenciaModuloAndroid12(&b, api, "media", "Media",
+			"Firmas públicas de framework-media; no incluye implementación ni códecs.", omitidosMedia); err != nil {
+			return err
+		}
+	} else if media {
 		fmt.Fprint(&b, "\n## Firmas opcionales de Media para API 33\n\n")
 		fmt.Fprint(&b, "API pública de framework-media. El JAR conserva la declaración Android-Apache-2.0 y la licencia original indicada; no incluye implementación ni codecs.\n\n")
 		fuentes, err := aospFijado.ReadFile("aosp/33-media.fuentes")
@@ -953,7 +978,12 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 			fmt.Fprintf(&b, "- declaración no emitida por tipo anidado incierto: `%s`\n", firma)
 		}
 	}
-	if conscrypt {
+	if conscrypt && api < 33 {
+		if err := escribeProcedenciaModuloAndroid12(&b, api, "conscrypt", "Conscrypt",
+			"Firmas públicas de android.net.ssl; no incluye implementación de TLS.", omitidosConscrypt); err != nil {
+			return err
+		}
+	} else if conscrypt {
 		fmt.Fprint(&b, "\n## Firmas opcionales de Conscrypt para API 33\n\n")
 		fmt.Fprint(&b, "API pública android.net.ssl del módulo Conscrypt de AOSP. Conserva la declaración de licencia y todos los avisos de origen. No incluye una implementación de TLS.\n\n")
 		fuentes, err := aospFijado.ReadFile("aosp/33-conscrypt.fuentes")
