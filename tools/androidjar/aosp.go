@@ -16,7 +16,7 @@ var licenciaApache []byte
 var aospFijado embed.FS
 
 func verificaAOSP(dir string, api int, tag string) error {
-	etiquetas := map[int]string{27: "android-8.1.0_r1", 31: "android-12.0.0_r1", 32: "android-12.1.0_r1", 33: "android-13.0.0_r1", 34: "android-14.0.0_r75", 35: "android-15.0.0_r1"}
+	etiquetas := map[int]string{27: "android-8.1.0_r1", 28: "android-9.0.0_r1", 29: "android-10.0.0_r1", 30: "android-11.0.0_r1", 31: "android-12.0.0_r1", 32: "android-12.1.0_r1", 33: "android-13.0.0_r1", 34: "android-14.0.0_r75", 35: "android-15.0.0_r1"}
 	want := etiquetas[api]
 	if want == "" || tag != want {
 		return fmt.Errorf("combinación API/etiqueta AOSP no verificada: %d/%s", api, tag)
@@ -28,7 +28,7 @@ func verificaAOSP(dir string, api int, tag string) error {
 	if err := verificaFuentes(dir, string(man)); err != nil {
 		return err
 	}
-	if api == 31 || api == 32 {
+	if api >= 28 && api <= 32 {
 		datos, err := os.ReadFile(filepath.Join(dir, "version_defaults.mk"))
 		if err != nil {
 			return err

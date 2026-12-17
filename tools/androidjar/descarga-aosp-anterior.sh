@@ -6,6 +6,9 @@ api=${1:?nivel de API obligatorio}
 out=${2:?directorio nuevo obligatorio}
 case "$api" in
   27) tag=android-8.1.0_r1 ;;
+  28) tag=android-9.0.0_r1 ;;
+  29) tag=android-10.0.0_r1 ;;
+  30) tag=android-11.0.0_r1 ;;
   31) tag=android-12.0.0_r1 ;;
   32) tag=android-12.1.0_r1 ;;
   33) tag=android-13.0.0_r1 ;;
