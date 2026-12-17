@@ -20,26 +20,27 @@ import (
 
 func main() {
 	var (
-		auditAPI = flag.String("audit-api", "", "inventario Metalava público solo para auditar el JAR")
-		auditJar = flag.String("audit-jar", "", "JAR a auditar (solo lectura)")
-		temasXML = flag.String("estilos-aosp", "", "proyección opcional de styles.xml público fijado (API 29)")
-		material = flag.String("temas-material-aosp", "", "proyección opcional de themes_material.xml fijado (API 29)")
-		icuDir   = flag.String("icu-aosp", "", "directorio opcional con las firmas y avisos públicos fijados de ICU (API 33)")
-		wifiDir  = flag.String("wifi-aosp", "", "directorio opcional con firmas públicas y licencia fijadas de Wi-Fi (API 33)")
-		entrada  = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
-		salida   = flag.String("out", "dist", "directorio de salida")
-		apiNum   = flag.Int("api", 34, "nivel de API que se declara en PROCEDENCIA.md")
-		tag      = flag.String("tag", "android-14.0.0_r75", "etiqueta de AOSP")
-		only     = flag.String("only", "", "lista de clases separadas por comas; vacio = toda la API publica")
-		notice   = flag.String("notice", "", "fichero NOTICE de AOSP que se copia al jar")
-		license  = flag.String("license", "", "texto de la licencia Apache-2.0 que se copia al jar")
+		auditAPI  = flag.String("audit-api", "", "inventario Metalava público solo para auditar el JAR")
+		auditJSON = flag.Bool("audit-json", false, "devuelve el inventario de firmas como JSON")
+		auditJar  = flag.String("audit-jar", "", "JAR a auditar (solo lectura)")
+		temasXML  = flag.String("estilos-aosp", "", "proyección opcional de styles.xml público fijado (API 29)")
+		material  = flag.String("temas-material-aosp", "", "proyección opcional de themes_material.xml fijado (API 29)")
+		icuDir    = flag.String("icu-aosp", "", "directorio opcional con las firmas y avisos públicos fijados de ICU (API 33)")
+		wifiDir   = flag.String("wifi-aosp", "", "directorio opcional con firmas públicas y licencia fijadas de Wi-Fi (API 33)")
+		entrada   = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
+		salida    = flag.String("out", "dist", "directorio de salida")
+		apiNum    = flag.Int("api", 34, "nivel de API que se declara en PROCEDENCIA.md")
+		tag       = flag.String("tag", "android-14.0.0_r75", "etiqueta de AOSP")
+		only      = flag.String("only", "", "lista de clases separadas por comas; vacio = toda la API publica")
+		notice    = flag.String("notice", "", "fichero NOTICE de AOSP que se copia al jar")
+		license   = flag.String("license", "", "texto de la licencia Apache-2.0 que se copia al jar")
 	)
 	flag.Parse()
-	if *auditAPI != "" || *auditJar != "" {
+	if *auditAPI != "" || *auditJar != "" || *auditJSON {
 		if *auditAPI == "" || *auditJar == "" {
 			fatal("la auditoría requiere -audit-api y -audit-jar")
 		}
-		if err := auditaMiembros(*auditAPI, *auditJar); err != nil {
+		if err := auditaMiembros(*auditAPI, *auditJar, *auditJSON); err != nil {
 			fatal(err.Error())
 		}
 		return

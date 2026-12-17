@@ -343,6 +343,35 @@ generan todas las clases públicas (varios MB).
   de valores.
 
 
+## Informe reproducible de cobertura (solo lectura)
+
+`informe-cobertura.py` (Python 3.11+) cruza un JAR propio, un inventario
+Metalava público y el XML de IDs públicos de la API. Requiere los tres
+SHA-256 esperados y la procedencia que genera `androidjar`; no descarga
+ni instala nada. Comprueba que la API, la etiqueta de origen y el hash
+del XML figuren en esa procedencia. La etiqueta del oráculo es metadato
+explícito: un archivo de firmas no permite deducir por sí solo la versión.
+El informe JSON registra los hashes, no copia sus entradas, e incluye
+conteos de clases y descriptores declarados por paquete, coincidencia de
+ID/tipo/nombre por tipo de recurso y límites de la tabla emitida.
+
+```sh
+python tools/androidjar/informe-cobertura.py \
+  --api 33 --perfil normal \
+  --tag-fuentes android-13.0.0_r1 --tag-oraculo android-14.0.0_r75 \
+  --procedencia "$DIST/PROCEDENCIA.md" \
+  --oraculo "$FIRMA_PUBLICA" --oraculo-sha256 "$SHA_FIRMA_PUBLICA" \
+  --public-xml "$PUBLIC_XML" --public-xml-sha256 "$SHA_PUBLIC_XML" \
+  --jar "$DIST/android-stub-33.jar" --jar-sha256 "$SHA_JAR"
+```
+
+Si solo hacen falta firmas, `go -C tools/androidjar run . -audit-json
+-audit-api … -audit-jar …` entrega los mismos totales y desglose sin
+examinar recursos. Los descriptores exclusivos del JAR se cuentan como
+tales; la cifra no identifica APIs privadas ni justifica soporte. El
+informe tampoco valida herencia, modificadores exactos, tipos genéricos,
+valores efectivos de recursos o ejecución Android.
+
 ## Respaldo de código fuente
 
 El ref `respaldo/androidjar-propio-fuentes-2026-12-16` solo corre pruebas

@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -87,19 +88,53 @@ func miembrosClase(b []byte) (map[string]bool, error) {
 	return miembros, l.err
 }
 
-func auditaMiembros(oracle, jar string) error {
+type cuentaAPI struct {
+	ClasesOraculo             int `json:"clases_oraculo"`
+	ClasesJAR                 int `json:"clases_jar"`
+	ClasesIguales             int `json:"clases_iguales"`
+	ClasesFaltantes           int `json:"clases_faltantes"`
+	ClasesSoloJAR             int `json:"clases_solo_jar"`
+	MiembrosOraculo           int `json:"miembros_oraculo"`
+	MiembrosJAR               int `json:"miembros_jar"`
+	MiembrosIguales           int `json:"miembros_iguales"`
+	MiembrosFaltantesConClase int `json:"miembros_faltantes_con_clase"`
+	MiembrosFaltantesPorClase int `json:"miembros_faltantes_por_clase"`
+	MiembrosSoloJAR           int `json:"miembros_solo_jar"`
+}
+
+type coberturaFirmas struct {
+	Total    cuentaAPI             `json:"total"`
+	Paquetes map[string]*cuentaAPI `json:"por_paquete"`
+}
+
+func (r *coberturaFirmas) paquete(nombre string) *cuentaAPI {
+	k := ""
+	if i := strings.LastIndexByte(nombre, '/'); i >= 0 {
+		k = strings.ReplaceAll(nombre[:i], "/", ".")
+	}
+	if r.Paquetes[k] == nil {
+		r.Paquetes[k] = &cuentaAPI{}
+	}
+	return r.Paquetes[k]
+}
+
+func coberturaDe(oracle, jar string) (coberturaFirmas, error) {
+	var vacio coberturaFirmas
 	f, err := os.Open(oracle)
 	if err != nil {
-		return err
+		return vacio, err
 	}
 	defer f.Close()
-	api, err := leeAPI(f)
+	a, err := leeAPI(f)
 	if err != nil {
-		return err
+		return vacio, err
+	}
+	if len(a.clases) == 0 {
+		return vacio, fmt.Errorf("el oráculo no declara ninguna clase")
 	}
 	z, err := zip.OpenReader(jar)
 	if err != nil {
-		return err
+		return vacio, err
 	}
 	defer z.Close()
 	clases := map[string]map[string]bool{}
@@ -107,53 +142,98 @@ func auditaMiembros(oracle, jar string) error {
 		if !strings.HasSuffix(entrada.Name, ".class") {
 			continue
 		}
+		nombre := strings.TrimSuffix(entrada.Name, ".class")
+		if _, existe := clases[nombre]; existe {
+			return vacio, fmt.Errorf("clase repetida en el JAR: %s", nombre)
+		}
 		rd, err := entrada.Open()
 		if err != nil {
-			return err
+			return vacio, err
 		}
 		b, err := io.ReadAll(rd)
 		rd.Close()
 		if err != nil {
-			return err
+			return vacio, err
 		}
 		m, err := miembrosClase(b)
 		if err != nil {
-			return fmt.Errorf("%s: %w", entrada.Name, err)
+			return vacio, fmt.Errorf("%s: %w", entrada.Name, err)
 		}
-		clases[strings.TrimSuffix(entrada.Name, ".class")] = m
+		clases[nombre] = m
 	}
-	var presentes, claseAusente, miembroAusente, classEqual int
-	for _, c := range api.clases {
-		m, existe := clases[c.interno]
-		if existe {
-			classEqual++
-		}
-		compara := func(k string) {
-			switch {
-			case !existe:
-				claseAusente++
-			case !m[k]:
-				miembroAusente++
-			default:
-				presentes++
-			}
-		}
+	if len(clases) == 0 {
+		return vacio, fmt.Errorf("el JAR no contiene clases")
+	}
+	esperadas := map[string]map[string]bool{}
+	for _, c := range a.clases {
+		m := map[string]bool{}
 		for _, f := range c.campos {
 			if f.access&5 != 0 {
-				compara("f " + f.nombre + " " + f.desc)
+				m["f "+f.nombre+" "+f.desc] = true
 			}
 		}
 		for _, f := range c.metodos {
 			if f.access&5 != 0 {
-				compara("m " + f.nombre + " " + f.desc)
+				m["m "+f.nombre+" "+f.desc] = true
+			}
+		}
+		esperadas[c.interno] = m
+	}
+	return cotejaFirmas(esperadas, clases), nil
+}
+
+func cotejaFirmas(esperadas, clases map[string]map[string]bool) coberturaFirmas {
+	r := coberturaFirmas{Paquetes: map[string]*cuentaAPI{}}
+	for nombre, miembros := range esperadas {
+		compilados, existe := clases[nombre]
+		for _, n := range []*cuentaAPI{&r.Total, r.paquete(nombre)} {
+			n.ClasesOraculo++
+			n.MiembrosOraculo += len(miembros)
+			if !existe {
+				n.ClasesFaltantes++
+				n.MiembrosFaltantesPorClase += len(miembros)
+				continue
+			}
+			n.ClasesIguales++
+			for k := range miembros {
+				if compilados[k] {
+					n.MiembrosIguales++
+				} else {
+					n.MiembrosFaltantesConClase++
+				}
 			}
 		}
 	}
-	fmt.Printf("Clases presentes en ambos: %d / %d del oráculo\n", classEqual, len(api.clases))
+	for nombre, miembros := range clases {
+		want, existe := esperadas[nombre]
+		for _, n := range []*cuentaAPI{&r.Total, r.paquete(nombre)} {
+			n.ClasesJAR++
+			n.MiembrosJAR += len(miembros)
+			if !existe {
+				n.ClasesSoloJAR++
+			}
+			for k := range miembros {
+				if !want[k] {
+					n.MiembrosSoloJAR++
+				}
+			}
+		}
+	}
+	return r
+}
+
+func auditaMiembros(oracle, jar string, informeJSON bool) error {
+	r, err := coberturaDe(oracle, jar)
+	if err != nil {
+		return err
+	}
+	if informeJSON {
+		return json.NewEncoder(os.Stdout).Encode(r)
+	}
+	n := r.Total
+	fmt.Printf("Clases presentes en ambos: %d / %d del oráculo\n", n.ClasesIguales, n.ClasesOraculo)
 	fmt.Printf("Miembros declarados presentes: %d; ausentes con clase: %d; ausentes por clase: %d\n",
-		presentes, miembroAusente, claseAusente)
+		n.MiembrosIguales, n.MiembrosFaltantesConClase, n.MiembrosFaltantesPorClase)
 	fmt.Println("Solo nombres y descriptores JVM; no valida herencia, flags, genéricos ni recursos.")
 	return nil
 }
-
-// El analizador consulta el JAR generado, no las estructuras que se enviaron al emisor.
