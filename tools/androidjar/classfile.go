@@ -204,12 +204,22 @@ func claseDeStub(c *apiClase, todas map[string]*apiClase) ([]byte, error) {
 		cuerpos = append(cuerpos, u2be(uint16(acc))...)
 		cuerpos = append(cuerpos, u2be(uint16(p.utf8(m.nombre)))...)
 		cuerpos = append(cuerpos, u2be(uint16(p.utf8(m.desc)))...)
+		var attrs []byte
+		count := uint16(0)
 		if m.signature != "" {
-			cuerpos = append(cuerpos, u2be(1)...)
-			cuerpos = append(cuerpos, attr(p, "Signature", u2be(uint16(p.utf8(m.signature))))...)
-		} else {
-			cuerpos = append(cuerpos, u2be(0)...)
+			attrs = append(attrs, attr(p, "Signature", u2be(uint16(p.utf8(m.signature))))...)
+			count++
 		}
+		if len(m.exceptions) > 0 {
+			body := u2be(uint16(len(m.exceptions)))
+			for _, name := range m.exceptions {
+				body = append(body, u2be(uint16(p.clase(name)))...)
+			}
+			attrs = append(attrs, attr(p, "Exceptions", body)...)
+			count++
+		}
+		cuerpos = append(cuerpos, u2be(count)...)
+		cuerpos = append(cuerpos, attrs...)
 		nMetodos++
 	}
 

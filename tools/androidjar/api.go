@@ -44,10 +44,11 @@ type apiCampo struct {
 }
 
 type apiMetodo struct {
-	signature string
-	nombre    string
-	desc      string
-	access    uint16
+	exceptions []string
+	signature  string
+	nombre     string
+	desc       string
+	access     uint16
 }
 
 type apiValor struct {

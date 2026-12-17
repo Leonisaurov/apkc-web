@@ -474,3 +474,19 @@ unitarias sin dependencias de red del módulo. No descarga ni guarda
 inventarios AOSP, no genera JARs de plataforma y no publica artifacts, SDKs
 ni releases. Los manifiestos versionados contienen rutas y hashes, no las
 firmas originales. No se activa nada en Studio o Pages.
+
+### Proyección optativa de métodos NFC para API 28
+
+Para compilar llamadas directas a los diez tipos NFC concretos de Android 9,
+usa el perfil `-nfc-inherited-aosp /ruta/a/nfc`. El directorio contiene exactamente
+las fuentes fijadas en `aosp/28-nfc-inherited.sha256`. Se obtienen de
+`frameworks/base`, revisión `6549309f6c473b792ec62d1aebadec62bcf07827`,
+carpeta `core/java/android/nfc/tech`. El script `descarga-nfc-aosp28.sh` prepara ese
+directorio con huellas verificadas. El generador deja
+constancia de la revisión y los hashes en `PROCEDENCIA.md`.
+
+Restablece cuatro declaraciones públicas heredadas por cada clase concreta:
+`getTag`, `isConnected`, `connect` y `close`. Las últimas dos conservan
+`throws IOException` en esas clases, no en otros tipos. No se incorpora la
+clase interna ni una implementación de NFC. La salida predeterminada no cambia.
+`pruebas/NFC28.java` es un testigo de compilación con JDK 17 y `--release 8`.
