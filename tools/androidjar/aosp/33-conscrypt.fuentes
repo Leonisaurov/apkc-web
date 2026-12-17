@@ -1,0 +1,6 @@
+conscrypt-current.txt external/conscrypt api/public/current.txt
+conscrypt-Android.bp external/conscrypt Android.bp
+conscrypt-LICENSE.txt external/conscrypt LICENSE
+conscrypt-NOTICE.txt external/conscrypt NOTICE
+conscrypt-LICENSE.harmony.txt external/conscrypt licenses/LICENSE.harmony.txt
+conscrypt-LICENSE.netty.txt external/conscrypt licenses/LICENSE.netty.txt

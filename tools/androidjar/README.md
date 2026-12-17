@@ -305,6 +305,14 @@ No incluye implementación ni configuración de red. La prueba
 un tipo público. Es un perfil opcional e independiente y no modifica
 el selector público.
 
+### Conscrypt público de API 33 (perfil opcional)
+
+`-conscrypt-aosp <directorio>` añade solo las dos clases públicas de
+`android.net.ssl` declaradas por `conscrypt.module.public.api`. Los hashes y
+rutas de las firmas y avisos del tag exacto están en
+`aosp/33-conscrypt.sha256` y `aosp/33-conscrypt.fuentes`.
+No incluye implementación de TLS, y no altera el perfil sin la opción.
+
 ### Recursos compilables, no recursos de ejecución
 
 La auditoría del `resources.arsc` generado contrasta cada ID explícito,
