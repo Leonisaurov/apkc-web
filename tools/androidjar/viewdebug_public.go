@@ -171,7 +171,7 @@ func loadViewDebugPublic(a *api, dir string, level int) error {
 	return nil
 }
 
-// Only the forms present in the two pinned ViewDebug releases are admitted.
+// Only the forms present in the pinned ViewDebug and Dalvik sources are admitted.
 func attrAnnotationDefault(pool *poolBuilder, value string) []byte {
 	var body []byte
 	switch value {

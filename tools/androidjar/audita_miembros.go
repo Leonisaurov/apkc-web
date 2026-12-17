@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 )
 
@@ -105,6 +106,17 @@ type cuentaAPI struct {
 type coberturaFirmas struct {
 	Total    cuentaAPI             `json:"total"`
 	Paquetes map[string]*cuentaAPI `json:"por_paquete"`
+	Detalle  *huecosFirmas         `json:"detalle,omitempty"`
+}
+
+type huecosFirmas struct {
+	Clases   []string         `json:"clases_faltantes"`
+	Miembros []miembroAusente `json:"miembros_faltantes_con_clase"`
+}
+
+type miembroAusente struct {
+	Clase string `json:"clase"`
+	Firma string `json:"firma"`
 }
 
 func (r *coberturaFirmas) paquete(nombre string) *cuentaAPI {
@@ -118,7 +130,7 @@ func (r *coberturaFirmas) paquete(nombre string) *cuentaAPI {
 	return r.Paquetes[k]
 }
 
-func coberturaDe(oracle, jar string) (coberturaFirmas, error) {
+func coberturaDe(oracle, jar string, detalle bool) (coberturaFirmas, error) {
 	var vacio coberturaFirmas
 	f, err := os.Open(oracle)
 	if err != nil {
@@ -179,13 +191,31 @@ func coberturaDe(oracle, jar string) (coberturaFirmas, error) {
 		}
 		esperadas[c.interno] = m
 	}
-	return cotejaFirmas(esperadas, clases), nil
+	return cotejaFirmasDetalle(esperadas, clases, detalle), nil
 }
 
 func cotejaFirmas(esperadas, clases map[string]map[string]bool) coberturaFirmas {
+	return cotejaFirmasDetalle(esperadas, clases, false)
+}
+
+func cotejaFirmasDetalle(esperadas, clases map[string]map[string]bool, detalle bool) coberturaFirmas {
 	r := coberturaFirmas{Paquetes: map[string]*cuentaAPI{}}
+	if detalle {
+		r.Detalle = &huecosFirmas{Clases: []string{}, Miembros: []miembroAusente{}}
+	}
 	for nombre, miembros := range esperadas {
 		compilados, existe := clases[nombre]
+		if detalle {
+			if !existe {
+				r.Detalle.Clases = append(r.Detalle.Clases, nombre)
+			} else {
+				for k := range miembros {
+					if !compilados[k] {
+						r.Detalle.Miembros = append(r.Detalle.Miembros, miembroAusente{Clase: nombre, Firma: k})
+					}
+				}
+			}
+		}
 		for _, n := range []*cuentaAPI{&r.Total, r.paquete(nombre)} {
 			n.ClasesOraculo++
 			n.MiembrosOraculo += len(miembros)
@@ -219,21 +249,37 @@ func cotejaFirmas(esperadas, clases map[string]map[string]bool) coberturaFirmas 
 			}
 		}
 	}
+	if detalle {
+		sort.Strings(r.Detalle.Clases)
+		sort.Slice(r.Detalle.Miembros, func(i, j int) bool {
+			a, b := r.Detalle.Miembros[i], r.Detalle.Miembros[j]
+			if a.Clase != b.Clase {
+				return a.Clase < b.Clase
+			}
+			return a.Firma < b.Firma
+		})
+	}
 	return r
 }
 
-func auditaMiembros(oracle, jar string, informeJSON bool) error {
-	r, err := coberturaDe(oracle, jar)
+func auditaMiembros(oracle, jar string, informeJSON, detalle, exigir bool) error {
+	r, err := coberturaDe(oracle, jar, detalle)
 	if err != nil {
 		return err
 	}
-	if informeJSON {
-		return json.NewEncoder(os.Stdout).Encode(r)
-	}
 	n := r.Total
-	fmt.Printf("Clases presentes en ambos: %d / %d del oráculo\n", n.ClasesIguales, n.ClasesOraculo)
-	fmt.Printf("Miembros declarados presentes: %d; ausentes con clase: %d; ausentes por clase: %d\n",
-		n.MiembrosIguales, n.MiembrosFaltantesConClase, n.MiembrosFaltantesPorClase)
-	fmt.Println("Solo nombres y descriptores JVM; no valida herencia, flags, genéricos ni recursos.")
+	if informeJSON {
+		if err := json.NewEncoder(os.Stdout).Encode(r); err != nil {
+			return err
+		}
+	} else {
+		fmt.Printf("Clases presentes en ambos: %d / %d del oráculo\n", n.ClasesIguales, n.ClasesOraculo)
+		fmt.Printf("Miembros declarados presentes: %d; ausentes con clase: %d; ausentes por clase: %d\n",
+			n.MiembrosIguales, n.MiembrosFaltantesConClase, n.MiembrosFaltantesPorClase)
+		fmt.Println("Solo nombres y descriptores JVM; no valida herencia, flags, genéricos ni recursos.")
+	}
+	if exigir && (n.ClasesFaltantes != 0 || n.MiembrosFaltantesConClase != 0) {
+		return fmt.Errorf("inventario incompleto: %d clases y %d miembros en clases presentes faltan", n.ClasesFaltantes, n.MiembrosFaltantesConClase)
+	}
 	return nil
 }

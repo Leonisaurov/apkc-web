@@ -10,8 +10,9 @@ import (
 )
 
 type metaAnotacionAndroid struct {
-	retention string
-	target    []string
+	retention  string
+	target     []string
+	deprecated bool
 }
 
 var (
@@ -117,7 +118,11 @@ func atributosMetaAnotacion(pool *poolBuilder, m *metaAnotacionAndroid) []byte {
 		out = append(out, u(descriptor)...)
 		return append(out, u(value)...)
 	}
-	body := u2be(2)
+	n := uint16(2)
+	if m.deprecated {
+		n++
+	}
+	body := u2be(n)
 	body = append(body, u("Ljava/lang/annotation/Retention;")...)
 	body = append(body, u2be(1)...)
 	body = append(body, u("value")...)
@@ -129,6 +134,10 @@ func atributosMetaAnotacion(pool *poolBuilder, m *metaAnotacionAndroid) []byte {
 	body = append(body, u2be(uint16(len(m.target)))...)
 	for _, target := range m.target {
 		body = enum(body, "Ljava/lang/annotation/ElementType;", target)
+	}
+	if m.deprecated {
+		body = append(body, u("Ljava/lang/Deprecated;")...)
+		body = append(body, u2be(0)...)
 	}
 	return attr(pool, "RuntimeVisibleAnnotations", body)
 }

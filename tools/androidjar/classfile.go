@@ -255,6 +255,10 @@ func claseDeStub(c *apiClase, todas map[string]*apiClase) ([]byte, error) {
 	}
 	if c.metaAnotacion != nil {
 		attrs = append(attrs, atributosMetaAnotacion(p, c.metaAnotacion)...)
+		if c.metaAnotacion.deprecated {
+			attrs = append(attrs, attr(p, "Deprecated", nil)...)
+			numAttrs++
+		}
 		numAttrs++
 	}
 	out := []byte{0xca, 0xfe, 0xba, 0xbe}

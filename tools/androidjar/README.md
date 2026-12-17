@@ -829,3 +829,50 @@ salidas predeterminadas ni las admitidas por Studio. El testigo
 la reflexión JVM; la compilación directa de las declaraciones AOSP
 produce el mismo consumidor. No se prueba el funcionamiento del
 servicio de depuración de vistas de Android.
+
+### Control de cobertura explícito para CI
+
+Partiendo de un inventario público Metalava **del mismo nivel** y un JAR
+generado localmente, el auditor puede dejar un registro reproducible de
+lo que falta y terminar con código distinto de cero:
+
+```sh
+androidjar -audit-api android-public.txt -audit-jar android-stub.jar \
+  -audit-json -audit-detalle -audit-exigir > cobertura.json
+```
+
+El JSON conserva los totales por paquete e incluye, bajo `detalle`, las
+clases ausentes y los miembros faltantes de clases presentes, ambos
+ordenados. No repite los miembros de una clase ausente en la segunda
+lista. La salida JSON se escribe antes de señalar que no se alcanzó la
+cobertura exigida. Sin estas opciones no cambia la salida previa.
+
+La exigencia es de **presencia de nombres y descriptores declarados**, no
+de igualdad binaria o de compilación ni de ejecución. No verifica
+constantes, herencia, genéricos, valores por defecto ni recursos. Las
+entradas adicionales siguen contándose y no hacen fallar este control.
+
+### API 27 y 28: TestTarget y TestTargetClass
+
+`bash descarga-dalvik-annotations-aosp.sh API DIR` prepara las dos fuentes
+de `libcore` Apache-2.0 y el inventario público de ese nivel. Añade
+`-dalvik-annotations-aosp DIR` a los argumentos normales del generador.
+El perfil restaura cuatro elementos públicos de `TestTarget` y
+`TestTargetClass`, incluidos los valores predeterminados, `Class<?>`,
+retención en ejecución, destinos y deprecación. Conserva `NOTICE-libcore`
+y no incorpora código del SDK ni implementaciones de Android. Por diseño
+no cambia el JAR si no se activa.
+
+Con los demás perfiles iguales, verifica las dos únicas entradas
+modificadas, el inventario de firmas, la compilación positiva/negativa y
+los atributos del archivo de clase:
+
+```sh
+python3 verifica-dalvik-annotations-aosp.py ./androidjar \
+  baseline/android-stub-27.jar candidate/android-stub-27.jar \
+  DIR/dalvik-public-oracle.txt
+```
+
+La mejora medida con los perfiles anteriores de las mismas API es
+58 896 → 58 900 de 58 952 descriptores (API 27) y
+60 810 → 60 814 de 60 868 (API 28). No es una afirmación de paridad del SDK.
