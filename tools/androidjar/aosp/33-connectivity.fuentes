@@ -1,0 +1,6 @@
+connectivity-current.txt packages/modules/Connectivity framework/api/current.txt
+connectivity-t-current.txt packages/modules/Connectivity framework-t/api/current.txt
+connectivity-framework-license.bp packages/modules/Connectivity framework/Android.bp
+connectivity-framework-t-license.bp packages/modules/Connectivity framework-t/Android.bp
+connectivity-soong-license.bp build/soong licenses/Android.bp
+connectivity-license.txt build/soong licenses/LICENSE

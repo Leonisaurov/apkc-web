@@ -206,13 +206,14 @@ activa el selector de Studio y no publica ningún JAR.
 `build/soong/licenses/Android.bp` apunta al `LICENSE` original de Soong.
 El JAR opcional conserva esas dos declaraciones y la licencia indicada,
 sin inventar un aviso adicional. Las rutas y hashes están fijados en
-`aosp/33-wifi.fuentes` y `aosp/33-wifi.sha256`. No se integran
+`aosp/33-wifi.fuentes` y `aosp/33-wifi.sha256`. Wi-Fi por sí solo no integra
 implementaciones, módulos de conectividad ni firmas de extensiones.
 
 La auditoría del oráculo oficial de API 33 mide 106 clases nuevas sin
 extras, con 1.236 de sus 1.237 descriptores declarados. Queda fuera
 `WifiInfo.getDetailedStateOf`: el retorno anidado de `NetworkInfo`
-no pertenece a los módulos presentes, y el generador no adivina el ABI.
+no pertenece a los módulos presentes salvo que actives Connectivity.
+El generador no adivina el ABI.
 La omisión se anota en la procedencia. Los bytes de las entradas previas
 y los JAR sin Wi-Fi (normal o con ICU únicamente) se conservan.
 
@@ -226,6 +227,35 @@ y los JAR sin Wi-Fi (normal o con ICU únicamente) se conservan.
 ausente. Eso demuestra compilación, no descubrimiento, conexión ni Wi-Fi
 en ejecución. Los perfiles no modifican el selector público de Studio
 ni se publican como JARs.
+
+### Connectivity público de API 33 (perfil opcional)
+
+`-connectivity-aosp <directorio>` añade las firmas de
+`framework/api/current.txt` y `framework-t/api/current.txt` del repositorio
+AOSP Connectivity en `android-13.0.0_r1`. Los dos `Android.bp` definen
+respectivas bibliotecas SDK y declaran `Android-Apache-2.0`; se preservan
+ambas declaraciones y el texto original de Soong, sin fabricar un
+NOTICE. Obtén esos seis archivos por las rutas de
+`aosp/33-connectivity.fuentes` y comprueba `aosp/33-connectivity.sha256`.
+No incorpora implementación, firmas de sistema o de extensiones ni
+cambia el perfil por defecto o el selector público.
+
+El perfil funciona sin ICU ni Wi-Fi. Si también se selecciona Wi-Fi,
+Connectivity se lee primero para resolver el tipo anidado público
+`NetworkInfo.DetailedState` de `WifiInfo.getDetailedStateOf`.
+Sin Connectivity, esa firma sigue omitiéndose.
+
+| Perfil API 33 | Clases coincidentes / 5.272 | Descriptores coincidentes / 73.693 |
+| --- | ---: | ---: |
+| Connectivity | 4.827 | 67.214 |
+| ICU + Wi-Fi + Connectivity | 5.135 | 72.812 |
+
+Pruebas de compilación: `pruebas/ConnectivityWitness.java` referencia
+una firma de cada biblioteca; `pruebas/ConnectivityWifiWitness.java`
+requiere ambos módulos para el descriptor anidado exacto. En el perfil
+combinado quedaron 137 clases y 881 descriptores del inventario público
+sin cubrir. Estas cifras son de superficie de compilación, no de
+Android en ejecución ni un aval para publicar los JARs.
 
 ### Recursos compilables, no recursos de ejecución
 

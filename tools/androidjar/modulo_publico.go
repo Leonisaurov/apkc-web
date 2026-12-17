@@ -61,3 +61,11 @@ func omiteMiembrosConTipoAnidadoIncierto(a *api, clasesPrevias map[string]bool) 
 	sort.Strings(omitidos)
 	return omitidos
 }
+
+func clasesExistentes(a *api) map[string]bool {
+	v := make(map[string]bool, len(a.clases))
+	for n := range a.clases {
+		v[n] = true
+	}
+	return v
+}

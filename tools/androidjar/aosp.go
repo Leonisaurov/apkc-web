@@ -94,3 +94,14 @@ func verificaNivelDeclarado(mk string, api int) error {
 	}
 	return nil
 }
+
+func verificaConnectivityAOSP33(dir string, api int) error {
+	if api != 33 {
+		return fmt.Errorf("la entrada pública de Connectivity está fijada solo para API 33")
+	}
+	man, err := aospFijado.ReadFile("aosp/33-connectivity.sha256")
+	if err != nil {
+		return err
+	}
+	return verificaFuentes(dir, string(man))
+}

@@ -26,6 +26,7 @@ func main() {
 		temasXML  = flag.String("estilos-aosp", "", "proyección opcional de styles.xml público fijado (API 29)")
 		material  = flag.String("temas-material-aosp", "", "proyección opcional de themes_material.xml fijado (API 29)")
 		icuDir    = flag.String("icu-aosp", "", "directorio opcional con las firmas y avisos públicos fijados de ICU (API 33)")
+		connDir   = flag.String("connectivity-aosp", "", "firmas públicas y licencias fijadas de Connectivity y Connectivity-T (API 33)")
 		wifiDir   = flag.String("wifi-aosp", "", "directorio opcional con firmas públicas y licencia fijadas de Wi-Fi (API 33)")
 		entrada   = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
 		salida    = flag.String("out", "dist", "directorio de salida")
@@ -53,6 +54,11 @@ func main() {
 	}
 	if *icuDir != "" {
 		if err := verificaICUAOSP33(*icuDir, *apiNum); err != nil {
+			fatal(err.Error())
+		}
+	}
+	if *connDir != "" {
+		if err := verificaConnectivityAOSP33(*connDir, *apiNum); err != nil {
 			fatal(err.Error())
 		}
 	}
@@ -156,16 +162,29 @@ func main() {
 			fatal("icu-current.txt: " + err.Error())
 		}
 	}
+	var omitidosConn []string
+	if *connDir != "" {
+		antes := clasesExistentes(apiCompleta)
+		for _, nombre := range []string{"connectivity-current.txt", "connectivity-t-current.txt"} {
+			f, err := os.Open(filepath.Join(*connDir, nombre))
+			if err != nil {
+				fatal(err.Error())
+			}
+			err = leeAPIEn(f, apiCompleta)
+			_ = f.Close()
+			if err != nil {
+				fatal(nombre + ": " + err.Error())
+			}
+		}
+		omitidosConn = omiteMiembrosConTipoAnidadoIncierto(apiCompleta, antes)
+	}
 	var omitidosWiFi []string
 	if *wifiDir != "" {
 		f, err := os.Open(filepath.Join(*wifiDir, "wifi-current.txt"))
 		if err != nil {
 			fatal(err.Error())
 		}
-		antes := make(map[string]bool, len(apiCompleta.clases))
-		for nombre := range apiCompleta.clases {
-			antes[nombre] = true
-		}
+		antes := clasesExistentes(apiCompleta)
 		err = leeAPIEn(f, apiCompleta)
 		_ = f.Close()
 		if err != nil {
@@ -198,6 +217,11 @@ func main() {
 	for i, n := range atribucion {
 		atribucion[i] = filepath.Join(*entrada, n)
 	}
+	if *connDir != "" {
+		for _, nombre := range []string{"connectivity-framework-license.bp", "connectivity-framework-t-license.bp", "connectivity-soong-license.bp", "connectivity-license.txt"} {
+			atribucion = append(atribucion, filepath.Join(*connDir, nombre))
+		}
+	}
 	if *icuDir != "" {
 		atribucion = append(atribucion, filepath.Join(*icuDir, "NOTICE-icu"))
 	}
@@ -210,7 +234,7 @@ func main() {
 		fatal("jar: " + err.Error())
 	}
 	prov := filepath.Join(*salida, "PROCEDENCIA.md")
-	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi); err != nil {
+	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi, *connDir != "", omitidosConn); err != nil {
 		fatal("PROCEDENCIA.md: " + err.Error())
 	}
 	fmt.Printf("android-stub-%d.jar: %d clases, %d recursos, %d atributos\n", *apiNum, len(clases), len(recursos), len(attrs))
@@ -480,7 +504,7 @@ type fuenteEstilo struct {
 	cantidad     int
 }
 
-func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string) error {
+func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Procedencia del android-stub-%d.jar\n\n", api)
 	if icu {
@@ -566,6 +590,30 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 			fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/refs/tags/%s/%s\n", f[0], f[1], tag, f[2])
 		}
 		for _, firma := range omitidosWiFi {
+			fmt.Fprintf(&b, "- declaración no emitida por tipo anidado incierto: `%s`\n", firma)
+		}
+	}
+
+	if conn {
+		fmt.Fprint(&b, "\n## Firmas opcionales de Connectivity para API 33\n\n")
+		fmt.Fprint(&b, "API pública de framework-connectivity y framework-connectivity-t. El JAR conserva las dos declaraciones Android-Apache-2.0 y la licencia original indicada; no incluye implementación de red.\n\n")
+		fuentes, err := aospFijado.ReadFile("aosp/33-connectivity.fuentes")
+		if err != nil {
+			return err
+		}
+		hashes, err := aospFijado.ReadFile("aosp/33-connectivity.sha256")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "```\n%s```\n\n", hashes)
+		for _, linea := range strings.Split(strings.TrimSpace(string(fuentes)), "\n") {
+			f := strings.Fields(linea)
+			if len(f) != 3 {
+				return fmt.Errorf("ruta de origen de Connectivity no válida")
+			}
+			fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/refs/tags/%s/%s\n", f[0], f[1], tag, f[2])
+		}
+		for _, firma := range omitidosConn {
 			fmt.Fprintf(&b, "- declaración no emitida por tipo anidado incierto: `%s`\n", firma)
 		}
 	}
