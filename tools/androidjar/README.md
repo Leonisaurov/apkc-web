@@ -274,6 +274,23 @@ de 5.272 clases y 72.990 de 73.693 descriptores del inventario, aún
 parcial. `pruebas/MediaWitness.java` compila con la opción y falla sin
 ella. No hay cambios al selector ni garantía de ejecución.
 
+### MediaProvider público de API 33 (perfil opcional)
+
+`-mediaprovider-aosp <directorio>` usa las declaraciones públicas del
+módulo independiente `framework-mediaprovider`, desde
+`packages/providers/MediaProvider/apex/framework/api/current.txt` en
+`android-13.0.0_r1`. Conserva el `Android.bp` que declara
+`Android-Apache-2.0` y la licencia original indicada por Soong.
+Las rutas y hashes exactos están en `aosp/33-mediaprovider.fuentes` y
+`aosp/33-mediaprovider.sha256`. No incluye el servicio MediaProvider.
+
+El perfil incorpora las 37 clases y 408 descriptores de
+`android.provider` que faltaban en el inventario. El test de
+compilación `pruebas/MediaProviderWitness.java` referencia
+`MediaStore.createWriteRequest` y no depende del perfil de Media.
+Sin la opción de MediaProvider se conserva el JAR existente.
+No cambia el selector público ni demuestra acceso a archivos en Android.
+
 ### Recursos compilables, no recursos de ejecución
 
 La auditoría del `resources.arsc` generado contrasta cada ID explícito,

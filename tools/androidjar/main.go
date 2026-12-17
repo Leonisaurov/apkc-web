@@ -20,22 +20,23 @@ import (
 
 func main() {
 	var (
-		auditAPI  = flag.String("audit-api", "", "inventario Metalava público solo para auditar el JAR")
-		auditJSON = flag.Bool("audit-json", false, "devuelve el inventario de firmas como JSON")
-		auditJar  = flag.String("audit-jar", "", "JAR a auditar (solo lectura)")
-		temasXML  = flag.String("estilos-aosp", "", "proyección opcional de styles.xml público fijado (API 29)")
-		material  = flag.String("temas-material-aosp", "", "proyección opcional de themes_material.xml fijado (API 29)")
-		icuDir    = flag.String("icu-aosp", "", "directorio opcional con las firmas y avisos públicos fijados de ICU (API 33)")
-		mediaDir  = flag.String("media-aosp", "", "firmas públicas y licencia fijadas de framework-media (API 33)")
-		connDir   = flag.String("connectivity-aosp", "", "firmas públicas y licencias fijadas de Connectivity y Connectivity-T (API 33)")
-		wifiDir   = flag.String("wifi-aosp", "", "directorio opcional con firmas públicas y licencia fijadas de Wi-Fi (API 33)")
-		entrada   = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
-		salida    = flag.String("out", "dist", "directorio de salida")
-		apiNum    = flag.Int("api", 34, "nivel de API que se declara en PROCEDENCIA.md")
-		tag       = flag.String("tag", "android-14.0.0_r75", "etiqueta de AOSP")
-		only      = flag.String("only", "", "lista de clases separadas por comas; vacio = toda la API publica")
-		notice    = flag.String("notice", "", "fichero NOTICE de AOSP que se copia al jar")
-		license   = flag.String("license", "", "texto de la licencia Apache-2.0 que se copia al jar")
+		auditAPI    = flag.String("audit-api", "", "inventario Metalava público solo para auditar el JAR")
+		auditJSON   = flag.Bool("audit-json", false, "devuelve el inventario de firmas como JSON")
+		auditJar    = flag.String("audit-jar", "", "JAR a auditar (solo lectura)")
+		temasXML    = flag.String("estilos-aosp", "", "proyección opcional de styles.xml público fijado (API 29)")
+		material    = flag.String("temas-material-aosp", "", "proyección opcional de themes_material.xml fijado (API 29)")
+		icuDir      = flag.String("icu-aosp", "", "directorio opcional con las firmas y avisos públicos fijados de ICU (API 33)")
+		mediaDir    = flag.String("media-aosp", "", "firmas públicas y licencia fijadas de framework-media (API 33)")
+		providerDir = flag.String("mediaprovider-aosp", "", "firmas públicas y licencia fijadas de framework-mediaprovider (API 33)")
+		connDir     = flag.String("connectivity-aosp", "", "firmas públicas y licencias fijadas de Connectivity y Connectivity-T (API 33)")
+		wifiDir     = flag.String("wifi-aosp", "", "directorio opcional con firmas públicas y licencia fijadas de Wi-Fi (API 33)")
+		entrada     = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
+		salida      = flag.String("out", "dist", "directorio de salida")
+		apiNum      = flag.Int("api", 34, "nivel de API que se declara en PROCEDENCIA.md")
+		tag         = flag.String("tag", "android-14.0.0_r75", "etiqueta de AOSP")
+		only        = flag.String("only", "", "lista de clases separadas por comas; vacio = toda la API publica")
+		notice      = flag.String("notice", "", "fichero NOTICE de AOSP que se copia al jar")
+		license     = flag.String("license", "", "texto de la licencia Apache-2.0 que se copia al jar")
 	)
 	flag.Parse()
 	if *auditAPI != "" || *auditJar != "" || *auditJSON {
@@ -60,6 +61,11 @@ func main() {
 	}
 	if *mediaDir != "" {
 		if err := verificaMediaAOSP33(*mediaDir, *apiNum); err != nil {
+			fatal(err.Error())
+		}
+	}
+	if *providerDir != "" {
+		if err := verificaMediaProviderAOSP33(*providerDir, *apiNum); err != nil {
 			fatal(err.Error())
 		}
 	}
@@ -212,6 +218,20 @@ func main() {
 		}
 		omitidosMedia = omiteMiembrosConTipoAnidadoIncierto(apiCompleta, antes)
 	}
+	var omitidosProvider []string
+	if *providerDir != "" {
+		antes := clasesExistentes(apiCompleta)
+		f, err := os.Open(filepath.Join(*providerDir, "mediaprovider-current.txt"))
+		if err != nil {
+			fatal(err.Error())
+		}
+		err = leeAPIEn(f, apiCompleta)
+		_ = f.Close()
+		if err != nil {
+			fatal("mediaprovider-current.txt: " + err.Error())
+		}
+		omitidosProvider = omiteMiembrosConTipoAnidadoIncierto(apiCompleta, antes)
+	}
 	seleccion := map[string]bool{}
 	if *only != "" {
 		for _, n := range strings.Split(*only, ",") {
@@ -255,11 +275,16 @@ func main() {
 			atribucion = append(atribucion, filepath.Join(*mediaDir, nombre))
 		}
 	}
+	if *providerDir != "" {
+		for _, nombre := range []string{"mediaprovider-framework-license.bp", "mediaprovider-soong-license.bp", "mediaprovider-license.txt"} {
+			atribucion = append(atribucion, filepath.Join(*providerDir, nombre))
+		}
+	}
 	if err := escribeJar(jar, clases, apiCompleta.clases, arsc, *notice, *license, atribucion...); err != nil {
 		fatal("jar: " + err.Error())
 	}
 	prov := filepath.Join(*salida, "PROCEDENCIA.md")
-	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi, *connDir != "", omitidosConn, *mediaDir != "", omitidosMedia); err != nil {
+	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi, *connDir != "", omitidosConn, *mediaDir != "", omitidosMedia, *providerDir != "", omitidosProvider); err != nil {
 		fatal("PROCEDENCIA.md: " + err.Error())
 	}
 	fmt.Printf("android-stub-%d.jar: %d clases, %d recursos, %d atributos\n", *apiNum, len(clases), len(recursos), len(attrs))
@@ -529,7 +554,7 @@ type fuenteEstilo struct {
 	cantidad     int
 }
 
-func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string, media bool, omitidosMedia []string) error {
+func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string, media bool, omitidosMedia []string, provider bool, omitidosProvider []string) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Procedencia del android-stub-%d.jar\n\n", api)
 	if icu {
@@ -662,6 +687,29 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 			fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/refs/tags/%s/%s\n", f[0], f[1], tag, f[2])
 		}
 		for _, firma := range omitidosMedia {
+			fmt.Fprintf(&b, "- declaración no emitida por tipo anidado incierto: `%s`\n", firma)
+		}
+	}
+	if provider {
+		fmt.Fprint(&b, "\n## Firmas opcionales de MediaProvider para API 33\n\n")
+		fmt.Fprint(&b, "API pública de framework-mediaprovider. El JAR conserva la declaración Android-Apache-2.0 y la licencia original indicada; no incluye implementación ni servicios.\n\n")
+		fuentes, err := aospFijado.ReadFile("aosp/33-mediaprovider.fuentes")
+		if err != nil {
+			return err
+		}
+		hashes, err := aospFijado.ReadFile("aosp/33-mediaprovider.sha256")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "```\n%s```\n\n", hashes)
+		for _, linea := range strings.Split(strings.TrimSpace(string(fuentes)), "\n") {
+			f := strings.Fields(linea)
+			if len(f) != 3 {
+				return fmt.Errorf("ruta de origen de MediaProvider no válida")
+			}
+			fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/refs/tags/%s/%s\n", f[0], f[1], tag, f[2])
+		}
+		for _, firma := range omitidosProvider {
 			fmt.Fprintf(&b, "- declaración no emitida por tipo anidado incierto: `%s`\n", firma)
 		}
 	}

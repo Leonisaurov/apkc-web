@@ -116,3 +116,14 @@ func verificaMediaAOSP33(dir string, api int) error {
 	}
 	return verificaFuentes(dir, string(man))
 }
+
+func verificaMediaProviderAOSP33(dir string, api int) error {
+	if api != 33 {
+		return fmt.Errorf("la entrada pública de MediaProvider está fijada solo para API 33")
+	}
+	man, err := aospFijado.ReadFile("aosp/33-mediaprovider.sha256")
+	if err != nil {
+		return err
+	}
+	return verificaFuentes(dir, string(man))
+}
