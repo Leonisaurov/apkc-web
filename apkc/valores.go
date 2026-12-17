@@ -732,6 +732,18 @@ func recursoDeValor(d *xml.Decoder, el xml.StartElement, m *marcoRecursos) (recu
 	if err != nil {
 		return recursoEntabla{}, nil, err
 	}
+	// Un alias escalar del framework conserva un Res_value TYPE_REFERENCE:
+	// su tipo declarado es el del destino, no el del campo de datos del AXML.
+	if v.tipo == tipoReferencia {
+		switch tipo {
+		case "string", "color", "bool", "integer", "fraction":
+			destino, _, _ := strings.Cut(strings.TrimPrefix(texto, "@android:"), "/")
+			if tipo != destino || !m.publicos[v.datos] {
+				return recursoEntabla{}, nil, fmt.Errorf("%s/%s: alias %q no apunta a un recurso público del mismo tipo", tipo, nombre, texto)
+			}
+			return recursoEntabla{tipo: tipo, clave: nombre, valor: v, texto: texto}, nil, nil
+		}
+	}
 	// el fuente declara la forma del recurso, y esa forma se exige: un <color> que no casa como color
 	// es un error del proyecto, no una cadena. Medidos en la variante A del parrafo 29: string sale
 	// 0x03 con el texto en el pool global, color 0x1d con el ARGB, bool 0x12 y entero 0x10.

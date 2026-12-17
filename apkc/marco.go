@@ -42,6 +42,8 @@ type marcoRecursos struct {
 	nombre string
 	// ids indexa por "tipo/nombre", como lo imprime `aapt2 dump resources`: "attr/text", "style/…".
 	ids map[string]uint32
+	// publicos conserva la visibilidad declarada en RES_TABLE_TYPE_SPEC.
+	publicos map[uint32]bool
 	// tipos son los nombres de tipo en su orden, que es el que da el id de tipo (posicion + 1).
 	tipos []string
 	// porId es el mapa inverso, id -> "tipo/nombre": hace falta porque los items enum de un atributo
@@ -174,6 +176,7 @@ func (m *marcoRecursos) leePaquete(arsc []byte, off, hs, size int) error {
 	// indices de un bloque parcial no son el id de la entrada, asi que se ignora: del spec se guarda
 	// cuantas entradas declaraba y del tipo se lee el primero cuya cuenta cuadre con esa cifra.
 	cuentaDelSpec := map[byte]uint32{}
+	m.publicos = make(map[uint32]bool)
 	leido := map[byte]bool{}
 
 	p := off + hs
@@ -189,7 +192,16 @@ func (m *marcoRecursos) leePaquete(arsc []byte, off, hs, size int) error {
 			if phs < 16 {
 				return fmt.Errorf("cabecera de spec incompleta en %d", p)
 			}
-			cuentaDelSpec[arsc[p+8]] = u32re(arsc, p+12)
+			idTipo, cuenta := arsc[p+8], u32re(arsc, p+12)
+			if cuenta > 65536 || cuenta > uint32((psize-phs)/4) {
+				return fmt.Errorf("banderas truncadas del tipo %d", idTipo)
+			}
+			cuentaDelSpec[idTipo] = cuenta
+			for i := uint32(0); i < cuenta; i++ {
+				if u32re(arsc, p+phs+4*int(i))&0x40000000 != 0 {
+					m.publicos[paqueteDelFramework<<24|uint32(idTipo)<<16|i] = true
+				}
+			}
 		case trozoTipo:
 			if phs < 24 {
 				return fmt.Errorf("cabecera de tipo incompleta en %d", p)
