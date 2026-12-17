@@ -1,0 +1,5 @@
+AbstractStringBuilder.java libcore 6b815ed6cde82df78ed12a60e4b9acfcc3fe9412 ojluni/src/main/java/java/lang/AbstractStringBuilder.java
+StringBuilder.java libcore 6b815ed6cde82df78ed12a60e4b9acfcc3fe9412 ojluni/src/main/java/java/lang/StringBuilder.java
+StringBuffer.java libcore 6b815ed6cde82df78ed12a60e4b9acfcc3fe9412 ojluni/src/main/java/java/lang/StringBuffer.java
+NOTICE-ojluni libcore 6b815ed6cde82df78ed12a60e4b9acfcc3fe9412 ojluni/NOTICE
+strings-public-oracle.txt prebuilts/sdk 7a8acb7d37bfc84892f53931f667f3aa08932455 27/public/api/android.txt

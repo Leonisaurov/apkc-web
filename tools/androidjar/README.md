@@ -876,3 +876,26 @@ python3 verifica-dalvik-annotations-aosp.py ./androidjar \
 La mejora medida con los perfiles anteriores de las mismas API es
 58 896 → 58 900 de 58 952 descriptores (API 27) y
 60 810 → 60 814 de 60 868 (API 28). No es una afirmación de paridad del SDK.
+
+### API 27 y 28: firmas de StringBuilder y StringBuffer
+
+`bash descarga-strings-aosp.sh API DIR` obtiene las fuentes fijadas de
+`libcore/ojluni`, su `NOTICE` original y el inventario público del nivel.
+Añade `-strings-aosp DIR` a los argumentos normales. El perfil opcional
+proyecta únicamente las declaraciones faltantes que coinciden exactamente
+entre el inventario y la fuente, incluida la superclase oculta
+`AbstractStringBuilder` cuando corresponda. No se copia la implementación
+OpenJDK ni se exponen miembros internos. Se conserva `NOTICE-libcore` y
+se adjunta el `NOTICE-ojluni` upstream, con GPLv2 y excepción Classpath.
+
+```sh
+python3 verifica-strings-aosp.py 27 ./androidjar baseline.jar candidate.jar DIR
+```
+
+El verificador usa javac con **bootclasspath del JAR generado**, no las
+clases que trae el JDK anfitrión. Comprueba un fallo previo real y su
+corrección, el rechazo de un miembro interno y que las demás entradas
+del JAR no cambien. Con los perfiles anteriores se cierran 21 firmas del
+nivel 27 (58 921 / 58 952; quedan 31) y 15 del nivel 28
+(60 829 / 60 868; quedan 39). Esta prueba no ejecuta código Android ni
+garantiza compatibilidad de todo el SDK.
