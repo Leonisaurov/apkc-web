@@ -743,3 +743,32 @@ BASE.jar PERFIL.jar` verifica el resultado como ampliación. La prueba
 ConnectivityManager, HttpEngine, NSD y NetworkStatsManager, y falla en
 el JAR anterior del mismo nivel. No certifica ejecución, genéricos,
 recursos ni equivalencia con el SDK; tampoco cambia Studio.
+
+### API 27: proyección opcional de NFC y texto
+
+`descarga-nfc-text-aosp27.sh 27 DIR` obtiene solo los ficheros Java
+Apache-2.0 del `frameworks/base` de Android 8.1 fijado y el inventario
+AOSP de API pública 27. Las rutas y hashes se registran en
+`aosp/27-legacy27.{fuentes,sha256}`. Las firmas se leen de las
+declaraciones públicas de las clases base de NFC y texto; el inventario
+congelado únicamente autoriza los miembros a proyectar en cada subclase.
+No se incorpora código de esas clases ni se empaqueta el inventario;
+se conserva el NOTICE original de frameworks/base del JAR.
+
+```sh
+bash tools/androidjar/descarga-nfc-text-aosp27.sh 27 "$TMP/nfc-text27"
+go -C tools/androidjar run . -api 27 -tag android-8.1.0_r1 \
+  -in "$TMP/aosp27" -nfc-text-aosp27 "$TMP/nfc-text27" -out "$TMP/con-nfc-text27"
+```
+
+Añade 40 declaraciones públicas NFC y 17 de texto. El atributo genérico
+de `Spanned.getSpans` y el de las clases concretas conservan
+`Class<T>` y `T[]`; las excepciones comprobadas de NFC proceden del mismo
+código fuente fijado. El recuento es 4.192/4.192 nombres públicos y
+58.878/58.952 descriptores (74 ausentes); sin sumar extras a los nueve
+nombres y 2.619 descriptores auxiliares del JAR anterior.
+`verifica-nfc-text-aosp27.py BASE.json PERFIL.json BASE.jar PERFIL.jar`
+verifica que solo cambian las diez clases NFC y tres de texto, y
+`pruebas/NFC28.java` y `pruebas/Spans28.java` también verifican este
+perfil de 27 con javac. No certifica ejecución ni cambia la salida
+predeterminada o el perfil API 28 ni cuál JAR admite Studio.

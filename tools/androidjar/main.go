@@ -25,6 +25,7 @@ func main() {
 		auditJar      = flag.String("audit-jar", "", "JAR a auditar (solo lectura)")
 		temasXML      = flag.String("estilos-aosp", "", "proyección opcional de styles.xml público fijado (API 29)")
 		material      = flag.String("temas-material-aosp", "", "proyección opcional de themes_material.xml fijado (API 29)")
+		legacy27Dir   = flag.String("nfc-text-aosp27", "", "firmas públicas heredadas de NFC y texto (API 27)")
 		conn34Dir     = flag.String("connectivity34-aosp", "", "firmas públicas y licencias fijadas de Connectivity para Android 14 (API 34)")
 		wifi35Dir     = flag.String("wifi35-aosp", "", "firmas públicas y licencias fijadas de Wi-Fi para Android 15 (API 35)")
 		healthDir     = flag.String("health-aosp", "", "firmas públicas y licencias fijadas de HealthFitness (API 34 y 35)")
@@ -103,7 +104,7 @@ func main() {
 			fatal(err.Error())
 		}
 	}
-	if *healthDir == "" && *wifi35Dir == "" && *conn34Dir == "" {
+	if *healthDir == "" && *wifi35Dir == "" && *conn34Dir == "" && *legacy27Dir == "" {
 		if err := os.MkdirAll(*salida, 0o755); err != nil {
 			fatal(err.Error())
 		}
@@ -367,6 +368,11 @@ func main() {
 			fatal(err.Error())
 		}
 	}
+	if *legacy27Dir != "" {
+		if err := loadLegacy27Public(apiCompleta, *legacy27Dir, *apiNum); err != nil {
+			fatal(err.Error())
+		}
+	}
 	var platformNotices []string
 	if *platformDir != "" {
 		var err error
@@ -469,7 +475,7 @@ func main() {
 	atribucion = append(atribucion, healthNotices...)
 	atribucion = append(atribucion, wifi35Notices...)
 	atribucion = append(atribucion, conn34Notices...)
-	if *healthDir != "" || *wifi35Dir != "" || *conn34Dir != "" {
+	if *healthDir != "" || *wifi35Dir != "" || *conn34Dir != "" || *legacy27Dir != "" {
 		if err := os.MkdirAll(*salida, 0o755); err != nil {
 			fatal(err.Error())
 		}
@@ -478,7 +484,7 @@ func main() {
 		fatal("jar: " + err.Error())
 	}
 	prov := filepath.Join(*salida, "PROCEDENCIA.md")
-	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi, *connDir != "", omitidosConn, *mediaDir != "", omitidosMedia, *providerDir != "", omitidosProvider, *ikeDir != "", omitidosIKE, *appSearchDir != "", omitidosAppSearch, *conscryptDir != "", omitidosConscrypt, *platformDir != "", *nfcInherited != "", *textInherited != "", *healthDir != "", *wifi35Dir != "", *conn34Dir != ""); err != nil {
+	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi, *connDir != "", omitidosConn, *mediaDir != "", omitidosMedia, *providerDir != "", omitidosProvider, *ikeDir != "", omitidosIKE, *appSearchDir != "", omitidosAppSearch, *conscryptDir != "", omitidosConscrypt, *platformDir != "", *nfcInherited != "", *textInherited != "", *healthDir != "", *wifi35Dir != "", *conn34Dir != "", *legacy27Dir != ""); err != nil {
 		fatal("PROCEDENCIA.md: " + err.Error())
 	}
 	fmt.Printf("android-stub-%d.jar: %d clases, %d recursos, %d atributos\n", *apiNum, len(clases), len(recursos), len(attrs))
@@ -780,7 +786,7 @@ func escribeProcedenciaModuloAndroid12(b *strings.Builder, api int, modulo, etiq
 	return nil
 }
 
-func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string, media bool, omitidosMedia []string, provider bool, omitidosProvider []string, ike bool, omitidosIKE []string, appSearch bool, omitidosAppSearch []string, conscrypt bool, omitidosConscrypt []string, platformModules, nfcInherited, textInherited, health, wifi35, conn34 bool) error {
+func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string, media bool, omitidosMedia []string, provider bool, omitidosProvider []string, ike bool, omitidosIKE []string, appSearch bool, omitidosAppSearch []string, conscrypt bool, omitidosConscrypt []string, platformModules, nfcInherited, textInherited, health, wifi35, conn34, legacy27 bool) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Procedencia del android-stub-%d.jar\n\n", api)
 	if icu {
@@ -1104,6 +1110,12 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 	if conn34 {
 		if err := escribeProcedenciaModuloAndroid12(&b, api, "conn34", "Connectivity de Android 14",
 			"Solo declaraciones de framework-connectivity y framework-connectivity-t incluidas en el inventario público fijado del nivel. El oráculo filtra, no aporta declaraciones ni se incluye en el JAR. No se incluye la implementación de red.", nil); err != nil {
+			return err
+		}
+	}
+	if legacy27 {
+		if err := escribeProcedenciaModuloAndroid12(&b, api, "legacy27", "NFC y texto de Android 8.1",
+			"Firmas públicas heredadas leídas de las fuentes framework AOSP fijadas; el inventario congelado solo filtra y no se copia. No se incluye implementación. El NOTICE original de frameworks/base ya está en el JAR base.", nil); err != nil {
 			return err
 		}
 	}
