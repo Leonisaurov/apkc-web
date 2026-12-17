@@ -52,3 +52,37 @@ func TestProyectaSoloCadenasCompletasYTiposExactos(t *testing.T) {
 		t.Fatalf("se aceptó otro nivel: %v", err)
 	}
 }
+
+func TestDimensionesEnterasYFlagsDeAtributo(t *testing.T) {
+	dim := &defAtributo{formato: 0x40}
+	flg := &defAtributo{formato: 0x20000, flags: true, items: map[string]int64{"normal": 0, "bold": 1, "italic": 2}}
+	for _, caso := range []struct {
+		texto string
+		def   *defAtributo
+		valor valorARSC
+	}{
+		{"16sp", dim, valorARSC{tipo: 5, datos: 0x1002}},
+		{"4dip", dim, valorARSC{tipo: 5, datos: 0x401}},
+		{"normal", flg, valorARSC{tipo: 0x11}},
+		{"bold|italic", flg, valorARSC{tipo: 0x11, datos: 3}},
+	} {
+		v, ok := valorTema(caso.texto, nil, caso.def)
+		if !ok || v != caso.valor {
+			t.Fatalf("%s: %+v, %v", caso.texto, v, ok)
+		}
+	}
+	for _, caso := range []string{"1.5sp", "-1dp", "32768dp", "4px", "bold|privado", "bold|"} {
+		if _, ok := valorTema(caso, nil, dim); ok {
+			t.Fatalf("dimensión fuera de alcance: %s", caso)
+		}
+		if _, ok := valorTema(caso, nil, flg); ok {
+			t.Fatalf("flag fuera de alcance: %s", caso)
+		}
+	}
+	if _, ok := valorTema("normal", nil, nil); ok {
+		t.Fatal("flag aceptado sin definición fijada")
+	}
+	if _, ok := valorTema("16sp", nil, flg); ok {
+		t.Fatal("dimensión aceptada con un atributo de flags")
+	}
+}

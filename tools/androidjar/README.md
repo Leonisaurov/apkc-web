@@ -194,20 +194,41 @@ go -C tools/androidjar run . -api 29 -tag "$tag" -in "$TMP/aosp-29" \
 python tools/androidjar/audita-recursos.py "$TMP/aosp-29/public-final.xml" "$TMP/estilos-29/android-stub-29.jar" --estilos
 ```
 
-La proyección confirma los 2.563 IDs públicos de API 29 y escribe solo tres
-bolsas completas en este subconjunto de tipos (booleanos, referencias
-públicas a recursos/atributos), ordenadas por ID. Conserva la arista
+La proyección confirma los 2.563 IDs públicos de API 29 y proyecta 31 bolsas desde
+`styles.xml`: admite booleanos, referencias públicas a recursos/atributos,
+dimensiones positivas enteras `dp`/`dip`/`sp` y flags definidos para el
+atributo en los XML fijados. Conserva la arista
 `Widget.ActionBar.TabBar` (`0x010300f4`) → `Widget` (`0x01030012`);
 la bolsa del padre registra `textAppearance` (`0x01010034`) con tipo
 referencia a atributo y el mismo ID de destino, tal como lo pide el XML.
 Los estilos con un ítem no soportado, atributos privados o un padre que
-no se pueda proyectar se dejan como estaban; 738 siguen sin valor. No se
+no se pueda proyectar se dejan como estaban. No se
 añaden configuraciones alternas, valores de recursos de ejecución ni alias
 escalares.
 
-Un APK de Studio/WASM de la plantilla Hola, con ese estilo en su
-`LinearLayout`, compiló y verificó su firma en Chromium. Su XML binario
-retuvo el ID público exacto con tipo referencia y conservó el estilo propio
+`TextAppearance.Inverse` conserva su padre `TextAppearance` y la
+bolsa del padre registra `16sp` como dimensión `0x1002`, `textStyle=normal`
+como flags `0` y `textColor` como referencia a `textColorPrimary`.
+Se puede combinar con la fuente base `themes_material.xml` de la misma
+etiqueta y licencia:
+
+```sh
+curl -fLsS "https://android.googlesource.com/platform/frameworks/base/+/refs/tags/$tag/core/res/res/values/themes_material.xml?format=TEXT" |
+  base64 -d > "$TMP/temas-material-29.xml"
+go -C tools/androidjar run . -api 29 -tag "$tag" -in "$TMP/aosp-29" \
+  -out "$TMP/estilos-y-temas-29" -estilos-aosp "$TMP/styles-29.xml" \
+  -temas-material-aosp "$TMP/temas-material-29.xml"
+```
+
+Su SHA-256 fijado es `765dba50b1c5ce317443df63590acaf32856c26ccd83a28f10b71f04f1337c05`.
+Agrega la cadena pública `ThemeOverlay.Material` → `ThemeOverlay`;
+son dos bolsas sin valores propios en la fuente. Con ambos XML la auditoría
+encuentra 33 bolsas y 708 estilos sin valor, con los mismos 2.563 IDs
+públicos y sin configuraciones alternativas. El JAR habitual no cambia.
+
+Un APK de Studio/WASM de la plantilla Hola, con ese estilo y el
+`android:theme` de Material en su `LinearLayout`, compiló y verificó su firma en Chromium. Su XML binario
+retuvo ambos IDs públicos exactos con tipo referencia y conservó el estilo propio
 del `TextView`. No se probó la apariencia o la ejecución en Android, ni
 se afirma que el compilador use esas bolsas para renderizar.
 

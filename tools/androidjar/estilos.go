@@ -9,13 +9,17 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
 const (
-	hashTemas29 = "92d44ea1799e5a31f2e019d59ffd3a15a654a15c40a94b1062b0cdb9ae65eafb"
-	maxXMLTemas = 256 * 1024
+	hashTemas29    = "92d44ea1799e5a31f2e019d59ffd3a15a654a15c40a94b1062b0cdb9ae65eafb"
+	hashMaterial29 = "765dba50b1c5ce317443df63590acaf32856c26ccd83a28f10b71f04f1337c05"
+	maxXMLTemas    = 256 * 1024
 )
+
+var dimensionEntera = regexp.MustCompile(`^([0-9]{1,5})(dp|dip|sp)$`)
 
 var nombreTema = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]*$`)
 
@@ -36,6 +40,10 @@ type declaracionTema struct {
 }
 
 func temasAOSP29(ruta string, api int, recursos []recurso) (map[uint32]temaARSC, error) {
+	return estilosAOSP29(ruta, api, recursos, nil, false)
+}
+
+func estilosAOSP29(ruta string, api int, recursos []recurso, attrs map[string]*defAtributo, material bool) (map[uint32]temaARSC, error) {
 	if api != 29 {
 		return nil, fmt.Errorf("la proyección de temas se verificó solo para API 29")
 	}
@@ -48,13 +56,21 @@ func temasAOSP29(ruta string, api int, recursos []recurso) (map[uint32]temaARSC,
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > maxXMLTemas || fmt.Sprintf("%x", sha256.Sum256(b)) != hashTemas29 {
-		return nil, fmt.Errorf("styles.xml no coincide con la fuente AOSP fijada")
+	hash, nombre := hashTemas29, "styles.xml"
+	if material {
+		hash, nombre = hashMaterial29, "themes_material.xml"
 	}
-	return interpretaTemas(b, recursos)
+	if len(b) > maxXMLTemas || fmt.Sprintf("%x", sha256.Sum256(b)) != hash {
+		return nil, fmt.Errorf("%s no coincide con la fuente AOSP fijada", nombre)
+	}
+	return interpretaTemasConAttrs(b, recursos, attrs)
 }
 
 func interpretaTemas(b []byte, recursos []recurso) (map[uint32]temaARSC, error) {
+	return interpretaTemasConAttrs(b, recursos, nil)
+}
+
+func interpretaTemasConAttrs(b []byte, recursos []recurso, attrs map[string]*defAtributo) (map[uint32]temaARSC, error) {
 	if len(b) > maxXMLTemas {
 		return nil, fmt.Errorf("styles.xml demasiado grande")
 	}
@@ -121,7 +137,7 @@ func interpretaTemas(b []byte, recursos []recurso) (map[uint32]temaARSC, error) 
 			claves := map[uint32]bool{}
 			for _, x := range s.Hijos {
 				k := ids["attr/"+x.Nombre]
-				val, ok := valorTema(strings.TrimSpace(x.Texto), ids)
+				val, ok := valorTema(strings.TrimSpace(x.Texto), ids, attrs[x.Nombre])
 				if x.XMLName != (xml.Name{Local: "item"}) || k == 0 || claves[k] ||
 					strings.Contains(x.Cuerpo, "<") || !ok {
 					cubre = false
@@ -161,7 +177,7 @@ func interpretaTemas(b []byte, recursos []recurso) (map[uint32]temaARSC, error) 
 	return result, nil
 }
 
-func valorTema(s string, ids map[string]uint32) (valorARSC, bool) {
+func valorTema(s string, ids map[string]uint32, def *defAtributo) (valorARSC, bool) {
 	switch s {
 	case "true":
 		return valorARSC{tipo: 0x12, datos: 0xffffffff}, true
@@ -178,6 +194,29 @@ func valorTema(s string, ids map[string]uint32) (valorARSC, bool) {
 		if id := ids["attr/"+n]; id != 0 {
 			return valorARSC{tipo: 2, datos: id}, true
 		}
+	}
+	if def != nil && def.formato&0x40 != 0 {
+		if partes := dimensionEntera.FindStringSubmatch(s); partes != nil {
+			n, err := strconv.ParseUint(partes[1], 10, 16)
+			if err == nil && n <= 32767 {
+				unidad := uint32(1) // dp
+				if partes[2] == "sp" {
+					unidad = 2
+				}
+				return valorARSC{tipo: 5, datos: uint32(n)<<8 | unidad}, true
+			}
+		}
+	}
+	if def != nil && def.formato&0x30000 == 0x20000 && def.flags {
+		v := uint32(0)
+		for _, nombre := range strings.Split(s, "|") {
+			n, ok := def.items[strings.TrimSpace(nombre)]
+			if !ok || n < 0 || uint64(n) > uint64(^uint32(0)) {
+				return valorARSC{}, false
+			}
+			v |= uint32(n)
+		}
+		return valorARSC{tipo: 0x11, datos: v}, true
 	}
 	return valorARSC{}, false
 }

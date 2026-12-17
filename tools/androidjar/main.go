@@ -23,6 +23,7 @@ func main() {
 		auditAPI = flag.String("audit-api", "", "inventario Metalava público solo para auditar el JAR")
 		auditJar = flag.String("audit-jar", "", "JAR a auditar (solo lectura)")
 		temasXML = flag.String("estilos-aosp", "", "proyección opcional de styles.xml público fijado (API 29)")
+		material = flag.String("temas-material-aosp", "", "proyección opcional de themes_material.xml fijado (API 29)")
 		entrada  = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
 		salida   = flag.String("out", "dist", "directorio de salida")
 		apiNum   = flag.Int("api", 34, "nivel de API que se declara en PROCEDENCIA.md")
@@ -64,15 +65,30 @@ func main() {
 	publicos := recursos
 	recursos = anadeIdsDeItems(recursos, attrs)
 
-	var temas map[uint32]temaARSC
-	if *temasXML != "" {
-		temas, err = temasAOSP29(*temasXML, *apiNum, publicos)
+	temas := map[uint32]temaARSC{}
+	var fuentesEstilo []fuenteEstilo
+	for i, ruta := range []string{*temasXML, *material} {
+		if ruta == "" {
+			continue
+		}
+		grupo, err := estilosAOSP29(ruta, *apiNum, publicos, attrs, i == 1)
 		if err != nil {
 			fatal(err.Error())
 		}
-		if len(temas) == 0 {
+		if len(grupo) == 0 {
 			fatal("la proyección AOSP no produjo estilos")
 		}
+		for id, tema := range grupo {
+			if _, duplicado := temas[id]; duplicado {
+				fatal("un estilo está proyectado en dos fuentes")
+			}
+			temas[id] = tema
+		}
+		fuente := fuenteEstilo{"styles.xml", hashTemas29, len(grupo)}
+		if i == 1 {
+			fuente = fuenteEstilo{"themes_material.xml", hashMaterial29, len(grupo)}
+		}
+		fuentesEstilo = append(fuentesEstilo, fuente)
 	}
 	arsc, err := escribeARSCConTemas(recursos, attrs, temas)
 	if err != nil {
@@ -141,7 +157,7 @@ func main() {
 		fatal("jar: " + err.Error())
 	}
 	prov := filepath.Join(*salida, "PROCEDENCIA.md")
-	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), len(temas)); err != nil {
+	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo); err != nil {
 		fatal("PROCEDENCIA.md: " + err.Error())
 	}
 	fmt.Printf("android-stub-%d.jar: %d clases, %d recursos, %d atributos\n", *apiNum, len(clases), len(recursos), len(attrs))
@@ -406,7 +422,12 @@ func creaEntrada(zw *zip.Writer, nombre string) (io.Writer, error) {
 	return zw.CreateHeader(h)
 }
 
-func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs, temas int) error {
+type fuenteEstilo struct {
+	nombre, hash string
+	cantidad     int
+}
+
+func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Procedencia del android-stub-%d.jar\n\n", api)
 	fmt.Fprintf(&b, "Generado por `tools/androidjar` desde fuentes Apache-2.0 de AOSP.\n\n")
@@ -438,11 +459,14 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 				f[0], f[1], tag, f[2])
 		}
 	}
-	if temas > 0 {
-		fmt.Fprintf(&b, "\n## Proyección opcional de temas AOSP\n\n")
-		fmt.Fprintf(&b, "- origen: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-10.0.0_r1/core/res/res/values/styles.xml\n")
-		fmt.Fprintf(&b, "- SHA-256: `%s`\n- estilos proyectados: %d\n", hashTemas29, temas)
+	if len(estilos) > 0 {
+		fmt.Fprintf(&b, "\n## Proyección opcional de estilos AOSP\n\n")
+		for _, fuente := range estilos {
+			fmt.Fprintf(&b, "- origen: https://android.googlesource.com/platform/frameworks/base/+/refs/tags/%s/core/res/res/values/%s\n", tag, fuente.nombre)
+			fmt.Fprintf(&b, "- SHA-256: `%s`\n- estilos proyectados: %d\n", fuente.hash, fuente.cantidad)
+		}
 	}
+
 	fmt.Fprintf(&b, "\nNo contiene ninguna entrada copiada del `android.jar` de la SDK.\n")
 	return os.WriteFile(ruta, []byte(b.String()), 0o644)
 }
