@@ -145,9 +145,6 @@ func claseDeStub(c *apiClase, todas map[string]*apiClase) ([]byte, error) {
 		if acc == 0 {
 			acc = 0x0001
 		}
-		if c.esEnum && f.tieneVal == false && f.desc == "L"+c.interno+";" {
-			acc |= 0x4000 // ACC_ENUM
-		}
 		campos = append(campos, u2be(uint16(acc))...)
 		campos = append(campos, u2be(uint16(p.utf8(f.nombre)))...)
 		campos = append(campos, u2be(uint16(p.utf8(f.desc)))...)

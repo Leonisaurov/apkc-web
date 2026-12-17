@@ -17,10 +17,39 @@ permissions:
   contents: read
 
 jobs:
-  generar:
+  respaldo-solo-fuentes:
+    if: github.ref == 'refs/heads/respaldo/androidjar-propio-fuentes-2026-12-16'
     runs-on: ubuntu-latest
     env:
-      AOSP_TAG: android-14.0.0_r75
+      GOTOOLCHAIN: local
+      GOPROXY: 'off'
+      GOSUMDB: 'off'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5
+        with:
+          go-version: '1.24.0'
+          cache: false
+      - name: Probar solo código fuente
+        run: go -C tools/androidjar test -count=1 ./...
+
+  generar:
+    # En esta rama de respaldo no se descargan fuentes ni se generan JARs.
+    if: github.ref != 'refs/heads/respaldo/androidjar-propio-fuentes-2026-12-16'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 34
+            tag: android-14.0.0_r75
+          - api: 35
+            tag: android-15.0.0_r1
+    env:
+      AOSP_TAG: ${{ matrix.tag }}
+      API: ${{ matrix.api }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
@@ -29,8 +58,6 @@ jobs:
           go-version: '1.24.0'
 
       - name: Descargar las fuentes y los avisos Apache-2.0 de AOSP
-        env:
-          AOSP_TAG: android-14.0.0_r75
         run: |
           mkdir -p "$RUNNER_TEMP/aosp"
           base="https://android.googlesource.com/platform"
@@ -51,8 +78,26 @@ jobs:
             | base64 -d > "$RUNNER_TEMP/aosp/NOTICE-libcore"
           curl -fsSL "$base/frameworks/base/+/refs/tags/$AOSP_TAG/core/res/NOTICE?format=TEXT" \
             | base64 -d > "$RUNNER_TEMP/aosp/NOTICE-core-res"
+          curl -fsSL "$base/packages/modules/Bluetooth/+/refs/tags/$AOSP_TAG/framework/api/current.txt?format=TEXT" \
+            | base64 -d > "$RUNNER_TEMP/aosp/bluetooth-current.txt"
+          curl -fsSL "$base/packages/modules/Bluetooth/+/refs/tags/$AOSP_TAG/NOTICE?format=TEXT" \
+            | base64 -d > "$RUNNER_TEMP/aosp/NOTICE-bluetooth"
+          curl -fsSL "$base/packages/modules/AppSearch/+/refs/tags/$AOSP_TAG/framework/api/current.txt?format=TEXT" \
+            | base64 -d > "$RUNNER_TEMP/aosp/appsearch-current.txt"
+          curl -fsSL "$base/packages/modules/AppSearch/+/refs/tags/$AOSP_TAG/NOTICE?format=TEXT" \
+            | base64 -d > "$RUNNER_TEMP/aosp/NOTICE-appsearch"
           curl -fsSL 'https://www.apache.org/licenses/LICENSE-2.0.txt' \
             -o "$RUNNER_TEMP/aosp/LICENSE"
+          if test "$API" = 34; then
+            curl -fsSL "$base/packages/modules/Wifi/+/refs/tags/$AOSP_TAG/framework/api/current.txt?format=TEXT" \
+              | base64 -d > "$RUNNER_TEMP/aosp/wifi-current.txt"
+            curl -fsSL "$base/packages/modules/Wifi/+/refs/tags/$AOSP_TAG/framework/Android.bp?format=TEXT" \
+              | base64 -d > "$RUNNER_TEMP/aosp/wifi-framework-license.bp"
+            curl -fsSL "$base/build/soong/+/refs/tags/$AOSP_TAG/licenses/Android.bp?format=TEXT" \
+              | base64 -d > "$RUNNER_TEMP/aosp/wifi-soong-license.bp"
+            curl -fsSL "$base/build/soong/+/refs/tags/$AOSP_TAG/licenses/LICENSE?format=TEXT" \
+              | base64 -d > "$RUNNER_TEMP/aosp/wifi-license.txt"
+          fi
           sha256sum "$RUNNER_TEMP"/aosp/* | tee "$RUNNER_TEMP/aosp/SHA256SUMS"
 
       - name: Probar el generador
@@ -60,7 +105,6 @@ jobs:
 
       - name: Generar el jar completo y el mínimo
         env:
-          TAG: ${{ env.AOSP_TAG || 'android-14.0.0_r75' }}
           ONLY: >-
             android.app.Activity,
             android.content.Context,
@@ -81,28 +125,32 @@ jobs:
           OUT="$GITHUB_WORKSPACE/dist"
           mkdir -p "$OUT/full" "$OUT/min"
           go -C tools/androidjar run . \
-            -in "$RUNNER_TEMP/aosp" -out "$OUT/full" -api 34 \
-            -tag "$TAG" \
+            -in "$RUNNER_TEMP/aosp" -out "$OUT/full" -api "$API" \
+            -tag "$AOSP_TAG" \
             -notice "$RUNNER_TEMP/aosp/NOTICE-frameworks-base" -license "$RUNNER_TEMP/aosp/LICENSE"
           go -C tools/androidjar run . \
-            -in "$RUNNER_TEMP/aosp" -out "$OUT/min" -api 34 \
-            -tag "$TAG" \
+            -in "$RUNNER_TEMP/aosp" -out "$OUT/min" -api "$API" \
+            -tag "$AOSP_TAG" \
             -notice "$RUNNER_TEMP/aosp/NOTICE-frameworks-base" -license "$RUNNER_TEMP/aosp/LICENSE" \
             -only "$ONLY"
-          cp "$OUT/full/android-stub-34.jar" "$OUT/android-stub-34-full.jar"
-          cp "$OUT/min/android-stub-34.jar" "$OUT/android-stub-34-min.jar"
+          cp "$OUT/full/android-stub-$API.jar" "$OUT/android-stub-$API-full.jar"
+          cp "$OUT/min/android-stub-$API.jar" "$OUT/android-stub-$API-min.jar"
           # Los tres avisos viajan en el artifact junto a los PROCEDENCIA.md
           # que escribe el generador en full/ y min/ (main.go:104-106).
           cp "$RUNNER_TEMP/aosp/NOTICE-frameworks-base" \
             "$RUNNER_TEMP/aosp/NOTICE-libcore" \
             "$RUNNER_TEMP/aosp/NOTICE-core-res" \
+            "$RUNNER_TEMP/aosp/NOTICE-bluetooth" "$RUNNER_TEMP/aosp/NOTICE-appsearch" \
             "$RUNNER_TEMP/aosp/LICENSE" "$OUT/"
+          if test "$API" = 34; then
+            cp "$RUNNER_TEMP/aosp/"wifi-{framework-license.bp,soong-license.bp,license.txt} "$OUT/"
+          fi
           sha256sum "$OUT"/*.jar | tee "$OUT/SHA256SUMS"
 
       - name: Resumen con el SHA-256
         run: |
           {
-            echo '## android-stub-34'
+            echo "## android-stub-$API"
             echo '```'
             sha256sum dist/*.jar
             echo '```'
@@ -110,15 +158,33 @@ jobs:
             cat "$RUNNER_TEMP/aosp/SHA256SUMS"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+      - if: github.ref != 'refs/heads/respaldo/androidjar-propio-fuentes-2026-12-16'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
-          name: android-stub-34
+          name: android-stub-${{ matrix.api }}
           path: dist/
 
   verificar:
+    if: github.ref != 'refs/heads/respaldo/androidjar-propio-fuentes-2026-12-16'
     needs: generar
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 34
+            codename: 14
+            build_tools: 34.0.0
+            clases: 5124
+          - api: 35
+            codename: 15
+            build_tools: 35.0.0
+            clases: 5020
     env:
+      API: ${{ matrix.api }}
+      CODENAME: ${{ matrix.codename }}
+      BUILD_TOOLS: ${{ matrix.build_tools }}
+      CLASES: ${{ matrix.clases }}
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
@@ -139,14 +205,14 @@ jobs:
         run: |
           SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | tail -1)
           yes | "$SDKM" --licenses >/dev/null 2>&1 || true
-          "$SDKM" --install 'platforms;android-34' >/dev/null
-          test -f "$ANDROID_HOME/platforms/android-34/android.jar"
+          "$SDKM" --install "platforms;android-$API" >/dev/null
+          test -f "$ANDROID_HOME/platforms/android-$API/android.jar"
           # apksigner del oráculo: las build-tools no las instala la platform.
-          "$SDKM" --install 'build-tools;34.0.0' >/dev/null
+          "$SDKM" --install "build-tools;$BUILD_TOOLS" >/dev/null
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
-          name: android-stub-34
+          name: android-stub-${{ matrix.api }}
           path: dist
 
       # Solo la rama de integración usa la pareja de código verificada con Native.
@@ -194,11 +260,11 @@ jobs:
       - name: Construir la referencia con la SDK y los dos jars generados
         working-directory: ${{ runner.temp }}/proj
         run: |
-          SDK_JAR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/platforms/android-34/android.jar"
-          MIN="$GITHUB_WORKSPACE/dist/android-stub-34-min.jar"
-          FULL="$GITHUB_WORKSPACE/dist/android-stub-34-full.jar"
+          SDK_JAR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/platforms/android-$API/android.jar"
+          MIN="$GITHUB_WORKSPACE/dist/android-stub-$API-min.jar"
+          FULL="$GITHUB_WORKSPACE/dist/android-stub-$API-full.jar"
           "$RUNNER_TEMP/apkc" build --linker go --compiler go \
-            --android-jar "$SDK_JAR" --sdk-version 34 --codename 14 \
+            --android-jar "$SDK_JAR" --sdk-version "$API" --codename "$CODENAME" \
             --keystore "$HOME/.android/debug.keystore"
           cp "$RUNNER_TEMP/proj/build/classes.dex" "$RUNNER_TEMP/sdk.dex"
           cp "$RUNNER_TEMP/proj/build/resources.arsc" "$RUNNER_TEMP/sdk.arsc"
@@ -216,33 +282,53 @@ jobs:
             diff -r "$RUNNER_TEMP/out-$nombre" "$RUNNER_TEMP/out-sdk"
 
             "$RUNNER_TEMP/apkc" build --linker go --compiler go \
-              --android-jar "$jar" --sdk-version 34 --codename 14 \
+              --android-jar "$jar" --sdk-version "$API" --codename "$CODENAME" \
               --keystore "$HOME/.android/debug.keystore"
             cmp "$RUNNER_TEMP/sdk.dex" "$RUNNER_TEMP/proj/build/classes.dex"
             cmp "$RUNNER_TEMP/sdk.arsc" "$RUNNER_TEMP/proj/build/resources.arsc"
           done
 
+      - name: Verificar los símbolos de dibujo y Bluetooth contra la SDK
+        run: |
+          SDK_JAR="$ANDROID_HOME/platforms/android-$API/android.jar"
+          FUENTE="tools/androidjar/pruebas/DibujoBluetooth.java"
+          mkdir -p "$RUNNER_TEMP/dibujo-propio" "$RUNNER_TEMP/dibujo-sdk"
+          javac --release 8 -cp "dist/android-stub-$API-full.jar" -d "$RUNNER_TEMP/dibujo-propio" "$FUENTE"
+          javac --release 8 -cp "$SDK_JAR" -d "$RUNNER_TEMP/dibujo-sdk" "$FUENTE"
+          diff -r "$RUNNER_TEMP/dibujo-propio" "$RUNNER_TEMP/dibujo-sdk"
+
+      - name: Verificar Wi-Fi contra la SDK
+        if: matrix.api == 34
+        run: |
+          SDK_JAR="$ANDROID_HOME/platforms/android-$API/android.jar"
+          FUENTE="tools/androidjar/pruebas/WifiWitness.java"
+          mkdir -p "$RUNNER_TEMP/wifi-propio" "$RUNNER_TEMP/wifi-sdk"
+          javac --release 8 -cp "dist/android-stub-$API-full.jar" -d "$RUNNER_TEMP/wifi-propio" "$FUENTE"
+          javac --release 8 -cp "$SDK_JAR" -d "$RUNNER_TEMP/wifi-sdk" "$FUENTE"
+          diff -r "$RUNNER_TEMP/wifi-propio" "$RUNNER_TEMP/wifi-sdk"
+
       - name: TestMarco con el jar generado
+        if: matrix.api == 34
         run: |
           mkdir -p "$RUNNER_TEMP/fakehome/Android/platforms/android-34"
-          cp dist/android-stub-34-full.jar \
-            "$RUNNER_TEMP/fakehome/Android/platforms/android-34/android.jar"
+          cp dist/android-stub-$API-full.jar \
+            "$RUNNER_TEMP/fakehome/Android/platforms/android-$API/android.jar"
           HOME="$RUNNER_TEMP/fakehome" go -C apkc test -count=1 -run TestMarco -v .
 
       - name: Auditoría del jar completo y de la firma del APK
         run: |
-          JAR=dist/android-stub-34-full.jar
-          # Las 4.873 clases públicas de la API 34 (plan del jar propio).
+          JAR=dist/android-stub-$API-full.jar
+          # Conteo reproducible de este subconjunto; no certifica cobertura total.
           clases=$(unzip -Z1 "$JAR" | grep -c '\.class$')
           echo "clases en $JAR: $clases"
-          test "$clases" -eq 4873
+          test "$clases" -eq "$CLASES"
           if unzip -l "$JAR" | grep -qE ' res/|NOTICES/'; then
             echo 'el jar generado contiene res/ o NOTICES/ de la SDK' >&2
             exit 1
           fi
           # Los avisos y la licencia viajan también dentro del jar.
           unzip -l "$JAR" | grep -E 'NOTICE|LICENSE'
-          unzip -t dist/android-stub-34-min.jar
+          unzip -t dist/android-stub-$API-min.jar
           unzip -t "$JAR"
 
           # El APK de la última iteración del paso anterior se construyó con

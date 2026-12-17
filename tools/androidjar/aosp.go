@@ -1,0 +1,46 @@
+package main
+
+import (
+	"crypto/sha256"
+	"embed"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+//go:embed LICENSE
+var licenciaApache []byte
+
+//go:embed aosp/*.sha256 aosp/*.fuentes
+var aospFijado embed.FS
+
+func verificaAOSP(dir string, api int, tag string) error {
+	etiquetas := map[int]string{27: "android-8.1.0_r1", 33: "android-13.0.0_r1", 34: "android-14.0.0_r75", 35: "android-15.0.0_r1"}
+	want := etiquetas[api]
+	if want == "" || tag != want {
+		return fmt.Errorf("combinación API/etiqueta AOSP no verificada: %d/%s", api, tag)
+	}
+	man, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d.sha256", api))
+	if err != nil {
+		return err
+	}
+	return verificaFuentes(dir, string(man))
+}
+
+func verificaFuentes(dir, man string) error {
+	for _, linea := range strings.Split(strings.TrimSpace(man), "\n") {
+		partes := strings.Fields(linea)
+		if len(partes) != 2 || filepath.Base(partes[1]) != partes[1] {
+			return fmt.Errorf("entrada de procedencia AOSP inválida: %q", linea)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, partes[1]))
+		if err != nil {
+			return err
+		}
+		if sum := fmt.Sprintf("%x", sha256.Sum256(b)); sum != partes[0] {
+			return fmt.Errorf("SHA-256 no coincide para la fuente AOSP %s", partes[1])
+		}
+	}
+	return nil
+}

@@ -9,6 +9,8 @@ Firmas y tabla de recursos:
 
 - `frameworks/base/core/api/current.txt`
 - `libcore/api/current.txt` (java.*, javax.*, org.*)
+- `packages/modules/Bluetooth/framework/api/current.txt` → `bluetooth-current.txt` (API pública del módulo)
+- `packages/modules/AppSearch/framework/api/current.txt` → `appsearch-current.txt` (API pública; `Android.bp` declara Apache-2.0 y el aviso del módulo)
 - `frameworks/base/core/res/res/values/public-final.xml`
 - `frameworks/base/core/res/res/values/attrs.xml`
 - `frameworks/base/core/res/res/values/attrs_manifest.xml`
@@ -22,19 +24,108 @@ origen:
   `javax.*` y `org.*`.
 - `frameworks/base/core/res/NOTICE` → `NOTICE-core-res`: aviso de la tabla de
   recursos.
+- `packages/modules/Bluetooth/NOTICE` → `NOTICE-bluetooth`: aviso del módulo Bluetooth.
+- `packages/modules/AppSearch/NOTICE` → `NOTICE-appsearch`: aviso declarado por el módulo AppSearch.
 - `LICENSE-2.0.txt` de apache.org → `LICENSE`: se incrusta como entrada
   `LICENSE`.
 
-Los tres `NOTICE-*` y `LICENSE` se incluyen en el `SHA256SUMS` de las fuentes y
+Los cinco `NOTICE-*` y `LICENSE` se incluyen en el `SHA256SUMS` de las fuentes y
 se suben al artifact junto a los `PROCEDENCIA.md` que el generador escribe en
 `full/` y `min/`. Dos cuestiones siguen **abiertas** y aquí no se dan por
 resueltas: si el aviso de `frameworks/base` basta para los stubs de `java.*` y
 `org.w3c.*` (última pregunta de `docs/plan-android-jar-propio.md`) y el
 dictamen sobre la cláusula 3.5 de la licencia de la SDK.
 
-La etiqueta que se usa en CI es `android-14.0.0_r75` (API 34). El workflow
-`.github/workflows/android-jar.yml` las descarga, ejecuta el generador y valida
-el resultado con `apkc compile` y `apkc build --linker go --compiler go`.
+## Niveles y alcance verificado
+
+| API | Etiqueta AOSP | Clases generadas | Alcance |
+| --- | --- | --- | --- |
+| 27 | `android-8.1.0_r1` | 4.032 | Candidato local Doclava, no publicado |
+| 33 | `android-13.0.0_r1` | 4.713 | Candidato local Metalava, no publicado |
+| 34 | `android-14.0.0_r75` | 5.124 | Subconjunto compilable; no es paridad con el SDK |
+| 35 | `android-15.0.0_r1` | 5.020 | Subconjunto experimental; no está listo para activar en Studio |
+
+Los hashes de los ficheros originales quedan fijados en `aosp/*.sha256`.
+Una API no admitida, una etiqueta de otro nivel o una fuente ausente o modificada
+detiene la generación antes de crear el directorio de salida. API 28–32 y 36+ no se admiten. Los niveles 27 y 33 se generan
+localmente; no se activan desde el selector público. La SDK de Google solo sirve de referencia independiente en CI.
+
+Para auditar el inventario de clases de API 34 (sin prometer igualdad de firmas):
+
+```sh
+tag=android-14.0.0_r75
+curl -fsSL "https://android.googlesource.com/platform/prebuilts/sdk/+/refs/tags/$tag/34/public/api/android.txt?format=TEXT" |
+  base64 -d > android-api34-oraculo.txt
+sha256sum android-api34-oraculo.txt
+python tools/androidjar/audita-clases.py android-api34-oraculo.txt dist/android-stub-34.jar
+```
+
+SHA-256 esperado del oráculo de texto: `51320a533d6f1b3d51d8c18c527c9c957d90a034a5178312c78d74ef69fb3da8`.
+La auditoría encontró 5.008 coincidencias de 5.716 clases: faltan 708 (entre
+ellas APIs públicas de Health Connect, ICU y Connectivity), y hay 116
+clases solo en nuestro conjunto que todavía deben reconciliarse. Es una
+comparación de nombres. Para comparar también los descriptores de los miembros
+declarados públicos y protegidos con el ClassFile realmente emitido:
+
+```sh
+go -C tools/androidjar run . -audit-api "$PWD/android-api34-oraculo.txt" \
+  -audit-jar "$PWD/dist/android-stub-34.jar"
+```
+
+Resultado: 69.930 miembros coinciden, 35 faltan en clases presentes y 8.251
+faltan por ausencia de clase. La comparación no certifica herencia, flags,
+firmas genéricas, recursos, implementación ni comportamiento del dispositivo.
+El fichero de `prebuilts/sdk` es un oráculo: no se consume ni se distribuye
+con el generador. Su `Android.bp` declara una licencia agregada de varios
+componentes; no se presupone que todo su contenido sea Apache-2.0.
+
+### Procedencia del módulo Wi-Fi (API 34)
+
+Se consume solo `packages/modules/Wifi/framework/api/current.txt`, el
+inventario público de Metalava, no `system-current.txt`, `module-lib-current.txt`
+ni implementación. El `framework/Android.bp` original declara
+`Android-Apache-2.0`; su definición original en `build/soong/licenses/Android.bp`
+declara copyright del Android Open Source Project y remite a `licenses/LICENSE`.
+Se comprobaron los encabezados Apache-2.0 de `WifiManager.java` y `WifiInfo.java`
+como referencias del ámbito. No se encontró un NOTICE independiente en las
+raíces fijadas del módulo, `framework/` o `framework/api/`; no se inventa
+uno. Los dos archivos de metadatos declarativos y la licencia indicada viajan
+sin cambios dentro del JAR y el artifact, con sus hashes fijados. Este avance
+no incluye Connectivity o Wi-Fi en API 35.
+
+## API 27 y 33 (compilación local)
+
+```sh
+api=27
+tag=android-8.1.0_r1
+# Para API 33: api=33; tag=android-13.0.0_r1
+bash tools/androidjar/descarga-aosp-anterior.sh "$api" "$TMP/aosp-$api"
+go -C tools/androidjar run . -in "$TMP/aosp-$api" -out "$TMP/dist-$api" -api "$api" -tag "$tag"
+```
+
+Para 27, `frameworks/base/api/current.txt` es la única firma, e incluye
+`java.*`; no se reintroduce un `libcore-current.txt` de otro nivel. Su
+`public.xml` original se guarda localmente con el alias `public-final.xml`.
+Para 33, las firmas de `libcore`, framework y Bluetooth son independientes;
+se usa solo la superficie pública de Bluetooth y su aviso original.
+Ambos conservan `NOTICE`, `NOTICE-libcore`, `NOTICE-core-res` y la licencia
+Apache-2.0. Los hashes y rutas concretas aparecen en `aosp/` y
+en la procedencia emitida. No se cambia el selector de Studio ni su publicación.
+
+Comprobaciones: dos emisiones idénticas por nivel. Como referencia de
+clases y firmas se consultó `prebuilts/sdk`, etiqueta `android-14.0.0_r75`,
+en `27/public/api/android.txt` y `33/public/api/android.txt`, respectivamente;
+ninguno de esos ficheros se incorpora al JAR.
+
+| API | Clases coincidentes | Clases ausentes / adicionales | Miembros declarados coincidentes | Miembros ausentes con clase / por clase |
+| --- | --- | --- | --- | --- |
+| 27 | 4.010 / 4.192 | 182 / 22 | 56.064 | 1.320 / 1.568 |
+| 33 | 4.713 / 5.272 | 559 / 0 | 66.292 | 0 / 7.401 |
+
+SHA-256 de los oráculos: API 27
+`567626dc67883b592a86a636a20f0701c09decae9577d591368861eb443dc6a3`,
+API 33 `53f60936a86966168c9f60f4661ef29e42b7ab94d8f9110781f3f6ff38111852`.
+No es cobertura completa; la auditoría no certifica herencia, flags ni recursos.
 
 ## Uso local
 
@@ -42,12 +133,12 @@ el resultado con `apkc compile` y `apkc build --linker go --compiler go`.
 go -C tools/androidjar run . \
   -in "$TMP/aosp" -out "$TMP/dist" -api 34 \
   -tag android-14.0.0_r75 \
-  -notice "$TMP/aosp/NOTICE" -license tools/androidjar/LICENSE
+  -notice "$TMP/aosp/NOTICE-frameworks-base" -license tools/androidjar/LICENSE
 ```
 
 `-only` acepta una lista de clases separadas por comas. Con las 15 clases que
 usan las plantillas del studio el jar baja a unos 105 KB; sin `-only` se
-generan todas las clases públicas (unos 2,7 MB).
+generan todas las clases públicas (varios MB).
 
 ## Diseño
 
@@ -69,3 +160,12 @@ generan todas las clases públicas (unos 2,7 MB).
   su cota, que es lo que necesita `apkc compile`.
 - El `resources.arsc` es mínimo: una configuración por tipo, sin el pool global
   de valores.
+
+
+## Respaldo de código fuente
+
+El ref `respaldo/androidjar-propio-fuentes-2026-12-16` solo corre pruebas
+unitarias sin dependencias de red del módulo. No descarga ni guarda
+inventarios AOSP, no genera JARs de plataforma y no publica artifacts, SDKs
+ni releases. Los manifiestos versionados contienen rutas y hashes, no las
+firmas originales. No se activa nada en Studio o Pages.

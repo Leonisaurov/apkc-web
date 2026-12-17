@@ -6,8 +6,6 @@ package main
 
 import (
 	"archive/zip"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/xml"
 	"flag"
 	"fmt"
@@ -22,17 +20,31 @@ import (
 
 func main() {
 	var (
-		entrada = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
-		salida  = flag.String("out", "dist", "directorio de salida")
-		apiNum  = flag.Int("api", 34, "nivel de API que se declara en PROCEDENCIA.md")
-		tag     = flag.String("tag", "android-14.0.0_r75", "etiqueta de AOSP")
-		only    = flag.String("only", "", "lista de clases separadas por comas; vacio = toda la API publica")
-		notice  = flag.String("notice", "", "fichero NOTICE de AOSP que se copia al jar")
-		license = flag.String("license", "", "texto de la licencia Apache-2.0 que se copia al jar")
+		auditAPI = flag.String("audit-api", "", "inventario Metalava público solo para auditar el JAR")
+		auditJar = flag.String("audit-jar", "", "JAR a auditar (solo lectura)")
+		entrada  = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
+		salida   = flag.String("out", "dist", "directorio de salida")
+		apiNum   = flag.Int("api", 34, "nivel de API que se declara en PROCEDENCIA.md")
+		tag      = flag.String("tag", "android-14.0.0_r75", "etiqueta de AOSP")
+		only     = flag.String("only", "", "lista de clases separadas por comas; vacio = toda la API publica")
+		notice   = flag.String("notice", "", "fichero NOTICE de AOSP que se copia al jar")
+		license  = flag.String("license", "", "texto de la licencia Apache-2.0 que se copia al jar")
 	)
 	flag.Parse()
+	if *auditAPI != "" || *auditJar != "" {
+		if *auditAPI == "" || *auditJar == "" {
+			fatal("la auditoría requiere -audit-api y -audit-jar")
+		}
+		if err := auditaMiembros(*auditAPI, *auditJar); err != nil {
+			fatal(err.Error())
+		}
+		return
+	}
 	if *entrada == "" {
 		fatal("-in es obligatorio")
+	}
+	if err := verificaAOSP(*entrada, *apiNum, *tag); err != nil {
+		fatal(err.Error())
 	}
 	if err := os.MkdirAll(*salida, 0o755); err != nil {
 		fatal(err.Error())
@@ -60,22 +72,31 @@ func main() {
 	// android.widget.TextView, `CharSequence` ya se puede convertir a
 	// `java/lang/CharSequence`. Los dos ficheros son Apache-2.0.
 	apiCompleta := &api{clases: map[string]*apiClase{}}
-	if lf, err := os.Open(filepath.Join(*entrada, "libcore-current.txt")); err == nil {
-		if err := leeAPIEn(lf, apiCompleta); err != nil {
-			_ = lf.Close()
-			fatal("libcore-current.txt: " + err.Error())
+	firmas := []string{"current.txt"}
+	atribucion := []string{"NOTICE-libcore", "NOTICE-core-res"}
+	if *apiNum >= 33 {
+		firmas = []string{"libcore-current.txt", "current.txt", "bluetooth-current.txt"}
+		atribucion = append(atribucion, "NOTICE-bluetooth")
+	}
+	if *apiNum >= 34 {
+		firmas = append(firmas, "appsearch-current.txt")
+		atribucion = []string{"NOTICE-bluetooth", "NOTICE-libcore", "NOTICE-core-res", "NOTICE-appsearch"}
+	}
+	if *apiNum == 34 {
+		firmas = append(firmas, "wifi-current.txt")
+		atribucion = append(atribucion, "wifi-framework-license.bp", "wifi-soong-license.bp", "wifi-license.txt")
+	}
+	for _, n := range firmas {
+		f, err := os.Open(filepath.Join(*entrada, n))
+		if err != nil {
+			fatal(err.Error())
 		}
-		_ = lf.Close()
-	}
-	f, err := os.Open(filepath.Join(*entrada, "current.txt"))
-	if err != nil {
-		fatal("current.txt: " + err.Error())
-	}
-	if err := leeAPIEn(f, apiCompleta); err != nil {
+		err = leeAPIEn(f, apiCompleta)
 		_ = f.Close()
-		fatal("current.txt: " + err.Error())
+		if err != nil {
+			fatal(n + ": " + err.Error())
+		}
 	}
-	_ = f.Close()
 	seleccion := map[string]bool{}
 	if *only != "" {
 		for _, n := range strings.Split(*only, ",") {
@@ -95,11 +116,17 @@ func main() {
 	sort.Slice(clases, func(i, j int) bool { return clases[i].interno < clases[j].interno })
 
 	jar := filepath.Join(*salida, fmt.Sprintf("android-stub-%d.jar", *apiNum))
-	if err := escribeJar(jar, clases, apiCompleta.clases, arsc, *notice, *license); err != nil {
+	if *notice == "" {
+		*notice = filepath.Join(*entrada, "NOTICE-frameworks-base")
+	}
+	for i, n := range atribucion {
+		atribucion[i] = filepath.Join(*entrada, n)
+	}
+	if err := escribeJar(jar, clases, apiCompleta.clases, arsc, *notice, *license, atribucion...); err != nil {
 		fatal("jar: " + err.Error())
 	}
 	prov := filepath.Join(*salida, "PROCEDENCIA.md")
-	if err := escribeProcedencia(prov, *entrada, *tag, *apiNum, clases, len(recursos), len(attrs)); err != nil {
+	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs)); err != nil {
 		fatal("PROCEDENCIA.md: " + err.Error())
 	}
 	fmt.Printf("android-stub-%d.jar: %d clases, %d recursos, %d atributos\n", *apiNum, len(clases), len(recursos), len(attrs))
@@ -297,7 +324,7 @@ func leeAttrs(ruta string, defs map[string]*defAtributo) error {
 	}
 }
 
-func escribeJar(ruta string, clases []*apiClase, todas map[string]*apiClase, arsc []byte, notice, license string) error {
+func escribeJar(ruta string, clases []*apiClase, todas map[string]*apiClase, arsc []byte, notice, license string, adicionales ...string) error {
 	f, err := os.Create(ruta)
 	if err != nil {
 		return err
@@ -325,13 +352,21 @@ func escribeJar(ruta string, clases []*apiClase, todas map[string]*apiClase, ars
 	if _, err := w.Write(arsc); err != nil {
 		return err
 	}
-	for _, par := range []struct{ ruta, destino string }{{notice, "NOTICE"}, {license, "LICENSE"}} {
-		if par.ruta == "" {
+	avisos := []struct{ ruta, destino string }{{notice, "NOTICE"}, {license, "LICENSE"}}
+	for _, ruta := range adicionales {
+		avisos = append(avisos, struct{ ruta, destino string }{ruta, filepath.Base(ruta)})
+	}
+	for _, par := range avisos {
+		var b []byte
+		if par.ruta != "" {
+			b, err = os.ReadFile(par.ruta)
+			if err != nil {
+				return err
+			}
+		} else if par.destino == "LICENSE" {
+			b = licenciaApache
+		} else {
 			continue
-		}
-		b, err := os.ReadFile(par.ruta)
-		if err != nil {
-			return err
 		}
 		w, err := creaEntrada(zw, par.destino)
 		if err != nil {
@@ -356,7 +391,7 @@ func creaEntrada(zw *zip.Writer, nombre string) (io.Writer, error) {
 	return zw.CreateHeader(h)
 }
 
-func escribeProcedencia(ruta, entrada, tag string, api int, clases []*apiClase, recursos, attrs int) error {
+func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Procedencia del android-stub-%d.jar\n\n", api)
 	fmt.Fprintf(&b, "Generado por `tools/androidjar` desde fuentes Apache-2.0 de AOSP.\n\n")
@@ -366,13 +401,27 @@ func escribeProcedencia(ruta, entrada, tag string, api int, clases []*apiClase, 
 	fmt.Fprintf(&b, "- recursos publicos: %d\n", recursos)
 	fmt.Fprintf(&b, "- atributos: %d\n\n", attrs)
 	fmt.Fprintf(&b, "## SHA-256 de las entradas\n\n")
-	for _, n := range []string{"current.txt", "libcore-current.txt", "public-final.xml", "attrs.xml", "attrs_manifest.xml"} {
-		bs, err := os.ReadFile(filepath.Join(entrada, n))
-		if err != nil {
-			continue
+	man, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d.sha256", api))
+	if err != nil {
+		return err
+	}
+	for _, linea := range strings.Split(strings.TrimSpace(string(man)), "\n") {
+		h, n, ok := strings.Cut(linea, "  ")
+		if !ok {
+			return fmt.Errorf("entrada de procedencia no válida")
 		}
-		h := sha256.Sum256(bs)
-		fmt.Fprintf(&b, "- `%s`: `%s`\n", n, hex.EncodeToString(h[:]))
+		fmt.Fprintf(&b, "- `%s`: `%s`\n", n, h)
+	}
+	if fuentes, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d.fuentes", api)); err == nil {
+		fmt.Fprintf(&b, "\n## Rutas de origen\n\n")
+		for _, linea := range strings.Split(strings.TrimSpace(string(fuentes)), "\n") {
+			f := strings.Fields(linea)
+			if len(f) != 3 {
+				return fmt.Errorf("ruta de origen no válida")
+			}
+			fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/refs/tags/%s/%s\n",
+				f[0], f[1], tag, f[2])
+		}
 	}
 	fmt.Fprintf(&b, "\nNo contiene ninguna entrada copiada del `android.jar` de la SDK.\n")
 	return os.WriteFile(ruta, []byte(b.String()), 0o644)

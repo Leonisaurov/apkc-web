@@ -285,6 +285,12 @@ func interpretaCabecera(texto, paquete string, indent int) *apiClase {
 			c.interfaces = append(c.interfaces, p)
 		}
 	}
+	// Doclava representa los enums como clases cuyo padre directo es java.lang.Enum.
+	if m[1] == "class" && c.super == "java.lang.Enum" {
+		c.esEnum = true
+		c.access |= 0x4000
+		c.innerAccess |= 0x4000 | 8
+	}
 	return c
 }
 
@@ -292,6 +298,15 @@ func interpretaMiembro(c *apiClase, texto string, clases map[string]*apiClase) e
 	t := limpiarAnotaciones(texto)
 	t = strings.TrimSpace(t)
 	switch {
+	case strings.HasPrefix(t, "enum_constant "):
+		if !c.esEnum {
+			return fmt.Errorf("constante fuera de enum: %q", t)
+		}
+		if err := interpretaCampo(c, strings.TrimPrefix(t, "enum_constant "), clases); err != nil {
+			return err
+		}
+		c.campos[len(c.campos)-1].access |= 0x4000 // ACC_ENUM
+		return nil
 	case strings.HasPrefix(t, "field "):
 		return interpretaCampo(c, strings.TrimPrefix(t, "field "), clases)
 	case strings.HasPrefix(t, "method "):
