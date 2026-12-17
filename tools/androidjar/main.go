@@ -28,6 +28,7 @@ func main() {
 		icuDir        = flag.String("icu-aosp", "", "directorio opcional con las firmas y avisos públicos fijados de ICU (API 31 a 35)")
 		mediaDir      = flag.String("media-aosp", "", "firmas públicas y licencia fijadas de framework-media (API 33)")
 		providerDir   = flag.String("mediaprovider-aosp", "", "firmas públicas y licencia fijadas de framework-mediaprovider (API 33)")
+		appSearchDir  = flag.String("appsearch-aosp12", "", "firmas públicas y avisos fijados de AppSearch (API 31 y 32)")
 		ikeDir        = flag.String("ike-aosp", "", "firmas públicas y licencia fijadas de IKE/EAP (API 31 a 33)")
 		conscryptDir  = flag.String("conscrypt-aosp", "", "firmas públicas y avisos fijados de android.net.ssl (API 33)")
 		textInherited = flag.String("text-inherited-aosp", "", "proyección opcional de firmas de texto (API 28)")
@@ -76,6 +77,11 @@ func main() {
 	}
 	if *connDir != "" {
 		if err := verificaConnectivityAOSP33(*connDir, *apiNum); err != nil {
+			fatal(err.Error())
+		}
+	}
+	if *appSearchDir != "" {
+		if err := verificaAppSearchAOSP12(*appSearchDir, *apiNum); err != nil {
 			fatal(err.Error())
 		}
 	}
@@ -247,6 +253,25 @@ func main() {
 		}
 		omitidosProvider = omiteMiembrosConTipoAnidadoIncierto(apiCompleta, antes)
 	}
+	var omitidosAppSearch []string
+	if *appSearchDir != "" {
+		antes := clasesExistentes(apiCompleta)
+		f, err := os.Open(filepath.Join(*appSearchDir, "appsearch-current.txt"))
+		if err != nil {
+			fatal(err.Error())
+		}
+		err = leeAPIEn(f, apiCompleta)
+		_ = f.Close()
+		if err != nil {
+			fatal("appsearch-current.txt: " + err.Error())
+		}
+		omitidosAppSearch = omiteMiembrosConTipoAnidadoIncierto(apiCompleta, antes)
+		for nombre, c := range apiCompleta.clases {
+			if !antes[nombre] {
+				c.soloConstructoresDeclarados = true
+			}
+		}
+	}
 	var omitidosIKE []string
 	if *ikeDir != "" {
 		antes := clasesExistentes(apiCompleta)
@@ -350,6 +375,11 @@ func main() {
 			atribucion = append(atribucion, filepath.Join(*providerDir, nombre))
 		}
 	}
+	if *appSearchDir != "" {
+		for _, nombre := range []string{"appsearch-framework-license.bp", "appsearch-apex-license.bp", "appsearch-base-license.bp", "NOTICE-appsearch12"} {
+			atribucion = append(atribucion, filepath.Join(*appSearchDir, nombre))
+		}
+	}
 	if *ikeDir != "" {
 		for _, nombre := range []string{"ike-framework-license.bp", "ike-soong-license.bp", "ike-license.txt"} {
 			atribucion = append(atribucion, filepath.Join(*ikeDir, nombre))
@@ -365,7 +395,7 @@ func main() {
 		fatal("jar: " + err.Error())
 	}
 	prov := filepath.Join(*salida, "PROCEDENCIA.md")
-	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi, *connDir != "", omitidosConn, *mediaDir != "", omitidosMedia, *providerDir != "", omitidosProvider, *ikeDir != "", omitidosIKE, *conscryptDir != "", omitidosConscrypt, *platformDir != "", *nfcInherited != "", *textInherited != ""); err != nil {
+	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi, *connDir != "", omitidosConn, *mediaDir != "", omitidosMedia, *providerDir != "", omitidosProvider, *ikeDir != "", omitidosIKE, *appSearchDir != "", omitidosAppSearch, *conscryptDir != "", omitidosConscrypt, *platformDir != "", *nfcInherited != "", *textInherited != ""); err != nil {
 		fatal("PROCEDENCIA.md: " + err.Error())
 	}
 	fmt.Printf("android-stub-%d.jar: %d clases, %d recursos, %d atributos\n", *apiNum, len(clases), len(recursos), len(attrs))
@@ -642,7 +672,7 @@ func avisoICU(api int) string {
 	return "NOTICE-icu"
 }
 
-func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string, media bool, omitidosMedia []string, provider bool, omitidosProvider []string, ike bool, omitidosIKE []string, conscrypt bool, omitidosConscrypt []string, platformModules, nfcInherited, textInherited bool) error {
+func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string, media bool, omitidosMedia []string, provider bool, omitidosProvider []string, ike bool, omitidosIKE []string, appSearch bool, omitidosAppSearch []string, conscrypt bool, omitidosConscrypt []string, platformModules, nfcInherited, textInherited bool) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Procedencia del android-stub-%d.jar\n\n", api)
 	if icu {
@@ -807,6 +837,29 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 			fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/refs/tags/%s/%s\n", f[0], f[1], tag, f[2])
 		}
 		for _, firma := range omitidosProvider {
+			fmt.Fprintf(&b, "- declaración no emitida por tipo anidado incierto: `%s`\n", firma)
+		}
+	}
+	if appSearch {
+		fmt.Fprintf(&b, "\n## Firmas opcionales de AppSearch para API %d\n\n", api)
+		fmt.Fprint(&b, "Firmas públicas de framework-appsearch. Conserva la declaración de licencia heredada y el NOTICE original de frameworks/base. No incluye el servicio AppSearch.\n\n")
+		fuentes, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-appsearch.fuentes", api))
+		if err != nil {
+			return err
+		}
+		hashes, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-appsearch.sha256", api))
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "```\n%s```\n\n", hashes)
+		for _, linea := range strings.Split(strings.TrimSpace(string(fuentes)), "\n") {
+			f := strings.Fields(linea)
+			if len(f) != 4 {
+				return fmt.Errorf("ruta de origen de AppSearch no válida")
+			}
+			fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/%s/%s\n", f[0], f[1], f[2], f[3])
+		}
+		for _, firma := range omitidosAppSearch {
 			fmt.Fprintf(&b, "- declaración no emitida por tipo anidado incierto: `%s`\n", firma)
 		}
 	}

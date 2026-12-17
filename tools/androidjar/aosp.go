@@ -128,6 +128,17 @@ func verificaMediaProviderAOSP33(dir string, api int) error {
 	return verificaFuentes(dir, string(man))
 }
 
+func verificaAppSearchAOSP12(dir string, api int) error {
+	if api != 31 && api != 32 {
+		return fmt.Errorf("el perfil de AppSearch de frameworks/base está fijado solo para API 31 y 32")
+	}
+	man, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-appsearch.sha256", api))
+	if err != nil {
+		return err
+	}
+	return verificaFuentes(dir, string(man))
+}
+
 func verificaIKEAOSP(dir string, api int) error {
 	if api < 31 || api > 33 {
 		return fmt.Errorf("la entrada pública de IKE está fijada solo para API 31, 32 y 33")

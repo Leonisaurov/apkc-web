@@ -319,6 +319,20 @@ JAR predeterminado. `pruebas/IkeEap12Witness.java` comprueba que javac
 acepta declaraciones de IKE, su excepción pública y EAP. No añade
 implementación de red ni activa estos niveles en el selector.
 
+### AppSearch público de Android 12 y 12L (perfil opcional)
+
+En las etiquetas `android-12.0.0_r1` y `android-12.1.0_r1`,
+framework-appsearch vive en `frameworks/base/apex/appsearch`.
+`descarga-appsearch-aosp12.sh 31|32 <directorio-nuevo>` obtiene las firmas
+públicas, los tres archivos que documentan la licencia heredada
+`frameworks_base_license` y el `NOTICE` original. Los commits de
+frameworks/base y hashes de cada versión están fijados por separado.
+Pasa ese directorio a `-appsearch-aosp12` con la API y etiqueta
+correspondientes. `pruebas/AppSearch12Witness.java` comprueba
+compilación de esquemas y filtros sin agregar constructores públicos
+sintéticos. No añade un servicio ni una entrada al selector público;
+el JAR predeterminado y la importación de AppSearch de API 33 no cambian.
+
 ### Conscrypt público de API 33 (perfil opcional)
 
 `-conscrypt-aosp <directorio>` añade solo las dos clases públicas de
