@@ -41,13 +41,15 @@ dictamen sobre la cláusula 3.5 de la licencia de la SDK.
 | API | Etiqueta AOSP | Clases generadas | Alcance |
 | --- | --- | --- | --- |
 | 27 | `android-8.1.0_r1` | 4.032 | Candidato local Doclava, no publicado |
+| 31 | `android-12.0.0_r1` | 4.567 | Candidato local, no publicado |
+| 32 | `android-12.1.0_r1` | 4.573 | Candidato local, no publicado |
 | 33 | `android-13.0.0_r1` | 4.713 | Candidato local Metalava, no publicado |
 | 34 | `android-14.0.0_r75` | 5.124 | Subconjunto compilable; no es paridad con el SDK |
 | 35 | `android-15.0.0_r1` | 5.020 | Subconjunto experimental; no está listo para activar en Studio |
 
 Los hashes de los ficheros originales quedan fijados en `aosp/*.sha256`.
 Una API no admitida, una etiqueta de otro nivel o una fuente ausente o modificada
-detiene la generación antes de crear el directorio de salida. API 28–32 y 36+ no se admiten. Los niveles 27 y 33 se generan
+detiene la generación antes de crear el directorio de salida. API 28–30 y 36+ no se admiten. Los niveles 27, 31, 32 y 33 se generan
 localmente; no se activan desde el selector público. La SDK de Google solo sirve de referencia independiente en CI.
 
 Para auditar el inventario de clases de API 34 (sin prometer igualdad de firmas):
@@ -93,11 +95,12 @@ uno. Los dos archivos de metadatos declarativos y la licencia indicada viajan
 sin cambios dentro del JAR y el artifact, con sus hashes fijados. Este avance
 no incluye Connectivity o Wi-Fi en API 35.
 
-## API 27 y 33 (compilación local)
+## API 27, 31, 32 y 33 (compilación local)
 
 ```sh
 api=27
 tag=android-8.1.0_r1
+# Para API 31/32: api=31; tag=android-12.0.0_r1 o api=32; tag=android-12.1.0_r1
 # Para API 33: api=33; tag=android-13.0.0_r1
 bash tools/androidjar/descarga-aosp-anterior.sh "$api" "$TMP/aosp-$api"
 go -C tools/androidjar run . -in "$TMP/aosp-$api" -out "$TMP/dist-$api" -api "$api" -tag "$tag"
@@ -106,24 +109,37 @@ go -C tools/androidjar run . -in "$TMP/aosp-$api" -out "$TMP/dist-$api" -api "$a
 Para 27, `frameworks/base/api/current.txt` es la única firma, e incluye
 `java.*`; no se reintroduce un `libcore-current.txt` de otro nivel. Su
 `public.xml` original se guarda localmente con el alias `public-final.xml`.
+Para 31 y 32, los recursos públicos proceden de `public.xml` en cada tag;
+el Bluetooth público ya está en la firma del framework, no se mezcla con la
+del módulo de Android 13. El `build/core/version_defaults.mk` fijado aporta
+la declaración numérica del SDK: se rechazan ausencia, duplicado y nivel
+distinto. El testigo de `AudioManager.getSpatializer()` y `Spatializer`
+compila con 32 y debe ser rechazado por 31.
 Para 33, las firmas de `libcore`, framework y Bluetooth son independientes;
 se usa solo la superficie pública de Bluetooth y su aviso original.
-Ambos conservan `NOTICE`, `NOTICE-libcore`, `NOTICE-core-res` y la licencia
+Todos conservan `NOTICE`, `NOTICE-libcore`, `NOTICE-core-res` y la licencia
 Apache-2.0. Los hashes y rutas concretas aparecen en `aosp/` y
 en la procedencia emitida. No se cambia el selector de Studio ni su publicación.
 
-Comprobaciones: dos emisiones idénticas por nivel. Como referencia de
+Comprobaciones: dos emisiones idénticas por nivel. En Chromium local,
+los candidatos de API 31 y 32 compilaron las 11 plantillas de Studio/WASM
+y pasaron la verificación de firma de las APK. No se instalaron ni se
+ejecutaron en un dispositivo. Como referencia de
 clases y firmas se consultó `prebuilts/sdk`, etiqueta `android-14.0.0_r75`,
-en `27/public/api/android.txt` y `33/public/api/android.txt`, respectivamente;
+en `<api>/public/api/android.txt` para cada nivel;
 ninguno de esos ficheros se incorpora al JAR.
 
 | API | Clases coincidentes | Clases ausentes / adicionales | Miembros declarados coincidentes | Miembros ausentes con clase / por clase |
 | --- | --- | --- | --- | --- |
 | 27 | 4.010 / 4.192 | 182 / 22 | 56.064 | 1.320 / 1.568 |
+| 31 | 4.567 / 5.065 | 498 / 0 | 63.649 | 0 / 6.760 |
+| 32 | 4.573 / 5.071 | 498 / 0 | 63.729 | 0 / 6.760 |
 | 33 | 4.713 / 5.272 | 559 / 0 | 66.292 | 0 / 7.401 |
 
 SHA-256 de los oráculos: API 27
 `567626dc67883b592a86a636a20f0701c09decae9577d591368861eb443dc6a3`,
+API 31 `39969143d78efcf0dfee9fb1f024c6b060313651f3af8b9f218c6425809dfe24`,
+API 32 `3c116c1901afe1df3301f8d67ebf30cbf9d23c195b0578d14078d67f09d0dccf`,
 API 33 `53f60936a86966168c9f60f4661ef29e42b7ab94d8f9110781f3f6ff38111852`.
 No es cobertura completa; la auditoría no certifica herencia, flags ni recursos.
 

@@ -74,8 +74,11 @@ func main() {
 	apiCompleta := &api{clases: map[string]*apiClase{}}
 	firmas := []string{"current.txt"}
 	atribucion := []string{"NOTICE-libcore", "NOTICE-core-res"}
+	if *apiNum >= 31 {
+		firmas = []string{"libcore-current.txt", "current.txt"}
+	}
 	if *apiNum >= 33 {
-		firmas = []string{"libcore-current.txt", "current.txt", "bluetooth-current.txt"}
+		firmas = append(firmas, "bluetooth-current.txt")
 		atribucion = append(atribucion, "NOTICE-bluetooth")
 	}
 	if *apiNum >= 34 {

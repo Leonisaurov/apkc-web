@@ -16,7 +16,7 @@ var licenciaApache []byte
 var aospFijado embed.FS
 
 func verificaAOSP(dir string, api int, tag string) error {
-	etiquetas := map[int]string{27: "android-8.1.0_r1", 33: "android-13.0.0_r1", 34: "android-14.0.0_r75", 35: "android-15.0.0_r1"}
+	etiquetas := map[int]string{27: "android-8.1.0_r1", 31: "android-12.0.0_r1", 32: "android-12.1.0_r1", 33: "android-13.0.0_r1", 34: "android-14.0.0_r75", 35: "android-15.0.0_r1"}
 	want := etiquetas[api]
 	if want == "" || tag != want {
 		return fmt.Errorf("combinación API/etiqueta AOSP no verificada: %d/%s", api, tag)
@@ -25,7 +25,17 @@ func verificaAOSP(dir string, api int, tag string) error {
 	if err != nil {
 		return err
 	}
-	return verificaFuentes(dir, string(man))
+	if err := verificaFuentes(dir, string(man)); err != nil {
+		return err
+	}
+	if api == 31 || api == 32 {
+		datos, err := os.ReadFile(filepath.Join(dir, "version_defaults.mk"))
+		if err != nil {
+			return err
+		}
+		return verificaNivelDeclarado(string(datos), api)
+	}
+	return nil
 }
 
 func verificaFuentes(dir, man string) error {
@@ -41,6 +51,24 @@ func verificaFuentes(dir, man string) error {
 		if sum := fmt.Sprintf("%x", sha256.Sum256(b)); sum != partes[0] {
 			return fmt.Errorf("SHA-256 no coincide para la fuente AOSP %s", partes[1])
 		}
+	}
+	return nil
+}
+
+func verificaNivelDeclarado(mk string, api int) error {
+	var n int
+	for _, linea := range strings.Split(mk, "\n") {
+		campos := strings.Fields(linea)
+		if len(campos) == 0 || campos[0] != "PLATFORM_SDK_VERSION" {
+			continue
+		}
+		if len(campos) != 3 || campos[1] != ":=" || campos[2] != fmt.Sprint(api) {
+			return fmt.Errorf("la plataforma no declara API %d: %q", api, linea)
+		}
+		n++
+	}
+	if n != 1 {
+		return fmt.Errorf("se esperaba una única declaración del nivel de plataforma, hay %d", n)
 	}
 	return nil
 }

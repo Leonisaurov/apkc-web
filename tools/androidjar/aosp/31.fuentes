@@ -1,0 +1,9 @@
+current.txt frameworks/base core/api/current.txt
+public-final.xml frameworks/base core/res/res/values/public.xml
+attrs.xml frameworks/base core/res/res/values/attrs.xml
+attrs_manifest.xml frameworks/base core/res/res/values/attrs_manifest.xml
+NOTICE-frameworks-base frameworks/base NOTICE
+NOTICE-libcore libcore NOTICE
+NOTICE-core-res frameworks/base core/res/NOTICE
+libcore-current.txt libcore api/current.txt
+version_defaults.mk build core/version_defaults.mk

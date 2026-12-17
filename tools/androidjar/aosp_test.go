@@ -111,3 +111,19 @@ func TestDoclavaReconoceSoloElPadreDirectoJavaLangEnum(t *testing.T) {
 		t.Fatalf("se añadió ACC_ENUM a una clase ordinaria: %+v", otro)
 	}
 }
+
+func TestNivelFuenteNoAceptaVecinoNiDuplicado(t *testing.T) {
+	if err := verificaNivelDeclarado("# comentario\n  PLATFORM_SDK_VERSION := 31\n", 31); err != nil {
+		t.Fatal(err)
+	}
+	for _, mk := range []string{
+		"PLATFORM_SDK_VERSION := 32",
+		"# PLATFORM_SDK_VERSION := 31",
+		"PLATFORM_SDK_VERSION := 31\nPLATFORM_SDK_VERSION := 31",
+		"PLATFORM_SDK_VERSION := $(VARIABLE)",
+	} {
+		if err := verificaNivelDeclarado(mk, 31); err == nil {
+			t.Fatalf("declaración ambigua o ajena aceptada: %q", mk)
+		}
+	}
+}

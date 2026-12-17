@@ -9,8 +9,8 @@ ruta no verifica su contenido ni prueba que el JAR resultante sirva.
 | 28 | `android-9.0.0_r1` | `api/current.txt` |
 | 29 | `android-10.0.0_r1` | `core/api/current.txt`; contrastar `api/current.txt` |
 | 30 | `android-11.0.0_r1` | `api/current.txt` |
-| 31 | `android-12.0.0_r1` | `core/api/current.txt` |
-| 32 | `android-12.1.0_r1` | `core/api/current.txt` |
+| 31 | `android-12.0.0_r1` | `core/api/current.txt`; candidato reproducible local |
+| 32 | `android-12.1.0_r1` | `core/api/current.txt`; candidato reproducible local |
 | 33 | `android-13.0.0_r1` | `core/api/current.txt`; candidato reproducible local |
 
 Para admitir una fila:
