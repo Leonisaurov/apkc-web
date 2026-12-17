@@ -101,8 +101,10 @@ func main() {
 			fatal(err.Error())
 		}
 	}
-	if err := os.MkdirAll(*salida, 0o755); err != nil {
-		fatal(err.Error())
+	if *healthDir == "" {
+		if err := os.MkdirAll(*salida, 0o755); err != nil {
+			fatal(err.Error())
+		}
 	}
 
 	recursos, err := leePublic(filepath.Join(*entrada, "public-final.xml"))
@@ -449,6 +451,11 @@ func main() {
 	}
 	atribucion = append(atribucion, platformNotices...)
 	atribucion = append(atribucion, healthNotices...)
+	if *healthDir != "" {
+		if err := os.MkdirAll(*salida, 0o755); err != nil {
+			fatal(err.Error())
+		}
+	}
 	if err := escribeJar(jar, clases, apiCompleta.clases, arsc, *notice, *license, atribucion...); err != nil {
 		fatal("jar: " + err.Error())
 	}
