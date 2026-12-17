@@ -1,0 +1,15 @@
+graphics-current.txt frameworks/base libs/hwui/api/current.txt
+graphics-Android.bp frameworks/base libs/hwui/Android.bp
+graphics-NOTICE.txt frameworks/base libs/hwui/NOTICE
+stats-current.txt packages/modules/StatsD framework/api/current.txt
+stats-Android.bp packages/modules/StatsD framework/Android.bp
+role-current.txt packages/modules/Permission framework-s/api/current.txt
+role-Android.bp packages/modules/Permission framework-s/Android.bp
+extensions-current.txt packages/modules/SdkExtensions java/android/os/ext/api/current.txt
+extensions-Android.bp packages/modules/SdkExtensions java/android/os/ext/Android.bp
+adservices-current.txt packages/modules/AdServices adservices/framework/api/current.txt
+adservices-Android.bp packages/modules/AdServices adservices/framework/Android.bp
+sdksandbox-current.txt packages/modules/AdServices sdksandbox/framework/api/current.txt
+sdksandbox-Android.bp packages/modules/AdServices sdksandbox/framework/Android.bp
+modulos-soong-license.bp build/soong licenses/Android.bp
+modulos-license.txt build/soong licenses/LICENSE

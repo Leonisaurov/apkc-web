@@ -313,6 +313,15 @@ rutas de las firmas y avisos del tag exacto están en
 `aosp/33-conscrypt.sha256` y `aosp/33-conscrypt.fuentes`.
 No incluye implementación de TLS, y no altera el perfil sin la opción.
 
+### Módulos públicos de plataforma API 33
+
+`-platform-modules-aosp <directorio>` incorpora seis declaraciones públicas
+desde sus archivos originales de Graphics, StatsD, Permission, SDK Extensions,
+AdServices y SDK Sandbox. Requiere las firmas, definiciones de compilación y
+avisos exactos inventariados en `aosp/33-platform-modules.fuentes` y
+`aosp/33-platform-modules.sha256`. No altera la ruta predeterminada y no
+implementa ni habilita servicios del sistema.
+
 ### Recursos compilables, no recursos de ejecución
 
 La auditoría del `resources.arsc` generado contrasta cada ID explícito,

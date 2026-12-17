@@ -30,6 +30,7 @@ func main() {
 		providerDir  = flag.String("mediaprovider-aosp", "", "firmas públicas y licencia fijadas de framework-mediaprovider (API 33)")
 		ikeDir       = flag.String("ike-aosp", "", "firmas públicas y licencia fijadas de android.net.ipsec.ike (API 33)")
 		conscryptDir = flag.String("conscrypt-aosp", "", "firmas públicas y avisos fijados de android.net.ssl (API 33)")
+		platformDir  = flag.String("platform-modules-aosp", "", "seis firmas públicas de módulos de plataforma fijadas para API 33")
 		connDir      = flag.String("connectivity-aosp", "", "firmas públicas y licencias fijadas de Connectivity y Connectivity-T (API 33)")
 		wifiDir      = flag.String("wifi-aosp", "", "directorio opcional con firmas públicas y licencia fijadas de Wi-Fi (API 33)")
 		entrada      = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
@@ -272,6 +273,14 @@ func main() {
 		}
 		omitidosConscrypt = omiteMiembrosConTipoAnidadoIncierto(apiCompleta, antes)
 	}
+	var platformNotices []string
+	if *platformDir != "" {
+		var err error
+		platformNotices, err = loadPlatformModules33(apiCompleta, *platformDir, *apiNum)
+		if err != nil {
+			fatal(err.Error())
+		}
+	}
 	seleccion := map[string]bool{}
 	if *only != "" {
 		for _, n := range strings.Split(*only, ",") {
@@ -330,11 +339,12 @@ func main() {
 			atribucion = append(atribucion, filepath.Join(*conscryptDir, nombre))
 		}
 	}
+	atribucion = append(atribucion, platformNotices...)
 	if err := escribeJar(jar, clases, apiCompleta.clases, arsc, *notice, *license, atribucion...); err != nil {
 		fatal("jar: " + err.Error())
 	}
 	prov := filepath.Join(*salida, "PROCEDENCIA.md")
-	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi, *connDir != "", omitidosConn, *mediaDir != "", omitidosMedia, *providerDir != "", omitidosProvider, *ikeDir != "", omitidosIKE, *conscryptDir != "", omitidosConscrypt); err != nil {
+	if err := escribeProcedencia(prov, *tag, *apiNum, clases, len(recursos), len(attrs), fuentesEstilo, *icuDir != "", *wifiDir != "", omitidosWiFi, *connDir != "", omitidosConn, *mediaDir != "", omitidosMedia, *providerDir != "", omitidosProvider, *ikeDir != "", omitidosIKE, *conscryptDir != "", omitidosConscrypt, *platformDir != ""); err != nil {
 		fatal("PROCEDENCIA.md: " + err.Error())
 	}
 	fmt.Printf("android-stub-%d.jar: %d clases, %d recursos, %d atributos\n", *apiNum, len(clases), len(recursos), len(attrs))
@@ -604,7 +614,7 @@ type fuenteEstilo struct {
 	cantidad     int
 }
 
-func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string, media bool, omitidosMedia []string, provider bool, omitidosProvider []string, ike bool, omitidosIKE []string, conscrypt bool, omitidosConscrypt []string) error {
+func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string, media bool, omitidosMedia []string, provider bool, omitidosProvider []string, ike bool, omitidosIKE []string, conscrypt bool, omitidosConscrypt []string, platformModules bool) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Procedencia del android-stub-%d.jar\n\n", api)
 	if icu {
@@ -807,6 +817,27 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 		}
 		for _, firma := range omitidosConscrypt {
 			fmt.Fprintf(&b, "- declaración no emitida por tipo anidado incierto: `%s`\n", firma)
+		}
+	}
+
+	if platformModules {
+		fmt.Fprint(&b, "\n## Firmas públicas de módulos de plataforma API 33\n\n")
+		fmt.Fprint(&b, "Graphics, StatsD, Permission, SDK Extensions, AdServices y SDK Sandbox: solo declaraciones públicas para compilar y sus avisos fijados. No incluye servicios de Android.\n\n")
+		files, err := aospFijado.ReadFile("aosp/33-platform-modules.fuentes")
+		if err != nil {
+			return err
+		}
+		hashes, err := aospFijado.ReadFile("aosp/33-platform-modules.sha256")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "```\n%s```\n\n", hashes)
+		for _, line := range strings.Split(strings.TrimSpace(string(files)), "\n") {
+			f := strings.Fields(line)
+			if len(f) != 3 {
+				return fmt.Errorf("ruta de origen de módulo de plataforma no válida")
+			}
+			fmt.Fprintf(&b, "- `%s`: https://android.googlesource.com/platform/%s/+/refs/tags/%s/%s\n", f[0], f[1], tag, f[2])
 		}
 	}
 
