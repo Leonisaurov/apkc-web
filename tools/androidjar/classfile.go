@@ -245,6 +245,10 @@ func claseDeStub(c *apiClase, todas map[string]*apiClase) ([]byte, error) {
 		attrs = attr(p, "InnerClasses", body)
 		numAttrs = 1
 	}
+	if c.metaAnotacion != nil {
+		attrs = append(attrs, atributosMetaAnotacion(p, c.metaAnotacion)...)
+		numAttrs++
+	}
 	out := []byte{0xca, 0xfe, 0xba, 0xbe}
 	out = append(out, u2be(0)...)
 	out = append(out, u2be(52)...)

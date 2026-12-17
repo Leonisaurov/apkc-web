@@ -772,3 +772,36 @@ verifica que solo cambian las diez clases NFC y tres de texto, y
 `pruebas/NFC28.java` y `pruebas/Spans28.java` también verifican este
 perfil de 27 con javac. No certifica ejecución ni cambia la salida
 predeterminada o el perfil API 28 ni cuál JAR admite Studio.
+
+### API 27 y 28: anotaciones de Lint opcionales
+
+`descarga-annotations-aosp.sh API DIR` fija las fuentes Apache-2.0 de
+`android.annotation.SuppressLint` y `TargetApi` por revisión de
+`frameworks/base` y SHA-256, además del inventario público AOSP del mismo
+nivel. La opción `-annotations-aosp DIR` solo se admite para 27 y 28,
+y puede combinarse con los perfiles históricos NFC y texto. Por ejemplo:
+
+```sh
+bash tools/androidjar/descarga-annotations-aosp.sh 28 "$TMP/annotations28"
+go -C tools/androidjar run . -api 28 -tag android-9.0.0_r1 \
+  -in "$TMP/aosp28" -annotations-aosp "$TMP/annotations28" \
+  -out "$TMP/con-annotations28"
+```
+
+El perfil devuelve a ambas su tipo anotación, su elemento requerido
+`value`, sus destinos y su retención `CLASS`. No tenían valores
+predeterminados ni firmas genéricas en la fuente. No se emite el
+constructor sintético que antes tenían los dos marcadores de Doclava.
+Ninguna otra entrada ZIP se modifica, incluido el NOTICE original de
+frameworks/base. No hay datos de un SDK de Google en el proceso.
+
+En conjunto con NFC/texto, API 27 pasa a 58.880/58.952 descriptores
+(72 ausentes), y API 28 a 60.794/60.868 (74 ausentes). No cambia el JAR
+predeterminado ni los JAR aceptados por Studio. No representa soporte
+para todas las anotaciones, paridad de metadatos Java ni ejecución.
+
+`pruebas/LintAnnotationsWitness.java` verifica el uso de ambas en javac;
+también se contrasta el consumidor con la compilación directa de las
+fuentes AOSP, incluido `RuntimeInvisibleAnnotations` para retención
+`CLASS`. La verificación rechaza un uso de `TargetApi` en un parámetro
+o una anotación sin su elemento requerido.

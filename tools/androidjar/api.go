@@ -35,6 +35,7 @@ type apiClase struct {
 	vars        map[string]string
 
 	soloConstructoresDeclarados bool
+	metaAnotacion               *metaAnotacionAndroid
 }
 
 type apiCampo struct {
