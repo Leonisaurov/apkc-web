@@ -95,11 +95,11 @@ func verificaNivelDeclarado(mk string, api int) error {
 	return nil
 }
 
-func verificaConnectivityAOSP33(dir string, api int) error {
-	if api != 33 {
-		return fmt.Errorf("la entrada pública de Connectivity está fijada solo para API 33")
+func verificaConnectivityAOSP(dir string, api int) error {
+	if api < 31 || api > 33 {
+		return fmt.Errorf("la entrada pública de Connectivity está fijada solo para API 31, 32 y 33")
 	}
-	man, err := aospFijado.ReadFile("aosp/33-connectivity.sha256")
+	man, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-connectivity.sha256", api))
 	if err != nil {
 		return err
 	}
@@ -117,11 +117,11 @@ func verificaMediaAOSP33(dir string, api int) error {
 	return verificaFuentes(dir, string(man))
 }
 
-func verificaMediaProviderAOSP33(dir string, api int) error {
-	if api != 33 {
-		return fmt.Errorf("la entrada pública de MediaProvider está fijada solo para API 33")
+func verificaMediaProviderAOSP(dir string, api int) error {
+	if api < 31 || api > 33 {
+		return fmt.Errorf("la entrada pública de MediaProvider está fijada solo para API 31, 32 y 33")
 	}
-	man, err := aospFijado.ReadFile("aosp/33-mediaprovider.sha256")
+	man, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-mediaprovider.sha256", api))
 	if err != nil {
 		return err
 	}

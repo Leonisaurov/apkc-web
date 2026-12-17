@@ -257,6 +257,25 @@ combinado quedaron 137 clases y 881 descriptores del inventario público
 sin cubrir. Estas cifras son de superficie de compilación, no de
 Android en ejecución ni un aval para publicar los JARs.
 
+### Connectivity y MediaProvider de Android 12 y 12L (perfiles opcionales)
+
+`descarga-conectividad-media-aosp12.sh 31|32 connectivity|mediaprovider <directorio-nuevo>`
+descarga las declaraciones públicas y la atribución original de la versión solicitada.
+Pasa el directorio a `-connectivity-aosp` o `-mediaprovider-aosp`;
+ambas opciones se pueden combinar con los otros perfiles. Connectivity usa
+`framework/api/current.txt` y la declaración `Android-Apache-2.0` de Soong,
+sin importar Connectivity-T de una API posterior. Su definición de
+`NetworkInfo.DetailedState` permite emitir también `WifiInfo.getDetailedStateOf`
+cuando está activado Wi-Fi. MediaProvider usa `apex/framework/api/current.txt`
+y conserva ambos `Android.bp` y el `NOTICE` Apache-2.0 declarado por su repositorio.
+Aunque la superficie de descriptores de MediaProvider coincide, sus dos archivos
+de firmas originales difieren y se verifican contra hashes separados.
+
+`pruebas/Connectivity12Witness.java` y `pruebas/MediaProviderWitness.java`
+comprueban compilación, no ejecución. No se añaden constructores públicos
+sintéticos a las clases importadas en estas dos versiones. El JAR sin las
+opciones, el comportamiento de API 33 y el selector público no cambian.
+
 ### Media público de API 33 (perfil opcional)
 
 `-media-aosp <directorio>` lee únicamente las firmas públicas de

@@ -1,0 +1,4 @@
+connectivity-current.txt packages/modules/Connectivity 55a737c0b303157a63e397f3f7dd8bfbad964865 framework/api/current.txt
+connectivity-framework-license.bp packages/modules/Connectivity 55a737c0b303157a63e397f3f7dd8bfbad964865 framework/Android.bp
+connectivity-soong-license.bp build/soong 1e61b62adce50e5af56b08545da08efddba5c6c9 licenses/Android.bp
+connectivity-license.txt build/soong 1e61b62adce50e5af56b08545da08efddba5c6c9 licenses/LICENSE

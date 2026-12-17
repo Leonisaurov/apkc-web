@@ -27,14 +27,14 @@ func main() {
 		material      = flag.String("temas-material-aosp", "", "proyección opcional de themes_material.xml fijado (API 29)")
 		icuDir        = flag.String("icu-aosp", "", "directorio opcional con las firmas y avisos públicos fijados de ICU (API 31 a 35)")
 		mediaDir      = flag.String("media-aosp", "", "firmas públicas y licencia fijadas de framework-media (API 33)")
-		providerDir   = flag.String("mediaprovider-aosp", "", "firmas públicas y licencia fijadas de framework-mediaprovider (API 33)")
+		providerDir   = flag.String("mediaprovider-aosp", "", "firmas públicas y licencia fijadas de framework-mediaprovider (API 31 a 33)")
 		appSearchDir  = flag.String("appsearch-aosp12", "", "firmas públicas y avisos fijados de AppSearch (API 31 y 32)")
 		ikeDir        = flag.String("ike-aosp", "", "firmas públicas y licencia fijadas de IKE/EAP (API 31 a 33)")
 		conscryptDir  = flag.String("conscrypt-aosp", "", "firmas públicas y avisos fijados de android.net.ssl (API 33)")
 		textInherited = flag.String("text-inherited-aosp", "", "proyección opcional de firmas de texto (API 28)")
 		nfcInherited  = flag.String("nfc-inherited-aosp", "", "proyección opcional de firmas NFC públicas (API 28)")
 		platformDir   = flag.String("platform-modules-aosp", "", "seis firmas públicas de módulos de plataforma fijadas para API 33")
-		connDir       = flag.String("connectivity-aosp", "", "firmas públicas y licencias fijadas de Connectivity y Connectivity-T (API 33)")
+		connDir       = flag.String("connectivity-aosp", "", "firmas públicas y licencias fijadas de Connectivity (API 31 a 33; Connectivity-T solo en 33)")
 		wifiDir       = flag.String("wifi-aosp", "", "directorio opcional con firmas públicas y licencia fijadas de Wi-Fi (API 31, 32 y 33)")
 		entrada       = flag.String("in", "", "directorio con current.txt, public-final.xml, attrs.xml y attrs_manifest.xml")
 		salida        = flag.String("out", "dist", "directorio de salida")
@@ -71,12 +71,12 @@ func main() {
 		}
 	}
 	if *providerDir != "" {
-		if err := verificaMediaProviderAOSP33(*providerDir, *apiNum); err != nil {
+		if err := verificaMediaProviderAOSP(*providerDir, *apiNum); err != nil {
 			fatal(err.Error())
 		}
 	}
 	if *connDir != "" {
-		if err := verificaConnectivityAOSP33(*connDir, *apiNum); err != nil {
+		if err := verificaConnectivityAOSP(*connDir, *apiNum); err != nil {
 			fatal(err.Error())
 		}
 	}
@@ -198,7 +198,11 @@ func main() {
 	var omitidosConn []string
 	if *connDir != "" {
 		antes := clasesExistentes(apiCompleta)
-		for _, nombre := range []string{"connectivity-current.txt", "connectivity-t-current.txt"} {
+		nombres := []string{"connectivity-current.txt"}
+		if *apiNum == 33 {
+			nombres = append(nombres, "connectivity-t-current.txt")
+		}
+		for _, nombre := range nombres {
 			f, err := os.Open(filepath.Join(*connDir, nombre))
 			if err != nil {
 				fatal(err.Error())
@@ -210,6 +214,13 @@ func main() {
 			}
 		}
 		omitidosConn = omiteMiembrosConTipoAnidadoIncierto(apiCompleta, antes)
+		if *apiNum < 33 {
+			for nombre, c := range apiCompleta.clases {
+				if !antes[nombre] {
+					c.soloConstructoresDeclarados = true
+				}
+			}
+		}
 	}
 	var omitidosWiFi []string
 	if *wifiDir != "" {
@@ -252,6 +263,13 @@ func main() {
 			fatal("mediaprovider-current.txt: " + err.Error())
 		}
 		omitidosProvider = omiteMiembrosConTipoAnidadoIncierto(apiCompleta, antes)
+		if *apiNum < 33 {
+			for nombre, c := range apiCompleta.clases {
+				if !antes[nombre] {
+					c.soloConstructoresDeclarados = true
+				}
+			}
+		}
 	}
 	var omitidosAppSearch []string
 	if *appSearchDir != "" {
@@ -353,7 +371,12 @@ func main() {
 		atribucion[i] = filepath.Join(*entrada, n)
 	}
 	if *connDir != "" {
-		for _, nombre := range []string{"connectivity-framework-license.bp", "connectivity-framework-t-license.bp", "connectivity-soong-license.bp", "connectivity-license.txt"} {
+		nombres := []string{"connectivity-framework-license.bp"}
+		if *apiNum == 33 {
+			nombres = append(nombres, "connectivity-framework-t-license.bp")
+		}
+		nombres = append(nombres, "connectivity-soong-license.bp", "connectivity-license.txt")
+		for _, nombre := range nombres {
 			atribucion = append(atribucion, filepath.Join(*connDir, nombre))
 		}
 	}
@@ -371,7 +394,13 @@ func main() {
 		}
 	}
 	if *providerDir != "" {
-		for _, nombre := range []string{"mediaprovider-framework-license.bp", "mediaprovider-soong-license.bp", "mediaprovider-license.txt"} {
+		nombres := []string{"mediaprovider-framework-license.bp"}
+		if *apiNum == 33 {
+			nombres = append(nombres, "mediaprovider-soong-license.bp", "mediaprovider-license.txt")
+		} else {
+			nombres = append(nombres, "mediaprovider-root-Android.bp", "NOTICE-mediaprovider12")
+		}
+		for _, nombre := range nombres {
 			atribucion = append(atribucion, filepath.Join(*providerDir, nombre))
 		}
 	}
@@ -672,6 +701,31 @@ func avisoICU(api int) string {
 	return "NOTICE-icu"
 }
 
+func escribeProcedenciaModuloAndroid12(b *strings.Builder, api int, modulo, etiqueta, alcance string, omitidos []string) error {
+	fmt.Fprintf(b, "\n## Firmas opcionales de %s para API %d\n\n", etiqueta, api)
+	fmt.Fprintf(b, "%s El JAR conserva las declaraciones de licencia y el texto original asociado.\n\n", alcance)
+	fuentes, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-%s.fuentes", api, modulo))
+	if err != nil {
+		return err
+	}
+	hashes, err := aospFijado.ReadFile(fmt.Sprintf("aosp/%d-%s.sha256", api, modulo))
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(b, "```\n%s```\n\n", hashes)
+	for _, linea := range strings.Split(strings.TrimSpace(string(fuentes)), "\n") {
+		f := strings.Fields(linea)
+		if len(f) != 4 {
+			return fmt.Errorf("ruta de origen de %s no válida", etiqueta)
+		}
+		fmt.Fprintf(b, "- `%s`: https://android.googlesource.com/platform/%s/+/%s/%s\n", f[0], f[1], f[2], f[3])
+	}
+	for _, firma := range omitidos {
+		fmt.Fprintf(b, "- declaración no emitida por tipo anidado incierto: `%s`\n", firma)
+	}
+	return nil
+}
+
 func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos, attrs int, estilos []fuenteEstilo, icu, wifi bool, omitidosWiFi []string, conn bool, omitidosConn []string, media bool, omitidosMedia []string, provider bool, omitidosProvider []string, ike bool, omitidosIKE []string, appSearch bool, omitidosAppSearch []string, conscrypt bool, omitidosConscrypt []string, platformModules, nfcInherited, textInherited bool) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Procedencia del android-stub-%d.jar\n\n", api)
@@ -771,7 +825,12 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 		}
 	}
 
-	if conn {
+	if conn && api < 33 {
+		if err := escribeProcedenciaModuloAndroid12(&b, api, "connectivity", "Connectivity",
+			"Firmas públicas de framework-connectivity, sin Connectivity-T ni implementación de red.", omitidosConn); err != nil {
+			return err
+		}
+	} else if conn {
 		fmt.Fprint(&b, "\n## Firmas opcionales de Connectivity para API 33\n\n")
 		fmt.Fprint(&b, "API pública de framework-connectivity y framework-connectivity-t. El JAR conserva las dos declaraciones Android-Apache-2.0 y la licencia original indicada; no incluye implementación de red.\n\n")
 		fuentes, err := aospFijado.ReadFile("aosp/33-connectivity.fuentes")
@@ -817,7 +876,12 @@ func escribeProcedencia(ruta, tag string, api int, clases []*apiClase, recursos,
 			fmt.Fprintf(&b, "- declaración no emitida por tipo anidado incierto: `%s`\n", firma)
 		}
 	}
-	if provider {
+	if provider && api < 33 {
+		if err := escribeProcedenciaModuloAndroid12(&b, api, "mediaprovider", "MediaProvider",
+			"Firmas públicas de framework-mediaprovider, sin implementación ni servicios.", omitidosProvider); err != nil {
+			return err
+		}
+	} else if provider {
 		fmt.Fprint(&b, "\n## Firmas opcionales de MediaProvider para API 33\n\n")
 		fmt.Fprint(&b, "API pública de framework-mediaprovider. El JAR conserva la declaración Android-Apache-2.0 y la licencia original indicada; no incluye implementación ni servicios.\n\n")
 		fuentes, err := aospFijado.ReadFile("aosp/33-mediaprovider.fuentes")
