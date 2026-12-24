@@ -1,0 +1,22 @@
+package nativearm64
+import ("fmt";"os";"path/filepath";"testing";"strings")
+func TestL69ZlibTrace(t *testing.T){
+ dir:=os.Getenv("APKC_L69_PROFILES");if dir==""{t.Fatal("APKC_L69_PROFILES missing")}
+ consumer,e:=os.ReadFile(filepath.Join(dir,"libl69probe.so"));if e!=nil{t.Fatal(e)}
+ for _,profile:=range []string{"original","candidate","source-core"}{
+ raw,e:=os.ReadFile(filepath.Join(dir,profile+".zip"));if e!=nil{t.Fatal(e)}
+ p,e:=NewAndroidGuestSystemProfileFromArchive(raw);if e!=nil{t.Fatal(e)}
+ for _,q:=range []struct{name string;args []uint64}{
+ {"level0",[]uint64{0,0,4096}},{"level6",[]uint64{0,6,4096}},{"empty",[]uint64{0,0,0}},{"fixed",[]uint64{1,0,9}},{"dictionary",[]uint64{2,6,4096}},
+ }{t.Run(profile+"/"+q.name,func(t *testing.T){
+ guest,e:=NewGuest(26);if e!=nil{t.Fatal(e)}
+ if e=guest.SetAndroidSystemProfile(p);e!=nil{t.Fatal(e)}
+ fallback:=0
+ img,_,e:=guest.LoadLibraryWithResolver("libl69probe.so",consumer,func(n string)([]byte,error){fallback++;return nil,fmt.Errorf("unexpected APK dependency %s",n)});if e!=nil{t.Fatal(e)}
+ z,ok:=guest.LoadedImage("libz.so");if !ok||z.ExportedSymbols["uncompress"]==0||fallback!=0{t.Fatal("provider missing")}
+ run:=img.ExportedSymbols["l69_run"];read:=img.ExportedSymbols["l69_trace"];if run==0||read==0{t.Fatal("diagnostic exports missing")}
+ v,e:=guest.Call(run,q.args,nil);if e!=nil||v!=0{t.Fatalf("diagnostic run=%#x err=%v",v,e)}
+ fields:=[]string{};for i:=uint64(0);i<32;i++{v,e=guest.Call(read,[]uint64{i},nil);if e!=nil{t.Fatalf("field %d: %v",i,e)};fields=append(fields,fmt.Sprintf("%016x",v))}
+ t.Logf("TRACE %s %s %s",profile,q.name,strings.Join(fields," "))
+ })}}
+}

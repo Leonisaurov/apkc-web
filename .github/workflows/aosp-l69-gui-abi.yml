@@ -1,0 +1,132 @@
+name: AOSP L6.9 GUI historical toolchain ABI
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l69-gui-abi.yml','tools/aosp-runtime-l6-9/gui-abi.py','tools/aosp-runtime-l6-7/build_media_native.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  abi:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49076834871
+          github-token: ${{ github.token }}
+          path: previous
+      - uses: actions/download-artifact@v4
+        with:
+          name: hidl-gen-l67
+          run-id: 48943940368
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Acquire exact source inputs and identify historic Clang
+        run: |
+          set -euxo pipefail
+          T="$RUNNER_TEMP/l69gui"; mkdir -p "$T" evidence
+          export HIDL_GENERATED="$PWD/verified/generated"
+          echo "T=$T" >> "$GITHUB_ENV"; echo "B=$T/bionic" >> "$GITHUB_ENV"; echo "HIDL_GENERATED=$HIDL_GENERATED" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user libtinfo5 libncurses5
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/source.sha256" "$T/api26/build.prop" evidence/
+          readelf -p .comment "$T/api26/extracted/lib64/libgui.so" > evidence/sdk-compiler-comment.txt 2>&1 || true
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          echo "N=$T/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin" >> "$GITHUB_ENV"
+          for pair in 'frameworks/native frameworks-native' 'system/core system-core' 'bionic bionic' 'external/libcxx libcxx' 'system/libhidl libhidl' 'system/libhwbinder libhwbinder' 'hardware/libhardware libhardware' 'hardware/interfaces hardware-interfaces' 'build/soong soong'; do
+            read -r path name <<< "$pair"
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$path" "$T/$name"
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+          done
+          for name in frameworks-native libhidl libhwbinder libhardware hardware-interfaces; do
+           cmp "evidence/$name.commit" "previous/l6/$name/commit.txt"
+          done
+          cmp evidence/libcxx.commit previous/deps/libcxx/commit.txt
+          cmp evidence/bionic.commit previous/bionic-commit.txt
+          cmp evidence/system-core.commit previous/system-core.commit.txt
+          git -C "$T/bionic" apply "$GITHUB_WORKSPACE/previous/compiler-compat.patch"
+          cp "$T/soong/cc/config/"{global.go,arm64_device.go} evidence/
+          grep -n -E 'ClangDefaultVersion|clang-[0-9]+' "$T/soong/cc/config/global.go" | tee evidence/soong-clang.txt
+          (cd "$HIDL_GENERATED"; sha256sum -c ../generated.sha256) > evidence/hidl-hash-check.txt
+          mkdir -p "$T/root/system/bin" "$T/root/system/lib64" "$T/free-root/system/bin" "$T/free-root/system/lib64"
+          cp -L "$T/api26/extracted/lib64/"*.so "$T/root/system/lib64/"
+          debugfs -R "dump /bin/linker64 $T/root/system/bin/linker64" "$T/api26/system.raw.img" > evidence/linker.log 2>&1
+          if ! test -s "$T/root/system/bin/linker64"; then debugfs -R "dump /system/bin/linker64 $T/root/system/bin/linker64" "$T/api26/system.raw.img" >> evidence/linker.log 2>&1; fi
+          chmod +x "$T/root/system/bin/linker64"
+          cp previous/nativebridge-order/candidate-lib64/*.so "$T/free-root/system/lib64/"
+          for name in android.hidl.manager@1.0 android.hardware.media@1.0 android.hardware.graphics.bufferqueue@1.0; do
+           cp "previous/hidl-media/$name/$name.so" "$T/free-root/system/lib64/"
+          done
+          cp previous/linker64 "$T/free-root/system/bin/linker64"; chmod +x "$T/free-root/system/bin/linker64"
+          (cd "$T/free-root"; find system -type f -print0 | sort -z | xargs -0 sha256sum) > evidence/candidate-root.sha256
+      - name: Audit original ABI and downstream consumers before rebuild
+        run: |
+          python3 tools/aosp-runtime-l6-9/gui-abi.py "$T/api26/extracted/lib64/libgui.so" previous/bufferqueue-native/libgui/libgui.so "$T/api26/extracted/lib64" evidence/previous-abi.json
+      - name: Recover exact historical Soong compiler
+        run: |
+          set -euxo pipefail
+          version=$(python3 - "$T/soong/cc/config/global.go" <<'PY'
+          import sys,re
+          s=open(sys.argv[1]).read();m=re.search(r'return\s+"(clang-[0-9]+)"\s*,\s*nil',s)
+          assert m,s
+          print(m[1])
+          PY
+          )
+          printf '%s\n' "$version" > evidence/historical-clang-name.txt
+          repo=https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86
+          git ls-remote "$repo" 'refs/tags/android-8.0.0_r1*' | tee evidence/clang-tag.txt
+          commit=$(awk '$2=="refs/tags/android-8.0.0_r1^{}"{print $1}' evidence/clang-tag.txt)
+          if [ -z "$commit" ]; then commit=$(awk '$2=="refs/tags/android-8.0.0_r1"{print $1}' evidence/clang-tag.txt); fi
+          test -n "$commit"
+          mkdir -p "$T/old-clang"
+          if curl -fL --retry 1 --max-time 240 "$repo/+archive/$commit/$version.tar.gz" -o "$T/old-clang.tar.gz"; then
+           sha256sum "$T/old-clang.tar.gz" > evidence/old-clang-archive.sha
+           tar -xzf "$T/old-clang.tar.gz" -C "$T/old-clang"
+          else
+           git clone --depth 1 --filter=blob:none --sparse --branch android-8.0.0_r1 "$repo" "$T/prebuilt-clang"
+           git -C "$T/prebuilt-clang" sparse-checkout set "$version"
+           test "$(git -C "$T/prebuilt-clang" rev-parse HEAD)" = "$commit"
+           cp -a "$T/prebuilt-clang/$version/." "$T/old-clang/"
+          fi
+          "$T/old-clang/bin/clang" --version | tee evidence/old-clang-version.txt
+          sha256sum "$T/old-clang/bin/clang" >> evidence/old-clang-archive.sha
+      - name: Compare modern and historical compile variants with strict gate
+        run: |
+          set -u
+          export APKC_LIBGUI_ONLY=1
+          for mode in historical-no-inline-exact; do
+           export E="$PWD/evidence/$mode"; mkdir -p "$E"; cp -a previous/crt-l64 "$E/"
+           rm -f "$T/free-root/system/lib64/libgui.so"
+           unset APKC_GUI_CLANG APKC_GUI_NO_INLINE APKC_GUI_EXACT_EXPORTS
+           if [ "$mode" != modern ]; then export APKC_GUI_CLANG="$T/old-clang/bin/clang"; fi
+           if [ "$mode" = historical-no-inline-exact ]; then export APKC_GUI_NO_INLINE=1 APKC_GUI_EXACT_EXPORTS=1; fi
+           set +e
+           python3 tools/aosp-runtime-l6-7/build_media_native.py > "$E/build.log" 2>&1; rc=$?
+           set -e
+           echo "$rc" > "$E/build.exit"; cat "$E/build.log"
+           if [ -s "$E/bufferqueue-native/libgui/libgui.so" ]; then
+            python3 tools/aosp-runtime-l6-9/gui-abi.py "$T/api26/extracted/lib64/libgui.so" "$E/bufferqueue-native/libgui/libgui.so" "$T/api26/extracted/lib64" "$E/abi-detail.json"
+           fi
+          done
+          python3 - <<'PY'
+          import pathlib,json
+          out={}
+          for d in pathlib.Path('evidence').iterdir():
+           p=d/'bufferqueue-native/bufferqueue-functional.json'
+           if p.exists():out[d.name]=json.loads(p.read_text())
+          pathlib.Path('evidence/variants.json').write_text(json.dumps(out,indent=2))
+          assert any(x.get('abi_pass') and x.get('load')=='PASS' and x.get('local_queue')=='PASS' and json.loads((pathlib.Path('evidence')/n/'abi-detail.json').read_text())['strict_abi_pass'] for n,x in out.items()),'full ABI still open'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l69-gui-abi
+          path: evidence/

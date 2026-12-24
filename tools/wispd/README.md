@@ -1,0 +1,109 @@
+# wispd
+
+Relay WISP v1.2 propio, en Go, para la pestaña de apkc-studio. Vive en su propio
+módulo (`go.mod`, Go 1.24) para que `github.com/gorilla/websocket` **no entre**
+en el wasm de `apkc/`. Es la única dependencia externa; su licencia BSD-2-Clause
+está en `LICENSE-gorilla.txt`.
+
+## Arranque
+
+```sh
+cd tools/wispd
+/home/leonisauro/sdk/go1.24.0/bin/go build -o wispd .
+./wispd -addr :443 -cert /ruta/cert.pem -key /ruta/key.pem
+```
+
+Sin `-cert`/`-key` el servidor habla `ws://` (para pruebas locales). Hay dos
+paths **exactos**: `/wisp/` (siempre) y `/wisp-general/` (solo con
+`-destinos general`); cualquier otra ruta recibe 404. `-origenes` solo **añade**
+orígenes al primer path; el de producción ya está incluido. El segundo path
+exige su propia clave de consentimiento con `-origenes-generales`.
+
+El límite de memoria se fija dentro del proceso con `debug.SetMemoryLimit(512<<20)`
+en `main.go:14-18`. Es el único mecanismo: no hace falta exportar `GOMEMLIMIT`.
+`TestLimiteMemoriaActivo` comprueba que está activo.
+
+## Banderas
+
+| Bandera | Por defecto | Qué hace |
+| --- | --- | --- |
+| `-addr` | `127.0.0.1:8800` | dirección de escucha |
+| `-destinos` | `maven` | `maven` sirve solo `/wisp/`; `general` añade `/wisp-general/` |
+| `-origenes` | vacío | orígenes adicionales para `/wisp/`, separados por comas |
+| `-origenes-generales` | vacío | orígenes autorizados en `/wisp-general/`, separados por comas |
+| `-cert` / `-key` | vacíos | TLS; si faltan, sirve `ws://` |
+| `-credito` | `64` | paquetes del `CONTINUE` inicial (`streamID=0`) |
+| `-maxstreams` | `8` | flujos máximos por conexión |
+| `-dev` | falso | añade `http://127.0.0.1:8801`, `:8787` y `:8791` |
+
+La allowlist de `Origin` contiene **exactamente** `https://apkc-studio.surge.sh`
+en producción. El dominio del servidor (`wisp.dolci-vita.link`) no es un origen
+del navegador y no se incluye. Un `Origin` vacío, `null` o ajeno recibe 403.
+Es falsificable con `curl`, así que **no es autenticación**.
+
+Hay **dos niveles de acceso independientes**. `/wisp/` mantiene la política
+Maven: solo `repo1.maven.org:443` y `repo.maven.apache.org:443` por TCP.
+`/wisp-general/` solo existe con `-destinos general` y exige, además, un
+`Origin` de `-origenes-generales`: con `-destinos general` pero sin esa lista,
+el path general recibe 403 aunque el `Origin` valga para Maven. Tampoco se
+heredan los orígenes de producción ni los de `-dev`, y un `Origin` general no
+abre `/wisp/`. **No hay proxy abierto por defecto.**
+
+La allowlist de **destinos** (`destinos.go`) es la que impide el proxy abierto.
+En el nivel general admite cualquier nombre DNS bien formado (expresión literal
+en `destinos.go`, con al menos dos etiquetas, sin guiones en los extremos y
+hasta 253 caracteres **de host**, sin contar el puerto) por el puerto 443 y TCP,
+siempre que **todas** las IP resueltas sean globalmente enrutables. Se mide el
+criterio «no enrutable globalmente», no «público»: se deniegan literales IP,
+loopback (`127/8`, `::1`), privadas (`10/8`, `172.16/12`, `192.168/16`,
+`fc00::/7`), link-local (`169.254/16`, `fe80::/10`), multicast, la dirección no
+especificada y los bloques `100.64.0.0/10`, `192.0.0.0/24`, `192.0.2.0/24`,
+`198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `240.0.0.0/4` y
+`2001:db8::/32`. `localhost` (con o sin punto final) no pasa la expresión; los
+nombres totalmente cualificados como `example.com.` **sí se normalizan**
+quitando el punto final, igual que en la política Maven, antes de validarlos.
+Los CONNECT denegados reciben `CLOSE 0x41` (datos inválidos/reservados) o `0x48`
+(destino bloqueado, p. ej. UDP o un host ajeno a Maven).
+
+## Cotas y crédito
+
+Trama máxima de lectura 1 MiB + 5 bytes; cola de 64 paquetes de 16 KiB por flujo
+(1 MiB) y 1024 paquetes globales (16 MiB), con contrapresión en el socket;
+8 flujos por conexión y 16 conexiones (el exceso recibe `CLOSE 0x49`);
+dial de 5 s que termina en `CLOSE 0x43` (o `0x42`/`0x44` según el error);
+inactividad de 120 s con ping de 30 s. TCP y UDP (datagramas de hasta 8 KiB)
+están soportados.
+
+El `CONTINUE` inicial (`streamID=0`, `-credito`) da crédito al cliente para
+enviar DATA; el relay lo renueva antes de que se agote, siempre con valor >0,
+porque `apkc/wisp.go:894-916` bloquea el `Write` del cliente en crédito 0. En la
+otra dirección, un `CONTINUE` del cliente limita los DATA que el relay le envía;
+hasta que llega el primero no hay tope, por compatibilidad con los clientes
+Wisp v1 de este repo, que no lo envían. En UDP no hay contabilidad de crédito.
+
+## Motivos de cierre
+
+Tabla verificada el 2026-11-25 en la spec v1.2:
+https://github.com/MercuryWorkshop/wisp-protocol/blob/v1/protocol.md
+(la propia página la identifica como «Version 1.2» y la licencia es CC-BY-4.0 de
+ading2210). Se usa `0x01` sin especificar, `0x02` voluntario, `0x03` error de
+red, `0x41` información inválida/dirección reservada, `0x42` host inalcanzable,
+`0x43` tiempo de espera, `0x44` conexión rechazada, `0x47` transferencia TCP
+agotada, `0x48` destino bloqueado por el proxy y `0x49` conexión limitada.
+
+## Alcance de esta fase
+
+El relay queda listo y fail-closed: no se ha desplegado ni medido nada. El
+núcleo `apkc/depswisp.go` sigue pidiendo `/wisp/` por comparación exacta, así
+que la pestaña todavía no puede usar `/wisp-general/`; habilitar al cliente y
+su consentimiento explícito es trabajo posterior. Tampoco se ha medido
+`example.com`: esa comprobación y el arranque con `-destinos general` quedan
+pendientes.
+
+## Pruebas
+
+```sh
+GOTMPDIR=$HOME/.cache/apkc-web/wispd/gotmp go test ./...
+go vet ./...
+gofmt -l .
+```

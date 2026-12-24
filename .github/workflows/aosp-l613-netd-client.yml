@@ -1,0 +1,199 @@
+name: AOSP L6.13 exact dynamic netd client source reconstruction
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l613-netd-client.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  netd-client:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l613-integrated59-payload
+          run-id: 49181722538
+          github-token: ${{ github.token }}
+          path: profile
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49084253372
+          github-token: ${{ github.token }}
+          path: crt
+      - name: Acquire exact reference and pinned sources
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence
+          T="$RUNNER_TEMP/netd"; mkdir -p "$T"
+          echo "T=$T" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user e2fsprogs android-sdk-libsparse-utils
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/source.sha256" evidence/
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          for pair in 'system/netd netd 547a49f6f911d3ca486e66e8b89c52165050c5da' 'system/core system-core f6a78079a81a177a3edebc9980829cbf39bf6655' 'bionic bionic f711b078b9656f7dbb52a046a7f992a450e8fa13' 'external/libcxx libcxx d2ee63bf5067ac6deb314d0de69fa63d38796161'; do
+            read -r uri name sha <<< "$pair"
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$uri" "$T/$name"
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+            grep -qx "$sha" "evidence/$name.commit"
+          done
+          python3 - "$T/bionic/libc/include/malloc.h" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path(sys.argv[1]);s=p.read_text();a='#error "We should enable alloc_size for clang."'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          PY
+          git -C "$T/bionic" diff -- libc/include/malloc.h > evidence/compiler-compat.patch
+          (cd profile; sha256sum -c SHA256SUMS)
+          cp "$T/netd/client/Android.bp" "$T/netd/NOTICE" evidence/
+          cp "$T/bionic/libc/bionic/NetdClient.cpp" evidence/bionic-netd-loader.cpp
+      - name: Build the authentic module with exact ELF gate
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import pathlib,hashlib,json,os,re,subprocess,shlex
+          T=pathlib.Path(os.environ['T']); E=pathlib.Path('evidence').resolve(); root=T/'netd'
+          A=T/'api26/extracted/lib64'; F=pathlib.Path('profile/system/lib64').resolve()
+          C=pathlib.Path('crt/crt-l64').resolve()
+          N=T/'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin'; cc=str(N/'aarch64-linux-android26-clang++')
+          sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          bp=(root/'client/Android.bp').read_text()
+          assert 'name: "libnetd_client"' in bp
+          src=re.findall(r'"([^"]+\.cpp)"',re.search(r'srcs:\s*\[(.*?)\]',bp,re.S).group(1))
+          assert src==['FwmarkClient.cpp','NetdClient.cpp']
+          assert sha(A/'libnetd_client.so')=='8706ed0fe0910e89d50621df15fed0ba6a36506840eaa562d74fb71da30b5beb'
+          def elf(p):
+              s=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','-VW',str(p)],text=True)
+              syms={}
+              for line in s.splitlines():
+                  m=re.match(r'^\s*\d+:\s+[0-9a-fA-F]+\s+(\d+)\s+(\S+)\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)',line)
+                  if not m:continue
+                  size,kind,bind,vis,ndx,n=m.groups()
+                  if ndx!='UND' and n not in {'__bss_start','_edata','_end'}:syms[n]=[kind,bind,vis,int(size) if kind=='OBJECT' else None]
+              return s,syms,re.findall(r'\(NEEDED\).*?\[(.*?)\]',s)
+          a,oa,od=elf(A/'libnetd_client.so');(E/'original.elf.txt').write_text(a)
+          assert len(oa)==19 and od==['libcutils.so','libc++.so','libdl.so','libc.so','libm.so']
+          pm=json.loads(pathlib.Path('profile/provenance/profile-manifest.json').read_text())
+          closure={}
+          def visit(n):
+              if n in closure:return
+              p=F/n;assert p.is_file() and sha(p)==pm['libraries'][n]['sha256']
+              d=elf(p)[2];assert d==pm['libraries'][n]['needed']
+              closure[n]={'sha256':sha(p),'needed':d}
+              for x in d:visit(x)
+          for n in od:visit(n)
+          (E/'source-closure.json').write_text(json.dumps(closure,indent=2))
+          exp=E/'sdk-exports.map';exp.write_text('{ global:\n'+''.join('  "'+n+'";\n' for n in sorted(oa))+' local: *;\n};\n')
+          B=T/'bionic';core=T/'system-core'
+          inc=[root/'client',root/'include',B/'libc/dns/include',T/'libcxx/include',core/'include',core/'libcutils/include',core/'liblog/include',
+               B/'libc',B/'libc/include',B/'libc/arch-arm64/include',B/'libc/kernel/uapi',B/'libc/kernel/uapi/asm-arm64',B/'libc/kernel/android/uapi']
+          flags=['-std=gnu++14','-O2','-fPIC','-fno-inline-functions','-nostdinc++','-fno-rtti','-fno-exceptions','-mno-outline-atomics','-U__ANDROID_API__','-D__ANDROID_API__=10000','-DANDROID','-include','atomic','-include','memory','-Wno-error']+['-I'+str(p) for p in inc]
+          r={'source_commit':'547a49f6f911d3ca486e66e8b89c52165050c5da','objects':[],'sources':src,'sdk_needed':od,'abi':'NOT_TESTED','functional':'NOT_TESTED','fwmarkd_server':'NOT_TESTED'}
+          def save():(E/'build-result.json').write_text(json.dumps(r,indent=2))
+          def run(cmd,name):
+              cmd=list(map(str,cmd));p=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              (E/name).write_text(shlex.join(cmd)+'\n'+p.stdout);return p.returncode
+          save()
+          for i,n in enumerate(src):
+              f=root/'client'/n;o=E/('%02d.o'%i)
+              r['objects'].append({'source':n,'sha256':sha(f),'object':str(o),'exit':run([cc,*flags,'-c',f,'-o',o],'%02d.compile.log'%i)});save()
+          assert all(x['exit']==0 for x in r['objects'])
+          out=E/'libnetd_client.so'
+          builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
+          r['link']=run([cc,'-shared','-nostdlib','-Wl,-soname,libnetd_client.so,--no-undefined,-z,relro,-z,now,-z,noexecstack',
+              '-Wl,--version-script='+str(exp)+',--no-undefined-version',C/'crtbegin_so.c.o',C/'crtbrand.S.o',*[x['object'] for x in r['objects']],builtins,
+              '-Wl,--exclude-libs,'+builtins.name,'-Wl,--no-as-needed',*[F/n for n in od],'-Wl,-rpath-link,'+str(F),C/'crtend_so.S.o','-o',out],'link.log')
+          save();assert r['link']==0
+          b,ca,cd=elf(out);(E/'candidate.elf.txt').write_text(b)
+          r.update(sha256=sha(out),sdk_exports=len(oa),candidate_exports=len(ca),missing=sorted(oa.keys()-ca.keys()),extra=sorted(ca.keys()-oa.keys()),candidate_needed=cd,
+              changed_definitions={n:[oa[n],ca[n]] for n in oa.keys()&ca.keys() if oa[n]!=ca[n]})
+          r['abi']='PASS' if oa==ca and od==cd and 'AArch64' in b else 'FAIL';save();assert r['abi']=='PASS'
+          PY
+      - name: Compare real local netd client behavior without claiming fwmarkd server
+        run: |
+          set -euxo pipefail
+          cat > evidence/netd-probe.c <<'C'
+          #define _GNU_SOURCE
+          #include <dlfcn.h>
+          #include <errno.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <sys/socket.h>
+          #include <unistd.h>
+          #define REQUIRE(c) do {if(!(c)){fprintf(stderr,"FAIL line=%d: %s errno=%d\n",__LINE__,#c,errno);return 1;}}while(0)
+          #define LOAD(t,n) t n=(t)dlsym(h,#n); REQUIRE(n && dladdr((void*)n,&di) && !strcmp(di.dli_fname,argv[1]))
+          typedef unsigned(*getprocess_t)(void);
+          typedef int(*setid_t)(unsigned);
+          typedef int(*getsocket_t)(unsigned*,int);
+          typedef int(*setsocket_t)(unsigned,int);
+          typedef int(*protect_t)(int);
+          typedef int(*socket_t)(int,int,int);
+          typedef void(*init_socket_t)(socket_t*);
+          typedef unsigned(*resolver_t)(unsigned);
+          typedef void(*init_resolver_t)(resolver_t*);
+          int main(int argc,char**argv){
+            REQUIRE(argc==2);
+            void*h=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);if(!h){fprintf(stderr,"%s\n",dlerror());return 2;}
+            Dl_info di;
+            LOAD(getprocess_t,getNetworkForProcess); LOAD(setid_t,setNetworkForProcess); LOAD(setid_t,setNetworkForResolv);
+            LOAD(getsocket_t,getNetworkForSocket); LOAD(setsocket_t,setNetworkForSocket); LOAD(protect_t,protectFromVpn);
+            LOAD(init_resolver_t,netdClientInitNetIdForResolv); LOAD(init_socket_t,netdClientInitSocket);
+            fprintf(stderr,"provider=%s\n",di.dli_fname);
+            REQUIRE(getNetworkForProcess()==0 && setNetworkForProcess(0)==0 && setNetworkForResolv(0)==0);
+            resolver_t resolver=NULL;netdClientInitNetIdForResolv(&resolver);
+            REQUIRE(resolver && resolver(0)==0 && resolver(42)==42);puts("process-reset=PASS resolver=0,42");
+            unsigned id=123;
+            REQUIRE(getNetworkForSocket(&id,-1)==-EBADF && getNetworkForSocket(NULL,0)==-EBADF && setNetworkForSocket(0,-1)==-EBADF && protectFromVpn(-1)==-EBADF);
+            puts("invalid-fd=EBADF");
+            int sv[2];REQUIRE(socketpair(AF_UNIX,SOCK_STREAM,0,sv)==0);
+            REQUIRE(getNetworkForSocket(&id,sv[0])==0 && id==0);
+            REQUIRE(write(sv[0],"x",1)==1);char c=0;REQUIRE(read(sv[1],&c,1)==1 && c=='x');
+            close(sv[0]);close(sv[1]);puts("kernel-socket-mark=0 unix-data=PASS");
+            /* The genuine startup hook is already active when libc finds this DSO.
+               Do not overwrite its saved libcSocket with the hooked public socket,
+               which could recurse. Verify the normal public AF_UNIX path. */
+            int fd=socket(AF_UNIX,SOCK_STREAM,0);REQUIRE(fd>=0);close(fd);
+            puts("libc-unix-socket=PASS");
+            REQUIRE(dlclose(h)==0);puts("NETD_CLIENT_LOCAL_PASS");return 0;
+          }
+          C
+          CC="$T/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          "$CC" evidence/netd-probe.c -ldl -o evidence/netd-probe
+          A="$T/api26/extracted/lib64"
+          mkdir -p "$T/original/system/bin" "$T/original/system/lib64" "$T/candidate/system/bin" "$T/candidate/system/lib64"
+          cp -L "$A/"*.so "$T/original/system/lib64/"
+          debugfs -R "dump /bin/linker64 $T/original/system/bin/linker64" "$T/api26/system.raw.img" > evidence/sdk-linker.log 2>&1
+          if ! test -s "$T/original/system/bin/linker64"; then debugfs -R "dump /system/bin/linker64 $T/original/system/bin/linker64" "$T/api26/system.raw.img" >> evidence/sdk-linker.log 2>&1; fi
+          chmod 755 "$T/original/system/bin/linker64"
+          cp profile/system/lib64/*.so "$T/candidate/system/lib64/"
+          cp profile/system/bin/linker64 "$T/candidate/system/bin/"
+          cp evidence/libnetd_client.so "$T/candidate/system/lib64/"
+          for mode in original candidate; do
+            R="$T/$mode"; L="$R/system/lib64"
+            set +e
+            timeout 60 qemu-aarch64 -strace -L "$R" -E LD_LIBRARY_PATH="$L" evidence/netd-probe "$L/libnetd_client.so" > "evidence/$mode.stdout" 2> "evidence/$mode.stderr"
+            echo $? > "evidence/$mode.exit"
+            set -e
+          done
+          python3 - <<'PY'
+          import json,os,pathlib
+          e=pathlib.Path('evidence');t=pathlib.Path(os.environ['T']);r=json.loads((e/'build-result.json').read_text())
+          r['exits']={m:int((e/(m+'.exit')).read_text()) for m in ('original','candidate')}
+          r['providers_verified']=all('provider='+str(t/m/'system/lib64/libnetd_client.so') in (e/(m+'.stderr')).read_text() for m in r['exits'])
+          r['functional']='PASS' if r['exits']=={'original':0,'candidate':0} and (e/'original.stdout').read_bytes()==(e/'candidate.stdout').read_bytes() and 'NETD_CLIENT_LOCAL_PASS' in (e/'candidate.stdout').read_text() and r['providers_verified'] and str(t/'original') not in (e/'candidate.stderr').read_text() else 'FAIL'
+          (e/'build-result.json').write_text(json.dumps(r,indent=2));print((e/'original.stdout').read_text());print((e/'candidate.stdout').read_text());assert r['functional']=='PASS' and r['abi']=='PASS'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l613-netd-client-build
+          path: evidence/

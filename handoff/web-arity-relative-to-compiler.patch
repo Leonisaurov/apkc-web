@@ -1,0 +1,3870 @@
+diff --git a/apkc/java_anotacion_semantica.go b/apkc/java_anotacion_semantica.go
+index 6a5b502..26c2150 100644
+--- a/apkc/java_anotacion_semantica.go
++++ b/apkc/java_anotacion_semantica.go
+@@ -8,29 +8,6 @@ import (
+ 
+ const descriptorTarget = "Ljava/lang/annotation/Target;"
+ const descriptorElementType = "Ljava/lang/annotation/ElementType;"
+-const descriptorRetention = "Ljava/lang/annotation/Retention;"
+-const descriptorRetentionPolicy = "Ljava/lang/annotation/RetentionPolicy;"
+-
+-type retencionAnotacion uint8
+-
+-const (
+-	retencionClass retencionAnotacion = iota // JLS default when @Retention absent
+-	retencionSource
+-	retencionRuntime
+-)
+-
+-func politicaRetencion(nombre string) (retencionAnotacion, error) {
+-	switch nombre {
+-	case "CLASS":
+-		return retencionClass, nil
+-	case "SOURCE":
+-		return retencionSource, nil
+-	case "RUNTIME":
+-		return retencionRuntime, nil
+-	default:
+-		return retencionClass, fmt.Errorf("@Retention inválida: %s", nombre)
+-	}
+-}
+ 
+ type elementoAnotacionJava struct {
+ 	desc    string
+@@ -38,11 +15,9 @@ type elementoAnotacionJava struct {
+ }
+ 
+ type esquemaAnotacionJava struct {
+-	elementos      map[string]elementoAnotacionJava
+-	tieneTarget    bool
+-	targets        map[string]bool
+-	retencion      retencionAnotacion
+-	tieneRetention bool
++	elementos   map[string]elementoAnotacionJava
++	tieneTarget bool
++	targets     map[string]bool
+ }
+ 
+ // El descriptor y los defaults provienen de la declaración de fuente o del
+@@ -83,28 +58,6 @@ func (ctx *contextoJava) esquemaAnotacion(desc string) (esquemaAnotacionJava, er
+ 				if err != nil {
+ 					return err
+ 				}
+-				if d == descriptorRetention {
+-					if s.tieneRetention || len(an.elementos) != 1 || an.elementos[0].nombre != "value" {
+-						return fmt.Errorf("@Retention inválida")
+-					}
+-					v := an.elementos[0].valor
+-					if v.kind != 'e' {
+-						return fmt.Errorf("@Retention requiere RetentionPolicy")
+-					}
+-					t, err := ctx.descriptorDe(v.texto)
+-					if err != nil {
+-						return err
+-					}
+-					if t != descriptorRetentionPolicy {
+-						return fmt.Errorf("@Retention requiere RetentionPolicy")
+-					}
+-					s.retencion, err = politicaRetencion(v.nombre)
+-					if err != nil {
+-						return err
+-					}
+-					s.tieneRetention = true
+-					continue
+-				}
+ 				if d != descriptorTarget {
+ 					continue
+ 				}
+@@ -151,21 +104,6 @@ func (ctx *contextoJava) esquemaAnotacion(desc string) (esquemaAnotacionJava, er
+ 		}
+ 	}
+ 	for _, an := range append(append([]anotacion{}, cf.Anotaciones...), cf.AnotacionesInvisibles...) {
+-		if an.tipo == descriptorRetention {
+-			if s.tieneRetention || len(an.elementos) != 1 || an.elementos[0].nombre != "value" {
+-				return s, fmt.Errorf("@Retention de ClassFile inválida")
+-			}
+-			v := an.elementos[0].valor
+-			if v.clase != valueEnum || v.duenio != descriptorRetentionPolicy {
+-				return s, fmt.Errorf("@Retention de ClassFile inválida")
+-			}
+-			s.retencion, err = politicaRetencion(v.nombre)
+-			if err != nil {
+-				return s, err
+-			}
+-			s.tieneRetention = true
+-			continue
+-		}
+ 		if an.tipo != descriptorTarget {
+ 			continue
+ 		}
+@@ -296,7 +234,11 @@ func (ctx *contextoJava) valorAnotacionTipado(v anotValorJ, d string) (anotValor
+ 	return invalido()
+ }
+ 
+-func (e *emisor) compruebaAnotacionConEsquema(an anotacionJ, target string, s esquemaAnotacionJava) ([]anotElemJ, error) {
++func (e *emisor) compruebaAnotacion(an anotacionJ, desc, target string) ([]anotElemJ, error) {
++	s, err := e.ctx.esquemaAnotacion(desc)
++	if err != nil {
++		return nil, err
++	}
+ 	if !s.permite(target) {
+ 		return nil, fmt.Errorf("@%s no se puede aplicar a %s", an.nombre, target)
+ 	}
+diff --git a/apkc/java_constructores.go b/apkc/java_constructores.go
+index cb86fa8..e5bc025 100644
+--- a/apkc/java_constructores.go
++++ b/apkc/java_constructores.go
+@@ -35,9 +35,6 @@ func (e *emisor) invocaSuperImplicito(interno string) error {
+ 	if err != nil {
+ 		return err
+ 	}
+-	if err := e.compruebaExcepcionesInvocacion(jllamada{nombre: "<init>"}, interno, c, nil, nil); err != nil {
+-		return err
+-	}
+ 	n, err := e.argumentosDeLlamada(nil, c)
+ 	if err != nil {
+ 		return err
+@@ -233,9 +230,6 @@ func (e *emisor) delegaConstructor(interno string, l jllamada, super bool) (stri
+ 	if err != nil {
+ 		return "", err
+ 	}
+-	if err := e.compruebaExcepcionesInvocacion(l, interno, c, nil, nil); err != nil {
+-		return "", err
+-	}
+ 	e.cargaDe(0, "L")
+ 	n, err := e.argumentosDeLlamada(l.args, c)
+ 	if err != nil {
+diff --git a/apkc/java_excepciones_fuente.go b/apkc/java_excepciones_fuente.go
+deleted file mode 100644
+index 933268d..0000000
+--- a/apkc/java_excepciones_fuente.go
++++ /dev/null
+@@ -1,249 +0,0 @@
+-package main
+-
+-import (
+-	"fmt"
+-	"strings"
+-)
+-
+-// Source checked-exception scopes are independent from the lowered Code
+-// exception table. Only an enclosing lexical catch or the current source
+-// declaration can discharge a checked exception; finally handlers and
+-// synthetic bytecode catches must not accidentally discharge it.
+-type excepcionesFuente struct {
+-	declaradas     []string
+-	capturas       [][]string
+-	contextoMedido bool
+-}
+-
+-func (e *emisor) iniciaExcepcionesFuente(m *jmetodo) error {
+-	e.checked = excepcionesFuente{contextoMedido: true}
+-	if m == nil {
+-		return nil
+-	}
+-	// Generic source method bodies currently have their own explicit gate.
+-	for _, t := range m.lanza {
+-		d, err := e.ctx.descriptorDe(t)
+-		if err != nil {
+-			return err
+-		}
+-		if !e.ctx.asignableEstricto(d, "Ljava/lang/Throwable;") {
+-			return fmt.Errorf("linea %d: tipo throws %s no acredita Throwable", m.linea, t)
+-		}
+-		e.checked.declaradas = append(e.checked.declaradas, d)
+-	}
+-	return nil
+-}
+-
+-func (e *emisor) compruebaExcepcionFuente(d string, linea int) error {
+-	// throw null is specified to throw NullPointerException (unchecked).
+-	if d == tipoNulo {
+-		return nil
+-	}
+-	if !e.ctx.asignableEstricto(d, "Ljava/lang/Throwable;") {
+-		return fmt.Errorf("linea %d: excepción %s no acredita Throwable", linea, d)
+-	}
+-	if e.ctx.asignableEstricto(d, "Ljava/lang/RuntimeException;") || e.ctx.asignableEstricto(d, "Ljava/lang/Error;") {
+-		return nil
+-	}
+-	for _, c := range e.checked.capturas {
+-		for _, t := range c {
+-			if e.ctx.asignableEstricto(d, t) {
+-				return nil
+-			}
+-		}
+-	}
+-	for _, t := range e.checked.declaradas {
+-		if e.ctx.asignableEstricto(d, t) {
+-			return nil
+-		}
+-	}
+-	if !e.checked.contextoMedido {
+-		return fmt.Errorf("linea %d: excepción comprobada %s en contexto sintético no medido", linea, d)
+-	}
+-	return fmt.Errorf("linea %d: excepción comprobada %s debe capturarse o declararse", linea, d)
+-}
+-
+-// Read the exact selected declaration, not the receiver's erased method
+-// name nor the emitted invocation owner (bridges/super can differ).
+-func (ctx *contextoJava) metadataExcepciones(c candidato, nombre string) ([]string, string, error) {
+-	if c.decl != nil {
+-		if len(c.decl.lanza) == 0 {
+-			return nil, "", nil
+-		}
+-		propia, ok := ctx.clasePropia(c.dueño)
+-		if !ok {
+-			return nil, "", fmt.Errorf("declaración throws sin clase")
+-		}
+-		var ds []string
+-		var sig string
+-		err := ctx.enAlcanceDe(propia, func() error {
+-			for _, t := range c.decl.lanza {
+-				d, err := ctx.descriptorDe(t)
+-				if err != nil {
+-					return err
+-				}
+-				ds = append(ds, d)
+-			}
+-			if len(c.decl.firmaThrows) == 0 {
+-				return nil
+-			}
+-			f, err := ctx.firmaDeMetodo(*c.decl)
+-			sig = f
+-			return err
+-		})
+-		return ds, sig, err
+-	}
+-	if _, ok := ctx.clasePropia(c.dueño); ok {
+-		// An implicit source constructor has no throws clause; its actual
+-		// implicit super invocation is verified in its own source context.
+-		if nombre == "<init>" {
+-			return nil, "", nil
+-		}
+-		return nil, "", fmt.Errorf("declaración de método propio sin metadata de excepciones")
+-	}
+-	cf, err := ctx.busc.claseDelJar(c.dueño)
+-	if err != nil {
+-		return nil, "", err
+-	}
+-	for _, m := range cf.Methods {
+-		if m.Name == nombre && m.Desc == c.desc {
+-			return append([]string(nil), m.Thrown...), m.Signature, nil
+-		}
+-	}
+-	return nil, "", fmt.Errorf("declaración %s.%s%s sin metadata de excepciones", c.dueño, nombre, c.desc)
+-}
+-
+-func variablesThrowsFirma(f string) ([]string, error) {
+-	i := strings.IndexByte(f, ')')
+-	if i < 0 {
+-		return nil, nil
+-	}
+-	fin, ok := saltaFirmaTipo(f, i+1)
+-	if !ok {
+-		return nil, fmt.Errorf("Signature de retorno no medida para throws")
+-	}
+-	var out []string
+-	for fin < len(f) {
+-		if f[fin] != '^' {
+-			return nil, fmt.Errorf("Signature throws inválida")
+-		}
+-		fin++
+-		k, ok := saltaFirmaTipo(f, fin)
+-		if !ok || k <= fin {
+-			return nil, fmt.Errorf("tipo Signature throws inválido")
+-		}
+-		if f[fin] == 'T' {
+-			out = append(out, f[fin+1:k-1])
+-		} else if f[fin] != 'L' {
+-			return nil, fmt.Errorf("tipo Signature throws no medido")
+-		}
+-		fin = k
+-	}
+-	return out, nil
+-}
+-
+-func (e *emisor) compruebaExcepcionesInvocacion(l jllamada, receptor string, cand candidato, g, dest *tipoArgumento) error {
+-	ds, f, err := e.ctx.metadataExcepciones(cand, l.nombre)
+-	if err != nil {
+-		return fmt.Errorf("linea %d: %w", l.donde.linea, err)
+-	}
+-	if len(ds) == 0 && !strings.Contains(f, "^") {
+-		return nil
+-	}
+-	// Declaration's erased Exceptions attribute remains authoritative for
+-	// concrete throws; only a proved type-variable substitution may replace
+-	// one corresponding erased entry.
+-	if strings.Contains(f, "^T") {
+-		names, err := variablesThrowsFirma(f)
+-		if err != nil {
+-			return err
+-		}
+-		vars := map[string]string{}
+-		if cand.acceso&accStatic == 0 {
+-			m, ok, er := e.ctx.variablesVuelta(receptor, cand.dueño, g)
+-			if er != nil {
+-				return er
+-			}
+-			if ok {
+-				vars = m
+-			}
+-		}
+-		formales := parametrosDeTipoDeFirma(f)
+-		for _, n := range formales {
+-			delete(vars, n)
+-		}
+-		if err := e.asignaTiposExplicitosMetodo(l, f, vars); err != nil {
+-			return err
+-		}
+-		inf, err := e.infiereMetodoAnidadoConDestino(f, l.args, cand, vars, dest)
+-		if err != nil {
+-			return err
+-		}
+-		vars = inf.tipos
+-		usadas := make([]bool, len(ds))
+-		for _, n := range names {
+-			// Initially this slice supports a method variable whose first bound
+-			// is a concrete exception class. A class variable or dependent bound
+-			// requires a separate erasure proof, not a guessed descriptor.
+-			limites, ok := firmasCotasAnidadas(f, n, map[string]string{})
+-			if !ok || len(limites) == 0 || !strings.HasPrefix(limites[0], "L") || strings.Contains(limites[0], "<") {
+-				return fmt.Errorf("linea %d: borrado de throws genérico %s no medido", l.donde.linea, n)
+-			}
+-			idx := -1
+-			for i, d := range ds {
+-				if !usadas[i] && d == limites[0] {
+-					idx = i
+-					break
+-				}
+-			}
+-			if idx < 0 {
+-				return fmt.Errorf("linea %d: throws genérico %s no coincide con Exceptions", l.donde.linea, n)
+-			}
+-			d := vars[n]
+-			// JLS 18.4 throws-alpha default, but only when the variable is not
+-			// constrained by arguments or return and every bound is the measured
+-			// Throwable/Exception/Object family.
+-			if d == "" {
+-				corte, inicio := strings.IndexByte(f, '^'), strings.IndexByte(f, '(')
+-				libre := inicio >= 0 && corte >= inicio && !strings.Contains(f[inicio:corte], "T"+n+";")
+-				if libre {
+-					for _, b := range limites {
+-						if b != "Ljava/lang/Throwable;" && b != "Ljava/lang/Exception;" && b != "Ljava/lang/Object;" {
+-							libre = false
+-						}
+-					}
+-				}
+-				if libre {
+-					d = "Ljava/lang/RuntimeException;"
+-				}
+-			}
+-			if d == "" || !strings.HasPrefix(d, "L") || strings.Contains(d, "<") || !e.ctx.asignableEstricto(d, limites[0]) {
+-				return fmt.Errorf("linea %d: tipo de throws genérico %s no probado", l.donde.linea, n)
+-			}
+-			usadas[idx] = true
+-			ds[idx] = d
+-		}
+-	}
+-	for _, d := range ds {
+-		if err := e.compruebaExcepcionFuente(d, l.donde.linea); err != nil {
+-			return err
+-		}
+-	}
+-	return nil
+-}
+-
+-func (e *emisor) emiteTryComprobado(cuerpo jstmt, tipos []string) error {
+-	n := len(e.checked.capturas)
+-	e.checked.capturas = append(e.checked.capturas, tipos)
+-	defer func() { e.checked.capturas = e.checked.capturas[:n] }()
+-	return e.stm(cuerpo)
+-}
+-func (e *emisor) emiteFinallyComprobado(c *pendienteTry) error {
+-	prev := e.checked.capturas
+-	if c.checkedDepth > len(prev) {
+-		return fmt.Errorf("ámbito léxico de finally no acreditado")
+-	}
+-	e.checked.capturas = prev[:c.checkedDepth]
+-	defer func() { e.checked.capturas = prev }()
+-	return e.stm(c.bloque)
+-}
+diff --git a/apkc/java_excepciones_fuente_paridad_test.go b/apkc/java_excepciones_fuente_paridad_test.go
+deleted file mode 100644
+index 3549314..0000000
+--- a/apkc/java_excepciones_fuente_paridad_test.go
++++ /dev/null
+@@ -1,240 +0,0 @@
+-//go:build !js
+-
+-package main
+-
+-import (
+-	"archive/zip"
+-	"fmt"
+-	"os"
+-	"os/exec"
+-	"path/filepath"
+-	"reflect"
+-	"strings"
+-	"testing"
+-)
+-
+-func jarExcepcionesFuenteMedidas(t *testing.T, javac string) (string, string) {
+-	t.Helper()
+-	root := t.TempDir()
+-	lib := filepath.Join(root, "lib")
+-	if err := os.MkdirAll(lib, 0755); err != nil {
+-		t.Fatal(err)
+-	}
+-	fuentes := map[string]string{
+-		"Lib":      `package p; public class Lib {public Lib() throws java.io.IOException {} public static void read() throws java.io.IOException {} public static void unchecked() throws RuntimeException {} public static void fatal() throws Error {} public static <X extends Throwable> String get(Producer<? extends X> p) throws X {return null;} public static <X extends Exception> void sneaky() throws X {}}`,
+-		"Producer": `package p; public interface Producer<T> {T get();}`,
+-		"Res":      `package p; public class Res implements AutoCloseable {public void close() throws java.io.IOException {}}`,
+-	}
+-	args := []string{"--release", "8", "-d", lib}
+-	for n, s := range fuentes {
+-		p := filepath.Join(root, n+".java")
+-		if err := os.WriteFile(p, []byte(s), 0644); err != nil {
+-			t.Fatal(err)
+-		}
+-		args = append(args, p)
+-	}
+-	if b, err := exec.Command(javac, args...).CombinedOutput(); err != nil {
+-		t.Fatalf("javac fixture: %v %s", err, b)
+-	}
+-	jar := filepath.Join(root, "exceptions.jar")
+-	f, err := os.Create(jar)
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	z := zip.NewWriter(f)
+-	agregar := func(n string, b []byte) {
+-		w, err := z.Create(n + ".class")
+-		if err != nil {
+-			t.Fatal(err)
+-		}
+-		if _, err = w.Write(b); err != nil {
+-			t.Fatal(err)
+-		}
+-	}
+-	for n, s := range map[string]string{"java/lang/Throwable": "java/lang/Object", "java/lang/Exception": "java/lang/Throwable", "java/io/IOException": "java/lang/Exception", "java/lang/RuntimeException": "java/lang/Exception", "java/lang/Error": "java/lang/Throwable"} {
+-		agregar(n, (classFixture{name: n, super: s, access: accPublic | accSuper}).bytes())
+-	}
+-	agregar("java/lang/AutoCloseable", (classFixture{name: "java/lang/AutoCloseable", super: "java/lang/Object", access: accPublic | accInterface | accAbstract, methods: []memberFixture{{name: "close", descriptor: "()V", access: accPublic | accAbstract, exceptions: []string{"java/lang/Exception"}}}}).bytes())
+-	for n := range fuentes {
+-		b, err := os.ReadFile(filepath.Join(lib, "p", n+".class"))
+-		if err != nil {
+-			t.Fatal(err)
+-		}
+-		agregar("p/"+n, b)
+-	}
+-	if err := z.Close(); err != nil {
+-		t.Fatal(err)
+-	}
+-	if err := f.Close(); err != nil {
+-		t.Fatal(err)
+-	}
+-	return lib, jar
+-}
+-
+-// Compare selected invocation owner/name/descriptor, not constant-pool index
+-// or catch lowering offsets. Includes exact Exceptions attributes per method.
+-func formaInvocacionesExcepciones(t *testing.T, c classFull) map[string][]string {
+-	t.Helper()
+-	out := map[string][]string{}
+-	for _, m := range c.Methods {
+-		ins, err := walkJvmCode(m.Code)
+-		if err != nil {
+-			t.Fatal(err)
+-		}
+-		r := []string{fmt.Sprintf("throws:%v", m.Thrown)}
+-		for _, in := range ins {
+-			if in.op != opInvokevirt && in.op != opInvokespec && in.op != opInvokestat && in.op != opInvointf {
+-				continue
+-			}
+-			if len(in.ops) < 2 {
+-				t.Fatal("invoke without reference")
+-			}
+-			own, n, d, _ := (poolIndex{p: c.p}).refOf(int(in.ops[0])<<8 | int(in.ops[1]))
+-			if own == "Lp/Lib;" || own == "Ljava/util/Optional;" || own == "LS;" {
+-				r = append(r, fmt.Sprintf("%02x:%s.%s%s", in.op, own, n, d))
+-			}
+-		}
+-		out[m.Name+m.Desc] = r
+-	}
+-	return out
+-}
+-
+-func TestExcepcionesComprobadasContraJavac17(t *testing.T) {
+-	j := javac17Exigido(t)
+-	lib, jar := jarExcepcionesFuenteMedidas(t, j)
+-	rutas := []string{jarConstantesAlias(t), jar}
+-	casos := []struct {
+-		nombre, fuente string
+-		valido         bool
+-	}{
+-		{"checked_bad", `class S { void f(){p.Lib.read();}}`, false},
+-		{"checked_declared", `class S { void f() throws java.io.IOException{p.Lib.read();}}`, true},
+-		{"checked_caught", `class S { void f(){try{p.Lib.read();}catch(java.io.IOException e){}}}`, true},
+-		{"wrong_catch", `class S { void f(){try{p.Lib.read();}catch(RuntimeException e){}}}`, false},
+-		{"catch_body", `class S { void f(){try{p.Lib.read();}catch(java.io.IOException e){p.Lib.read();}}}`, false},
+-		{"finally_body", `class S { void f(){try{p.Lib.read();}catch(java.io.IOException e){}finally{p.Lib.read();}}}`, false},
+-		{"own_bad", `class S { void read() throws java.io.IOException{} void f(){read();}}`, false},
+-		{"own_declared", `class S { void read() throws java.io.IOException{} void f() throws java.io.IOException {read();}}`, true},
+-		{"unchecked", `class S { void f(){p.Lib.unchecked();p.Lib.fatal();}}`, true},
+-		{"new_bad", `class S {void f(){new p.Lib();}}`, false},
+-		{"new_declared", `class S {void f() throws java.io.IOException{new p.Lib();}}`, true},
+-		{"implicit_super_bad", `class S extends p.Lib {}`, false},
+-		{"explicit_super_good", `class S extends p.Lib {S() throws java.io.IOException{super();}}`, true},
+-		{"direct_throw_bad", `class S { void f(java.io.IOException e){throw e;}}`, false},
+-		{"direct_throw_declared", `class S {void f(java.io.IOException e) throws java.io.IOException{throw e;}}`, true},
+-		{"direct_throw_caught", `class S {void f(java.io.IOException e){try{throw e;}catch(java.io.IOException x){}}}`, true},
+-		{"direct_unchecked", `class S {void f(RuntimeException e){throw e;}}`, true},
+-		{"direct_error", `class S {void f(Error e){throw e;}}`, true},
+-		{"direct_null", `class S {void f(){throw null;}}`, true},
+-		{"direct_string", `class S {void f(String e){throw e;}}`, false},
+-		{"resource_bad", `class S {void f(){try(p.Res r=new p.Res()) {}}}`, false},
+-		{"resource_declared", `class S {void f() throws java.io.IOException{try(p.Res r=new p.Res()) {}}}`, true},
+-		{"generic_bad", `class S {String f(p.Producer<java.io.IOException> x){return p.Lib.get(x);}}`, false},
+-		{"generic_declared", `class S {String f(p.Producer<java.io.IOException> x) throws java.io.IOException{return p.Lib.get(x);}}`, true},
+-		{"generic_caught", `class S {String f(p.Producer<java.io.IOException> x){try{return p.Lib.get(x);}catch(java.io.IOException e){return null;}}}`, true},
+-		{"generic_unchecked", `class S {String f(p.Producer<RuntimeException> x){return p.Lib.get(x);}}`, true},
+-		{"generic_bad_bound", `class S {String f(p.Producer<String> x){return p.Lib.get(x);}}`, false},
+-		{"generic_unconstrained", `class S {void f(){p.Lib.sneaky();}}`, true},
+-	}
+-	for _, c := range casos {
+-		t.Run(c.nombre, func(t *testing.T) {
+-			d := t.TempDir()
+-			p := filepath.Join(d, "S.java")
+-			if err := os.WriteFile(p, []byte(c.fuente), 0644); err != nil {
+-				t.Fatal(err)
+-			}
+-			b, jerr := exec.Command(j, "--release", "8", "-cp", lib, "-d", d, p).CombinedOutput()
+-			if (jerr == nil) != c.valido {
+-				t.Fatalf("oráculo javac: %v %s", jerr, b)
+-			}
+-			out, err := compilarProyectoJavaConClasspath([]fuenteJava{{nombre: "S.java", contenido: c.fuente}}, rutas)
+-			if (err == nil) != c.valido {
+-				t.Fatalf("aceptación esperada=%v err=%v", c.valido, err)
+-			}
+-			if err != nil {
+-				if len(out) != 0 {
+-					t.Fatalf("emisión parcial: %d", len(out))
+-				}
+-				if c.nombre != "direct_string" && c.nombre != "generic_bad_bound" && !strings.Contains(err.Error(), "excepción") && !strings.Contains(err.Error(), "throws") {
+-					t.Fatalf("rechazo no comprobado: %v", err)
+-				}
+-				return
+-			}
+-			if len(out) != 1 {
+-				t.Fatalf("clases: %d", len(out))
+-			}
+-			ref, err := os.ReadFile(filepath.Join(d, "S.class"))
+-			if err != nil {
+-				t.Fatal(err)
+-			}
+-			cf, err := readClassFull(ref)
+-			if err != nil {
+-				t.Fatal(err)
+-			}
+-			mia, err := readClassFull(out[0].datos)
+-			if err != nil {
+-				t.Fatal(err)
+-			}
+-			if a, b := formaInvocacionesExcepciones(t, cf), formaInvocacionesExcepciones(t, mia); !reflect.DeepEqual(a, b) {
+-				t.Fatalf("enlace/throws javac=%v apkc=%v", a, b)
+-			}
+-		})
+-	}
+-}
+-
+-// Real private API29 SDK witness: optional external artifact, never packaged.
+-func TestOptionalExcepcionesSDKPrivado(t *testing.T) {
+-	sdk := os.Getenv("APKC_CHECKED_SDK_JAR")
+-	if sdk == "" {
+-		t.Skip("SDK privado API29 no configurado")
+-	}
+-	j := javac17Exigido(t)
+-	casos := []struct {
+-		nombre, fuente string
+-		valido         bool
+-	}{
+-		{"optional_checked_bad", `class S {String f(java.util.Optional<String> value,java.util.function.Supplier<java.io.IOException> missing){return value.orElseThrow(missing);}}`, false},
+-		{"optional_declared", `class S {String f(java.util.Optional<String> value,java.util.function.Supplier<java.io.IOException> missing) throws java.io.IOException{return value.orElseThrow(missing);}}`, true},
+-		{"optional_caught", `class S {String f(java.util.Optional<String> value,java.util.function.Supplier<java.io.IOException> missing){try{return value.orElseThrow(missing);}catch(java.io.IOException e){return null;}}}`, true},
+-		{"optional_unchecked", `class S {String f(java.util.Optional<String> value,java.util.function.Supplier<RuntimeException> missing){return value.orElseThrow(missing);}}`, true},
+-		{"optional_bound_bad", `class S {String f(java.util.Optional<String> value,java.util.function.Supplier<String> missing){return value.orElseThrow(missing);}}`, false},
+-	}
+-	for _, c := range casos {
+-		t.Run(c.nombre, func(t *testing.T) {
+-			d := t.TempDir()
+-			p := filepath.Join(d, "S.java")
+-			if err := os.WriteFile(p, []byte(c.fuente), 0644); err != nil {
+-				t.Fatal(err)
+-			}
+-			b, jerr := exec.Command(j, "-source", "8", "-target", "8", "-Xlint:-options", "-proc:none", "-bootclasspath", sdk, "-d", d, p).CombinedOutput()
+-			if (jerr == nil) != c.valido {
+-				t.Fatalf("oráculo javac SDK: %v %s", jerr, b)
+-			}
+-			out, err := compilarProyectoJavaConClasspath([]fuenteJava{{nombre: "S.java", contenido: c.fuente}}, []string{sdk})
+-			if (err == nil) != c.valido {
+-				t.Fatalf("aceptación esperada=%v err=%v", c.valido, err)
+-			}
+-			if err != nil {
+-				if len(out) != 0 {
+-					t.Fatal("clases tras rechazo")
+-				}
+-				return
+-			}
+-			ref, err := os.ReadFile(filepath.Join(d, "S.class"))
+-			if err != nil {
+-				t.Fatal(err)
+-			}
+-			cf, err := readClassFull(ref)
+-			if err != nil {
+-				t.Fatal(err)
+-			}
+-			mia, err := readClassFull(out[0].datos)
+-			if err != nil {
+-				t.Fatal(err)
+-			}
+-			if a, b := formaInvocacionesExcepciones(t, cf), formaInvocacionesExcepciones(t, mia); !reflect.DeepEqual(a, b) {
+-				t.Fatalf("enlace/throws javac=%v apkc=%v", a, b)
+-			}
+-		})
+-	}
+-}
+diff --git a/apkc/java_literal_clase.go b/apkc/java_literal_clase.go
+deleted file mode 100644
+index e3848fe..0000000
+--- a/apkc/java_literal_clase.go
++++ /dev/null
+@@ -1,45 +0,0 @@
+-package main
+-
+-import (
+-	"fmt"
+-	"strings"
+-)
+-
+-// Resolve type names, not expression/field chains. A scalar primitive
+-// denotes the primitive descriptor; its Class argument is boxed separately.
+-func (ctx *contextoJava) descriptorLiteralDeClase(v jclase) (string, error) {
+-	if v.dimensiones < 0 || v.dimensiones > 255 {
+-		return "", fmt.Errorf("dimensiones inválidas en literal de clase")
+-	}
+-	if v.primitivo {
+-		d, ok := descPrimitivo[v.nombre]
+-		if !ok || d == "V" && v.dimensiones > 0 {
+-			return "", fmt.Errorf("tipo %s inválido en literal de clase", v.nombre)
+-		}
+-		return strings.Repeat("[", v.dimensiones) + d, nil
+-	}
+-	interno, err := ctx.tipoAInterno(v.nombre)
+-	if err != nil {
+-		return "", err
+-	}
+-	return strings.Repeat("[", v.dimensiones) + "L" + interno + ";", nil
+-}
+-
+-// JLS 15.8.2: String.class has type Class<String>, int.class Class<Integer>,
+-// void.class Class<Void>, int[].class Class<int[]>; the JVM value is Class in
+-// every case. Feed the ordinary generic applicability machinery the exact
+-// source type instead of treating every literal as raw Class.
+-func (ctx *contextoJava) tipoLiteralDeClase(v jclase) (tipoArgumento, bool) {
+-	d, err := ctx.descriptorLiteralDeClase(v)
+-	if err != nil {
+-		return tipoArgumento{}, false
+-	}
+-	if v.primitivo && v.dimensiones == 0 {
+-		w, ok := envoltorioDePrimitivo[v.nombre]
+-		if !ok {
+-			return tipoArgumento{}, false
+-		}
+-		d = "L" + w + ";"
+-	}
+-	return tipoFirmaGenerica("Ljava/lang/Class<" + d + ">;")
+-}
+diff --git a/apkc/java_literal_clase_paridad_test.go b/apkc/java_literal_clase_paridad_test.go
+deleted file mode 100644
+index 629951e..0000000
+--- a/apkc/java_literal_clase_paridad_test.go
++++ /dev/null
+@@ -1,32 +0,0 @@
+-//go:build !js
+-
+-package main
+-
+-import (
+-	"os"
+-	"os/exec"
+-	"path/filepath"
+-	"testing"
+-)
+-
+-// Independent source oracle: compile only; no class is executed. The
+-// complete fixture set includes invalid generic Class arguments and ordinary
+-// nonliteral dotted/indexed expressions.
+-func TestLiteralClaseCalificadoContraJavac17(t *testing.T) {
+-	javac := javac17Exigido(t)
+-	jar := jarDelSDKExigido(t)
+-	for _, s := range sondasLiteralClaseCalificado {
+-		t.Run(s.nombre, func(t *testing.T) {
+-			dir := t.TempDir()
+-			p := filepath.Join(dir, "S.java")
+-			if err := os.WriteFile(p, []byte(s.fuente), 0644); err != nil {
+-				t.Fatal(err)
+-			}
+-			out, err := exec.Command(javac, "--release", "8", "-cp", jar, "-d", dir, p).CombinedOutput()
+-			if (err == nil) != s.acepta {
+-				t.Fatalf("oráculo inesperado: %v %s", err, out)
+-			}
+-			verificaLiteralClaseCalificado(t, s.fuente, s.acepta, jar)
+-		})
+-	}
+-}
+diff --git a/apkc/java_literal_clase_test.go b/apkc/java_literal_clase_test.go
+deleted file mode 100644
+index 54c1d83..0000000
+--- a/apkc/java_literal_clase_test.go
++++ /dev/null
+@@ -1,111 +0,0 @@
+-package main
+-
+-import (
+-	"strings"
+-	"testing"
+-)
+-
+-var sondasLiteralClaseCalificado = []struct {
+-	nombre, fuente string
+-	acepta         bool
+-}{
+-	{"simple", `public class S { static Class<String> f(){return String.class;} }`, true},
+-	{"qualified", `public class S { static Class<String> f(){return java.lang.String.class;} }`, true},
+-	{"nested", `import java.util.Map; public class S { static Class<Map.Entry> f(){return Map.Entry.class;} }`, true},
+-	{"fully_qualified_nested", `public class S { static Class<java.util.Map.Entry> f(){return java.util.Map.Entry.class;} }`, true},
+-	{"nested_array", `import java.util.Map; public class S { static Class<Map.Entry[][]> f(){return Map.Entry[][].class;} }`, true},
+-	{"own_nested", `public class S { static class In{} static Class<S.In> f(){return S.In.class;} }`, true},
+-	{"own_nested_deep", `public class S { static class In{ static class Deep{} } static Class<S.In.Deep[]> f(){return S.In.Deep[].class;} }`, true},
+-	{"primitive", `public class S { static Class<Integer> f(){return int.class;} }`, true},
+-	{"void", `public class S { static Class<Void> f(){return void.class;} }`, true},
+-	{"primitive_array", `public class S { static Class<int[][]> f(){return int[][].class;} }`, true},
+-	{"wildcard", `public class S { static Class<? extends Number> f(){return int.class;} }`, true},
+-	{"wildcard_super", `public class S { static Class<? super String> f(){return Object.class;} }`, true},
+-	{"wrong_simple", `public class S { static Class<Integer> f(){return String.class;} }`, false},
+-	{"wrong_nested", `import java.util.Map; public class S { static Class<String> f(){return Map.Entry.class;} }`, false},
+-	{"wrong_primitive", `public class S { static Class<Long> f(){return int.class;} }`, false},
+-	{"wrong_array", `public class S { static Class<String[]> f(){return int[].class;} }`, false},
+-	{"wrong_wildcard", `public class S { static Class<? extends Number> f(){return boolean.class;} }`, false},
+-	{"void_array", `public class S { static Class f(){return void[].class;} }`, false},
+-	{"invalid_qualified", `public class S { static Class f(){return java.lang.String.foo.class;} }`, false},
+-	{"invalid_field", `public class S { static Class f(){return System.out.class;} }`, false},
+-	{"parameterized_target", `public class S { static Class f(){return java.util.List<String>.class;} }`, false},
+-	{"type_variable", `public class S<T> { Class f(){return T.class;} }`, false},
+-	{"ordinary_dotted", `public class S { static int f(){return java.lang.Integer.MAX_VALUE;} }`, true},
+-	{"ordinary_indexed", `public class S { static int f(int[] a){return a[0];} }`, true},
+-	{"class_method", `public class S { static String f(){return java.lang.String.class.getName();} }`, true},
+-	{"enum_literal", `import java.util.stream.Collector; public class S { static Collector.Characteristics f(String v){return Enum.valueOf(Collector.Characteristics.class,v);} }`, true},
+-	{"enum_bad", `public class S { static Object f(String v){return Enum.valueOf(String.class,v);} }`, false},
+-	{"annotation_array", `@interface Mark { Class value(); } @Mark(java.lang.String[][].class) public class S {}`, true},
+-	{"annotation_class_values", `@interface Mark { Class[] value(); } @Mark({java.lang.String.class,int[].class,void.class}) public class S {}`, true},
+-	{"annotation_enum", `@interface Mark { java.lang.annotation.RetentionPolicy value(); } @Mark(java.lang.annotation.RetentionPolicy.RUNTIME) public class S {}`, true},
+-}
+-
+-func verificaLiteralClaseCalificado(t *testing.T, s string, acepta bool, jar string) []claseEmitida {
+-	t.Helper()
+-	salida, err := compilarProyectoJavaConClasspath([]fuenteJava{{nombre: "S.java", contenido: s}}, []string{jar})
+-	if acepta != (err == nil) {
+-		t.Fatalf("acepta=%v err=%v", acepta, err)
+-	}
+-	if !acepta {
+-		if len(salida) > 0 {
+-			t.Fatal("clases después de rechazo")
+-		}
+-		return nil
+-	}
+-	if len(dexDeNuestrasClases(t, salida)) == 0 {
+-		t.Fatal("DEX vacío")
+-	}
+-	return salida
+-}
+-
+-func TestLiteralClaseCalificadoConSDK(t *testing.T) {
+-	jar := jarDelSDK(t)
+-	for _, s := range sondasLiteralClaseCalificado {
+-		t.Run(s.nombre, func(t *testing.T) { verificaLiteralClaseCalificado(t, s.fuente, s.acepta, jar) })
+-	}
+-}
+-
+-// Explicit class literal parsing is transactional with respect to lookahead:
+-// the old dotted-field/postfix routes keep their own grammar.
+-func TestLiteralClaseCalificadoParser(t *testing.T) {
+-	fuentes := []struct {
+-		src, nombre string
+-		dim         int
+-		primitivo   bool
+-	}{
+-		{"java.lang.String.class", "java.lang.String", 0, false},
+-		{"Map.Entry[][].class", "Map.Entry", 2, false},
+-		{"int[].class", "int", 1, true},
+-		{"void.class", "void", 0, true},
+-	}
+-	for _, s := range fuentes {
+-		a := analizadorJava{toks: tokensLiteralClase(t, s.src)}
+-		x, ok, err := a.literalDeClase()
+-		v, es := x.(jclase)
+-		if err != nil || !ok || !es || v.nombre != s.nombre || v.dimensiones != s.dim || v.primitivo != s.primitivo {
+-			t.Fatalf("%s: %#v %v", s.src, x, err)
+-		}
+-	}
+-	for _, s := range []string{"java.lang.Integer.MAX_VALUE", "a.b()", "a.b[0]"} {
+-		a := analizadorJava{toks: tokensLiteralClase(t, s)}
+-		if _, ok, err := a.literalDeClase(); ok || err != nil || a.i != 0 {
+-			t.Fatalf("lookahead consumió %s", s)
+-		}
+-	}
+-	for _, s := range []string{"void[].class", "int" + strings.Repeat("[]", 256) + ".class", "var.class"} {
+-		a := analizadorJava{toks: tokensLiteralClase(t, s)}
+-		if _, _, err := a.literalDeClase(); err == nil {
+-			t.Fatalf("literal inválido aceptado %s", s)
+-		}
+-	}
+-}
+-
+-func tokensLiteralClase(t *testing.T, s string) []tokenJava {
+-	t.Helper()
+-	ts, err := tokenizarJava(s)
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	return ts
+-}
+diff --git a/apkc/java_molde_parametrizado.go b/apkc/java_molde_parametrizado.go
+new file mode 100644
+index 0000000..b15ef33
+--- /dev/null
++++ b/apkc/java_molde_parametrizado.go
+@@ -0,0 +1,139 @@
++package main
++
++// javac treats ? extends Object as ? and, in invariant nested
++// parameterizations, ? super Object as Object for disjointness. It does
++// not equate ? extends String with String even though String is final.
++// Normalize only these measured Object aliases for the comparison; the
++// original source type is kept for emitted method/field Signatures.
++func (ctx *contextoJava) canonArgumentoMolde(t tipoArgumento) tipoArgumento {
++	if t.comodin != 0 && t.cota != nil {
++		c := ctx.canonArgumentoMolde(*t.cota)
++		if d, err := ctx.descriptorDe(c.crudo()); err == nil && d == "Ljava/lang/Object;" && c.comodin == 0 && len(c.args) == 0 {
++			if t.comodin == '+' {
++				return tipoArgumento{comodin: '*'}
++			}
++			if t.comodin == '-' {
++				return c
++			}
++		}
++		t.cota = &c
++	}
++	if len(t.args) > 0 {
++		args := make([]tipoArgumento, len(t.args))
++		for i, a := range t.args {
++			args[i] = ctx.canonArgumentoMolde(a)
++		}
++		t.args = args
++	}
++	return t
++}
++
++// The source casting conversion cannot be justified by equal JVM
++// erasures. A shared generic supertype may have provably disjoint type
++// arguments even when the two nominal types/interfaces can intersect.
++// Keep unknown classpath edges conservative, and do not turn an unchecked
++// raw or Object conversion into an error. JLS 8 4.5.1, 5.5.1; the wildcard
++// cases are measured against javac, including lower-bound membership and
++// intersections of independently open class/interface upper bounds.
++func (ctx *contextoJava) argumentosMoldeDisjuntos(a, b tipoArgumento) bool {
++	if a.comodin == '*' || b.comodin == '*' || !ctx.tipoMedidoCota(a) || !ctx.tipoMedidoCota(b) {
++		return false
++	}
++	if a.comodin == 0 && b.comodin == 0 {
++		fa, ea := ctx.firmaDeArgumento(ctx.canonArgumentoMolde(a))
++		fb, eb := ctx.firmaDeArgumento(ctx.canonArgumentoMolde(b))
++		return ea == nil && eb == nil && fa != fb
++	}
++	if a.comodin != 0 && b.comodin == 0 {
++		a, b = b, a
++	}
++	if a.comodin == 0 && b.cota != nil {
++		switch b.comodin {
++		case '+':
++			return ctx.relacionCotaClase(a, *b.cota) == genericoIncompatible
++		case '-':
++			return ctx.relacionCotaClase(*b.cota, a) == genericoIncompatible
++		}
++	}
++	if a.cota == nil || b.cota == nil {
++		return false
++	}
++	if a.comodin == '+' && b.comodin == '+' {
++		return ctx.interseccionCotaImposible(*a.cota, *b.cota)
++	}
++	if a.comodin == '+' && b.comodin == '-' {
++		return ctx.relacionCotaClase(*b.cota, *a.cota) == genericoIncompatible
++	}
++	if a.comodin == '-' && b.comodin == '+' {
++		return ctx.relacionCotaClase(*a.cota, *b.cota) == genericoIncompatible
++	}
++	// Lower bounds always admit Object (or a measured declared bound).
++	return false
++}
++
++// Collect a bounded nominal ancestor inventory. The actual projection
++// helper separately requires complete Signature evidence along the path
++// being used, so one unavailable edge is never evidence of disjointness.
++func (ctx *contextoJava) ancestrosMolde(d string) map[string]bool {
++	vistos := map[string]bool{}
++	if len(d) < 3 || d[0] != 'L' {
++		return vistos
++	}
++	pila := []string{d[1 : len(d)-1]}
++	for len(pila) > 0 && len(vistos) < 4096 {
++		n := pila[len(pila)-1]
++		pila = pila[:len(pila)-1]
++		if n == "" || vistos[n] {
++			continue
++		}
++		vistos[n] = true
++		if n == "java/lang/Object" {
++			continue
++		}
++		p, is, err := ctx.superEInterfaces(n)
++		if err == nil {
++			pila = append(pila, p)
++			pila = append(pila, is...)
++		}
++	}
++	return vistos
++}
++
++func (ctx *contextoJava) moldeParametrosDisjuntos(a, b tipoArgumento) bool {
++	da, ea := ctx.descriptorDe(a.crudo())
++	db, eb := ctx.descriptorDe(b.crudo())
++	if ea != nil || eb != nil || !esTipoDeReferencia(da) || !esTipoDeReferencia(db) {
++		return false
++	}
++	// Casting arrays recurses over their reference components; incompatible
++	// rank/primitive components remain the nominal checker’s responsibility.
++	if esArreglo(da) || esArreglo(db) {
++		if !esArreglo(da) || !esArreglo(db) || a.arreglos == 0 || b.arreglos == 0 {
++			return false
++		}
++		a.arreglos--
++		b.arreglos--
++		return ctx.moldeParametrosDisjuntos(a, b)
++	}
++	if !ctx.tipoMedidoCota(a) || !ctx.tipoMedidoCota(b) {
++		return false
++	}
++	aa, ab := ctx.ancestrosMolde(da), ctx.ancestrosMolde(db)
++	for n := range aa {
++		if !ab[n] {
++			continue
++		}
++		d := "L" + n + ";"
++		aa, oka := ctx.argumentosProyectadosCota(a, d)
++		bb, okb := ctx.argumentosProyectadosCota(b, d)
++		if !oka || !okb || len(aa) == 0 || len(aa) != len(bb) {
++			continue
++		}
++		for i, x := range aa {
++			if ctx.argumentosMoldeDisjuntos(x, bb[i]) {
++				return true
++			}
++		}
++	}
++	return false
++}
+diff --git a/apkc/java_molde_parametrizado_paridad_test.go b/apkc/java_molde_parametrizado_paridad_test.go
+new file mode 100644
+index 0000000..eeeaca5
+--- /dev/null
++++ b/apkc/java_molde_parametrizado_paridad_test.go
+@@ -0,0 +1,264 @@
++//go:build !js
++
++package main
++
++import (
++	"archive/zip"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"reflect"
++	"strings"
++	"testing"
++)
++
++// Oracle source uses actual javac-generated generic class Signatures,
++// common ancestor projections and the real SDK collection hierarchy.
++var fixturesMoldeParametrizado = map[string]string{
++	"I":     `public interface I<T>{}`,
++	"J":     `public interface J<T> extends I<T>{}`,
++	"K":     `public interface K<T> extends I<T>{}`,
++	"Fixed": `public class Fixed implements I<String>{}`,
++	"Open":  `public class Open{}`,
++	"Bound": `public class Bound<T extends Number>{}`,
++}
++
++var casosMoldeParametrizado = []struct {
++	nombre, fuente string
++	acepta         bool
++}{
++	{"identity", `import java.util.*; class S {static Object call(List<String> x){return (List<String>)x;}}`, true},
++	{"exact_different", `import java.util.*; class S {static Object call(List<String> x){return (List<Integer>)x;}}`, false},
++	{"exact_wider", `import java.util.*; class S {static Object call(List<String> x){return (List<Object>)x;}}`, false},
++	{"widen_wildcard", `import java.util.*; class S {static Object call(List<String> x){return (List<?>)x;}}`, true},
++	{"from_wildcard", `import java.util.*; class S {static Object call(List<?> x){return (List<String>)x;}}`, true},
++	{"from_raw", `import java.util.*; class S {static Object call(List x){return (List<String>)x;}}`, true},
++	{"to_raw", `import java.util.*; class S {static Object call(List<String> x){return (List)x;}}`, true},
++	{"from_object", `import java.util.*; class S {static Object call(Object x){return (List<String>)x;}}`, true},
++	{"extends_compatible", `import java.util.*; class S {static Object call(List<? extends Number> x){return (List<Integer>)x;}}`, true},
++	{"extends_disjoint", `import java.util.*; class S {static Object call(List<? extends Number> x){return (List<String>)x;}}`, false},
++	{"extends_exact_super", `import java.util.*; class S {static Object call(List<? extends Number> x){return (List<Object>)x;}}`, false},
++	{"super_compatible", `import java.util.*; class S {static Object call(List<? super String> x){return (List<Object>)x;}}`, true},
++	{"super_disjoint", `import java.util.*; class S {static Object call(List<? super String> x){return (List<Integer>)x;}}`, false},
++	{"super_same", `import java.util.*; class S {static Object call(List<? super String> x){return (List<String>)x;}}`, true},
++	{"super_wildcards", `import java.util.*; class S {static Object call(List<? super String> x){return (List<? super Integer>)x;}}`, true},
++	{"extends_wildcards", `import java.util.*; class S {static Object call(List<? extends Number> x){return (List<? extends Integer>)x;}}`, true},
++	{"extends_wildcard_disjoint", `import java.util.*; class S {static Object call(List<? extends Number> x){return (List<? extends String>)x;}}`, false},
++	{"upper_lower_disjoint", `import java.util.*; class S {static Object call(List<? extends Number> x){return (List<? super String>)x;}}`, false},
++	{"upper_lower_overlap", `import java.util.*; class S {static Object call(List<? extends Number> x){return (List<? super Integer>)x;}}`, true},
++	{"interface_bounds", `import java.util.*; class S {static Object call(List<? extends CharSequence> x){return (List<? extends Runnable>)x;}}`, true},
++	{"interface_class_bounds", `import java.util.*; class S {static Object call(List<? extends Number> x){return (List<? extends CharSequence>)x;}}`, true},
++	{"ancestor_same", `import java.util.*; class S {static Object call(ArrayList<String> x){return (Collection<String>)x;}}`, true},
++	{"ancestor_bad", `import java.util.*; class S {static Object call(ArrayList<String> x){return (Collection<Integer>)x;}}`, false},
++	{"downcast_same", `import java.util.*; class S {static Object call(Collection<String> x){return (ArrayList<String>)x;}}`, true},
++	{"downcast_bad", `import java.util.*; class S {static Object call(Collection<String> x){return (ArrayList<Integer>)x;}}`, false},
++	{"interfaces_common_bad", `import java.util.*; class S {static Object call(b.J<String> x){return (b.K<Integer>)x;}}`, false},
++	{"interfaces_common_good", `import java.util.*; class S {static Object call(b.J<String> x){return (b.K<String>)x;}}`, true},
++	{"fixed_ancestor_bad", `import java.util.*; class S {static Object call(b.Fixed x){return (b.I<Integer>)x;}}`, false},
++	{"fixed_ancestor_good", `import java.util.*; class S {static Object call(b.Fixed x){return (b.I<String>)x;}}`, true},
++	{"open_interface", `import java.util.*; class S {static Object call(b.Open x){return (b.I<String>)x;}}`, true},
++	{"raw_ancestor_good", `import java.util.*; class S {static Object call(b.J x){return (b.I<String>)x;}}`, true},
++	{"array_same", `import java.util.*; class S {static Object call(List<String>[] x){return (List<String>[])x;}}`, true},
++	{"array_bad", `import java.util.*; class S {static Object call(List<String>[] x){return (List<Integer>[])x;}}`, false},
++	{"array_wildcard", `import java.util.*; class S {static Object call(List<?>[] x){return (List<String>[])x;}}`, true},
++	{"array_raw", `import java.util.*; class S {static Object call(List[] x){return (List<String>[])x;}}`, true},
++	{"array_downcast", `import java.util.*; class S {static Object call(Object x){return (List<String>[])x;}}`, true},
++	{"array_projection_bad", `import java.util.*; class S {static Object call(ArrayList<String>[] x){return (Collection<Integer>[])x;}}`, false},
++	{"array_rank_bad", `import java.util.*; class S {static Object call(List<String>[] x){return (List<String>[][])x;}}`, false},
++	{"nested_invariant", `import java.util.*; class S {static Object call(List<List<String>> x){return (List<List<Integer>>)x;}}`, false},
++	{"nested_wild", `import java.util.*; class S {static Object call(List<List<?>> x){return (List<List<String>>)x;}}`, false},
++	{"nested_outer_wild", `import java.util.*; class S {static Object call(List<? extends List<?>> x){return (List<List<String>>)x;}}`, true},
++	{"wrong_arity", `import java.util.*; class S {static Object call(Object x){return (List<String,Integer>)x;}}`, false},
++	{"bound_bad", `import java.util.*; class S {static Object call(Object x){return (b.Bound<String>)x;}}`, false},
++	{"bound_good", `import java.util.*; class S {static Object call(Object x){return (b.Bound<Integer>)x;}}`, true},
++	{"cast_assignment_good", `import java.util.*; class S{static List<String> call(Object x){return (List<String>)x;}}`, true},
++	{"cast_assignment_bad", `import java.util.*; class S{static List<String> call(Object x){return (List<Integer>)x;}}`, false},
++	{"cast_receiver_good", `import java.util.*; class S{static String call(Object x){return ((List<String>)x).get(0);}}`, true},
++	{"cast_receiver_bad", `import java.util.*; class S{static Integer call(Object x){return ((List<String>)x).get(0);}}`, false},
++	{"nested_return_bad", `import java.util.*; class S{static Object call(Iterator<List<String>> x){return (List<Integer>)x.next();}}`, false},
++	{"nested_return_good", `import java.util.*; class S{static Object call(Iterator<List<String>> x){return (List<String>)x.next();}}`, true},
++	{"via_object", `import java.util.*; class S{static Object call(List<String> x){return (List<Integer>)(Object)x;}}`, true},
++	{"via_raw", `import java.util.*; class S{static Object call(List<String> x){return (List<Integer>)(List)x;}}`, true},
++	{"parser_relational_boolean", `class S{static boolean call(int a,int b){return (a < b);}}`, true},
++	{"parser_shift_boolean", `class S{static boolean call(int a,int b){return (a < b >> 1);}}`, true},
++	{"cast_null", `import java.util.*; class S{static Object call(){return (List<String>)null;}}`, true},
++	{"primitive_generic", `import java.util.*; class S{static Object call(Object x){return (List<int>)x;}}`, false},
++	{"raw_target_fixed_bad", `class S{static Object call(b.I<Integer> x){return (b.Fixed)x;}}`, false},
++	{"raw_target_fixed_good", `class S{static Object call(b.I<String> x){return (b.Fixed)x;}}`, true},
++	{"nested_upper_object_alias", `import java.util.*; class S{static Object call(List<List<?>> x){return (List<List<? extends Object>>)x;}}`, true},
++	{"nested_lower_object", `import java.util.*; class S{static Object call(List<List<? super Object>> x){return (List<List<Object>>)x;}}`, true},
++	{"nested_raw_exact", `import java.util.*; class S{static Object call(List<List> x){return (List<List<String>>)x;}}`, false},
++	{"nested_upper_final", `import java.util.*; class S{static Object call(List<List<? extends String>> x){return (List<List<String>>)x;}}`, false},
++	{"nested_upper_final_different", `import java.util.*; class S{static Object call(List<List<? extends String>> x){return (List<List<Integer>>)x;}}`, false},
++	{"nested_upper_subtype", `import java.util.*; class S{static Object call(List<List<? extends Number>> x){return (List<List<? extends Integer>>)x;}}`, false},
++}
++
++func fixtureMoldeParametrizado(t *testing.T, javac string) (string, string) {
++	t.Helper()
++	d := t.TempDir()
++	lib := filepath.Join(d, "lib")
++	if e := os.MkdirAll(lib, 0755); e != nil {
++		t.Fatal(e)
++	}
++	args := []string{"--release", "8", "-g:lines,source", "-d", lib}
++	for n, s := range fixturesMoldeParametrizado {
++		p := filepath.Join(d, n+".java")
++		if e := os.WriteFile(p, []byte("package b; "+s), 0644); e != nil {
++			t.Fatal(e)
++		}
++		args = append(args, p)
++	}
++	if b, e := exec.Command(javac, args...).CombinedOutput(); e != nil {
++		t.Fatalf("fixture javac: %v %s", e, b)
++	}
++	jar := filepath.Join(d, "fixture.jar")
++	f, e := os.Create(jar)
++	if e != nil {
++		t.Fatal(e)
++	}
++	z := zip.NewWriter(f)
++	for n := range fixturesMoldeParametrizado {
++		ruta := "b/" + n + ".class"
++		b, e := os.ReadFile(filepath.Join(lib, ruta))
++		if e != nil {
++			t.Fatal(e)
++		}
++		w, e := z.Create(ruta)
++		if e != nil {
++			t.Fatal(e)
++		}
++		if _, e = w.Write(b); e != nil {
++			t.Fatal(e)
++		}
++	}
++	if e := z.Close(); e != nil {
++		t.Fatal(e)
++	}
++	if e := f.Close(); e != nil {
++		t.Fatal(e)
++	}
++	return lib, jar
++}
++
++func TestMoldeParametrizadoContraJavac17(t *testing.T) {
++	javac := javac17Exigido(t)
++	sdk := jarDelSDKExigido(t)
++	lib, jar := fixtureMoldeParametrizado(t, javac)
++	cp := []string{sdk, jar}
++	for _, c := range casosMoldeParametrizado {
++		t.Run(c.nombre, func(t *testing.T) {
++			d := t.TempDir()
++			src := filepath.Join(d, "S.java")
++			if e := os.WriteFile(src, []byte(c.fuente), 0644); e != nil {
++				t.Fatal(e)
++			}
++			if b, e := exec.Command(javac, "--release", "8", "-g:lines,source", "-cp", lib, "-d", d, src).CombinedOutput(); (e == nil) != c.acepta {
++				t.Fatalf("oráculo Javac esperado %v: %v %s", c.acepta, e, b)
++			}
++			ours, e := compilarProyectoJavaConClasspath([]fuenteJava{{nombre: "S.java", contenido: c.fuente}}, cp)
++			if (e == nil) != c.acepta {
++				t.Fatalf("APKC acepta esperado %v: %v", c.acepta, e)
++			}
++			if !c.acepta {
++				if len(ours) != 0 {
++					t.Fatalf("emisión parcial: %d", len(ours))
++				}
++				return
++			}
++			if len(ours) != 1 {
++				t.Fatalf("clases %d", len(ours))
++			}
++			b, e := os.ReadFile(filepath.Join(d, "S.class"))
++			if e != nil {
++				t.Fatal(e)
++			}
++			ref, e := readClassFull(b)
++			if e != nil {
++				t.Fatal(e)
++			}
++			g, e := readClassFull(ours[0].datos)
++			if e != nil {
++				t.Fatal(e)
++			}
++			a, w := eventosAdaptacionArgumentos(t, ref), eventosAdaptacionArgumentos(t, g)
++			if !reflect.DeepEqual(a, w) {
++				t.Fatalf("Javac=%v APKC=%v", a, w)
++			}
++			// Speculative parsing of <...>> may split the shift token; prove
++			// ordinary parenthesized relational expression still executes correctly.
++			if c.nombre == "parser_shift_boolean" {
++				runner := filepath.Join(d, "Runner.java")
++				s := `public class Runner {public static void main(String[] args){if(!S.call(1,4)||S.call(3,4))throw new AssertionError();}}`
++				if e := os.WriteFile(runner, []byte(s), 0644); e != nil {
++					t.Fatal(e)
++				}
++				if b, e := exec.Command(javac, "--release", "8", "-cp", d, "-d", d, runner).CombinedOutput(); e != nil {
++					t.Fatalf("runner: %v %s", e, b)
++				}
++				if e := os.WriteFile(filepath.Join(d, "S.class"), ours[0].datos, 0644); e != nil {
++					t.Fatal(e)
++				}
++				if b, e := exec.Command(filepath.Join(filepath.Dir(javac), "java"), "-cp", d, "Runner").CombinedOutput(); e != nil {
++					t.Fatalf("parser JVM: %v %s", e, b)
++				}
++			}
++		})
++	}
++}
++
++// The first focal run deliberately retains its original two failed
++// controls: they used a ternary, already unsupported in the unchanged
++// baseline. Keep that observation separate from the Boolean parser
++// rollback parity gate until ternary expressions are implemented.
++func TestMoldeParametrizadoTernarioFueraDeAlcance(t *testing.T) {
++	javac := javac17Exigido(t)
++	sdk := jarDelSDKExigido(t)
++	for _, s := range []string{
++		`class S{static int call(int a,int b){return (a < b)?1:0;}}`,
++		`class S{static int call(int a,int b){return (a < b >> 1)?1:0;}}`,
++	} {
++		d := t.TempDir()
++		p := filepath.Join(d, "S.java")
++		if e := os.WriteFile(p, []byte(s), 0644); e != nil {
++			t.Fatal(e)
++		}
++		if b, e := exec.Command(javac, "--release", "8", "-g:lines,source", "-d", d, p).CombinedOutput(); e != nil {
++			t.Fatalf("Javac acepta ternario: %v %s", e, b)
++		}
++		out, e := compilarProyectoJavaConClasspath([]fuenteJava{{nombre: "S.java", contenido: s}}, []string{sdk})
++		if e == nil || len(out) != 0 || !strings.Contains(e.Error(), "ternario no es de este subconjunto") {
++			t.Fatalf("frontera ternario cambió: %d clases, %v (actualizar oracle cuando esté soportado)", len(out), e)
++		}
++	}
++}
++
++// Diagnostic priority is part of the existing nominal contract. An enum
++// pair or disjoint array must not be relabeled as a generic-only error,
++// while a nominally compatible List<String>->List<Integer> is rejected
++// specifically for its invariant arguments. All three are real Javac
++// negatives and never emit classes.
++func TestMoldeParametrizadoPrioridadDiagnostico(t *testing.T) {
++	javac := javac17Exigido(t)
++	sdk := jarDelSDKExigido(t)
++	casos := []struct{ nombre, fuente, diagnostico string }{
++		{"enum_nominal", `import android.graphics.Paint; class S {static Paint.Style f(){return (Paint.Style) Paint.Cap.ROUND;}}`, "molde de referencia"},
++		{"array_nominal", `class A{} class B{} class S{static B[] f(A[] a){return (B[])a;}}`, "molde de arreglo"},
++		{"invarianza", `import java.util.*; class S{static Object f(List<String> a){return (List<Integer>)a;}}`, "molde parametrizado con argumentos incompatibles"},
++	}
++	for _, c := range casos {
++		t.Run(c.nombre, func(t *testing.T) {
++			d := t.TempDir()
++			p := filepath.Join(d, "S.java")
++			if e := os.WriteFile(p, []byte(c.fuente), 0644); e != nil {
++				t.Fatal(e)
++			}
++			if b, e := exec.Command(javac, "--release", "8", "-cp", sdk, "-d", d, p).CombinedOutput(); e == nil {
++				t.Fatalf("Javac debe rechazar: %s", b)
++			}
++			out, e := compilarProyectoJavaConClasspath([]fuenteJava{{nombre: "S.java", contenido: c.fuente}}, []string{sdk})
++			if e == nil || len(out) != 0 || !strings.Contains(e.Error(), c.diagnostico) {
++				t.Fatalf("esperado %s, clases=%d, err=%v", c.diagnostico, len(out), e)
++			}
++		})
++	}
++}
+diff --git a/apkc/java_retencion_anotacion_paridad_test.go b/apkc/java_retencion_anotacion_paridad_test.go
+deleted file mode 100644
+index 7b30f61..0000000
+--- a/apkc/java_retencion_anotacion_paridad_test.go
++++ /dev/null
+@@ -1,212 +0,0 @@
+-//go:build !js
+-
+-package main
+-
+-import (
+-	"archive/zip"
+-	"bytes"
+-	"os"
+-	"os/exec"
+-	"path/filepath"
+-	"sort"
+-	"testing"
+-)
+-
+-const probeRetencion = `import java.lang.reflect.AnnotatedElement;
+-public class Probe {
+- static void verify(AnnotatedElement e, String label) {
+-  if (e.getAnnotation(Live.class) == null || e.getAnnotation(Live.class).value()!=17 ||
+-      !e.isAnnotationPresent(Deprecated.class) ||
+-      e.isAnnotationPresent(Src.class) || e.isAnnotationPresent(Def.class) || e.isAnnotationPresent(Build.class))
+-   throw new AssertionError("retention "+label);
+-  if(e.getDeclaredAnnotations().length!=2)throw new AssertionError("count "+label);
+- }
+- public static void main(String[] args)throws Exception {
+-  verify(S.class,"type");verify(S.class.getField("field"),"field");
+-  verify(S.class.getConstructor(),"constructor");verify(S.class.getMethod("f"),"method");
+-  if(!Live.class.getMethod("value").getDefaultValue().equals(17) ||
+-     !Src.class.getMethod("value").getDefaultValue().equals(7) ||
+-     !Def.class.getMethod("value").getDefaultValue().equals(11) ||
+-     !Build.class.getMethod("value").getDefaultValue().equals(13))
+-   throw new AssertionError("defaults");
+-  System.out.println("RETENTION_TYPE_FIELD_CTOR_METHOD_DEFAULTS_OK");
+- }
+-}
+-`
+-const probeRetencionExterna = `import p.Src; import p.Def; import p.Build; import p.Live;
+-import java.lang.reflect.AnnotatedElement;
+-public class Probe {
+- static void verify(AnnotatedElement e, String label) {
+-  if (e.getAnnotation(Live.class) == null || e.getAnnotation(Live.class).value()!=17 || e.getDeclaredAnnotations().length!=1 ||
+-      e.isAnnotationPresent(Src.class) || e.isAnnotationPresent(Def.class) || e.isAnnotationPresent(Build.class))
+-   throw new AssertionError("retention "+label);
+- }
+- public static void main(String[] args)throws Exception {
+-  verify(S.class,"type");verify(S.class.getField("field"),"field");
+-  verify(S.class.getConstructor(),"constructor");verify(S.class.getMethod("f"),"method");
+-  if(!Live.class.getMethod("value").getDefaultValue().equals(17))throw new AssertionError("defaults");
+-  System.out.println("RETENTION_EXTERNAL_CLASSFILE_METADATA_OK");
+- }
+-}
+-`
+-const fuenteRetencionExterna = `import p.Src; import p.Def; import p.Build; import p.Live;
+-@Src @Def @Build @Live public class S {
+- @Src @Def @Build @Live public int field;
+- @Src @Def @Build @Live public S(){}
+- @Src @Def @Build @Live public int f(){return 1;}
+-}
+-`
+-
+-func escribeArchivoRetencion(t *testing.T, p, s string) {
+-	t.Helper()
+-	if e := os.WriteFile(p, []byte(s), 0644); e != nil {
+-		t.Fatal(e)
+-	}
+-}
+-func ejecutaRetencion(t *testing.T, exe string, args ...string) []byte {
+-	t.Helper()
+-	b, e := exec.Command(exe, args...).CombinedOutput()
+-	if e != nil {
+-		t.Fatalf("%s %v: %v %s", exe, args, e, b)
+-	}
+-	return b
+-}
+-
+-// Compile independent fixtures and a trusted JVM reflection probe. No
+-// application code supplied by users or SDK stubs is executed.
+-func TestRetencionAnotacionContraJavac17(t *testing.T) {
+-	javac := javac17Exigido(t)
+-	java := filepath.Join(filepath.Dir(javac), "java")
+-	if _, e := os.Stat(java); e != nil {
+-		java = "java"
+-	}
+-	sdk := jarDelSDKExigido(t)
+-	root := t.TempDir()
+-	ext := filepath.Join(root, "ext")
+-	lib := filepath.Join(root, "lib")
+-	if e := os.MkdirAll(ext, 0755); e != nil {
+-		t.Fatal(e)
+-	}
+-	if e := os.MkdirAll(lib, 0755); e != nil {
+-		t.Fatal(e)
+-	}
+-	fs := map[string]string{
+-		"Src":   "package p; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Src { int value() default 7; }",
+-		"Def":   "package p; public @interface Def { int value() default 11; }",
+-		"Build": "package p; import java.lang.annotation.*; @Retention(RetentionPolicy.CLASS) public @interface Build { int value() default 13; }",
+-		"Live":  "package p; import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) public @interface Live { int value() default 17; }",
+-	}
+-	args := []string{"--release", "8", "-d", lib}
+-	names := []string{"Src", "Def", "Build", "Live"}
+-	for _, n := range names {
+-		p := filepath.Join(ext, n+".java")
+-		escribeArchivoRetencion(t, p, fs[n])
+-		args = append(args, p)
+-	}
+-	ejecutaRetencion(t, javac, args...)
+-	extJar := filepath.Join(root, "external.jar")
+-	f, e := os.Create(extJar)
+-	if e != nil {
+-		t.Fatal(e)
+-	}
+-	z := zip.NewWriter(f)
+-	for _, n := range names {
+-		p := "p/" + n + ".class"
+-		b, e := os.ReadFile(filepath.Join(lib, p))
+-		if e != nil {
+-			t.Fatal(e)
+-		}
+-		w, e := z.Create(p)
+-		if e != nil {
+-			t.Fatal(e)
+-		}
+-		if _, e = w.Write(b); e != nil {
+-			t.Fatal(e)
+-		}
+-	}
+-	if e = z.Close(); e != nil {
+-		t.Fatal(e)
+-	}
+-	if e = f.Close(); e != nil {
+-		t.Fatal(e)
+-	}
+-	for _, s := range []struct{ nombre, fuente, probe, ext string }{
+-		{"source", fuenteRetencion, probeRetencion, ""},
+-		{"external", fuenteRetencionExterna, probeRetencionExterna, extJar},
+-	} {
+-		t.Run(s.nombre, func(t *testing.T) {
+-			dir := t.TempDir()
+-			j := filepath.Join(dir, "javac")
+-			a := filepath.Join(dir, "apkc")
+-			pr := filepath.Join(dir, "probe")
+-			for _, p := range []string{j, a, pr} {
+-				if e := os.MkdirAll(p, 0755); e != nil {
+-					t.Fatal(e)
+-				}
+-			}
+-			source := filepath.Join(dir, "S.java")
+-			escribeArchivoRetencion(t, source, s.fuente)
+-			args := []string{"--release", "8", "-d", j}
+-			cp := []string{sdk}
+-			if s.ext != "" {
+-				args = append(args, "-cp", s.ext)
+-				cp = append(cp, s.ext)
+-			}
+-			args = append(args, source)
+-			ejecutaRetencion(t, javac, args...)
+-			salida, err := compilarProyectoJavaConClasspath([]fuenteJava{{nombre: "S.java", contenido: s.fuente}}, cp)
+-			if err != nil {
+-				t.Fatal(err)
+-			}
+-			for _, cl := range salida {
+-				p := filepath.Join(a, cl.interno+".class")
+-				if e := os.MkdirAll(filepath.Dir(p), 0755); e != nil {
+-					t.Fatal(e)
+-				}
+-				if e := os.WriteFile(p, cl.datos, 0644); e != nil {
+-					t.Fatal(e)
+-				}
+-			}
+-			probe := filepath.Join(dir, "Probe.java")
+-			escribeArchivoRetencion(t, probe, s.probe)
+-			withExt := func(p string) string {
+-				if s.ext != "" {
+-					return p + string(os.PathListSeparator) + s.ext
+-				}
+-				return p
+-			}
+-			ejecutaRetencion(t, javac, "--release", "8", "-cp", withExt(j), "-d", pr, probe)
+-			jOut := ejecutaRetencion(t, java, "-Xverify:all", "-cp", withExt(j+string(os.PathListSeparator)+pr), "Probe")
+-			aOut := ejecutaRetencion(t, java, "-Xverify:all", "-cp", withExt(a+string(os.PathListSeparator)+pr), "Probe")
+-			if !bytes.Equal(jOut, aOut) {
+-				t.Fatalf("reflection javac=%q APKC=%q", jOut, aOut)
+-			}
+-			t.Logf("JVM reflection exacta: %s", aOut)
+-			files, e := filepath.Glob(filepath.Join(j, "*.class"))
+-			if e != nil {
+-				t.Fatal(e)
+-			}
+-			sort.Strings(files)
+-			oracle := []classFull{}
+-			for _, p := range files {
+-				b, e := os.ReadFile(p)
+-				if e != nil {
+-					t.Fatal(e)
+-				}
+-				c, e := readClassFull(b)
+-				if e != nil {
+-					t.Fatal(e)
+-				}
+-				oracle = append(oracle, c)
+-			}
+-			ours := dexDeNuestrasClases(t, salida)
+-			theirs, e := dexDeClases(oracle)
+-			if e != nil {
+-				t.Fatal(e)
+-			}
+-			if !bytes.Equal(ours, theirs) {
+-				t.Fatalf("DEX javac/our dexer differs (%d vs %d) at %d", len(ours), len(theirs), primerByteDistinto(ours, theirs))
+-			}
+-		})
+-	}
+-}
+diff --git a/apkc/java_retencion_anotacion_test.go b/apkc/java_retencion_anotacion_test.go
+deleted file mode 100644
+index 3f4cc3a..0000000
+--- a/apkc/java_retencion_anotacion_test.go
++++ /dev/null
+@@ -1,110 +0,0 @@
+-package main
+-
+-import (
+-	"strings"
+-	"testing"
+-)
+-
+-const fuenteRetencion = `import java.lang.annotation.Retention;
+-import java.lang.annotation.RetentionPolicy;
+-@Retention(RetentionPolicy.SOURCE) @interface Src { int value() default 7; }
+-@interface Def { int value() default 11; }
+-@Retention(RetentionPolicy.CLASS) @interface Build { int value() default 13; }
+-@Retention(RetentionPolicy.RUNTIME) @interface Live { int value() default 17; }
+-@Src @Def @Build @Live @Deprecated public class S {
+- @Src @Def @Build @Live @Deprecated public int field;
+- @Src @Def @Build @Live @Deprecated public S(){}
+- @Src @Def @Build @Live @Deprecated public int f(){return 1;}
+-}`
+-
+-func compruebaRetencion(t *testing.T, vis, inv []anotacion) {
+-	t.Helper()
+-	if len(vis) != 2 || len(inv) != 2 {
+-		t.Fatalf("visibles=%v invisibles=%v", vis, inv)
+-	}
+-	activos := map[string]bool{}
+-	for _, a := range vis {
+-		if a.visibilidad != visibilidadRuntime {
+-			t.Fatalf("visibilidad incorrecta: %+v", a)
+-		}
+-		activos[a.tipo] = true
+-	}
+-	for _, a := range inv {
+-		if a.visibilidad != visibilidadBuild {
+-			t.Fatalf("visibilidad incorrecta: %+v", a)
+-		}
+-		activos[a.tipo] = true
+-	}
+-	if !activos["LLive;"] || !activos["Ljava/lang/Deprecated;"] || !activos["LDef;"] || !activos["LBuild;"] || activos["LSrc;"] {
+-		t.Fatalf("retenciones incorrectas: %+v", activos)
+-	}
+-	for _, a := range vis {
+-		if a.tipo != "LLive;" && a.tipo != "Ljava/lang/Deprecated;" {
+-			t.Fatalf("anotación visible inesperada: %s", a.tipo)
+-		}
+-	}
+-	for _, a := range inv {
+-		if a.tipo != "LDef;" && a.tipo != "LBuild;" {
+-			t.Fatalf("anotación invisible inesperada: %s", a.tipo)
+-		}
+-	}
+-}
+-
+-func TestRetencionAnotacionConSDK(t *testing.T) {
+-	jar := jarDelSDK(t)
+-	salida, err := compilarProyectoJava([]fuenteJava{{nombre: "S.java", contenido: fuenteRetencion}}, jar)
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	seenS := false
+-	for _, cl := range salida {
+-		c, err := readClassFull(cl.datos)
+-		if err != nil {
+-			t.Fatal(err)
+-		}
+-		if c.Name == "LS;" {
+-			seenS = true
+-			compruebaRetencion(t, c.Anotaciones, c.AnotacionesInvisibles)
+-			for _, f := range c.Fields {
+-				if f.Name == "field" {
+-					compruebaRetencion(t, f.Anotaciones, f.AnotacionesInvisibles)
+-				}
+-			}
+-			for _, m := range c.Methods {
+-				if m.Name == "f" || m.Name == "<init>" {
+-					compruebaRetencion(t, m.Anotaciones, m.AnotacionesInvisibles)
+-				}
+-			}
+-		}
+-		if c.Name == "LSrc;" || c.Name == "LDef;" || c.Name == "LBuild;" || c.Name == "LLive;" {
+-			for _, m := range c.Methods {
+-				if m.Name == "value" && (m.Default == nil || m.Default.clase != valueInt) {
+-					t.Fatalf("AnnotationDefault perdido %s", c.Name)
+-				}
+-			}
+-		}
+-	}
+-	if !seenS || len(dexDeNuestrasClases(t, salida)) == 0 {
+-		t.Fatal("sin salida")
+-	}
+-	cases := []struct{ nombre, fuente string }{
+-		{"source_missing", `import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) @interface Mark { int value(); } @Mark class S {}`},
+-		{"source_target", `import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) @Target(ElementType.FIELD) @interface Mark {} @Mark class S{}`},
+-		{"source_wrong", `import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) @interface Mark { int value(); } @Mark("x") class S {}`},
+-		{"retention_bad", `import java.lang.annotation.*; @Retention(ElementType.TYPE) @interface Mark {} @Mark class S {}`},
+-		{"retention_duplicate", `import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) @Retention(RetentionPolicy.RUNTIME) @interface Mark {} class S {}`},
+-		{"unknown_annotation", `@NotARealAnnotation class S {}`},
+-		{"parameter_outside_scope", `@interface Mark {} class S { void f(@Mark int x){} }`},
+-	}
+-	for _, x := range cases {
+-		t.Run(x.nombre, func(t *testing.T) {
+-			s, e := compilarProyectoJava([]fuenteJava{{nombre: "S.java", contenido: x.fuente}}, jar)
+-			if e == nil || len(s) > 0 {
+-				t.Fatalf("rechazo no transaccional %v %d", e, len(s))
+-			}
+-			if x.nombre == "parameter_outside_scope" && !strings.Contains(e.Error(), "anotaciones de parámetro aún no medidas") {
+-				t.Fatalf("diagnóstico: %v", e)
+-			}
+-		})
+-	}
+-}
+diff --git a/apkc/java_vuelta_generica.go b/apkc/java_vuelta_generica.go
+index b59837e..07577a7 100644
+--- a/apkc/java_vuelta_generica.go
++++ b/apkc/java_vuelta_generica.go
+@@ -68,9 +68,6 @@ func (e *emisor) registraVueltaLlamadaConDestino(v jllamada, receptor string, ca
+ 	if err := e.validaArgumentosGenericosConDestino(v, receptor, cand, g, destinoArgumentos); err != nil {
+ 		return "", err
+ 	}
+-	if err := e.compruebaExcepcionesInvocacion(v, receptor, cand, g, dest); err != nil {
+-		return "", err
+-	}
+ 	e.ultimaLlamada = &resultadoLlamada{cand, receptor, g, v}
+ 	return vueltaDe(cand.desc), nil
+ }
+diff --git a/apkc/javaemisor.go b/apkc/javaemisor.go
+index 60bc60f..694dc01 100644
+--- a/apkc/javaemisor.go
++++ b/apkc/javaemisor.go
+@@ -2774,7 +2774,6 @@ type emisor struct {
+ 	continuar []int
+ 	// excepciones es la exception_table del Code (parrafo 71)
+ 	excepciones []entradaTry
+-	checked     excepcionesFuente
+ 	// finalmente es la pila de `finally` vivos: un `return` o un `break` que los cruza copia el bloque
+ 	// antes de salir (parrafo 76)
+ 	finalmente []*pendienteTry
+@@ -3801,19 +3800,53 @@ func (e *emisor) exp(x jexpr) (string, error) {
+ 		if err != nil {
+ 			return "", fmt.Errorf("linea %d: %w", v.donde.linea, err)
+ 		}
++		if v.generico != nil {
++			if err := e.ctx.validaAridadTipo(v.generico); err != nil {
++				return "", fmt.Errorf("linea %d: %w", v.donde.linea, err)
++			}
++			if _, err := e.ctx.firmaDeArgumento(*v.generico); err != nil {
++				return "", fmt.Errorf("linea %d: %w", v.donde.linea, err)
++			}
++		}
++		origenFuente, conocidoFuente := e.tipoGenericoExpresion(v.dentro)
+ 		d, err := e.exp(v.dentro)
+ 		if err != nil {
+ 			return "", err
+ 		}
+ 		if esTipoDeReferencia(d) && esTipoDeReferencia(destino) {
+-			if posible, medida := e.ctx.compatibilidadMoldeReferencia(d, destino); medida {
+-				if !posible {
+-					if esArreglo(d) || esArreglo(destino) {
+-						return "", fmt.Errorf("linea %d: molde de arreglo de %s a %s no compatible", v.donde.linea, d, destino)
++			origenMolde := d
++			parametrizado := v.generico != nil || (conocidoFuente && len(origenFuente.args) > 0)
++			var origenParametros, destinoParametros tipoArgumento
++			var conoceParametros bool
++			if conocidoFuente && !esLiteralNulo(v.dentro) {
++				if fuente, err := e.ctx.descriptorDe(origenFuente.crudo()); err == nil && esTipoDeReferencia(fuente) && e.ctx.asignableEstricto(fuente, d) {
++					if parametrizado {
++						origenMolde = fuente
+ 					}
+-					return "", fmt.Errorf("linea %d: molde de referencia de %s a %s no compatible", v.donde.linea, d, destino)
++					target, ok := tipoFirmaGenerica(destino)
++					if v.generico != nil {
++						target, ok = *v.generico, true
++					}
++					if ok {
++						origenParametros, destinoParametros, conoceParametros = origenFuente, target, true
++					}
++				}
++			}
++			posible, medida := e.ctx.compatibilidadMoldeReferencia(origenMolde, destino)
++			// Nominal disjointness is already a complete source diagnostic.
++			// In particular unrelated enum classes also share Enum<T>, but
++			// generic ancestry must not replace the established nominal error.
++			if medida && !posible {
++				if esArreglo(d) || esArreglo(destino) {
++					return "", fmt.Errorf("linea %d: molde de arreglo de %s a %s no compatible", v.donde.linea, d, destino)
+ 				}
+-				if (esArreglo(d) || esArreglo(destino)) && e.ctx.asignableEstricto(d, destino) {
++				return "", fmt.Errorf("linea %d: molde de referencia de %s a %s no compatible", v.donde.linea, d, destino)
++			}
++			if conoceParametros && e.ctx.moldeParametrosDisjuntos(origenParametros, destinoParametros) {
++				return "", fmt.Errorf("linea %d: molde parametrizado con argumentos incompatibles", v.donde.linea)
++			}
++			if medida {
++				if (parametrizado || esArreglo(d) || esArreglo(destino)) && e.ctx.asignableEstricto(d, destino) {
+ 					return destino, nil
+ 				}
+ 				e.checkcastDe(destino)
+@@ -4658,21 +4691,39 @@ func (e *emisor) accesoEstatico(interno string, segs []string, donde pos) (strin
+ 	return "", fmt.Errorf("%s: no se resuelve %s.%s", donde.sitio(), interno, strings.Join(segs, "."))
+ }
+ 
+-// literalDeClase emits the JVM class constant or Wrapper.TYPE. Its
+-// static Class<T> is handled by tipoSinEmitirCompleto; the stack remains
+-// the exact erased Class reference used by the existing emitter.
++// literalDeClase emite `X.class` con la forma que midió el párrafo 89: un tipo de referencia o un
++// arreglo es `ldc` de CONSTANT_Class (el nombre es el interno, o el descriptor si lleva `[]`), y un
++// primitivo suelto es `getstatic Wrapper.TYPE:Ljava/lang/Class;` porque javac no lo dobla a `ldc`.
+ func (e *emisor) literalDeClase(v jclase) (string, error) {
+-	desc, err := e.ctx.descriptorLiteralDeClase(v)
+-	if err != nil {
+-		return "", fmt.Errorf("linea %d: %w", v.donde.linea, err)
+-	}
+ 	if v.primitivo && v.dimensiones == 0 {
+-		return e.accesoEstatico(envoltorioDePrimitivo[v.nombre], []string{"TYPE"}, v.donde)
++		envoltorio, ok := envoltorioDePrimitivo[v.nombre]
++		if !ok {
++			return "", fmt.Errorf("linea %d: no hay envoltorio medido para `%s.class`", v.donde.linea, v.nombre)
++		}
++		return e.accesoEstatico(envoltorio, []string{"TYPE"}, v.donde)
+ 	}
+-	e.usarDescriptor(desc)
+-	nombre := desc
+-	if !esArreglo(desc) {
+-		nombre = internoDeDescriptor(desc)
++	var nombre string
++	if v.primitivo {
++		d, ok := descPrimitivo[v.nombre]
++		if !ok {
++			return "", fmt.Errorf("linea %d: `%s` no es un primitivo medido en un literal de clase", v.donde.linea, v.nombre)
++		}
++		nombre = d
++		for i := 0; i < v.dimensiones; i++ {
++			nombre = "[" + nombre
++		}
++	} else {
++		interno, err := e.ctx.resolverSimple(v.nombre)
++		if err != nil {
++			return "", fmt.Errorf("linea %d: %w", v.donde.linea, err)
++		}
++		nombre = interno
++		if v.dimensiones > 0 {
++			nombre = "L" + interno + ";"
++			for i := 0; i < v.dimensiones; i++ {
++				nombre = "[" + nombre
++			}
++		}
+ 	}
+ 	e.ldc(e.pool.clase(nombre))
+ 	e.sube()
+@@ -5644,9 +5695,6 @@ func (e *emisor) nuevo(n jnuevo) (string, error) {
+ 	if err != nil {
+ 		return "", fmt.Errorf("linea %d: %s: %w", n.donde.linea, interno, err)
+ 	}
+-	if err := e.compruebaExcepcionesInvocacion(jllamada{nombre: "<init>", args: n.args, donde: n.donde}, interno, cand, n.generico, nil); err != nil {
+-		return "", err
+-	}
+ 	if err := e.validaAccesoCtor(interno, cand, false); err != nil {
+ 		return "", fmt.Errorf("linea %d: %w", n.donde.linea, err)
+ 	}
+@@ -6017,11 +6065,10 @@ func (e *emisor) tipoSinEmitir(x jexpr) (string, bool) {
+ // genérico encadenado: `List.get` declara `(I)TE;` y el argumento de tipo lo pone el campo.
+ func (e *emisor) tipoSinEmitirCompleto(x jexpr) (string, *tipoArgumento, bool) {
+ 	switch v := x.(type) {
+-	case jclase:
+-		if g, ok := e.ctx.tipoLiteralDeClase(v); ok {
+-			return "Ljava/lang/Class;", &g, true
++	case jcast:
++		if d, err := e.ctx.descriptorDe(v.tipo); err == nil {
++			return d, v.generico, true
+ 		}
+-		return "", nil, false
+ 	case jllamada:
+ 		if vv, ok, err := e.estimaVueltaCompleta(v); ok && err == nil {
+ 			return vv.desc, vv.tipo, true
+@@ -8081,11 +8128,10 @@ type entradaTry struct {
+ // el bloque cierra su tramo ([trozo, pc donde empieza la copia]), que puede estar mas adelante que el
+ // principio del `try` porque el tramo anterior ya lo cerró otra salida.
+ type pendienteTry struct {
+-	bloque       jstmt
+-	lineaCierre  int
+-	trozo        int
+-	registra     func(inicio, fin int)
+-	checkedDepth int
++	bloque      jstmt
++	lineaCierre int
++	trozo       int
++	registra    func(inicio, fin int)
+ }
+ 
+ // finalmenteVivo: el `finally` mas cercano por delante de donde esta el emisor.
+@@ -8109,7 +8155,7 @@ func (e *emisor) sueltaTrozo(c *pendienteTry) {
+ // (medido en `Fin5.ramaVoid`: la copia en 4, el `return` en 9 y el trozo que sigue arranca en 10).
+ func (e *emisor) copiaElFinally(c *pendienteTry) error {
+ 	e.sueltaTrozo(c)
+-	return e.emiteFinallyComprobado(c)
++	return e.stm(c.bloque)
+ }
+ 
+ // copiaLosFinally: la cadena de `finally` que cruza una salida, de dentro a fuera. Hoy el emisor
+@@ -8120,7 +8166,7 @@ func (e *emisor) copiaLosFinally() error {
+ 	for i := len(e.finalmente) - 1; i >= 0; i-- {
+ 		c := e.finalmente[i]
+ 		e.sueltaTrozo(c)
+-		if err := e.emiteFinallyComprobado(c); err != nil {
++		if err := e.stm(c.bloque); err != nil {
+ 			return err
+ 		}
+ 	}
+@@ -8298,13 +8344,6 @@ func (e *emisor) recursoAnidado(v jtry, recursos []jdecl, cuerpo jstmt) error {
+ 	if err != nil {
+ 		return fmt.Errorf("linea %d: %w", v.donde.linea, err)
+ 	}
+-	cierre, err := e.buscarMetodoTipado(dueño, "close", nil, nil)
+-	if err != nil || cierre.desc != "()V" || cierre.acceso&accStatic != 0 {
+-		return fmt.Errorf("linea %d: close de recurso no acreditado: %v", v.donde.linea, err)
+-	}
+-	if err := e.compruebaExcepcionesInvocacion(jllamada{nombre: "close", donde: v.donde}, dueño, cierre, r.generico, nil); err != nil {
+-		return err
+-	}
+ 	opCierre := byte(opInvokevirt)
+ 	if accesos&accInterface != 0 {
+ 		opCierre = opInvointf
+@@ -8415,9 +8454,6 @@ func (e *emisor) intenta(v jtry) error {
+ 			if err != nil {
+ 				return fmt.Errorf("linea %d: %w", v.donde.linea, err)
+ 			}
+-			if !e.ctx.asignableEstricto(desc, "Ljava/lang/Throwable;") {
+-				return fmt.Errorf("linea %d: tipo catch %s no acredita Throwable", v.donde.linea, t)
+-			}
+ 			descs[i] = append(descs[i], desc)
+ 		}
+ 		locales[i] = descs[i][0]
+@@ -8460,7 +8496,7 @@ func (e *emisor) intenta(v jtry) error {
+ 	// las filas `any` del cuerpo y de los cuerpos del catch, con el manejador por rellenar al final
+ 	var filasCuerpo, filasCatch []entradaTry
+ 	nuevoTrozo := func(registra func(int, int)) *pendienteTry {
+-		return &pendienteTry{bloque: finalmente, lineaCierre: v.lineaCierre, registra: registra, checkedDepth: len(e.checked.capturas)}
++		return &pendienteTry{bloque: finalmente, lineaCierre: v.lineaCierre, registra: registra}
+ 	}
+ 	ctxCuerpo := nuevoTrozo(func(a, b int) {
+ 		filasCuerpo = append(filasCuerpo, entradaTry{inicio: a, fin: b, tipo: ""})
+@@ -8472,11 +8508,7 @@ func (e *emisor) intenta(v jtry) error {
+ 		ctxCuerpo.trozo = inicio
+ 		e.finalmente = append(e.finalmente, ctxCuerpo)
+ 	}
+-	var checkedTipos []string
+-	for _, tipos := range descs {
+-		checkedTipos = append(checkedTipos, tipos...)
+-	}
+-	if err := e.emiteTryComprobado(v.cuerpo, checkedTipos); err != nil {
++	if err := e.stm(v.cuerpo); err != nil {
+ 		return err
+ 	}
+ 	if finalmente != nil {
+@@ -8729,11 +8761,6 @@ func (e *emisor) lanza(v jlanza) error {
+ 	if !esTipoDeReferencia(d) {
+ 		return fmt.Errorf("linea %d: se lanza un %s, que no es una referencia", v.donde.linea, d)
+ 	}
+-	if !esLiteralNulo(v.e) {
+-		if err := e.compruebaExcepcionFuente(d, v.donde.linea); err != nil {
+-			return err
+-		}
+-	}
+ 	e.emite(0xbf)
+ 	e.baja(1)
+ 	return nil
+@@ -9247,12 +9274,12 @@ func (ctx *contextoJava) emmitirEnum(c *jclas) ([]byte, error) {
+ 	attrs = append(attrs, attrInfo(e.pool, "Signature", u2be(uint16(e.pool.utf8(firmaClase))))...)
+ 	conteAttrs++
+ 	if len(c.anotaciones) > 0 {
+-		an, nAnot, err := e.anotacionesAttr(c.anotaciones, destinoAnotacionClase(c))
++		an, err := e.anotacionesAttr(c.anotaciones, destinoAnotacionClase(c))
+ 		if err != nil {
+ 			return nil, err
+ 		}
+ 		attrs = append(attrs, an...)
+-		conteAttrs += nAnot
++		conteAttrs++
+ 	}
+ 
+ 	access := accSuper | accFinal | accEnum
+@@ -9624,12 +9651,12 @@ func (ctx *contextoJava) emmitirClase(c *jclas) ([]byte, error) {
+ 		conteAttrs++
+ 	}
+ 	if len(c.anotaciones) > 0 {
+-		b, nAnot, err := e.anotacionesAttr(c.anotaciones, destinoAnotacionClase(c))
++		b, err := e.anotacionesAttr(c.anotaciones, destinoAnotacionClase(c))
+ 		if err != nil {
+ 			return nil, err
+ 		}
+ 		attrs = append(attrs, b...)
+-		conteAttrs += nAnot
++		conteAttrs++
+ 	}
+ 
+ 	out := []byte{0xca, 0xfe, 0xba, 0xbe}
+@@ -10066,12 +10093,12 @@ func (e *emisor) campoDeClassFile(f jcampo) ([]byte, error) {
+ 		}
+ 	}
+ 	if len(f.anotaciones) > 0 {
+-		b, nAnot, err := e.anotacionesAttr(f.anotaciones, "FIELD")
++		b, err := e.anotacionesAttr(f.anotaciones, "FIELD")
+ 		if err != nil {
+ 			return nil, err
+ 		}
+ 		attrs = append(attrs, b...)
+-		conte += nAnot
++		conte++
+ 	}
+ 	if f.generico != nil {
+ 		// la Signature genérica del campo, que es lo que javac pone en el field_info: el descriptor sigue
+@@ -10141,7 +10168,6 @@ func (e *emisor) preparaMetodo(desc string, estatico bool) {
+ 	e.quiebres = nil
+ 	e.continuar = nil
+ 	e.excepciones = nil
+-	e.checked = excepcionesFuente{}
+ 	e.finalmente = nil
+ 	e.prof = 0
+ 	e.maxProf = 0
+@@ -10269,76 +10295,33 @@ func (e *emisor) excepcionesAttr(lanza []string) ([]byte, error) {
+ 	return attrInfo(e.pool, "Exceptions", body), nil
+ }
+ 
+-// Validate source annotations before applying retention. SOURCE does not emit
+-// a class-file attribute; CLASS and RUNTIME are separate attribute tables.
+-// Deprecated is a separate marker plus one ordinary visible annotation, never
+-// a second RuntimeVisibleAnnotations attribute on the same member.
+-func (e *emisor) anotacionesAttr(lista []anotacionJ, target string) ([]byte, int, error) {
+-	var visible, invisible []byte
+-	nVisible, nInvisible := 0, 0
+-	deprecated := false
+-	seenRetention := false
++// anotacionesAttr escribe el atributo RuntimeVisibleAnnotations (JVMS 4.7.16): cuenta, descriptor del
++// tipo y pares nombre/element_value en el orden del fuente. Los tres que no dejan huella (@Override,
++// @SuppressWarnings y @Deprecated) se descartan en el parser, así que aquí solo llegan anotaciones con
++// elementos simples.
++func (e *emisor) anotacionesAttr(lista []anotacionJ, target string) ([]byte, error) {
++	body := u2be(uint16(len(lista)))
+ 	for _, an := range lista {
+ 		desc, err := e.ctx.descriptorDe(an.nombre)
+ 		if err != nil {
+-			return nil, 0, err
+-		}
+-		s, err := e.ctx.esquemaAnotacion(desc)
+-		if err != nil {
+-			return nil, 0, err
++			return nil, err
+ 		}
+-		pares, err := e.compruebaAnotacionConEsquema(an, target, s)
++		pares, err := e.compruebaAnotacion(an, desc, target)
+ 		if err != nil {
+-			return nil, 0, fmt.Errorf("linea %d: %w", an.donde.linea, err)
+-		}
+-		if desc == descriptorRetention {
+-			if seenRetention {
+-				return nil, 0, fmt.Errorf("linea %d: @Retention duplicada", an.donde.linea)
+-			}
+-			seenRetention = true
+-		}
+-		if desc == "Ljava/lang/Deprecated;" {
+-			if deprecated {
+-				return nil, 0, fmt.Errorf("linea %d: @Deprecated duplicada", an.donde.linea)
+-			}
+-			deprecated = true
+-		}
+-		if s.retencion == retencionSource {
+-			continue
++			return nil, fmt.Errorf("linea %d: %w", an.donde.linea, err)
+ 		}
+-		body := u2be(uint16(e.pool.utf8(desc)))
++		body = append(body, u2be(uint16(e.pool.utf8(desc)))...)
+ 		body = append(body, u2be(uint16(len(pares)))...)
+ 		for _, par := range pares {
+ 			body = append(body, u2be(uint16(e.pool.utf8(par.nombre)))...)
+ 			v, err := e.valorDeAnotacion(par.valor)
+ 			if err != nil {
+-				return nil, 0, err
++				return nil, err
+ 			}
+ 			body = append(body, v...)
+ 		}
+-		if s.retencion == retencionRuntime {
+-			visible = append(visible, body...)
+-			nVisible++
+-		} else {
+-			invisible = append(invisible, body...)
+-			nInvisible++
+-		}
+-	}
+-	var attrs []byte
+-	conte := 0
+-	if deprecated {
+-		attrs = append(attrs, attrInfo(e.pool, "Deprecated", nil)...)
+-		conte++
+-	}
+-	if nVisible > 0 {
+-		attrs = append(attrs, attrInfo(e.pool, "RuntimeVisibleAnnotations", append(u2be(uint16(nVisible)), visible...))...)
+-		conte++
+ 	}
+-	if nInvisible > 0 {
+-		attrs = append(attrs, attrInfo(e.pool, "RuntimeInvisibleAnnotations", append(u2be(uint16(nInvisible)), invisible...))...)
+-		conte++
+-	}
+-	return attrs, conte, nil
++	return attrInfo(e.pool, "RuntimeVisibleAnnotations", body), nil
+ }
+ 
+ // valorDeAnotacion codifica un element_value. `b` (booleano) usa la misma entrada Integer que `i` pero
+@@ -10446,12 +10429,12 @@ func (e *emisor) metodoDeClassFile(m jmetodo) ([]byte, error) {
+ 			conte++
+ 		}
+ 		if len(m.anotaciones) > 0 {
+-			b, nAnot, err := e.anotacionesAttr(m.anotaciones, destinoAnotacionMetodo(m))
++			b, err := e.anotacionesAttr(m.anotaciones, destinoAnotacionMetodo(m))
+ 			if err != nil {
+ 				return nil, err
+ 			}
+ 			attrs = append(attrs, b...)
+-			conte += nAnot
++			conte++
+ 		}
+ 		if b, err := e.firmaDeMetodoAttr(m); err != nil {
+ 			return nil, err
+@@ -10463,9 +10446,6 @@ func (e *emisor) metodoDeClassFile(m jmetodo) ([]byte, error) {
+ 	}
+ 	// Un cuerpo vacio `{ }` no es abstracto: emite el `return` implicito con la linea de la llave.
+ 	e.preparaMetodo(desc, m.esEstatico)
+-	if err := e.iniciaExcepcionesFuente(&m); err != nil {
+-		return nil, err
+-	}
+ 	e.vueltaGenericaDeclarada = m.retornoGenerico
+ 	if e.vueltaGenericaDeclarada == nil && m.nombre != "<init>" {
+ 		e.vueltaGenericaDeclarada = destinoCrudoDeclarado(e.vuelta)
+@@ -10564,14 +10544,23 @@ func (e *emisor) metodoDeClassFile(m jmetodo) ([]byte, error) {
+ 		attrs = append(attrs, b...)
+ 		conte++
+ 	}
+-
++	if m.deprecado {
++		// javac escribe primero `Deprecated` (longitud 0) y después RuntimeVisibleAnnotations con
++		// una sola entrada sin pares, medido en §170.
++		attrs = append(attrs, attrInfo(e.pool, "Deprecated", nil)...)
++		anot := u2be(1)
++		anot = append(anot, u2be(uint16(e.pool.utf8("Ljava/lang/Deprecated;")))...)
++		anot = append(anot, u2be(0)...)
++		attrs = append(attrs, attrInfo(e.pool, "RuntimeVisibleAnnotations", anot)...)
++		conte += 2
++	}
+ 	if len(m.anotaciones) > 0 {
+-		b, nAnot, err := e.anotacionesAttr(m.anotaciones, destinoAnotacionMetodo(m))
++		b, err := e.anotacionesAttr(m.anotaciones, destinoAnotacionMetodo(m))
+ 		if err != nil {
+ 			return nil, err
+ 		}
+ 		attrs = append(attrs, b...)
+-		conte += nAnot
++		conte++
+ 	}
+ 	if b, err := e.firmaDeMetodoAttr(m); err != nil {
+ 		return nil, err
+@@ -10591,9 +10580,6 @@ func (e *emisor) initSintetico() ([]byte, error) {
+ 	}
+ 
+ 	e.preparaMetodo("()V", false)
+-	if err := e.iniciaExcepcionesFuente(nil); err != nil {
+-		return nil, err
+-	}
+ 	e.esCtor = true
+ 	e.reserva("", "L")
+ 	e.marcaLinea(e.c.linea)
+@@ -10648,9 +10634,6 @@ func (e *emisor) initMarcador(marcador string) ([]byte, error) {
+ // `locals=0` (no hay `this`) y una fila por campo en su LineNumberTable.
+ func (e *emisor) clinitSintetico() ([]byte, error) {
+ 	e.preparaMetodo("()V", true)
+-	if err := e.iniciaExcepcionesFuente(nil); err != nil {
+-		return nil, err
+-	}
+ 	for _, f := range e.c.inicializadoresEstaticos() {
+ 		if err := e.inicializador(f); err != nil {
+ 			return nil, err
+diff --git a/apkc/javaemisor_anotacion_elementos_test.go b/apkc/javaemisor_anotacion_elementos_test.go
+index fae44f4..d43326e 100644
+--- a/apkc/javaemisor_anotacion_elementos_test.go
++++ b/apkc/javaemisor_anotacion_elementos_test.go
+@@ -24,7 +24,6 @@ public class Annotated {
+   @Mark(num = 2, name = "m", on = true)
+   int f(int n) { return n; }
+ }
+-@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+ @interface Mark { int num(); String name(); boolean on(); }
+ `
+ 
+diff --git a/apkc/javaemisor_lambda_throws_paridad_test.go b/apkc/javaemisor_lambda_throws_paridad_test.go
+deleted file mode 100644
+index d358f9f..0000000
+--- a/apkc/javaemisor_lambda_throws_paridad_test.go
++++ /dev/null
+@@ -1,135 +0,0 @@
+-//go:build !js
+-
+-package main
+-
+-import (
+-	"archive/zip"
+-	"fmt"
+-	"os"
+-	"os/exec"
+-	"path/filepath"
+-	"reflect"
+-	"strings"
+-	"testing"
+-)
+-
+-// Measured existing one-parameter expression lambda in constructor context.
+-// javac --release 8 supplies the Java SE lambda bootstrap metadata missing from
+-// some Android compile-time jars. APC's classpath is the configured SDK.
+-func TestLambdaThrowsNominalContraJavac17(t *testing.T) {
+-	javac := javac17Exigido(t)
+-	sdk := jarDelSDKExigido(t)
+-	root := t.TempDir()
+-	// A real external class file is a separate path from source declaration.
+-	ext := filepath.Join(root, "Act.java")
+-	if err := os.WriteFile(ext, []byte("package p; public interface Act {void run(Object x) throws java.io.IOException;}"), 0644); err != nil {
+-		t.Fatal(err)
+-	}
+-	lib := filepath.Join(root, "lib")
+-	if b, err := exec.Command(javac, "--release", "8", "-d", lib, ext).CombinedOutput(); err != nil {
+-		t.Fatalf("javac interface externa: %v %s", err, b)
+-	}
+-	jar := filepath.Join(root, "external.jar")
+-	f, err := os.Create(jar)
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	z := zip.NewWriter(f)
+-	w, err := z.Create("p/Act.class")
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	b, err := os.ReadFile(filepath.Join(lib, "p", "Act.class"))
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	if _, err := w.Write(b); err != nil {
+-		t.Fatal(err)
+-	}
+-	if err := z.Close(); err != nil {
+-		t.Fatal(err)
+-	}
+-	if err := f.Close(); err != nil {
+-		t.Fatal(err)
+-	}
+-
+-	casos := []struct {
+-		nombre, sam, cuerpo, externo, sitio string
+-		valido, jar                         bool
+-	}{
+-		{"allowed_exact", " throws java.io.IOException", " throws java.io.IOException", "", "new H(x -> read(x));", true, false},
+-		{"allowed_super", " throws Exception", " throws java.io.IOException", "", "new H(x -> read(x));", true, false},
+-		{"allowed_unused", " throws java.io.IOException", "", "", "new H(x -> read(x));", true, false},
+-		{"allowed_multiple", " throws java.io.IOException, java.sql.SQLException", " throws java.sql.SQLException", "", "new H(x -> read(x));", true, false},
+-		{"disallowed_none", "", " throws java.io.IOException", "", "new H(x -> read(x));", false, false},
+-		{"disallowed_narrow", " throws java.io.IOException", " throws Exception", "", "new H(x -> read(x));", false, false},
+-		{"outer_decl_does_not_leak", "", " throws java.io.IOException", " throws java.io.IOException", "new H(x -> read(x));", false, false},
+-		{"outer_catch_does_not_leak", "", " throws java.io.IOException", "", "try {new H(x -> read(x));} catch(Exception e) {}", false, false},
+-		{"allowed_unchecked", "", " throws RuntimeException", "", "new H(x -> read(x));", true, false},
+-		{"external_exact", "", " throws java.io.IOException", "", "new H(x -> read(x));", true, true},
+-		{"external_narrow", "", " throws Exception", "", "new H(x -> read(x));", false, true},
+-	}
+-	for _, c := range casos {
+-		t.Run(c.nombre, func(t *testing.T) {
+-			prefijo, tipo := fmt.Sprintf("interface Act {void run(Object x)%s;}\n", c.sam), "Act"
+-			if c.jar {
+-				prefijo, tipo = "", "p.Act"
+-			}
+-			src := prefijo + fmt.Sprintf("class H {H(%s a) {}}\nclass S {void read(Object x)%s {} void f()%s {%s}}", tipo, c.cuerpo, c.externo, c.sitio)
+-			d := t.TempDir()
+-			p := filepath.Join(d, "S.java")
+-			if err := os.WriteFile(p, []byte(src), 0644); err != nil {
+-				t.Fatal(err)
+-			}
+-			jout, jerr := exec.Command(javac, "--release", "8", "-classpath", jar, "-d", d, p).CombinedOutput()
+-			if (jerr == nil) != c.valido {
+-				t.Fatalf("javac oráculo: %v %s", jerr, jout)
+-			}
+-			out, err := compilarProyectoJavaConClasspath([]fuenteJava{{nombre: "S.java", contenido: src}}, []string{sdk, jar})
+-			if (err == nil) != c.valido {
+-				t.Fatalf("aceptación esperado=%v: %v", c.valido, err)
+-			}
+-			if err != nil {
+-				if len(out) != 0 {
+-					t.Fatal("clases tras rechazo")
+-				}
+-				if !strings.Contains(err.Error(), "excepción comprobada") {
+-					t.Fatalf("rechazo de otra causa: %v", err)
+-				}
+-				return
+-			}
+-			ref, err := os.ReadFile(filepath.Join(d, "S.class"))
+-			if err != nil {
+-				t.Fatal(err)
+-			}
+-			suya, err := readClassFull(ref)
+-			if err != nil {
+-				t.Fatal(err)
+-			}
+-			emitida := porInterno(out, "S")
+-			if emitida == nil {
+-				t.Fatal("falta S")
+-			}
+-			nuestra, err := readClassFull(emitida.datos)
+-			if err != nil {
+-				t.Fatal(err)
+-			}
+-			for _, cf := range []classFull{suya, nuestra} {
+-				m, ok := buscaMetodo(cf, "lambda$f$0")
+-				if !ok || m.Desc != "(Ljava/lang/Object;)V" || m.Access != accPrivate|accSynthetic || len(cf.BootstrapMethods) != 1 {
+-					t.Fatalf("lambda/Bootstrap inesperado: %+v", m)
+-				}
+-			}
+-			if a, b := formaInvocacionesExcepciones(t, suya), formaInvocacionesExcepciones(t, nuestra); !reflect.DeepEqual(a, b) {
+-				t.Fatalf("enlace/throws javac=%v apkc=%v", a, b)
+-			}
+-			// The nominal SAM declares its exception metadata even when the
+-			// body throws no checked exception; compare exact order as javac.
+-			a, _ := buscaMetodo(suya, "lambda$f$0")
+-			b, _ := buscaMetodo(nuestra, "lambda$f$0")
+-			if !reflect.DeepEqual(a.Thrown, b.Thrown) {
+-				t.Fatalf("Exceptions javac=%v apkc=%v", a.Thrown, b.Thrown)
+-			}
+-		})
+-	}
+-}
+diff --git a/apkc/javafuente.go b/apkc/javafuente.go
+index 411f0b5..2c9c553 100644
+--- a/apkc/javafuente.go
++++ b/apkc/javafuente.go
+@@ -52,7 +52,7 @@ type jlit struct {
+ 
+ func (jlit) jexprPuede() {}
+ 
+-// jclase: el literal `X.class` del párrafo 89. `nombre` es el nombre simple o calificado del fuente (o el
++// jclase: el literal `X.class` del párrafo 89. `nombre` es el nombre simple del fuente (o el
+ // primitivo) y `dimensiones` cuenta los `[]`; el emisor resuelve el nombre interno contra el fuente y
+ // el jar. Un primitivo sin dimensiones no es `ldc`: javac escribe el `getstatic Wrapper.TYPE`.
+ type jclase struct {
+@@ -100,9 +100,10 @@ func (jllamada) jexprPuede() {}
+ 
+ // jcast: un molde entre parentesis. Solo se acepta sobre un tipo que el emisor conoce.
+ type jcast struct {
+-	tipo   string
+-	dentro jexpr
+-	donde  pos
++	tipo     string
++	generico *tipoArgumento
++	dentro   jexpr
++	donde    pos
+ }
+ 
+ // jinstanceof: `x instanceof T`. Medido en el parrafo 79 sobre la sonda `Ins`: javac escribe
+@@ -446,6 +447,8 @@ type jmetodo struct {
+ 	abstracto bool
+ 	// nativo: `native` se emite con ACC_NATIVE y sin atributo Code; el cuerpo lo resuelve JNI en ART.
+ 	nativo bool
++	// deprecado: @Deprecated deja un atributo Deprecated y un RuntimeVisibleAnnotations (§170).
++	deprecado bool
+ 	// lanza: las clases del atributo Exceptions de un `throws A, B` (parrafo 92).
+ 	lanza []string
+ 	// varargs: el ultimo parametro venia con `...` (`int... xs`). El tipo guardado ya es el arreglo
+@@ -1056,11 +1059,12 @@ func esNombreDeTipo(v string) bool {
+ 	return false
+ }
+ 
+-// Legacy compiler directives omitted by the earlier source profile. Other
+-// annotations (including Deprecated) are resolved against actual metadata.
++// esAnotacionSinHuella: las tres que no escriben RuntimeVisibleAnnotations. @Deprecated la decide
++// miembroDeClase aparte, porque escribe el atributo Deprecated y una anotación sin pares (§170).
+ func esAnotacionSinHuella(n string) bool {
+ 	return n == "Override" || n == "java.lang.Override" ||
+-		n == "SuppressWarnings" || n == "java.lang.SuppressWarnings"
++		n == "SuppressWarnings" || n == "java.lang.SuppressWarnings" ||
++		n == "Deprecated" || n == "java.lang.Deprecated"
+ }
+ 
+ // clase lee una declaracion de clase, con sus anidadas.
+@@ -1244,6 +1248,7 @@ nombre:
+ func (a *analizadorJava) miembroDeClase(c *jclas, linea int) (interface{}, error) {
+ 	esEstatico, esFinal, esPublico, esAbstracta, esNativo := false, false, false, false, false
+ 	esPrivado, esProtegido := false, false
++	esDeprecado := false
+ 	anots := []anotacionJ{}
+ 	for {
+ 		switch {
+@@ -1266,7 +1271,9 @@ func (a *analizadorJava) miembroDeClase(c *jclas, linea int) (interface{}, error
+ 			if err != nil {
+ 				return nil, err
+ 			}
+-			if !esAnotacionSinHuella(an.nombre) {
++			if an.nombre == "Deprecated" || an.nombre == "java.lang.Deprecated" {
++				esDeprecado = true
++			} else if !esAnotacionSinHuella(an.nombre) {
+ 				anots = append(anots, an)
+ 			}
+ 			continue
+@@ -1311,6 +1318,7 @@ cuerpo:
+ 			return m, err
+ 		}
+ 		m.formales = formales
++		m.deprecado = esDeprecado
+ 		m.anotaciones = anots
+ 		if esAbstracta || c.esInterface {
+ 			m.abstracto = true
+@@ -1405,9 +1413,6 @@ func (a *analizadorJava) metodo(c *jclas, retorno string, retornoGenerico *tipoA
+ 	}
+ 	if !a.es('p', ")") {
+ 		for {
+-			if a.es('p', "@") {
+-				return m, fmt.Errorf("linea %d: anotaciones de parámetro aún no medidas", a.actual().donde.linea)
+-			}
+ 			decl, err := a.tipoConArgumentos()
+ 			if err != nil {
+ 				return m, err
+@@ -1596,14 +1601,6 @@ func (a *analizadorJava) anotValor() (anotValorJ, error) {
+ 		}
+ 		return v, a.comerSimbolo("}")
+ 	}
+-	// A qualified class literal also starts with a dotted name. Recognize
+-	// that complete suffix before the older enum-constant shortcut.
+-	if c, ok, err := a.literalDeClase(); err != nil {
+-		return v, err
+-	} else if ok {
+-		x := c.(jclase)
+-		return anotValorJ{kind: 'c', texto: x.nombre + strings.Repeat("[]", x.dimensiones)}, nil
+-	}
+ 	// `ElementType.TYPE`: un nombre con puntos no es una expresión de este parser (sería un acceso
+ 	// a campo), así que se reconoce antes. Es el element_value de tipo `e` (constante de enum).
+ 	if a.actual().kind == 'i' && a.mira(1).kind == 'p' && a.mira(1).valor == "." && a.mira(2).kind == 'i' {
+@@ -1636,7 +1633,7 @@ func (a *analizadorJava) anotValor() (anotValorJ, error) {
+ 			return v, fmt.Errorf("linea %d: un elemento de anotación `long` no está medido", a.actual().donde.linea)
+ 		}
+ 	case jclase:
+-		return anotValorJ{kind: 'c', texto: x.nombre + strings.Repeat("[]", x.dimensiones)}, nil
++		return anotValorJ{kind: 'c', texto: x.nombre}, nil
+ 	case jnegacion:
+ 		if lit, ok := x.dentro.(jlit); ok && lit.tipoJ == 'b' {
+ 			n := int64(1)
+@@ -2701,6 +2698,28 @@ func (a *analizadorJava) expresionUnaria() (jexpr, error) {
+ 		marca := a.i
+ 		a.avanzar()
+ 		tipo, err := a.tipo()
++		// The ordinary type reader intentionally has no type arguments. A
++		// cast is also a source type context, so retain a complete generic
++		// target instead of treating it as a relational expression. The
++		// speculative read may split >> tokens; restore their original
++		// spelling if these parentheses are actually an expression.
++		if err == nil && a.es('p', "<") {
++			prev := a.toks
++			a.toks = append([]tokenJava(nil), prev...)
++			a.i = marca + 1
++			t, e := a.argumentoDeTipoSinComodin()
++			if e == nil && len(t.args) > 0 && a.es('p', ")") && puedeAbrirExpresion(a.mira(1)) {
++				a.avanzar()
++				x, e := a.expresionUnaria()
++				if e != nil {
++					return nil, e
++				}
++				return jcast{tipo: t.crudo(), generico: &t, dentro: x, donde: donde}, nil
++			}
++			a.toks = prev
++			a.i = marca
++			err = fmt.Errorf("no es un molde parametrizado")
++		}
+ 		if err == nil && a.es('p', ")") && puedeAbrirExpresion(a.mira(1)) {
+ 			a.avanzar()
+ 			e, err := a.expresionUnaria()
+@@ -2721,12 +2740,22 @@ func (a *analizadorJava) expresionUnaria() (jexpr, error) {
+ 		if err := a.comerSimbolo(")"); err != nil {
+ 			return nil, err
+ 		}
++		// A cast used as a receiver requires grouping, e.g.
++		// ((List<String>)x).get(0). The postfix belongs to that complete
++		// primary expression, not to the operand inside the cast.
++		if a.es('p', ".") || a.es('p', "[") || a.es('p', "++") || a.es('p', "--") {
++			return a.expresionPosfijos(e)
++		}
+ 		return e, nil
+ 	}
+ 	e, err := a.atomo()
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	return a.expresionPosfijos(e)
++}
++
++func (a *analizadorJava) expresionPosfijos(e jexpr) (jexpr, error) {
+ 	for {
+ 		switch {
+ 		case a.es('p', "."):
+@@ -2817,23 +2846,15 @@ func (a *analizadorJava) argumentos() ([]jexpr, error) {
+ 	return out, nil
+ }
+ 
+-// literalDeClase recognizes a complete type name, optional empty array
+-// dimensions and the class keyword. Lookahead is non-consuming unless the
+-// entire suffix matches: ordinary dotted field/method names and indexed
+-// expressions stay on the existing postfix path.
++// literalDeClase reconoce `X.class`, `int.class` y `String[].class` antes de que el nombre se lea como
++// un acceso. Medido en el párrafo 89: el de un tipo de referencia (o un arreglo) es `ldc` de una
++// CONSTANT_Class; el de un primitivo suelto es el `getstatic` del `TYPE` de su envoltorio.
+ func (a *analizadorJava) literalDeClase() (jexpr, bool, error) {
+ 	t := a.actual()
+ 	if t.kind != 'i' && !(t.kind == 'k' && esNombreDeTipo(t.valor)) {
+ 		return nil, false, nil
+ 	}
+ 	n := 1
+-	// Primitive keywords are complete names (never a dotted prefix).
+-	if t.kind == 'i' {
+-		for a.mira(n).kind == 'p' && a.mira(n).valor == "." && a.mira(n+1).kind == 'i' {
+-			n += 2
+-		}
+-	}
+-	finNombre := n
+ 	for a.mira(n).kind == 'p' && a.mira(n).valor == "[" &&
+ 		a.mira(n+1).kind == 'p' && a.mira(n+1).valor == "]" {
+ 		n += 2
+@@ -2842,23 +2863,18 @@ func (a *analizadorJava) literalDeClase() (jexpr, bool, error) {
+ 		a.mira(n+1).kind == 'k' && a.mira(n+1).valor == "class") {
+ 		return nil, false, nil
+ 	}
+-	dimensiones := (n - finNombre) / 2
+-	if dimensiones > 255 || t.valor == "void" && dimensiones > 0 || t.valor == "var" {
+-		return nil, false, fmt.Errorf("linea %d: tipo inválido en literal de clase", t.donde.linea)
+-	}
+-	nombre := t.valor
+-	a.avanzar()
+-	for i := 1; i < finNombre; i += 2 {
+-		a.avanzar()
+-		nombre += "." + a.avanzar().valor
+-	}
+-	for i := 0; i < dimensiones; i++ {
+-		a.avanzar()
++	a.avanzar() // el nombre
++	dimensiones := 0
++	for a.es('p', "[") {
+ 		a.avanzar()
++		if err := a.comerSimbolo("]"); err != nil {
++			return nil, false, err
++		}
++		dimensiones++
+ 	}
+-	a.avanzar() // .
+-	a.avanzar() // class
+-	return jclase{nombre: nombre, dimensiones: dimensiones, primitivo: t.kind == 'k', donde: t.donde}, true, nil
++	a.avanzar() // el punto
++	a.avanzar() // `class`
++	return jclase{nombre: t.valor, dimensiones: dimensiones, primitivo: t.kind == 'k', donde: t.donde}, true, nil
+ }
+ 
+ // atomo lee un literal, this, super, un nombre o un `new`.
+diff --git a/apkc/lambda_fuente.go b/apkc/lambda_fuente.go
+index c9d479e..9377ad7 100644
+--- a/apkc/lambda_fuente.go
++++ b/apkc/lambda_fuente.go
+@@ -46,11 +46,10 @@ func esMetodoDeObject(nombre, desc string) bool {
+ 
+ // samSitio: la interface funcional de un parametro formal y su metodo abstracto único.
+ type samSitio struct {
+-	interfaz string   // interno de la interface, `java/util/function/Consumer`
+-	nombre   string   // el metodo abstracto, `accept`
+-	borrado  string   // su descriptor borrado, `(Ljava/lang/Object;)V`
+-	inst     string   // el descriptor con los argumentos de tipo del sitio, `(Lshare/apps/util/Apk;)V`
+-	lanzadas []string // excepciones nominales declaradas por el SAM, nunca por el sitio exterior
++	interfaz string // interno de la interface, `java/util/function/Consumer`
++	nombre   string // el metodo abstracto, `accept`
++	borrado  string // su descriptor borrado, `(Ljava/lang/Object;)V`
++	inst     string // el descriptor con los argumentos de tipo del sitio, `(Lshare/apps/util/Apk;)V`
+ }
+ 
+ // buscarCtorConLambdas elige el constructor cuando algun argumento es una lambda. La diferencia con
+@@ -160,10 +159,7 @@ func (ctx *contextoJava) samDe(borrado string, args []string) (samSitio, error)
+ 		return samSitio{}, fmt.Errorf("%s no es una referencia y por tanto no es una interface funcional", borrado)
+ 	}
+ 	interno := borrado[1 : len(borrado)-1]
+-	type abstracto struct {
+-		nombre, desc, firma string
+-		decl                *jmetodo
+-	}
++	type abstracto struct{ nombre, desc, firma string }
+ 	metodos := []abstracto{}
+ 	firmaClase := ""
+ 	if propia, ok := ctx.clasePropia(interno); ok {
+@@ -185,8 +181,7 @@ func (ctx *contextoJava) samDe(borrado string, args []string) (samSitio, error)
+ 			if err != nil {
+ 				firma = ""
+ 			}
+-			decl := m
+-			metodos = append(metodos, abstracto{nombre: m.nombre, desc: d, firma: firma, decl: &decl})
++			metodos = append(metodos, abstracto{nombre: m.nombre, desc: d, firma: firma})
+ 		}
+ 		if f, err := ctx.firmaDeClase(propia); err == nil {
+ 			firmaClase = f
+@@ -227,22 +222,6 @@ func (ctx *contextoJava) samDe(borrado string, args []string) (samSitio, error)
+ 			interno, len(metodos), strings.Join(nombres, " "))
+ 	}
+ 	m := metodos[0]
+-	// JLS 11.2.3 checks the lambda body against the target SAM's throws,
+-	// not against the enclosing invocation or method. Resolve the exact
+-	// selected declaration and refuse unresolved variable throws rather
+-	// than granting the erased upper bound as a permission.
+-	lanzadas, firmaThrows, err := ctx.metadataExcepciones(candidato{dueño: interno, desc: m.desc, decl: m.decl}, m.nombre)
+-	if err != nil {
+-		return samSitio{}, fmt.Errorf("%s.%s: %w", interno, m.nombre, err)
+-	}
+-	if strings.Contains(firmaThrows, "^T") {
+-		return samSitio{}, fmt.Errorf("%s.%s: throws variable del SAM no medido", interno, m.nombre)
+-	}
+-	for _, d := range lanzadas {
+-		if !ctx.asignableEstricto(d, "Ljava/lang/Throwable;") {
+-			return samSitio{}, fmt.Errorf("%s.%s: excepción del SAM %s no acredita Throwable", interno, m.nombre, d)
+-		}
+-	}
+ 	inst := m.desc
+ 	descBorrado := m.desc
+ 	parametros := parametrosDeFirma(firmaClase)
+@@ -285,7 +264,7 @@ func (ctx *contextoJava) samDe(borrado string, args []string) (samSitio, error)
+ 				interno, m.nombre, firmaClase, m.firma)
+ 		}
+ 	}
+-	return samSitio{interfaz: interno, nombre: m.nombre, borrado: descBorrado, inst: inst, lanzadas: lanzadas}, nil
++	return samSitio{interfaz: interno, nombre: m.nombre, borrado: descBorrado, inst: inst}, nil
+ }
+ 
+ // esStubSinFirma reconoce el jar de stubs publicado en la página: sus interfaces no tienen ni
+@@ -640,7 +619,6 @@ func (e *emisor) lamda(l jlambda, sam samSitio) (string, error) {
+ 	e.lambdaPendientes = append(e.lambdaPendientes, implementadorPendiente{
+ 		l: l, nombre: implNombre, desc: implDesc, conReceptor: len(capturas) > 0,
+ 		param: paramsInst[0], vuelta: retInst, metodo: e.metodo,
+-		lanzadas: append([]string(nil), sam.lanzadas...),
+ 	})
+ 	if implementadorEnElSitio {
+ 		p := e.lambdaPendientes[len(e.lambdaPendientes)-1]
+@@ -710,7 +688,6 @@ type implementadorPendiente struct {
+ 	param        string
+ 	vuelta       string
+ 	metodo       string
+-	lanzadas     []string
+ }
+ 
+ // escribeImplementador: el metodo `lambda$metodo$N` con el cuerpo de la lambda. Se emite en un emisor
+@@ -721,9 +698,6 @@ func (e *emisor) escribeImplementador(p implementadorPendiente) error {
+ 	l, nombre, desc, conReceptor, param, vuelta := p.l, p.nombre, p.desc, p.conReceptor, p.param, p.vuelta
+ 	sub := &emisor{ctx: e.ctx, pool: e.pool, c: e.c, interno: e.interno, vistas: e.vistas}
+ 	sub.preparaMetodo(desc, !conReceptor)
+-	// The deferred synthetic body has a fresh lexical scope. In particular
+-	// neither a surrounding catch nor the enclosing method's throws applies.
+-	sub.checked = excepcionesFuente{contextoMedido: true, declaradas: p.lanzadas}
+ 	sub.metodo = p.metodo
+ 	if conReceptor {
+ 		// el `this` capturado es el hueco 0 del implementador de instancia, que no viaja en el
+@@ -748,21 +722,7 @@ func (e *emisor) escribeImplementador(p implementadorPendiente) error {
+ 	if err != nil {
+ 		return fmt.Errorf("linea %d: %w", l.donde.linea, err)
+ 	}
+-	attrs := attrInfo(e.pool, "Code", codigo)
+-	conte := 1
+-	if len(p.lanzadas) > 0 {
+-		// javac emits the instantiated SAM's declared exceptions even when
+-		// the body throws none or only a narrower checked subtype.
+-		body := u2be(uint16(len(p.lanzadas)))
+-		for _, d := range p.lanzadas {
+-			interno := internoDeDescriptor(d)
+-			sub.usar(interno)
+-			body = append(body, u2be(uint16(e.pool.clase(interno)))...)
+-		}
+-		attrs = append(attrs, attrInfo(e.pool, "Exceptions", body)...)
+-		conte++
+-	}
+-	metodo := sub.methodInfo(nombre, desc, accPrivate|accSynthetic, attrs, conte)
++	metodo := sub.methodInfo(nombre, desc, accPrivate|accSynthetic, attrInfo(e.pool, "Code", codigo), 1)
+ 	e.lambdaMetodos = append(e.lambdaMetodos, metodo)
+ 	e.menciona = append(e.menciona, sub.menciona...)
+ 	return nil
+diff --git a/docs/evidencia/300-sdk27-35-coverage-matrix.md b/docs/evidencia/300-sdk27-35-coverage-matrix.md
+index 0af66b1..e679a4b 100644
+--- a/docs/evidencia/300-sdk27-35-coverage-matrix.md
++++ b/docs/evidencia/300-sdk27-35-coverage-matrix.md
+@@ -1,15 +1,6 @@
+ # P0 — Matriz de SDK API27–35: declaración, descriptor, flags y Signature
+ 
+ **Auditoría sólo lectura** del árbol Web 1c7eaa9, no SDK distribuido.
+-
+-**Rectificación posterior:** el denominador de las tablas históricas de
+-descriptor/flags se derivó del mismo parser Go que alimenta el escritor
+-del JAR y por ello comparte sus omisiones y descriptores inválidos.
+-La [auditoría independiente 27–30](sdk27-30-independent-lexical-throws.md)
+-identifica 22/22/47/48 miembros legítimos ausentes respectivamente,
+-además de 16 valores constantes String perdidos en cada nivel y el
+-atributo Exceptions ausente sistemáticamente. Las siguientes tablas
+-conservan la medición histórica, no acreditan cobertura completa.
+ Se usan los cuatro candidatos privados exactos recuperados en
+ §296–298 (27/28 ronda4, 29/30 ronda3); los cinco candidatos privados
+ modernos siguen sin materializar, con hashes históricos fijados
+@@ -91,10 +82,7 @@ de familias Activity/Dialog/Context/Intent, ClipData, ContentResolver,
+ PackageManager/ApplicationInfo/PackageInfo, Resources, Paint/Canvas,
+ Drawable/View/ViewGroup, EditText/TextView/Button/ListView/Layouts,
+ Bundle/Handler/Uri/BluetoothAdapter/WebView. Los cuatro candidatos
+-privados contienen todos los descriptores de ese inventario Go, pero
+-no todos los descriptores legítimos de la fuente: la rectificación
+-posterior encuentra diferencias en Context/View/LayoutParams en
+-29/30. En referencia
++privados contienen todos sus descriptores de fuente. En referencia
+ API34 concatenada, BluetoothAdapter (42 métodos, 28 campos),
+ Paint.Style (3 campos), ClipData y EditText no tienen faltantes
+ de descriptores declarados en su fuente; Activity10, Context6,
+diff --git a/docs/evidencia/306-sdk29-30-collection-generic-closure.md b/docs/evidencia/306-sdk29-30-collection-generic-closure.md
+index 49d5a1f..4cd1558 100644
+--- a/docs/evidencia/306-sdk29-30-collection-generic-closure.md
++++ b/docs/evidencia/306-sdk29-30-collection-generic-closure.md
+@@ -134,15 +134,9 @@ python3 verify_collection_javac.py JDK_BIN BASE29 BASE30 LEAF29 LEAF30 FULL29 FU
+ Los scripts verifican pines, planes y salidas nuevas. No descargan,
+ instalan, ejecutan o publican SDKs. El javac medido demuestra la
+ forma histórica compilable de la cohorte, no el compilador propio:
+-**§307** mide el owner Android nongeneric PackageManager en una
+-variante privada posterior al cierre: 17/19 firmas completas,
+-coinciden con fuente/referencia34 y atraviesan javac.
+-**§308** mide ya el compilador propio WASM del pin 926906a:
+-la cota BaseStream y la inferencia acotada Enum.valueOf/Optional
+-funcionan en testigos aislados, pero quedan un cast intermedio
+-omitido, un literal de clase cualificado que no parsea y ausencia
+-de comprobación de excepciones verificadas. Owner tipado pasa
+-los casos acotados medidos. Ver
+-[§307](307-sdk29-30-typed-instance-owner-private.md) y
+-[§308](308-sdk29-30-collection-owner-wasm.md).
+-No se declara compatibilidad completa ni runtime.
++faltan oráculos WASM de las cotas. **§307** mide ya el owner Android
++nongeneric PackageManager en una variante privada posterior al cierre:
++17/19 firmas de método completas; todos coinciden con fuente y
++referencia34 y atraviesan javac. Ver
++[§307](307-sdk29-30-typed-instance-owner-private.md).
++No se declara compatibilidad del compilador propio ni runtime.
+diff --git a/docs/evidencia/307-sdk29-30-typed-instance-owner-private.md b/docs/evidencia/307-sdk29-30-typed-instance-owner-private.md
+index fa8392b..fa73a47 100644
+--- a/docs/evidencia/307-sdk29-30-typed-instance-owner-private.md
++++ b/docs/evidencia/307-sdk29-30-typed-instance-owner-private.md
+@@ -86,16 +86,11 @@ esperados verificados de forma independiente:
+ Resumen privado SHA-256
+ `7e3a4f1489eed3549fc1383d8199a41e0d29fb7df8688f4f38d3aa2b07d34119`.
+ 
+-## Comprobación del compilador propio
+-
+-No cerrar como "SDK completa": este resultado inicial es javac y
+-prueba de forma. La medición posterior
+-[§308](308-sdk29-30-collection-owner-wasm.md) registra 8/8 decisiones
+-acotadas del owner (tres positivos DEX byte-idénticos, cinco
+-negativos específicos) y un control raw anterior, junto con
+-brechas de compilador en colecciones. La prueba no cubre cualquier
+-aplicación. Estas son las familias a medir y ampliar, en paralelo
+-con los frentes de bridge/cast:
++## Próxima comprobación del compilador propio
++
++No cerrar como "SDK completa": este resultado es javac y prueba
++de forma, no compatibilidad de cualquier aplicación. Pendientes
++del compilador propio, en paralelo con los frentes de bridge/cast:
+ 
+ 1. LeafFunctionsGood/Bad en WASM (funciones unbounded).
+ 2. CollectionGood, CollectionGetBad, CollectionAssignBad,
+diff --git a/docs/evidencia/308-sdk29-30-collection-owner-wasm.md b/docs/evidencia/308-sdk29-30-collection-owner-wasm.md
+deleted file mode 100644
+index 7645e17..0000000
+--- a/docs/evidencia/308-sdk29-30-collection-owner-wasm.md
++++ /dev/null
+@@ -1,164 +0,0 @@
+-# §308 — diferencial actual colecciones + owner PackageManager privado
+-
+-Base de evidencia e592d91ba4c93fa6fc185408076e94239960bb0a;
+-WASM preexistente de compilador 926906a6bac68eabedbef8ccc6677a7b3bb25207,
+-SHA-256 6cfe4bdc6ea776dc5cb44e2395852d7286b260aed4747dad41e201ae0deba6e7.
+-Candidatos FULL y typed owner exactos de §306/307. Javac17.0.12
+-recibos ya medidos §306/307, verificados por digest; classpaths
+-históricos exactos, referencia34 sólo biblioteca de D8 o javac.
+-Hospedador navegador simulado Node, memoria nueva por caso,
+-mismo shim/runtime exactos de §303. D8 real y dexdump 35.0.0
+-pines §305. No recompilación Go, no Android/UI/runtime, archivos
+-SDK/DEX/class no se distribuyen.
+-
+-## Matriz principal compacta
+-
+-21 casos observados, 17 decisiones acept/rechazo concordantes con
+-javac. Cuatro decisiones discrepantes (dos por nivel):
+-BoundedMethodsGood falla en parser pese a válido, OptionalCheckedBad
+-se acepta pese a excepción comprobada no manejada. Además se
+-preserva la discrepancia de instrucciones/referencias de los
+-dos CollectionGood que sí se aceptan. La ejecución devuelve
+-exit 1 por estas discrepancias; no es una suite verde.
+-
+-### Owner Android
+-
+-| Caso | API29 | API30 |
+-|---|---|---|
+-| PackageOwnerGood (17 métodos comunes) | acepta, DEX exacto | acepta, DEX exacto |
+-| PackageOwnerReturnBad | rechaza ApplicationInfo incompatible con ResolveInfo, cero clases | mismo |
+-| PackageOwnerPreferredBad | rechaza List<PackageInfo> incompatible con List<IntentFilter>, cero clases | mismo |
+-| PackageOwnerMimeGood (get/set) | no medido aquí (API30) | acepta, DEX exacto |
+-| PackageOwnerMimeBad | no medido aquí | rechaza Set<Integer> incompatible con Set<String>, cero clases |
+-
+-8/8 decisiones acotadas del owner. La fixture común de los 17
+-métodos usa las referencias de owner verificadas §307, llamadas
+-encadenadas, retornos/argumentos genéricos y arrays. Ambos niveles:
+-- 56 símbolos de clase exactos comparados a javac;
+-- 53 refs DEX extendidas (llamadas, campos, casts, arrays) idénticas
+-  en APKC, javac→APKC dex y D8 independiente;
+-- 143 renglones crudos de instrucciones iguales, DEX APKC de
+-  ambas rutas byte-idéntico SHA
+-  f973ad1554fe8f1e5242a867c26d848985eef587fb83af06d4c7bb9bf17d0647
+-  (3072 bytes), igual también entre 29/30.
+-- MIME30 positivo: 6 refs DEX exactas con D8, 13 instrucciones
+-  exactas, DEX APKC byte-idéntico
+-  18211d12157379422da51afaef6f432b0e7be74335c983e7d6445bf128eddbfa.
+-
+-Control raw anterior: misma fuente PackageOwnerPreferredBad
+-con FULL29 **sin firmas del owner**, javac y WASM aceptan el List
+-incorrecto como parámetro raw. DEX ambas rutas idéntico
+-af55907e454b0c685e1d5520d43d7cda8f77e45d015f239c579b15b846ec22db,
+-6 instrucciones, 2 refs también D8. Es una aceptación incorrecta
+-de tipo por metadata raw esperada en la **base**, no un caso
+-válido de Java tipado. Ambas variantes typed ya lo rechazan con
+-el diagnóstico específico, evidencia del beneficio del cierre.
+-
+-### Colecciones y cotas
+-
+-Resultados iguales en API29/30:
+-
+-- CollectionGood (List, Collection, Iterable, Iterator,
+-  ListIterator, Spliterator, Stream, Collector, Builder,
+-  BaseStream, Optional) acepta, pero falta un checkcast String
+-  entre Iterator.next y Optional.orElse; javac y D8 tienen 16
+-  refs extendidas y WASM15. No paridad de instrucciones/DEX.
+-- BaseStreamBoundBad: rechaza específicamente Stream<Integer>
+-  fuera de la cota BaseStream.S, cero clases. La cota
+-  autorreferente de interfaz se comprueba.
+-- BoundedMethodsGood: parser falla primero en
+-  Enum.valueOf(Collector.Characteristics.class, value),
+-  diagnóstico «tras el punto se esperaba un nombre», cero clases.
+-  No se atribuye este bloqueo a inferencia de método.
+-- EnumValueOfBad original: rechazo por retorno borrado Enum
+-  incompatible con String; no demuestra que la cota del método
+-  se compruebe. El testigo aislado posterior sí la mide.
+-- OptionalThrowBad (Supplier<String>): rechaza específicamente
+-  «inferencia de X: String fuera de cota Throwable», cero clases.
+-- OptionalCheckedBad (Supplier<IOException>, sin catch/throws):
+-  javac rechaza por excepción no reportada; APKC acepta, emite
+-  clase inválida idéntica en ambos niveles SHA
+-  32c999a64ce173a8ace823de2ff84e8a0f19f8a90c4cc58735bbaa53771f4ab5.
+-  Javap verifica Optional.orElseThrow:(Supplier)Object seguido
+-  de checkcast String, sin declaración de Exceptions en esta
+-  fuente. No se ejecuta la clase inválida.
+-
+-Resumen original 21 casos SHA
+-08f6197d1d2fac8989e6b4e59cc817f11906321a10f996ba444153f7d798730d.
+-Resumen a partir de dexdump originales con refs extendidas
+-incluyendo const-class/new-array/new-instance/instance-of SHA
+-ed32ac329f2cc3efcc07b1201c08fcebf4b40316106e078927fae2942b83d131.
+-Se mantienen las discrepancias y los hashes DEX distintos.
+-
+-## Testigos aislados nuevos (javac 12, WASM 8)
+-
+-Javac real, mismos JAR FULL 29/30 y referencia34: 12/12
+-decisiones, tres positivos idénticos byte por byte por fixture.
+-WASM ambos niveles: 8/8 decisiones correctas; 4 positivos
+-paridad exacta, 2 negativos específicos, 2 positivos con
+-paridad de referencias/instrucciones fallida. Exit 1 por esta
+-última discrepancia, no pasa todo.
+-
+-- **EnumValueOfBoundGood:** entrada Class<Collector.Characteristics>
+-  como parámetro, sin usar literal anidado; ambos compiladores
+-  infieren el retorno del método estático <T extends Enum<T>>.
+-  Clase: símbolos iguales; DEX propio javac/WASM byte-idéntico
+-  c5d0991261a9a82701a25d13597fcf4df1d1a1dfa7a2d1cb4c587c4e88f422b5
+-  y refs iguales con D8.
+-- **EnumValueOfBoundBad:** Class<String> como parámetro con retorno
+-  Object (no se enmascara por retorno borrado incompatible).
+-  Rechazo específico «inferencia de T: String fuera de cota
+-  Enum<String>», cero clases. Queda comprobado el F-bound
+-  estático para estos casos, no cualquier inferencia.
+-- **OptionalThrowGood:** Supplier<IOException>, con throws
+-  IOException explícito. Ambas clases tienen el mismo atributo
+-  Exceptions (throws java.io.IOException) y símbolos.
+-  DEX propio byte-idéntico
+-  3e1567f9e465061a752d11e7c1630890e65104c8872b1ad5968b75d6977a0064
+-  y refs D8 iguales. Contraste: la inferencia de cota X funciona
+-  y la declaración throws se emite; falta comprobar la excepción
+-  inferida y su cobertura catch/throws, como OptionalCheckedBad.
+-- **GenericArgumentCastGood:** retorno de optional.orElse(values.next())
+-  con Iterator<String> y Optional<String>. Javac y D8 insertan cast
+-  String del resultado next:Object antes de usarlo como parámetro
+-  borrado Object; WASM no lo hace. Ambas rutas sí convierten el
+-  retorno de orElse:Object a String. Es una diferencia observable
+-  potencial en orden de excepciones y heap pollution, no equivalencia
+-  de Java completa. DEX javac→APKC
+-  fb9323acddeb42acae3b2625607a3fe668a2e6ad9ded9256605810ccd5ebe299;
+-  WASM→APKC
+-  5cd677d9603200e555e9d9b688463d3645932a6166327b88288be88a6e3ec59a.
+-  En ambas APIs, diferencia exacta de una referencia
+-  check-cast Ljava/lang/String; faltante; D8 y javac concuerdan.
+-  No añadir casts indiscriminadamente: los 17 métodos de owner ya
+-  medidos, y otros casts de retorno, son exactos.
+-
+-Resumen focused
+-ec0530e6935ee534190d2c4bb93f92b6db83fb9110b9d508c0567ebc13c2985d.
+-Salida oracle javac
+-629fb41cdd6417c91a6bc7cac71858168c01a41bc7f46118e75b43f93da1c71c.
+-
+-## Próximas correcciones y límites
+-
+-Se entregaron a los frentes independientes de compilador:
+-(a) literal de clase cualificado/anidado y su Class<T>;
+-(b) adaptación de valores genéricos borrados al contexto de
+-argumento y orden de casts; (c) comprobación de excepciones
+-verificadas con throws de método genérico inferido. Los casos
+-de bridge/cast nominal seguían como frentes separados. No se
+-modificó el compilador ni se forzó un resultado distinto. La
+-prueba de owner y colección es del pin histórico especificado,
+-no del futuro pin corregido. Antes de promover SDK debe repetirse
+-la matriz en el pin integrado nuevo y completar aún las familias
+-restantes, versiones y condiciones de compilación.
+-
+-## Reproducción privada
+-
+-    cd tools/androidjar/signaturemeta
+-    python3 verify_collection_owner_wasm.py WASM SHIM JDK_BIN D8_JAR DEXDUMP FULL29 FULL30 OWNER29 OWNER30 GOOGLE34 COLLECTION_JAVAC_ORACLE OWNER_JAVAC_ORACLE NEW_RESULT_DIR
+-    python3 verify_collection_focused_wasm.py WASM SHIM JDK_BIN D8_JAR DEXDUMP FULL29 FULL30 GOOGLE34 NEW_RESULT_DIR
+-
+-Los scripts verifican pines y entradas exactas, mantienen todos
+-los resultados de discrepancia, no descargan ni publican ni
+-ejecutan SDK ni DEX. Sólo fuentes, pruebas y documentación en el
+-parche.
+diff --git a/docs/evidencia/sdk-lexical-throws-generics-verified-2026-12-23.md b/docs/evidencia/sdk-lexical-throws-generics-verified-2026-12-23.md
+deleted file mode 100644
+index 7525ee4..0000000
+--- a/docs/evidencia/sdk-lexical-throws-generics-verified-2026-12-23.md
++++ /dev/null
+@@ -1,30 +0,0 @@
+-# SDK histórico: léxico, metadatos de excepciones y argumentos genéricos
+-
+-Fecha de evidencia: 23 diciembre 2026. Candidatos privados de trabajo; ningún JAR ni catálogo publicado.
+-
+-## Inventario independiente (declaraciones, no equivalencia semántica global)
+-
+-| API | Clases esperadas presentes | Miembros textuales legítimos presentes | Recuperados tras corrección léxica |
+-|---|---:|---:|---:|
+-| 27 | 4192/4192 | 59426/59426 | 22 |
+-| 28 | 4330/4330 | 61161/61161 | 22 |
+-| 29 | 4526/4526 | 63785/63785 | 47 |
+-| 30 | 4742/4742 | 67132/67132 | 48 |
+-| 31 | 5065/5065 | 70438/70438 | 29 |
+-| 34 tardío con perfiles | 5714/5716 | 78213/78247 | 31 |
+-
+-Los dos auditores, fuente e inventario binario, son independientes. Se recuperan delimitadores dentro de cadenas y anotaciones anidadas por una regla léxica general, no por listas de nombres. API27–30 verifican 31/31 valores URI de ConstantValue. API34 conserva 34 faltantes históricos y dos tipos; no confundir la cohorte tardía con lanzamiento r1. Base r1 rechaza acceso a VANILLA_ICE_CREAM (API35) que base r75 aceptaba, pero pierde 30 declaraciones explícitas; las 30 pruebas reales producen 20 casos resueltos por herencia y 10 fallos en llamadas válidas a super.onLayout por la abstracción heredada de ViewGroup; no sustituir el predeterminado sin reconciliación de fuentes y pruebas. Los módulos opcionales de r1 no están autorizados por el manifiesto base.
+-
+-## Generador de Exceptions (opt-in, exactitud local)
+-
+-`-source-throws` conserva el modo anterior y añade sólo metadatos cuya declaración histórica y tipo pueden comprobarse. API27: +3964 atributos Exceptions en 660 clases, cero cuarentena; API28: +3907 en 648 clases, cero cuarentena; API29: +3938 en 642 clases, 4 genéricos en cuarentena; API30: +4003 en 658 clases, 4 genéricos en cuarentena. Total directo: 15812/15820 declaraciones checked, ocho genéricas pendientes de cierre validado. Comparación completa ZIP/classfile confirma las mismas entradas, flags, descriptores, Code y atributos ajenos a Exceptions. API29 raw aún tiene deficiencias independientes, por ejemplo forma de @Override y propietarios genéricos; en javac, control sin anotación de override válida cambia rechazo→aceptación, y llamada no gestionada cambia aceptación→rechazo preciso. No se reclama equivalencia con SDK completo. API32 ya auditada en lectura: 4040 declaraciones throws presentes del inventario público, todas sin Exceptions; los 4013 casos comunes a los componentes base tienen listas throws iguales. La excepción android.net.ParseException está definida en la fuente Connectivity fijada, no en el módulo base; requiere grafo moderno con procedencia por módulo, no concatenación arbitraria. El flag histórico sigue rechazando API >30.
+-
+-Un candidato privado independiente sobre el cierre typed-owner29 verificado añade 3942 atributos Exceptions y 3 Signatures de Optional primitivas, preserva ^TX; restaura los bytes originales exactamente al deshacer la proyección comprobada. Se usa únicamente como oráculo experimental; no constituye la nueva implementación del generador ni una dependencia de producción.
+-
+-## Compilador (candidatos exactos)
+-
+-- Adaptación de argumentos genéricos `c050c16ca7c56490c8ffe5df73e594c9ac05f3aa`/árbol compilador `e3007137922ac1dbc4b5fcdb7c4331d0da8e846a`: 29/29 decisiones nativas y WASM, 25/25 válidas referencias simbólicas y DEX exacto contra javac→APKC, 4 inválidas sin clase, 2 pruebas JVM con clase emitida desde WASM, 144 subcasos vecinos nativos. Los cuatro casos SDK29/30 originales `GenericArgumentCastGood` y `CollectionGood` pasan también DEX byte a byte y referencias de D8. Confirma orden de evaluación: el cast debe fallar antes de la siguiente llamada o efecto lateral.
+-- Checker de excepciones (candidato separado): 28 casos generales nativos y cinco Optional tanto con SDK oficial34 como con typed-owner29 experimental corregido, 15 suites vecinas nativas sin omisiones. No integrar hasta gate WASM. No reclamar alcance JLS total.
+-- Literales Class (validado aparte e integrado sólo en código fuente): 30/30 decisiones WASM observadas, 11 negativas sin clase, 19 referencias/constantes/Signature exactas, seis controles SDK29/30; DEX de anotación con forma literal correcta pero visibilidad de retención previa distinta. Falta cerrar regresiones y documentar retención como problema independiente.
+-
+-La regresión combinada completa del árbol anterior `b8f3f06` sigue separada: foco 160 resultados aprobado, paquetes auxiliares ARM64 y otros aprobados, tres particiones raíz en ejecución. No atribuir sus resultados a los cambios posteriores.
+diff --git a/docs/evidencia/sdk27-30-independent-lexical-throws.md b/docs/evidencia/sdk27-30-independent-lexical-throws.md
+deleted file mode 100644
+index e8ab1b3..0000000
+--- a/docs/evidencia/sdk27-30-independent-lexical-throws.md
++++ /dev/null
+@@ -1,120 +0,0 @@
+-# SDK 27–30: corrección independiente de cobertura léxica y throws
+-
+-Auditoría sólo lectura desde Web 89612256 (estado de código que conserva
+-los candidatos privados previos). Ningún JAR regenerado, publicado,
+-distribuido ni incorporado al catálogo. No se ejecutó Go/WASM.
+-La corrección léxica propuesta en afe38fd9 es una hipótesis de
+-reparación para estos cuatro niveles, no una regeneración ya validada.
+-
+-## Identidad y denominador
+-
+-Se verifica `current.txt` contra cada manifiesto `tools/androidjar/aosp/API.sha256`
+-(27/28 históricos combinados, 29/30 históricos combinados Metalava).
+-Se leen clases y miembros público/protegidos desde el classfile, con un
+-parser textual independiente del modelo Go (derivado del auditor de
+-§312). Constructor contado como método. Ningún tipo no resuelto ni
+-declaración duplicada en los cuatro textos.
+-
+-| API | Clases legítimas presentes / fuente | Miembros legítimos presentes / fuente | Faltan |
+-|---|---:|---:|---:|
+-| 27 | 4192/4192 | 59404/59426 | 22 |
+-| 28 | 4330/4330 | 61139/61161 | 22 |
+-| 29 | 4526/4526 | 63738/63785 | 47 |
+-| 30 | 4742/4742 | 67084/67132 | 48 |
+-
+-API27 tiene 9 clases extra respecto del texto base (proyecciones
+-históricas adicionales); no se cuentan como clases legítimas ausentes
+-ni se declaran errores por ser extra. Los otros niveles tienen
+-exactamente los owners de la fuente. Esta matriz no altera los
+-contadores históricos de §300; éstos contaban declaraciones que
+-el propio parser ya había perdido o distorsionado.
+-
+-SHA-256 candidato privado:
+-- 27 ronda4: d4b4aac43be4c02d3ac539373d4e4215f0791812ba5f1d99e5a6c2391b93f9a3
+-- 28 ronda4: 0710ae393fc46ff13d6a3aae378a9a2cdfd1977a28ad47dc971dbf5fd180d987
+-- 29 colección+owner: 54189bc2decc84c3d04917378a160b4d0c10aaf138b76163a238837b9a5d1b55
+-- 30 colección+owner: 67df72e27d469bd101212302eb90990bc27651ab8768db8517e99f4efcf4fcb8
+-- Referencia oficial API34 (sólo lectura y comparación, no fuente de
+-  metadatos históricos): 6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad
+-
+-## Dos causas léxicas
+-
+-1. En cada fuente, un lexer independiente encuentra 16 grupos de varias
+-   líneas donde `//` de un literal URI era interpretado como comentario;
+-   con comentarios fuera de comillas hay cero grupos de ese tipo.
+-   Los 38 miembros afectados incluyen 31 campos de URI: 15 desaparecen,
+-   16 sobreviven pero sin atributo ConstantValue. Los 7 restantes son
+-   campos vecinos desaparecidos (por ejemplo `XmlPullParser.IGNORABLE_WHITESPACE`
+-   y `XPathConstants.NODE`): 22 faltantes en cada nivel. El nombre
+-   `javax.xml.XMLConstants.W3C_XML_SCHEMA_NS_URI` y descriptor String
+-   constan literalmente en la fuente. Se comparó el valor esperado JSON
+-   del literal contra ConstantValue del classfile, no un nombre aproximado.
+-2. Los 25/26 faltantes adicionales en 29/30 son declaraciones con
+-   anotación de argumentos anidados o con paréntesis en una cadena:
+-   Context, View, ViewGroup y cuatro LayoutParams (ActionBar,
+-   ViewGroup, WindowManager, LinearLayout). 24/25 tienen el mismo
+-   nombre pero descriptor corrupto (ej. `checkCallingOrSelfPermission`
+-   retorno `L")publicabstractint;` en vez de `I`). El campo
+-   `WindowManager.LayoutParams.flags:I` no tiene ni el nombre correcto
+-   en el inventario binario: la fuente contiene un ExportedProperty con
+-   FlagToString anidados. El API30 añade getImportantForContentCapture.
+-   La coincidencia de nombre y parámetros se verificó para los dos
+-   overloads de checkUriPermission. El parche léxico general de
+-   afe38fd9 abarca el mecanismo, pero falta regenerar y volver a auditar
+-   27–30; no afirmar corrección de WindowManager ni de los otros aún.
+-
+-## Excepciones declaradas: defecto de metadatos separado
+-
+-Para cada ctor/method público/protegido con `throws` textual, se
+-resuelven literalmente todos los tipos desde el inventario AOSP,
+-incluida la primera cota de las variables de método/clase para el
+-descriptor borrado. No hay tipos throws sin resolver. Se compara la
+-lista ordenada contra el atributo Exceptions, y para variable de
+-throws se busca además el segmento `^Tnombre;` en Signature.
+-No se confunde un método sin atributo con método inexistente: los
+-métodos de esta tabla sí existen en los candidatos.
+-
+-| API | throws fuente / coincidencia Exceptions privada | Exceptions privado ausente | Ref34: exacto / distinto / método ausente / atributo ausente |
+-|---|---:|---:|---:|
+-| 27 | 3964/0 | 3964 | 3898/2/62/2 |
+-| 28 | 3907/0 | 3907 | 3904/1/0/2 |
+-| 29 | 3942/0 | 3942 | 3942/0/0/0 |
+-| 30 | 4007/0 | 4007 | 4007/0/0/0 |
+-
+-Los cuatro throws-variable de 29 y 30 son
+-Optional, OptionalDouble, OptionalInt, OptionalLong.orElseThrow.
+-En cada nivel sólo Optional<T> contiene `^TX;` por la proyección
+-anterior; las tres primitivas no. Ni siquiera Optional<T> contiene
+-Exceptions con la cota Throwable. La referencia34 conserva ambas
+-formas en los cuatro casos, sin que eso autorice copiarla.
+-
+-Siguiente cambio propuesto (no implementado aquí): emitir Exceptions
+-con erasure nominal por declaración y agregar ThrowsSignature sólo
+-cuando corresponda a variable válida, utilizando las cotas y jerarquía
+-del mismo perfil. Rechazar tipo no referencia, arrays, variables sin
+-cota demostrable, propietario no resuelto, sintaxis residual antes de
+-emitir. Comparar bytes de descriptor, flags y Code antes/después, y
+-declaración java con javap y javac positivos/negativos (override y
+-llamada checked), preservando metadatos ya probados. El chequeo del
+-compilador fuente de excepciones checked es trabajo independiente.
+-
+-## Oráculos javac existentes (JDK17, -source 8 -target 8 -bootclasspath)
+-
+-Tres fixtures mínimos comparados contra los cuatro candidatos y
+-Google34. La prueba XmlMissingGood referencia el campo W3C_XML_SCHEMA_NS_URI
+-y el int IGNORABLE_WHITESPACE; XmlConstantGood usa FEATURE_SECURE_PROCESSING
+-en valor de anotación que exige constante en compilación; XmlAbsentBad
+-referencia un nombre inexistente. Las cuatro SDK privadas rechazan los
+-tres (0 clases por caso), aunque dos son válidos. Google34 acepta los
+-dos positivos (1 y 2 clases), rechaza el negativo sin artefacto.
+-No se interpreta el SDK moderno como prueba histórica; las
+-declaraciones exactas en los cuatro AOSP históricos respaldan
+-independientemente los positivos.
+-
+-Reproducción privada: `sdk-historical-lexical-audit/audit.py` cuenta
+-agrupaciones léxicas y ConstantValue desde los JAR ya fijados;
+-`sdk31-33-modern-independent-audit.py` inventaría la superficie
+-completa; `sdk-historical-lexical-audit/throws-audit.py` inventaría
+-throws/Exceptions. Pasar current.txt, su SHA fijado y el JAR
+-local exacto (no se descarga binario adicional). El paquete de
+-evidencia contiene scripts, fixtures, logs y JSON; ningún bytecode.
+diff --git a/tools/androidjar/api.go b/tools/androidjar/api.go
+index b958fbf..dcdf544 100644
+--- a/tools/androidjar/api.go
++++ b/tools/androidjar/api.go
+@@ -52,14 +52,11 @@ type apiMetodo struct {
+ 	annotationDefault    string
+ 	defaultInterfaceBody bool
+ 
+-	exceptions          []string
+-	throwsText          string // exact textual suffix, resolved only after all source declarations
+-	throwsVars          map[string]string
+-	sourceThrowsApplied bool
+-	signature           string
+-	nombre              string
+-	desc                string
+-	access              uint16
++	exceptions []string
++	signature  string
++	nombre     string
++	desc       string
++	access     uint16
+ }
+ 
+ type apiValor struct {
+@@ -71,6 +68,7 @@ type apiValor struct {
+ }
+ 
+ var (
++	reAnotacion  = regexp.MustCompile(`@[A-Za-z0-9_.$]+(?:\([^)]*\))?`)
+ 	reCabecera   = regexp.MustCompile(`^(?:(?:public|protected|private|static|final|abstract|sealed|non-sealed|strictfp|deprecated)\s+)*(class|interface|enum|__ANOTACION__)\s+([A-Za-z0-9_.$]+)(.*)\{$`)
+ 	reExtends    = regexp.MustCompile(`\bextends\s+(.+?)(?:\s+implements\s+(.+))?$`)
+ 	reImplements = regexp.MustCompile(`\bimplements\s+(.+)$`)
+@@ -215,68 +213,10 @@ func arreglaDescriptor(desc string, clases map[string]*apiClase) string {
+ 	return b.String()
+ }
+ 
+-// finLiteral devuelve el índice posterior al literal Java. Las secuencias
+-// escapadas son opacas para comentarios, delimitadores y anotaciones.
+-func finLiteral(s string, inicio int) int {
+-	comilla := s[inicio]
+-	for i := inicio + 1; i < len(s); i++ {
+-		if s[i] == '\\' {
+-			i++
+-			continue
+-		}
+-		if s[i] == comilla {
+-			return i + 1
+-		}
+-	}
+-	return len(s)
+-}
+-
+-func nombreAnotacion(c byte) bool {
+-	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '$'
+-}
+-
+ func limpiarAnotaciones(s string) string {
+-	var b strings.Builder
+-	for i := 0; i < len(s); {
+-		// @ en una constante String/char no inicia una anotación.
+-		if s[i] == '"' || s[i] == '\'' {
+-			fin := finLiteral(s, i)
+-			b.WriteString(s[i:fin])
+-			i = fin
+-			continue
+-		}
+-		if s[i] != '@' || i+1 >= len(s) || !nombreAnotacion(s[i+1]) {
+-			b.WriteByte(s[i])
+-			i++
+-			continue
+-		}
+-		fin := i + 1
+-		for fin < len(s) && nombreAnotacion(s[fin]) {
+-			fin++
+-		}
+-		// @interface es una declaración de tipo, no una anotación a quitar.
+-		if s[i:fin] == "@interface" {
+-			b.WriteString(s[i:fin])
+-			i = fin
+-			continue
+-		}
+-		abre := fin
+-		for abre < len(s) && (s[abre] == ' ' || s[abre] == '\t' || s[abre] == '\r' || s[abre] == '\n') {
+-			abre++
+-		}
+-		if abre < len(s) && s[abre] == '(' {
+-			cierra := cierreParentesis(s, abre)
+-			if cierra < 0 {
+-				// Entrada incompleta: no borrar el resto de la declaración.
+-				b.WriteString(s[i:])
+-				break
+-			}
+-			fin = cierra + 1
+-		}
+-		b.WriteByte(' ')
+-		i = fin
+-	}
+-	return b.String()
++	s = strings.ReplaceAll(s, "@interface", "__ANOTACION__")
++	s = reAnotacion.ReplaceAllString(s, " ")
++	return strings.ReplaceAll(s, "__ANOTACION__", "@interface")
+ }
+ 
+ func interpretaCabecera(texto, paquete string, indent int) *apiClase {
+@@ -436,7 +376,7 @@ func interpretaMetodo(c *apiClase, cuerpo string, clases map[string]*apiClase) e
+ 	if esVarargsD18(resto[abre+1 : cierra]) {
+ 		mods |= 0x0080
+ 	}
+-	m := &apiMetodo{nombre: nombre, desc: desc, access: mods, defaultInterfaceBody: c.esInterfaz && strings.Contains(" "+cuerpo+" ", " default "), signature: methodSignatureD18(devuelve, resto[abre+1:cierra], clases, methodVars), throwsText: sufijoThrows(resto[cierra+1:]), throwsVars: vars}
++	m := &apiMetodo{nombre: nombre, desc: desc, access: mods, defaultInterfaceBody: c.esInterfaz && strings.Contains(" "+cuerpo+" ", " default "), signature: methodSignatureD18(devuelve, resto[abre+1:cierra], clases, methodVars)}
+ 	c.metodos = append(c.metodos, m)
+ 	return nil
+ }
+@@ -454,7 +394,7 @@ func interpretaConstructor(c *apiClase, cuerpo string, clases map[string]*apiCla
+ 	if esVarargsD18(resto[abre+1 : cierra]) {
+ 		mods |= 0x0080
+ 	}
+-	c.metodos = append(c.metodos, &apiMetodo{nombre: "<init>", desc: desc, access: mods, throwsText: sufijoThrows(resto[cierra+1:]), throwsVars: varsThrowsConstructor(resto, c.vars)})
++	c.metodos = append(c.metodos, &apiMetodo{nombre: "<init>", desc: desc, access: mods})
+ 	return nil
+ }
+ 
+@@ -661,14 +601,12 @@ func cierraAngulo(s string, abre int) int {
+ }
+ 
+ func cierreParentesis(s string, abre int) int {
+-	if abre < 0 || abre >= len(s) || s[abre] != '(' {
++	if abre < 0 {
+ 		return -1
+ 	}
+ 	n := 0
+ 	for i := abre; i < len(s); i++ {
+ 		switch s[i] {
+-		case '"', '\'':
+-			i = finLiteral(s, i) - 1
+ 		case '(':
+ 			n++
+ 		case ')':
+@@ -725,14 +663,8 @@ func camposDeLista(s string) []string {
+ }
+ 
+ func cortaComentario(s string) string {
+-	for i := 0; i < len(s); i++ {
+-		if s[i] == '"' || s[i] == '\'' {
+-			i = finLiteral(s, i) - 1
+-			continue
+-		}
+-		if s[i] == '/' && i+1 < len(s) && s[i+1] == '/' {
+-			return s[:i]
+-		}
++	if i := strings.Index(s, "//"); i >= 0 {
++		return s[:i]
+ 	}
+ 	return s
+ }
+diff --git a/tools/androidjar/api_lexical_test.go b/tools/androidjar/api_lexical_test.go
+deleted file mode 100644
+index 2fa7922..0000000
+--- a/tools/androidjar/api_lexical_test.go
++++ /dev/null
+@@ -1,112 +0,0 @@
+-package main
+-
+-import (
+-	"strings"
+-	"testing"
+-)
+-
+-func TestCortaComentarioRespetaLiterales(t *testing.T) {
+-	for _, tc := range []struct{ input, want string }{
+-		{`field public String URL = "http://example.invalid/path//part"; // comment`, `field public String URL = "http://example.invalid/path//part"; `},
+-		{`field public String S = "escaped \"// still string"; // cut`, `field public String S = "escaped \"// still string"; `},
+-		{`field public String S = "escaped backslash \\"; // cut`, `field public String S = "escaped backslash \\"; `},
+-		{`field public char C = '/'; // cut`, `field public char C = '/'; `},
+-		{`field public String S = "unterminated // keep`, `field public String S = "unterminated // keep`},
+-		{`method public void plain(); // cut`, `method public void plain(); `},
+-	} {
+-		if got := cortaComentario(tc.input); got != tc.want {
+-			t.Errorf("%q => %q, want %q", tc.input, got, tc.want)
+-		}
+-	}
+-}
+-
+-func TestLimpiarAnotacionesRespetaArgumentosYLiterales(t *testing.T) {
+-	for _, tc := range []struct{ input, want string }{
+-		{`method @Check(suggest="#method(String,String)") public int check(String);`, `method public int check(String);`},
+-		{`method @Outer(text="quote \" and ) //", nested=@Inner(text="x(y)"), list={@Item(n=1), @Item(n=2)}) public int check(@NonNull String);`, `method public int check( String);`},
+-		{`@Example (value="( )") public @interface Type {`, `public @interface Type {`},
+-		{`field public String S = "literal @Thing(x) https://example.invalid";`, `field public String S = "literal @Thing(x) https://example.invalid";`},
+-		{`field public String S = "literal escaped \"@Thing(x)\"";`, `field public String S = "literal escaped \"@Thing(x)\"";`},
+-		{`method public void check(@A(value='\'') String);`, `method public void check( String);`},
+-		{`method @Broken(value="unclosed) public int keep();`, `method @Broken(value="unclosed) public int keep();`},
+-	} {
+-		// Normalizar espacios fuera del contenido no es necesario para el
+-		// parser; preservamos aquí los literales y la declaración exacta.
+-		got := strings.TrimSpace(limpiarAnotaciones(tc.input))
+-		if strings.Join(strings.Fields(got), " ") != strings.Join(strings.Fields(tc.want), " ") {
+-			t.Errorf("%q => %q, want %q", tc.input, got, tc.want)
+-		}
+-	}
+-}
+-
+-func TestLeeAPINoPierdeDeclaracionesPorTextoCitados(t *testing.T) {
+-	// Sintético, no nombres de APIs concretas: comentarios fuera de cadenas,
+-	// anotaciones con paréntesis y caracteres escapados, argumentos anidados,
+-	// y la declaración posterior a cada constante se conservan.
+-	const input = `// Signature format: 2.0
+-package java.lang {
+-  public class Object {
+-    ctor public Object();
+-  }
+-  public final class String {
+-    ctor public String();
+-  }
+-}
+-package demo {
+-  @Outer(value=@Inner(text="a)b")) public class Sample {
+-    ctor public Sample();
+-    field public static final String URL = "https://example.invalid/a//b"; // true comment
+-    field public static final int AFTER = 7; // hex comment
+-    field public static final String LITERAL = "@A(x) and escaped \"//\"";
+-    field public static final String EMPTY = "";
+-    method @Check(suggest="#other(String,String)") public int check(@Nullable String);
+-    method @Discouraged(message="call other(\"foo\", \"bar\") instead // text") public String lookup(String, String);
+-    method @Outer(value=@Inner(text="x(y)"), array={@Nested(a=1), @Nested(a=2)}) public void nested();
+-    method public void plain();
+-  }
+-  @Outer(value="x)") public @interface Marker {
+-    method public int value();
+-  }
+-}`
+-	a, err := leeAPI(strings.NewReader(input))
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	c := a.clases["demo.Sample"]
+-	if c == nil {
+-		t.Fatal("missing Sample")
+-	}
+-	fields := map[string]*apiCampo{}
+-	for _, f := range c.campos {
+-		if f.access&1 == 0 {
+-			t.Errorf("field no longer public: %s", f.nombre)
+-		}
+-		fields[f.nombre] = f
+-	}
+-	if len(fields) != 4 || fields["AFTER"] == nil || fields["AFTER"].valor.i != 7 {
+-		t.Fatalf("lost or changed fields: %+v", fields)
+-	}
+-	for name, want := range map[string]string{"URL": "https://example.invalid/a//b", "LITERAL": `@A(x) and escaped "//"`, "EMPTY": ""} {
+-		if f := fields[name]; f == nil || !f.tieneVal || f.desc != "Ljava/lang/String;" || f.valor.texto != want {
+-			t.Errorf("field %s: %+v, expected constant %q", name, f, want)
+-		}
+-	}
+-	methods := map[string]string{}
+-	for _, m := range c.metodos {
+-		if m.access&1 == 0 {
+-			t.Errorf("method no longer public: %s", m.nombre)
+-		}
+-		methods[m.nombre] = m.desc
+-	}
+-	for name, want := range map[string]string{"<init>": "()V", "check": "(Ljava/lang/String;)I", "lookup": "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", "nested": "()V", "plain": "()V"} {
+-		if methods[name] != want {
+-			t.Errorf("method %s descriptor %q, want %q", name, methods[name], want)
+-		}
+-	}
+-	if len(methods) != 5 {
+-		t.Fatalf("unexpected methods: %+v", methods)
+-	}
+-	if marker := a.clases["demo.Marker"]; marker == nil || !marker.esAnotacion {
+-		t.Fatal("@interface declaration was lost")
+-	}
+-}
+diff --git a/tools/androidjar/classfile.go b/tools/androidjar/classfile.go
+index c374c7d..a579664 100644
+--- a/tools/androidjar/classfile.go
++++ b/tools/androidjar/classfile.go
+@@ -327,25 +327,15 @@ func metodoConInit(p *poolBuilder, c *apiClase, m *apiMetodo, acc int) []byte {
+ 	b := u2be(uint16(acc))
+ 	b = append(b, u2be(uint16(p.utf8(m.nombre)))...)
+ 	b = append(b, u2be(uint16(p.utf8(m.desc)))...)
+-	count := uint16(1)
+-	// Keep original pool insertion ordering exactly when opt-in is not used.
+-	codeAttr := attr(p, "Code", cuerpo)
+-	var extra []byte
+-	if m.signature != "" && (m.stubThrowBody || m.sourceThrowsApplied) {
+-		extra = append(extra, attr(p, "Signature", u2be(uint16(p.utf8(m.signature))))...)
+-		count++
++	if m.stubThrowBody && m.signature != "" {
++		// For source-proven enum constructors, the source Signature
++		// excludes the JVM's implicit name/ordinal arguments.
++		b = append(b, u2be(2)...)
++		b = append(b, attr(p, "Code", cuerpo)...)
++		return append(b, attr(p, "Signature", u2be(uint16(p.utf8(m.signature))))...)
+ 	}
+-	if m.sourceThrowsApplied && len(m.exceptions) > 0 {
+-		body := u2be(uint16(len(m.exceptions)))
+-		for _, name := range m.exceptions {
+-			body = append(body, u2be(uint16(p.clase(name)))...)
+-		}
+-		extra = append(extra, attr(p, "Exceptions", body)...)
+-		count++
+-	}
+-	b = append(b, u2be(count)...)
+-	b = append(b, codeAttr...)
+-	return append(b, extra...)
++	b = append(b, u2be(1)...)
++	return append(b, attr(p, "Code", cuerpo)...)
+ }
+ 
+ func maxLocales(desc string) int {
+diff --git a/tools/androidjar/main.go b/tools/androidjar/main.go
+index 5c43494..1116c88 100644
+--- a/tools/androidjar/main.go
++++ b/tools/androidjar/main.go
+@@ -60,7 +60,6 @@ func main() {
+ 	legacyKeySet := flag.String("legacy-keyset-aosp", "", "proyección de firma pública heredada de KeySetView (API 27/28)")
+ 	classSignature27 := flag.Bool("restore-class-typevar27", false, "restaurar parámetro de tipo auténtico de Java Class<T> API27/28")
+ 	jdkAnnotations27 := flag.String("jdk-annotations27-aosp", "", "declaraciones y metadatos de anotaciones estándar Java API27/28 fijadas")
+-	sourceThrows := flag.Bool("source-throws", false, "proyección experimental de Exceptions desde current.txt histórico 27–30")
+ 	interfaceCode := flag.Bool("preserve-interface-code", false, "preservar firmas default/static de interfaces con cuerpo de stub no ejecutable funcionalmente")
+ 	repairWifi34 := flag.Bool("repair-wifi34-nested", false, "corregir el descriptor anidado de Wi-Fi API34 comprobado contra fuente pública")
+ 	completeConnectivity := flag.Bool("complete-connectivity-wifi", false, "completar miembros declarativos de Connectivity y Wi-Fi fijados sin reemplazarlos (API 34/35)")
+@@ -715,16 +714,6 @@ func main() {
+ 			fatal(err.Error())
+ 		}
+ 	}
+-	if *sourceThrows {
+-		if *apiNum < 27 || *apiNum > 30 {
+-			fatal("-source-throws requiere perfil histórico API27–30 combinado")
+-		}
+-		count, withheld, err := preparaSourceThrows(filepath.Join(*entrada, "current.txt"), clases, apiCompleta.clases)
+-		if err != nil {
+-			fatal(err.Error())
+-		}
+-		fmt.Printf("source throws: %d métodos/constructores; %d firmas genéricas en cuarentena\n", count, withheld)
+-	}
+ 	if err := escribeJar(jar, clases, apiCompleta.clases, arsc, *notice, *license, *interfaceCode, atribucion...); err != nil {
+ 		fatal("jar: " + err.Error())
+ 	}
+diff --git a/tools/androidjar/signaturemeta/fixtures/collectionfocused/EnumValueOfBoundBad/EnumValueOfBoundBad.java b/tools/androidjar/signaturemeta/fixtures/collectionfocused/EnumValueOfBoundBad/EnumValueOfBoundBad.java
+deleted file mode 100644
+index 636e65a..0000000
+--- a/tools/androidjar/signaturemeta/fixtures/collectionfocused/EnumValueOfBoundBad/EnumValueOfBoundBad.java
++++ /dev/null
+@@ -1,5 +0,0 @@
+-class EnumValueOfBoundBad {
+-    Object wrong(Class<String> type) {
+-        return Enum.valueOf(type, "bad");
+-    }
+-}
+diff --git a/tools/androidjar/signaturemeta/fixtures/collectionfocused/EnumValueOfBoundGood/EnumValueOfBoundGood.java b/tools/androidjar/signaturemeta/fixtures/collectionfocused/EnumValueOfBoundGood/EnumValueOfBoundGood.java
+deleted file mode 100644
+index 772fdf3..0000000
+--- a/tools/androidjar/signaturemeta/fixtures/collectionfocused/EnumValueOfBoundGood/EnumValueOfBoundGood.java
++++ /dev/null
+@@ -1,6 +0,0 @@
+-import java.util.stream.Collector;
+-class EnumValueOfBoundGood {
+-    Collector.Characteristics parse(Class<Collector.Characteristics> type, String value) {
+-        return Enum.valueOf(type, value);
+-    }
+-}
+diff --git a/tools/androidjar/signaturemeta/fixtures/collectionfocused/GenericArgumentCastGood/GenericArgumentCastGood.java b/tools/androidjar/signaturemeta/fixtures/collectionfocused/GenericArgumentCastGood/GenericArgumentCastGood.java
+deleted file mode 100644
+index 7ffbb8e..0000000
+--- a/tools/androidjar/signaturemeta/fixtures/collectionfocused/GenericArgumentCastGood/GenericArgumentCastGood.java
++++ /dev/null
+@@ -1,7 +0,0 @@
+-import java.util.Iterator;
+-import java.util.Optional;
+-class GenericArgumentCastGood {
+-    String choose(Iterator<String> values, Optional<String> optional) {
+-        return optional.orElse(values.next());
+-    }
+-}
+diff --git a/tools/androidjar/signaturemeta/fixtures/collectionfocused/OptionalThrowGood/OptionalThrowGood.java b/tools/androidjar/signaturemeta/fixtures/collectionfocused/OptionalThrowGood/OptionalThrowGood.java
+deleted file mode 100644
+index 0146e42..0000000
+--- a/tools/androidjar/signaturemeta/fixtures/collectionfocused/OptionalThrowGood/OptionalThrowGood.java
++++ /dev/null
+@@ -1,8 +0,0 @@
+-import java.io.IOException;
+-import java.util.Optional;
+-import java.util.function.Supplier;
+-class OptionalThrowGood {
+-    String unwrap(Optional<String> value, Supplier<IOException> missing) throws IOException {
+-        return value.orElseThrow(missing);
+-    }
+-}
+diff --git a/tools/androidjar/signaturemeta/verify_collection_focused_wasm.py b/tools/androidjar/signaturemeta/verify_collection_focused_wasm.py
+deleted file mode 100644
+index 9361305..0000000
+--- a/tools/androidjar/signaturemeta/verify_collection_focused_wasm.py
++++ /dev/null
+@@ -1,97 +0,0 @@
+-#!/usr/bin/env python3
+-"""Actual javac/WASM isolated generic bounds, checked throws, erased-argument adaptation."""
+-import argparse
+-import json
+-from pathlib import Path
+-import re
+-import subprocess as s
+-from audit_enum_java_shape import check,JAR_PINS
+-from verify_collection_closure import FULL
+-from verify_argumented_enum_wasm import WASM_SHA,D8_SHA,DEXDUMP_SHA,dex_instruction_rows
+-from verify_simple_enum_wasm import SHIM_SHA,EXEC_SHA,run,sha,symbols
+-from verify_collection_owner_wasm import extended_dex_symbols
+-
+-CASES=("EnumValueOfBoundGood","EnumValueOfBoundBad","OptionalThrowGood","GenericArgumentCastGood")
+-
+-def exception_attrs(text):
+-    lines=text.splitlines()
+-    return [lines[i+1].strip() for i,l in enumerate(lines[:-1]) if l.strip()=="Exceptions:"]
+-
+-def main():
+-    p=argparse.ArgumentParser(description=__doc__)
+-    for n in ("wasm","shim","jdk","d8","dexdump","full29","full30","reference34","out"):p.add_argument(n,type=Path)
+-    a=p.parse_args()
+-    for path,digest in ((a.wasm,WASM_SHA),(a.shim,SHIM_SHA),(a.shim.with_name("wasm_exec.js"),EXEC_SHA),
+-                        (a.d8,D8_SHA),(a.dexdump,DEXDUMP_SHA),(a.full29,FULL[29]),(a.full30,FULL[30]),(a.reference34,JAR_PINS[34])):
+-        check(path,digest)
+-    root=Path(__file__).resolve().parent/"fixtures";fixtures=root/"collectionfocused"
+-    a.out.mkdir();runner=a.out/"runner";runner.mkdir()
+-    s.run([str(a.jdk/"javac"),"-d",str(runner),str(root/"collectionclosure"/"CollectionClosureOracle.java")],check=True,timeout=120)
+-    targets={"full29":a.full29,"full30":a.full30,"reference34":a.reference34}
+-    expected={(target,n):n.endswith("Good") for target in targets for n in CASES}
+-    manifest=a.out/"cases.tsv";manifest.write_text("".join(t+"\t"+n+"\n" for t,n in expected))
+-    q=s.run([str(a.jdk/"java"),"-Xmx512m","-cp",str(runner),"CollectionClosureOracle",str(fixtures),str(manifest),str(a.out/"javac"),
+-             *[n+"="+str(p) for n,p in targets.items()]],stdout=s.PIPE,stderr=s.PIPE,check=True,timeout=600)
+-    (a.out/"javac-oracle.tsv").write_bytes(q.stdout)
+-    oracle={};jhash={}
+-    for line in q.stdout.decode().splitlines():
+-        t,n,ok,count,codes=line.split("\t")
+-        good=expected[t,n];accepted=ok=="true";classes=int(count)
+-        if accepted!=good or classes!=(1 if good else 0) or (not good and not codes):
+-            raise ValueError("javac focused oracle differs "+line)
+-        oracle[t,n]={"accepted":accepted,"classes":classes,"diagnosticCodes":codes.split(",") if codes else []}
+-        if good:
+-            cf=a.out/"javac"/t/n/"classes"/(n+".class")
+-            jhash.setdefault(n,{})[t]=sha(cf)
+-    if set(oracle)!=set(expected) or any(len(set(v.values()))!=1 for v in jhash.values()):
+-        raise ValueError("javac focused coverage/positive byte parity differs")
+-    summary={"wasmSHA256":WASM_SHA,"scope":"browser-shaped WASM compile-only; actual javac source oracle",
+-             "javacCases":len(oracle),"javacHashes":jhash,"results":[]}
+-    for api,jar in ((29,a.full29),(30,a.full30)):
+-        target="full"+str(api)
+-        for n in CASES:
+-            d=a.out/"wasm"/target/n;d.mkdir(parents=True)
+-            source=fixtures/n/(n+".java");good=expected[target,n]
+-            jcf=a.out/"javac"/target/n/"classes"/(n+".class");wcf=d/"wasm.class"
+-            rc=run(["node",a.shim,"--montar",f"{jar}:/sdk.jar","--montar",f"{source}:/src/{n}.java",
+-                    "--exportar",f"/out/{n}.class:{wcf}",a.wasm,"compile","--android-jar","/sdk.jar","-o","/out",f"/src/{n}.java"],d/"wasm.log")
+-            log=(d/"wasm.log").read_text();tree=sorted(re.findall(r"^\s+/out/(.*\.class)\s+\d+ bytes$",log.split("--- ficheros en la memoria simulada:")[-1],re.M))
+-            errors=[l for l in log.splitlines() if "\x1b[31m[compile]" in l]
+-            row={"api":api,"case":n,"sourceSHA256":sha(source),"javacOracle":oracle[target,n],"wasmRC":rc,
+-                 "wasmClasses":tree,"wasmExport":wcf.is_file(),"errors":errors,
+-                 "decisionMatches":(rc==0)==good and tree==([n+".class"] if good else []) and wcf.is_file()==good and (good or bool(errors))}
+-            if wcf.is_file():row["wasmClassSHA256"]=sha(wcf)
+-            if not good and wcf.is_file():
+-                if run([a.jdk/"javap","-v","-p",wcf],d/"invalid-javap.log")==0:
+-                    row["invalidSymbols"]=symbols((d/"invalid-javap.log").read_text())
+-            if good and wcf.is_file():
+-                if run([a.jdk/"javap","-v","-p",jcf,wcf],d/"javap.log")==0:
+-                    blocks=re.split(r"(?m)^Classfile ",(d/"javap.log").read_text())[1:]
+-                    if len(blocks)==2:
+-                        row["classSymbols"]={"javac":symbols(blocks[0]),"wasm":symbols(blocks[1])}
+-                        row["classSymbolsEqual"]=row["classSymbols"]["javac"]==row["classSymbols"]["wasm"]
+-                        row["exceptionAttrs"]={"javac":exception_attrs(blocks[0]),"wasm":exception_attrs(blocks[1])}
+-                        row["exceptionAttrsEqual"]=row["exceptionAttrs"]["javac"]==row["exceptionAttrs"]["wasm"]
+-                for label,cf in (("javac",jcf),("wasm",wcf)):
+-                    dex=d/(label+".dex")
+-                    row[label+"DexRC"]=run(["node",a.shim,"--montar",f"{cf}:/classes/{n}.class","--exportar",f"/classes.dex:{dex}",
+-                                           a.wasm,"dex","-o","/classes.dex","/classes"],d/(label+"-dex.log"))
+-                    if dex.is_file():
+-                        row[label+"DexSHA256"]=sha(dex)
+-                        if run([a.dexdump,"-d",dex],d/(label+"-dexdump.log"))==0:row[label+"DexSymbols"]=extended_dex_symbols(d/(label+"-dexdump.log"))
+-                row["ownDexEqual"]=row.get("javacDexRC")==row.get("wasmDexRC")==0 and bool(row.get("javacDexSHA256")) and row.get("javacDexSHA256")==row.get("wasmDexSHA256")
+-                if (d/"javac-dexdump.log").is_file() and (d/"wasm-dexdump.log").is_file():
+-                    instructions=dex_instruction_rows(d/"javac-dexdump.log")
+-                    row["ownInstructionsEqual"]=bool(instructions) and instructions==dex_instruction_rows(d/"wasm-dexdump.log")
+-                dest=d/"d8";dest.mkdir()
+-                row["d8RC"]=run([a.jdk/"java","-Xmx512m","-cp",a.d8,"com.android.tools.r8.D8","--debug","--min-api",str(api),
+-                                 "--lib",a.reference34,"--output",dest,jcf],d/"d8.log")
+-                if (dest/"classes.dex").is_file() and run([a.dexdump,"-d",dest/"classes.dex"],d/"d8-dexdump.log")==0:
+-                    row["d8DexSHA256"]=sha(dest/"classes.dex");row["d8Symbols"]=extended_dex_symbols(d/"d8-dexdump.log")
+-                row["allDexSymbolsEqual"]=bool(row.get("d8Symbols")) and row.get("d8Symbols")==row.get("wasmDexSymbols")==row.get("javacDexSymbols")
+-            summary["results"].append(row);(a.out/"summary.json").write_text(json.dumps(summary,indent=2,sort_keys=True)+"\n")
+-            print(json.dumps({k:v for k,v in row.items() if not k.endswith("Symbols")}),flush=True)
+-    if not all(r["decisionMatches"] and (not r["javacOracle"]["accepted"] or r.get("classSymbolsEqual") and r.get("exceptionAttrsEqual") and r.get("allDexSymbolsEqual")) for r in summary["results"]):
+-        raise SystemExit(1)
+-
+-if __name__=="__main__":main()
+diff --git a/tools/androidjar/signaturemeta/verify_collection_owner_wasm.py b/tools/androidjar/signaturemeta/verify_collection_owner_wasm.py
+deleted file mode 100644
+index 015f1da..0000000
+--- a/tools/androidjar/signaturemeta/verify_collection_owner_wasm.py
++++ /dev/null
+@@ -1,106 +0,0 @@
+-#!/usr/bin/env python3
+-"""Actual WASM current-pin collection/owner matrix against verified javac and D8."""
+-import argparse
+-import json
+-from pathlib import Path
+-import re
+-from audit_enum_java_shape import check,JAR_PINS
+-from verify_collection_closure import FULL
+-from verify_instance_owner import CANDIDATE as OWNER
+-from verify_argumented_enum_wasm import WASM_SHA,D8_SHA,DEXDUMP_SHA,dex_symbols,dex_instruction_rows,disassembly_without_positions
+-from verify_simple_enum_wasm import SHIM_SHA,EXEC_SHA,run,sha,symbols
+-
+-COLLECTION_ORACLE_SHA="c7b2ccb015ccb0b6f1301b9bcf883da382cf7f70934360f0bba93210f92d7e52"
+-OWNER_ORACLE_SHA="7e3a4f1489eed3549fc1383d8199a41e0d29fb7df8688f4f38d3aa2b07d34119"
+-COLLECTION_CASES=("CollectionGood","BoundedMethodsGood","BaseStreamBoundBad","EnumValueOfBad","OptionalThrowBad","OptionalCheckedBad")
+-OWNER_CASES=("PackageOwnerGood","PackageOwnerReturnBad","PackageOwnerPreferredBad")
+-MIME_CASES=("PackageOwnerMimeGood","PackageOwnerMimeBad")
+-
+-def extended_dex_symbols(path):
+-    rows=dex_symbols(path)
+-    for l in path.read_text().splitlines():
+-        m=re.search(r"\b(new-array|new-instance|const-class|instance-of)\b.*?,\s*(\[*L[^\s]+;)\s+//\s*type@",l)
+-        if m:rows.append([m[1],m[2]])
+-    return sorted(rows)
+-
+-
+-def main():
+-    p=argparse.ArgumentParser(description=__doc__)
+-    for n in ("wasm","shim","jdk","d8","dexdump","full29","full30","owner29","owner30","reference34","collection_oracle","owner_oracle","out"):p.add_argument(n,type=Path)
+-    p.add_argument("--api",action="append",type=int,choices=(29,30))
+-    a=p.parse_args()
+-    for path,digest in ((a.wasm,WASM_SHA),(a.shim,SHIM_SHA),(a.shim.with_name("wasm_exec.js"),EXEC_SHA),(a.d8,D8_SHA),(a.dexdump,DEXDUMP_SHA),
+-                        (a.full29,FULL[29]),(a.full30,FULL[30]),(a.owner29,OWNER[29]),(a.owner30,OWNER[30]),
+-                        (a.reference34,JAR_PINS[34]),(a.collection_oracle/"summary.json",COLLECTION_ORACLE_SHA),(a.owner_oracle/"summary.json",OWNER_ORACLE_SHA)):check(path,digest)
+-    collection=json.loads((a.collection_oracle/"summary.json").read_text())
+-    owner=json.loads((a.owner_oracle/"summary.json").read_text())
+-    oracle_rows={k:{(r["target"],r["case"]):r for r in s["results"]} for k,s in (("collection",collection),("owner",owner))}
+-    fixtures=Path(__file__).resolve().parent/"fixtures"
+-    a.out.mkdir()
+-    summary={"wasmSHA256":WASM_SHA,"shimSHA256":SHIM_SHA,"wasmExecSHA256":EXEC_SHA,"d8SHA256":D8_SHA,"dexdumpSHA256":DEXDUMP_SHA,
+-             "collectionOracleSHA256":COLLECTION_ORACLE_SHA,"ownerOracleSHA256":OWNER_ORACLE_SHA,
+-             "scope":"browser-shaped Node, compile-only; no SDK/DEX execution", "results":[]}
+-    cases=[]
+-    for api in (a.api or (29,30)):
+-        cases.extend((api,"collection","full"+str(api),n,getattr(a,"full"+str(api))) for n in COLLECTION_CASES)
+-        cases.extend((api,"owner","candidate"+str(api),n,getattr(a,"owner"+str(api))) for n in OWNER_CASES+(MIME_CASES if api==30 else ()))
+-    if 29 in (a.api or (29,30)):
+-        cases.append((29,"raw","base29","PackageOwnerPreferredBad",a.full29))
+-    for api,family,target,n,jar in cases:
+-        group="collection" if family=="collection" else "owner"
+-        source=fixtures/("collectionclosure" if group=="collection" else "instanceowner")/n/(n+".java")
+-        receipt=oracle_rows[group][(target,n)]
+-        if not receipt["decision"]:raise ValueError("prior source oracle not verified")
+-        oracle_root=a.collection_oracle if group=="collection" else a.owner_oracle
+-        oracle_summary=collection if group=="collection" else owner
+-        jcf=oracle_root/"results"/target/n/"classes"/(n+".class")
+-        expected=receipt["accepted"]
+-        if jcf.is_file()!=expected:raise ValueError("javac artifact presence differs")
+-        if expected and family!="raw":check(jcf,oracle_summary["positiveHashes"][n][target])
+-        d=a.out/str(api)/family/n;d.mkdir(parents=True)
+-        wcf=d/"wasm.class"
+-        rc=run(["node",a.shim,"--montar",f"{jar}:/sdk.jar","--montar",f"{source}:/src/{n}.java",
+-                "--exportar",f"/out/{n}.class:{wcf}",a.wasm,"compile","--android-jar","/sdk.jar","-o","/out",f"/src/{n}.java"],d/"wasm.log")
+-        log=(d/"wasm.log").read_text();tree=sorted(re.findall(r"^\s+/out/(.*\.class)\s+\d+ bytes$",log.split("--- ficheros en la memoria simulada:")[-1],re.M))
+-        errors=[l for l in log.splitlines() if "\x1b[31m[compile]" in l]
+-        row={"api":api,"family":family,"case":n,"target":target,"sdkSHA256":sha(jar),"sourceSHA256":sha(source),
+-             "javacExpected":expected,"javacOracle":receipt,"wasmRC":rc,"wasmClasses":tree,"wasmExport":wcf.is_file(),"compilerErrors":errors}
+-        row["decisionMatches"]=(rc==0)==expected and tree==([n+".class"] if expected else []) and wcf.is_file()==expected and (expected or bool(errors))
+-        if wcf.is_file():
+-            row["wasmClassSHA256"]=sha(wcf)
+-        if not expected and wcf.is_file():
+-            if run([a.jdk/"javap","-c","-s","-p",wcf],d/"invalid-wasm-javap.log")==0:
+-                row["invalidClassSymbols"]=symbols((d/"invalid-wasm-javap.log").read_text())
+-        if expected and wcf.is_file():
+-            row["javacClassSHA256"]=sha(jcf)
+-            rc=run([a.jdk/"javap","-v","-p",jcf,wcf],d/"javap.log")
+-            blocks=re.split(r"(?m)^Classfile ",(d/"javap.log").read_text())[1:]
+-            row["classSymbolsEqual"]=rc==0 and len(blocks)==2 and symbols(blocks[0])==symbols(blocks[1])
+-            if len(blocks)==2:row["classSymbols"]={"javac":symbols(blocks[0]),"wasm":symbols(blocks[1])}
+-            for label,cf in (("javac",jcf),("wasm",wcf)):
+-                dex=d/(label+".dex")
+-                row[label+"DexRC"]=run(["node",a.shim,"--montar",f"{cf}:/classes/{n}.class","--exportar",f"/classes.dex:{dex}",
+-                                       a.wasm,"dex","-o","/classes.dex","/classes"],d/(label+"-dex.log"))
+-                if dex.is_file():
+-                    row[label+"DexSHA256"]=sha(dex)
+-                    if run([a.dexdump,"-d",dex],d/(label+"-dexdump.log"))==0:row[label+"DexSymbols"]=extended_dex_symbols(d/(label+"-dexdump.log"))
+-            row["ownDexEqual"]=row.get("javacDexRC")==row.get("wasmDexRC")==0 and bool(row.get("javacDexSHA256")) and row.get("javacDexSHA256")==row.get("wasmDexSHA256")
+-            if (d/"javac-dexdump.log").is_file() and (d/"wasm-dexdump.log").is_file():
+-                instructions=dex_instruction_rows(d/"javac-dexdump.log")
+-                row["ownInstructionsEqual"]=bool(instructions) and instructions==dex_instruction_rows(d/"wasm-dexdump.log")
+-                row["ownInstructionCount"]=len(instructions)
+-                row["ownDisassemblyEqualIgnoringLineNumbers"]=disassembly_without_positions(d/"javac-dexdump.log")==disassembly_without_positions(d/"wasm-dexdump.log")
+-            dexdir=d/"d8";dexdir.mkdir()
+-            row["d8RC"]=run([a.jdk/"java","-Xmx512m","-cp",a.d8,"com.android.tools.r8.D8","--debug","--min-api",str(api),
+-                             "--lib",a.reference34,"--output",dexdir,jcf],d/"d8.log")
+-            if (dexdir/"classes.dex").is_file():
+-                row["d8DexSHA256"]=sha(dexdir/"classes.dex")
+-                if run([a.dexdump,"-d",dexdir/"classes.dex"],d/"d8-dexdump.log")==0:row["d8Symbols"]=extended_dex_symbols(d/"d8-dexdump.log")
+-            row["allDexSymbolsEqual"]=bool(row.get("d8Symbols")) and row.get("d8Symbols")==row.get("wasmDexSymbols")==row.get("javacDexSymbols")
+-        summary["results"].append(row)
+-        (a.out/"summary.json").write_text(json.dumps(summary,indent=2,sort_keys=True)+"\n")
+-        print(json.dumps({k:v for k,v in row.items() if not k.endswith("Symbols")}),flush=True)
+-    if not all(r["decisionMatches"] and (not r["javacExpected"] or r.get("classSymbolsEqual") and r.get("allDexSymbolsEqual") and r.get("ownInstructionsEqual")) for r in summary["results"]):
+-        raise SystemExit(1)
+-
+-if __name__=="__main__":main()
+diff --git a/tools/androidjar/source_throws.go b/tools/androidjar/source_throws.go
+deleted file mode 100644
+index 0c27ea0..0000000
+--- a/tools/androidjar/source_throws.go
++++ /dev/null
+@@ -1,179 +0,0 @@
+-package main
+-
+-import (
+-	"fmt"
+-	"os"
+-	"regexp"
+-	"slices"
+-	"strings"
+-
+-	"apkc-web/androidjar/signaturemeta"
+-)
+-
+-// Keep unrelated suffixes (annotation defaults) unchanged.
+-func varsThrowsConstructor(resto string, base map[string]string) map[string]string {
+-	_, scope := quitaGenericosDeMetodoConVars(resto)
+-	return mergeVarsD18(base, scope)
+-}
+-
+-func sufijoThrows(s string) string {
+-	s = strings.TrimSpace(s)
+-	if s == "throws" || strings.HasPrefix(s, "throws ") || strings.HasPrefix(s, "throws\t") {
+-		return s
+-	}
+-	return ""
+-}
+-
+-var nombreThrows = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)*$`)
+-var tipoParamThrows = regexp.MustCompile(`L([A-Za-z0-9_$/]+)<`)
+-
+-func resolverThrowsNominal(c *apiClase, tipo string, vars map[string]string, todas map[string]*apiClase) (string, error) {
+-	tipo = strings.TrimSpace(tipo)
+-	seen := map[string]bool{}
+-	for vars[tipo] != "" {
+-		if seen[tipo] {
+-			return "", fmt.Errorf("cota throws cíclica %s", tipo)
+-		}
+-		seen[tipo] = true
+-		tipo = strings.TrimSpace(vars[tipo])
+-	}
+-	if !nombreThrows.MatchString(tipo) {
+-		return "", fmt.Errorf("tipo throws no nominal %q", tipo)
+-	}
+-	candidates := map[string]bool{}
+-	add := func(n string) {
+-		if x := todas[n]; x != nil {
+-			candidates[x.interno] = true
+-		}
+-	}
+-	add(tipo)
+-	if !strings.Contains(tipo, ".") {
+-		pkg := c.interno
+-		if i := strings.LastIndexByte(pkg, '/'); i >= 0 {
+-			add(strings.ReplaceAll(pkg[:i], "/", ".") + "." + tipo)
+-		}
+-		for owner := c.nombre; todas[owner] != nil; {
+-			add(owner + "." + tipo)
+-			i := strings.LastIndexByte(owner, '.')
+-			if i < 0 {
+-				break
+-			}
+-			owner = owner[:i]
+-		}
+-		add("java.lang." + tipo)
+-	}
+-	if len(candidates) != 1 {
+-		return "", fmt.Errorf("tipo throws no resuelto o ambiguo %s", tipo)
+-	}
+-	for n := range candidates {
+-		return n, nil
+-	}
+-	panic("unreachable")
+-}
+-
+-func sourceThrowsThrowable(n string, internas map[string]*apiClase) bool {
+-	visitados := map[string]bool{}
+-	for n != "" && !visitados[n] {
+-		c := internas[n]
+-		if c == nil {
+-			return false
+-		}
+-		if n == "java/lang/Throwable" {
+-			return true
+-		}
+-		visitados[n] = true
+-		n = c.super
+-	}
+-	return false
+-}
+-
+-type sourceThrowsEdit struct {
+-	method     *apiMetodo
+-	exceptions []string
+-	signature  string
+-}
+-
+-// Opt-in historical profile only; resolve after the complete graph exists,
+-// and stage all edits before modifying one method. Generic signatures use
+-// the stricter existing extractor, never the legacy erased descriptor guess.
+-func preparaSourceThrows(path string, seleccion []*apiClase, todas map[string]*apiClase) (int, int, error) {
+-	f, err := os.Open(path)
+-	if err != nil {
+-		return 0, 0, err
+-	}
+-	defer f.Close()
+-	report, err := signaturemeta.Extract([]signaturemeta.Input{{Name: "current.txt", Reader: f}})
+-	if err != nil {
+-		return 0, 0, err
+-	}
+-	generic := map[string]signaturemeta.Method{}
+-	for _, x := range report.Methods {
+-		generic[x.Owner+"\x00"+x.Name+x.Descriptor] = x
+-	}
+-	internas := map[string]*apiClase{}
+-	for _, c := range seleccion {
+-		if internas[c.interno] != nil {
+-			return 0, 0, fmt.Errorf("owner throws duplicado %s", c.interno)
+-		}
+-		internas[c.interno] = c
+-	}
+-	var edits []sourceThrowsEdit
+-	withheld := 0
+-	for _, c := range seleccion {
+-		for _, m := range c.metodos {
+-			if m.throwsText == "" || m.access&5 == 0 {
+-				continue
+-			}
+-			var ex []string
+-			var variables []string
+-			for _, raw := range strings.Split(strings.TrimSpace(strings.TrimPrefix(m.throwsText, "throws")), ",") {
+-				t := strings.TrimSpace(raw)
+-				name, e := resolverThrowsNominal(c, t, m.throwsVars, todas)
+-				if e != nil || !sourceThrowsThrowable(name, internas) || slices.Contains(ex, name) {
+-					return 0, 0, fmt.Errorf("%s.%s%s: throws inválido %q: %v", c.interno, m.nombre, m.desc, t, e)
+-				}
+-				ex = append(ex, name)
+-				if _, exists := m.throwsVars[t]; exists {
+-					variables = append(variables, t)
+-				}
+-			}
+-			if len(m.exceptions) > 0 && !slices.Equal(m.exceptions, ex) {
+-				return 0, 0, fmt.Errorf("Exceptions existente en conflicto %s.%s", c.interno, m.nombre)
+-			}
+-			var sig string
+-			if len(variables) > 0 {
+-				x, ok := generic[c.interno+"\x00"+m.nombre+m.desc]
+-				good := ok && x.OwnerSignature == c.classSignature && len(x.Enclosing) == 0
+-				for _, v := range variables {
+-					good = good && strings.Contains(x.Signature, "^T"+v+";")
+-				}
+-				for _, ref := range x.References {
+-					good = good && internas[ref] != nil
+-				}
+-				for _, match := range tipoParamThrows.FindAllStringSubmatch(x.Signature, -1) {
+-					target := internas[match[1]]
+-					good = good && target != nil && target.classSignature != ""
+-				}
+-				// Never publish only erased Throwable for a generic declaration
+-				// with unavailable Signature/owner prerequisites.
+-				if !good {
+-					withheld++
+-					continue
+-				}
+-				if m.signature != "" && m.signature != x.Signature {
+-					return 0, 0, fmt.Errorf("Signature existente en conflicto %s.%s", c.interno, m.nombre)
+-				}
+-				sig = x.Signature
+-			}
+-			edits = append(edits, sourceThrowsEdit{m, ex, sig})
+-		}
+-	}
+-	for _, e := range edits {
+-		e.method.exceptions = e.exceptions
+-		e.method.sourceThrowsApplied = true
+-		if e.signature != "" {
+-			e.method.signature = e.signature
+-		}
+-	}
+-	return len(edits), withheld, nil
+-}
+diff --git a/tools/androidjar/source_throws_test.go b/tools/androidjar/source_throws_test.go
+deleted file mode 100644
+index d4d756b..0000000
+--- a/tools/androidjar/source_throws_test.go
++++ /dev/null
+@@ -1,94 +0,0 @@
+-package main
+-
+-import (
+-	"bytes"
+-	"os"
+-	"path/filepath"
+-	"slices"
+-	"strings"
+-	"testing"
+-)
+-
+-const throwsFixture = `// Signature format: 2.0
+-package java.lang {
+-  public class Object {
+-    ctor public Object();
+-  }
+-  public class Throwable extends java.lang.Object {
+-  }
+-  public class Exception extends java.lang.Throwable {
+-  }
+-}
+-package p {
+-  public class IO extends java.lang.Exception {
+-  }
+-  public interface Supplier<T> {
+-  }
+-  public class Example {
+-    ctor public Example() throws p.IO;
+-    method public void ordinary() throws p.IO, java.lang.Exception;
+-    method public <E extends java.lang.Throwable> Object generic(p.Supplier<E>) throws E;
+-  }
+-}
+-`
+-
+-func throwsInput(t *testing.T, text string) (*api, []*apiClase, string) {
+-	t.Helper()
+-	a, err := leeAPI(strings.NewReader(text))
+-	if err != nil {
+-		t.Fatal(err)
+-	}
+-	var selected []*apiClase
+-	for _, c := range a.clases {
+-		selected = append(selected, c)
+-	}
+-	path := filepath.Join(t.TempDir(), "current.txt")
+-	if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+-		t.Fatal(err)
+-	}
+-	return a, selected, path
+-}
+-
+-func TestSourceThrowsPrivateProjection(t *testing.T) {
+-	a, selected, path := throwsInput(t, throwsFixture)
+-	c := a.clases["p.Example"]
+-	// Generic prerequisite intentionally absent: don't emit erased Throwable
+-	// until Supplier<T> is source-proven in this generator profile.
+-	count, withheld, err := preparaSourceThrows(path, selected, a.clases)
+-	if err != nil || count != 2 || withheld != 1 {
+-		t.Fatalf("%d %d %v", count, withheld, err)
+-	}
+-	if !slices.Equal(c.metodos[0].exceptions, []string{"p/IO"}) || !slices.Equal(c.metodos[1].exceptions, []string{"p/IO", "java/lang/Exception"}) || len(c.metodos[2].exceptions) != 0 {
+-		t.Fatal("unexpected projection")
+-	}
+-	a.clases["p.Supplier"].classSignature = "<T:Ljava/lang/Object;>Ljava/lang/Object;"
+-	count, withheld, err = preparaSourceThrows(path, selected, a.clases)
+-	if err != nil || count != 3 || withheld != 0 {
+-		t.Fatalf("%d %d %v", count, withheld, err)
+-	}
+-	m := c.metodos[2]
+-	if !slices.Equal(m.exceptions, []string{"java/lang/Throwable"}) || m.signature != "<E:Ljava/lang/Throwable;>(Lp/Supplier<TE;>;)Ljava/lang/Object;^TE;" {
+-		t.Fatalf("generic metadata: %v %s", m.exceptions, m.signature)
+-	}
+-	b, err := claseDeStub(c, a.clases)
+-	if err != nil || !bytes.Contains(b, []byte("Exceptions")) || !bytes.Contains(b, []byte("^TE;")) {
+-		t.Fatalf("stub metadata absent: %v", err)
+-	}
+-}
+-
+-func TestSourceThrowsInvalidAtomic(t *testing.T) {
+-	for _, bad := range []string{"int", "p.IO[]", "p.Unknown", "p.Supplier", "p.IO, p.IO"} {
+-		t.Run(bad, func(t *testing.T) {
+-			text := strings.Replace(throwsFixture, "p.IO, java.lang.Exception", bad, 1)
+-			a, selected, path := throwsInput(t, text)
+-			if _, _, err := preparaSourceThrows(path, selected, a.clases); err == nil {
+-				t.Fatal("invalid throws accepted")
+-			}
+-			for _, m := range a.clases["p.Example"].metodos {
+-				if m.sourceThrowsApplied || len(m.exceptions) > 0 {
+-					t.Fatal("partial edits on failure")
+-				}
+-			}
+-		})
+-	}
+-}

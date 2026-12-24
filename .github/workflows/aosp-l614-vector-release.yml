@@ -1,0 +1,195 @@
+name: AOSP L6.14 VectorImpl boot regression and exact Oreo release flags
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l614-vector-release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  vector:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l613-integrated60-payload
+          run-id: 49182803730
+          github-token: ${{ github.token }}
+          path: profile
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49084253372
+          github-token: ${{ github.token }}
+          path: crt
+      - name: Recover exact source, historical build flags and reference
+        run: |
+          set -euxo pipefail
+          T="$RUNNER_TEMP/vector";mkdir -p "$T" evidence
+          echo "T=$T" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/source.sha256" evidence/
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          for pair in 'system/core core f6a78079a81a177a3edebc9980829cbf39bf6655' 'bionic bionic f711b078b9656f7dbb52a046a7f992a450e8fa13' 'external/libcxx libcxx d2ee63bf5067ac6deb314d0de69fa63d38796161' 'external/safe-iop safe-iop cd76f998688d145235de78ecd5b340d0eac9239d' 'build/soong soong 23b3579759aa89b0e088385c9e5bb3c2e51a1ad3'; do
+            read -r uri name pin <<< "$pair"
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$uri" "$T/$name"
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+            if [ "$pin" != DISCOVER ]; then grep -qx "$pin" "evidence/$name.commit"; fi
+          done
+          cp "$T/soong/cc/config/global.go" evidence/soong-global.go
+          grep -F '"-DNDEBUG"' evidence/soong-global.go
+          cp "$T/core/libutils/Android.bp" "$T/core/libutils/VectorImpl.cpp" "$T/core/liblog/include/log/log_main.h" evidence/
+          python3 - "$T/bionic/libc/include/malloc.h" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path(sys.argv[1]);s=p.read_text();a='#error "We should enable alloc_size for clang."'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          PY
+          git -C "$T/bionic" diff -- libc/include/malloc.h > evidence/compiler-compat.patch
+          (cd profile;sha256sum -c SHA256SUMS)
+          echo '874b3f5e172c001b806b3388dab1e146b9ea7ab4e16a30709a1a14258d1c7362  profile/system/lib64/libutils.so' | sha256sum -c -
+      - name: Reproduce the actual empty-vector abort and rebuild source module with documented flags
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import pathlib,os,subprocess,hashlib,re,json,shlex
+          T=pathlib.Path(os.environ['T']);E=pathlib.Path('evidence').resolve();R=T/'core/libutils';B=T/'bionic';C=T/'core'
+          F=pathlib.Path('profile/system/lib64').resolve();A=T/'api26/extracted/lib64'
+          N=T/'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin';cc=N/'aarch64-linux-android26-clang++'
+          sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          def run(cmd,name):
+              cmd=list(map(str,cmd));q=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              (E/name).write_text(shlex.join(cmd)+'\n'+q.stdout);return q.returncode
+          def elf(f):
+              s=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','-VW',str(f)],text=True)
+              syms={}
+              for l in s.splitlines():
+                  m=re.match(r'^\s*\d+:\s+[0-9a-fA-F]+\s+(\d+)\s+(\S+)\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)',l)
+                  if not m:continue
+                  size,kind,bind,vis,ndx,n=m.groups()
+                  if ndx!='UND' and n not in ('__bss_start','_edata','_end'):syms[n]=[kind,bind,vis,int(size) if kind=='OBJECT' else None]
+              return s,syms,re.findall(r'\(NEEDED\).*?\[(.*?)\]',s)
+          a,oa,od=elf(A/'libutils.so');old,ob,bd=elf(F/'libutils.so')
+          (E/'sdk.elf.txt').write_text(a);(E/'old.elf.txt').write_text(old)
+          assert set(od)==set(bd), (od,bd)
+          msg=b'itemLocation: index=%d, capacity=%d, count=%d'
+          r={'sdk_assertion_string':msg in (A/'libutils.so').read_bytes(),'old_assertion_string':msg in (F/'libutils.so').read_bytes(),'sdk_needed':od,'old_needed':bd,'old_needed_order_equal':od==bd,'sdk_exports':len(oa),'old_exports':len(ob),'old_missing':sorted(oa.keys()-ob.keys()),'old_extra':sorted(ob.keys()-oa.keys()),'objects':[],'runtime':'NOT_TESTED'}
+          def save():(E/'build-result.json').write_text(json.dumps(r,indent=2))
+          save()
+          assert not r['sdk_assertion_string'] and r['old_assertion_string'],r
+          bp=(R/'Android.bp').read_text();m=re.search(r'cc_library\s*\{\s*name:\s*"libutils",',bp);assert m
+          block=bp[m.end():].split('\n}',1)[0]
+          arr=lambda s,k:re.findall(r'"([^"]+)"',re.search(r'\b'+k+r':\s*\[(.*?)\]',s,re.S).group(1))
+          src=arr(block,'srcs')+arr(block.split('target:',1)[1].split('host:',1)[0],'srcs')
+          assert len(src)==24 and len(set(src))==24 and 'VectorImpl.cpp' in src,src
+          inc=[B/'libc',B/'libc/include',B/'libc/arch-arm64/include',B/'libc/kernel/uapi',B/'libc/kernel/uapi/asm-arm64',B/'libc/kernel/android/uapi',C/'include',C/'base/include',C/'libutils/include',C/'libcutils/include',C/'liblog/include',C/'libbacktrace/include',C/'libsystem/include',C/'libvndksupport/include',T/'safe-iop/include']
+          flags=['-std=gnu++14','-O2','-g0','-fPIC','-fno-rtti','-fno-exceptions','-nostdinc++','-I'+str(T/'libcxx/include'),'-include','atomic','-include','memory','-march=armv8-a','-mno-outline-atomics','-fcommon','-ffunction-sections','-fdata-sections','-D_GNU_SOURCE','-U__ANDROID_API__','-D__ANDROID_API__=10000','-DPLATFORM_SDK_VERSION=26','-D__STDC_CONSTANT_MACROS','-D__STDC_FORMAT_MACROS','-D__STDC_LIMIT_MACROS','-DNDEBUG','-fvisibility=protected','-Wno-error']+['-I'+str(p) for p in inc]
+          assert '\"-DNDEBUG\"' in (E/'soong-global.go').read_text()
+          from concurrent.futures import ThreadPoolExecutor
+          def one(i):
+              f=R/src[i];o=E/('%02d.o'%i)
+              return {'source':src[i],'sha256':sha(f),'object':str(o),'exit':run([cc,*flags,'-c',f,'-o',o],'%02d.compile.log'%i)}
+          with ThreadPoolExecutor(max_workers=4) as pool:r['objects']=list(pool.map(one,range(len(src))))
+          save();assert all(x['exit']==0 for x in r['objects'])
+          out=E/'libutils.so';crt=pathlib.Path('crt/crt-l64').resolve()
+          # Preserve all previously supplied ABI names. Do not fabricate a missing
+          # export; report exact SDK and old candidate differences independently.
+          exp=E/'exports.map';exp.write_text('{ global:\n'+''.join('  "'+n+'";\n' for n in sorted(oa.keys()|ob.keys()))+' local: *;\n};\n')
+          builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
+          r['link']=run([cc,'-shared','-nostdlib','-Wl,-soname,libutils.so,--no-undefined,-z,relro,-z,now,-z,noexecstack','-Wl,--version-script='+str(exp),crt/'crtbegin_so.c.o',crt/'crtbrand.S.o',*[x['object'] for x in r['objects']],builtins,'-Wl,--exclude-libs,'+builtins.name,'-Wl,--no-as-needed',*[F/n for n in od],'-Wl,-rpath-link,'+str(F),crt/'crtend_so.S.o','-o',out],'link.log')
+          save();assert r['link']==0
+          b,ca,cd=elf(out);(E/'candidate.elf.txt').write_text(b)
+          r.update(sha256=sha(out),candidate_needed=cd,candidate_exports=len(ca),sdk_missing=sorted(oa.keys()-ca.keys()),sdk_extra=sorted(ca.keys()-oa.keys()),old_missing_after=sorted(ob.keys()-ca.keys()),old_extra_after=sorted(ca.keys()-ob.keys()),changed_old_definitions={n:[ob[n],ca[n]] for n in ob.keys()&ca.keys() if ob[n]!=ca[n]},new_assertion_string=msg in out.read_bytes())
+          r['abi']='PASS' if ca==oa and cd==od else 'DIFFERENT'
+          save()
+          assert cd==od and not r['new_assertion_string'] and not (oa.keys()&ob.keys())-ca.keys()
+          PY
+      - name: Differential of empty vector, bounds and valid copy-on-write behavior
+        run: |
+          set -euxo pipefail
+          cat > evidence/vector-probe.cpp <<'CPP'
+          #include <utils/VectorImpl.h>
+          #include <cstdio>
+          #include <cstring>
+          #include <cstdlib>
+          #include <dlfcn.h>
+          #define REQ(c) do{if(!(c)){fprintf(stderr,"FAIL line %d %s\n",__LINE__,#c);return 2;}}while(0)
+          class V:public android::VectorImpl{
+          public:
+            V():VectorImpl(sizeof(int),HAS_TRIVIAL_CTOR|HAS_TRIVIAL_DTOR|HAS_TRIVIAL_COPY){}
+            ~V(){finish_vector();}
+            void do_construct(void*,size_t)const override{}
+            void do_destroy(void*,size_t)const override{}
+            void do_copy(void*d,const void*s,size_t n)const override{memcpy(d,s,n*sizeof(int));}
+            void do_splat(void*d,const void*s,size_t n)const override{for(size_t i=0;i<n;i++)static_cast<int*>(d)[i]=*static_cast<const int*>(s);}
+            void do_move_forward(void*d,const void*s,size_t n)const override{memmove(d,s,n*sizeof(int));}
+            void do_move_backward(void*d,const void*s,size_t n)const override{memmove(d,s,n*sizeof(int));}
+          };
+          int main(int argc,char**argv){
+            REQ(argc==3);void*h=dlopen("libutils.so",RTLD_NOW);REQ(h);
+            void *sym=dlsym(h,"_ZNK7android10VectorImpl12itemLocationEm");Dl_info di{};
+            REQ(sym&&dladdr(sym,&di)&&strstr(di.dli_fname,argv[1]));fprintf(stderr,"provider=%s\n",di.dli_fname);
+            V v;
+            if(!strcmp(argv[2],"empty")){
+                REQ(v.capacity()==0&&v.size()==0&&v.itemLocation(0)==nullptr&&v.editItemLocation(0)==nullptr);
+                puts("EMPTY_BOUNDS_NULL_PASS");return 0;
+            }
+            REQ(v.size()==0);int a=17,b=26,c=51;
+            REQ(v.add(&a)==0&&v.add(&b)==1&&v.insertAt(&c,1)==1);
+            REQ(v.size()==3&&*static_cast<const int*>(v.itemLocation(0))==17&&*static_cast<const int*>(v.itemLocation(1))==51&&*static_cast<const int*>(v.itemLocation(2))==26);
+            V copy;copy.VectorImpl::operator=(v);
+            *static_cast<int*>(copy.editItemLocation(1))=7;
+            REQ(*static_cast<const int*>(v.itemLocation(1))==51&&*static_cast<const int*>(copy.itemLocation(1))==7);
+            REQ(v.removeItemsAt(1)==1&&v.size()==2&&*static_cast<const int*>(v.itemLocation(1))==26);
+            puts("VECTOR_VALID_COW_PASS");return 0;
+          }
+          CPP
+          N="$T/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          C="$T/core";B="$T/bionic";A="$T/api26/extracted/lib64"
+          "$N/aarch64-linux-android26-clang++" -O0 -std=gnu++14 -fno-rtti -fno-exceptions -nostdinc++ -I"$T/libcxx/include" -I"$C/libutils/include" -I"$C/liblog/include" -I"$C/include" -I"$C/libsystem/include" -I"$B/libc/include" -U__ANDROID_API__ -D__ANDROID_API__=10000 evidence/vector-probe.cpp -nostdlib++ -L"$A" -Wl,-rpath-link,"$A",--no-undefined -l:libutils.so -l:libc++.so -ldl -o evidence/vector-probe
+          for mode in original previous repaired;do
+            R="$T/$mode";L="$R/system/lib64";mkdir -p "$L" "$R/system/bin"
+            if [ "$mode" = original ];then
+              cp -L "$A/"*.so "$L/"
+              debugfs -R "dump /bin/linker64 $R/system/bin/linker64" "$T/api26/system.raw.img" > evidence/sdk-linker.log 2>&1
+              if ! test -s "$R/system/bin/linker64";then debugfs -R "dump /system/bin/linker64 $R/system/bin/linker64" "$T/api26/system.raw.img" >> evidence/sdk-linker.log 2>&1;fi
+            else
+              cp profile/system/lib64/*.so "$L/"
+              cp profile/system/bin/linker64 "$R/system/bin/"
+              if [ "$mode" = repaired ];then cp evidence/libutils.so "$L/";fi
+            fi
+            chmod 755 "$R/system/bin/linker64"
+            for test in empty valid;do
+              set +e
+              timeout 45 qemu-aarch64 -strace -L "$R" -E LD_LIBRARY_PATH="$L" evidence/vector-probe "$L/libutils.so" "$test" >"evidence/$mode-$test.stdout" 2>"evidence/$mode-$test.stderr"
+              echo $? >"evidence/$mode-$test.exit"
+              set -e
+            done
+          done
+          python3 - <<'PY'
+          import pathlib,json,os
+          E=pathlib.Path('evidence');T=pathlib.Path(os.environ['T']);r={}
+          for m in ('original','previous','repaired'):
+              r[m]={}
+              for n in ('empty','valid'):
+                  prefix=E/(m+'-'+n);s=prefix.with_suffix('.stderr').read_text();o=prefix.with_suffix('.stdout').read_text()
+                  r[m][n]={'exit':int(prefix.with_suffix('.exit').read_text()),'stdout':o,'provider':'provider='+str(T/m/'system/lib64/libutils.so') in s,'abort':'SIGABRT' in s or 'tgkill(' in s}
+          (E/'runtime-result.json').write_text(json.dumps(r,indent=2));print(json.dumps(r,indent=2))
+          assert r['original']['empty']['exit']==0 and r['repaired']['empty']['exit']==0 and r['original']['empty']['stdout']==r['repaired']['empty']['stdout']=='EMPTY_BOUNDS_NULL_PASS\n'
+          assert r['previous']['empty']['exit']!=0 and r['previous']['empty']['abort'] and all(x['empty']['provider'] for x in r.values())
+          assert all(x['valid']['exit']==0 and x['valid']['stdout']=='VECTOR_VALID_COW_PASS\n' and x['valid']['provider'] for x in r.values())
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l614-vector-release
+          path: evidence/

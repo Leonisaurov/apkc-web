@@ -1,0 +1,31 @@
+name: AOSP L6.21 color buffer transport and CPU readback regression
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['tools/aosp-runtime-l615/goldfish-wire.mjs','tools/aosp-runtime-l615/goldfish-resources.mjs','tools/aosp-runtime-l615/color-buffer-test.mjs','.github/workflows/aosp-l621-color-buffer.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l615-live-wire
+          run-id: 49195470370
+          github-token: ${{ github.token }}
+          path: source
+      - run: |
+          set -euxo pipefail
+          mkdir evidence
+          cp tools/aosp-runtime-l615/{goldfish-wire.mjs,goldfish-resources.mjs,color-buffer-test.mjs} evidence/
+          # The actual RenderControl generated source is checked in the full driver workflow.
+          node evidence/color-buffer-test.mjs | tee evidence/result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l621-color-buffer
+          path: evidence/

@@ -1,0 +1,10 @@
+--- a/previewinterprete.go
++++ b/previewinterprete.go
+@@ -3943,6 +3943,7 @@
+ 			m.prog.nativeGuest.SetTargetSDKVersion(uint32(m.apkTargetSDK))
+ 		}
+ 	}
++	m.prog.nativeGuest.SetWorkingDirectoryFilesystem(filesystemVirtualDalvik{maquina: m})
+ 	m.prog.nativeGuest.SetStaticFieldAccess(m)
+ 	_, version, err := m.prog.nativeGuest.LoadLibraryWithResolver(nombre, data, m.prog.nativeLibrary)
+ 	if err != nil {

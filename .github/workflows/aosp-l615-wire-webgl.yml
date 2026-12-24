@@ -1,0 +1,160 @@
+name: AOSP L6.15 captured ARM64 Goldfish packets through bounded decoder and real WebGL2
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l615-wire-webgl.yml','tools/aosp-runtime-l615/goldfish-wire.mjs']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-goldfish-wire
+          run-id: 49188903137
+          github-token: ${{ github.token }}
+          path: wire
+      - name: Verify actual source packet capture and execute decoder fragmentation tests
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence browser
+          cp tools/aosp-runtime-l615/goldfish-wire.mjs evidence/
+          cp tools/aosp-runtime-l615/goldfish-wire.mjs browser/
+          python3 - <<'PY'
+          import pathlib,json,hashlib
+          W=pathlib.Path('wire');E=pathlib.Path('evidence')
+          rows=json.loads((W/'wire-result.json').read_text())['local']
+          captures=[]
+          for lib,profile in [('lib_renderControl_enc','renderControl'),('libGLESv1_enc','gles1'),('libGLESv2_enc','gles2')]:
+              for version in (0,1):
+                  s=(W/f'candidate-{lib}-{version}.stdout').read_text()
+                  r=rows[lib][str(version)]['candidate']
+                  assert r['exit']==0 and r['provider'] and r['stdout']==s and f'WIRE_PASS version={version}' in s
+                  raw=bytes.fromhex(s.splitlines()[0])
+                  assert len(raw)==({'renderControl':[24,40],'gles1':[60,84],'gles2':[60,84]}[profile][version])
+                  captures.append({'profile':profile,'version':version,'hex':raw.hex(),'sha256':hashlib.sha256(raw).hexdigest(),'origin':'49188903137 source candidate packet capture'})
+          for d in (E,pathlib.Path('browser')):(d/'captures.json').write_text(json.dumps(captures,indent=2))
+          PY
+          cat > evidence/decoder-test.mjs <<'JS'
+          import assert from "node:assert/strict";
+          import fs from "node:fs";
+          import {GoldfishWireDecoder} from "./goldfish-wire.mjs";
+          const caps=JSON.parse(fs.readFileSync("evidence/captures.json"));
+          let fragmentCases=0,negative=0;
+          const expectGL=[["clearColor",1,.5,.25,1],["clear",0x4000],["viewport",1,2,64,48]];
+          const expectRC=[["postColorBuffer",0x12345678],["postColorBuffer",0x10203040]];
+          function decoder(c,seen){
+              const sink={};for(const n of ["clearColor","clear","viewport","postColorBuffer"])sink[n]=(...args)=>seen.push([n,...args]);
+              return new GoldfishWireDecoder({version:c.version,profile:c.profile,sink});
+          }
+          for(const c of caps){
+              const bytes=Uint8Array.from(Buffer.from(c.hex,"hex"));
+              const expected=c.profile==="renderControl"?expectRC:expectGL;
+              for(let step=1;step<=bytes.length;step++){
+                  const seen=[],d=decoder(c,seen);
+                  for(let i=0;i<bytes.length;i+=step)d.push(bytes.subarray(i,i+step));
+                  assert.equal(d.finish(),expected.length);assert.deepEqual(seen,expected);fragmentCases++;
+              }
+              for(let i=0;i<=bytes.length;i++){
+                  const seen=[],d=decoder(c,seen);
+                  d.push(bytes.subarray(0,i));d.push(bytes.subarray(i));
+                  assert.equal(d.finish(),expected.length);assert.deepEqual(seen,expected);fragmentCases++;
+              }
+              for(const edit of [a=>new DataView(a.buffer).setUint32(0,0xffffffff,true),
+                                 a=>new DataView(a.buffer).setUint32(4,0xffffffff,true),
+                                 a=>new DataView(a.buffer).setUint32(4,7,true)]){
+                  const b=bytes.slice();edit(b);const seen=[],d=decoder(c,seen);
+                  assert.throws(()=>d.push(b));assert.equal(seen.length,0);assert.throws(()=>d.push(bytes));negative++;
+              }
+              for(let i=1;i<8;i++){
+                  const seen=[],d=decoder(c,seen);d.push(bytes.subarray(0,i));assert.throws(()=>d.finish());negative++;
+              }
+              if(c.version===1){
+                  const first=new DataView(bytes.buffer).getUint32(4,true);
+                  for(const offset of [first-8,first-4]){
+                      const b=bytes.slice();b[offset]^=1;const seen=[],d=decoder(c,seen);
+                      assert.throws(()=>d.push(b));assert.equal(seen.length,0);negative++;
+                  }
+              }
+              const d=new GoldfishWireDecoder({version:c.version,profile:c.profile,sink:{}});
+              assert.throws(()=>d.push(bytes),/unimplemented host command/);negative++;
+          }
+          assert.throws(()=>new GoldfishWireDecoder({version:2,profile:"gles2",sink:{}}));negative++;
+          const result={fragmentCases,negative,captures:caps.length,source:"actual ARM64 encoder output",content_integrity:"not provided by protocol v1"};
+          fs.writeFileSync("evidence/decoder-result.json",JSON.stringify(result,null,2));console.log(result);
+          JS
+          node evidence/decoder-test.mjs
+      - name: Real Chromium WebGL2 replay, readback and pixel evidence
+        run: |
+          set -euxo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install playwright pillow
+          "$RUNNER_TEMP/venv/bin/playwright" install --with-deps chromium
+          cat > browser/index.html <<'HTML'
+          <!doctype html><meta charset="utf-8"><style>body{margin:0}canvas{width:512px;height:512px;image-rendering:pixelated}</style><canvas id="canvas" width="64" height="64"></canvas>
+          <script type="module">
+          import {GoldfishWireDecoder} from "./goldfish-wire.mjs";
+          const caps=await(await fetch("captures.json")).json();
+          const gl=document.getElementById("canvas").getContext("webgl2",{preserveDrawingBuffer:true,antialias:false,alpha:true});
+          if(!gl)throw Error("WebGL2 unavailable");
+          window.runCapture=(profile,version)=>{
+            const c=caps.find(x=>x.profile===profile&&x.version===version);
+            if(!c||profile==="renderControl")throw Error("no framebuffer registry implemented");
+            gl.viewport(0,0,64,64);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);
+            const before=new Uint8Array(4);gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,before);
+            if(String(before)!=="0,0,0,255")throw Error("bad baseline");
+            const sink={clearColor:(...args)=>gl.clearColor(...args),clear:(...args)=>gl.clear(...args),viewport:(...args)=>gl.viewport(...args)};
+            const d=new GoldfishWireDecoder({version,profile,sink});
+            const bytes=Uint8Array.from(c.hex.match(/../g).map(x=>parseInt(x,16)));
+            for(let i=0;i<bytes.length;i+=7)d.push(bytes.subarray(i,i+7));
+            if(d.finish()!==3||gl.getError()!==gl.NO_ERROR)throw Error("bad execution");
+            const v=Array.from(gl.getParameter(gl.VIEWPORT));if(String(v)!=="1,2,64,48")throw Error("bad viewport");
+            const pixels=new Uint8Array(64*64*4);gl.readPixels(0,0,64,64,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+            if(gl.getError()!==gl.NO_ERROR)throw Error("readback failed");
+            return {pixels:Array.from(pixels),viewport:v,renderer:gl.getParameter(gl.RENDERER),vendor:gl.getParameter(gl.VENDOR)};
+          };
+          </script>
+          HTML
+          cat > evidence/replay.py <<'PY'
+          import pathlib,json,hashlib,threading,http.server,functools
+          from playwright.sync_api import sync_playwright
+          from PIL import Image
+          E=pathlib.Path('evidence');root=pathlib.Path('browser').resolve()
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=root))
+          threading.Thread(target=server.serve_forever,daemon=True).start();rows={};logs=[]
+          try:
+              with sync_playwright() as p:
+                  b=p.chromium.launch(headless=True,args=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
+                  page=b.new_page(viewport={'width':512,'height':512},device_scale_factor=1)
+                  page.on('console',lambda m:logs.append(m.text));page.on('pageerror',lambda e:logs.append(str(e)))
+                  page.goto(f'http://127.0.0.1:{server.server_port}/')
+                  page.wait_for_function('typeof window.runCapture === "function"')
+                  for profile in ('gles1','gles2'):
+                      for version in (0,1):
+                          name=f'{profile}-v{version}';r=page.evaluate('([p,v])=>window.runCapture(p,v)',[profile,version])
+                          data=bytes(r.pop('pixels'));assert len(data)==16384
+                          assert all(data[i:i+4]==bytes((255,128,64,255)) for i in range(0,len(data),4)),data[:8]
+                          (E/(name+'.rgba')).write_bytes(data)
+                          page.locator('canvas').screenshot(path=str(E/(name+'.png')))
+                          with Image.open(E/(name+'.png')) as im:
+                              assert im.size==(512,512) and all(x==(255,128,64) for x in im.convert('RGB').getdata())
+                          r.update(pixels_verified=4096,sha256=hashlib.sha256(data).hexdigest(),classification='captured encoder packet replay, no live pipe or full renderer')
+                          rows[name]=r
+                  b.close()
+          finally:
+              server.shutdown();(E/'browser.log').write_text('\n'.join(logs))
+              (E/'replay-result.json').write_text(json.dumps(rows,indent=2))
+          assert len(rows)==4
+          PY
+          "$RUNNER_TEMP/venv/bin/python" evidence/replay.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l615-wire-webgl
+          path: evidence/

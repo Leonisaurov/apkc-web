@@ -1,0 +1,78 @@
+name: AOSP L6.29 original SurfaceFlinger HWC2 module object build frontier
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l629-surfaceflinger-frontier.yml','tools/aosp-runtime-l615/build-surfaceflinger-frontier.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-browser60r
+          run-id: 49188436530
+          github-token: ${{ github.token }}
+          path: profile
+      - uses: actions/download-artifact@v4
+        with:
+          name: l629-framework-hidl-gen
+          run-id: 49286897567
+          github-token: ${{ github.token }}
+          path: hidl
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49084253372
+          github-token: ${{ github.token }}
+          path: crt
+      - uses: actions/download-artifact@v4
+        with:
+          name: l626-trace-proto
+          run-id: 49240403295
+          github-token: ${{ github.token }}
+          path: proto
+      - name: Validate Python build script before source acquisition
+        run: python3 -m py_compile tools/aosp-runtime-l615/build-surfaceflinger-frontier.py
+      - name: Acquire source and compile original HWC2 module C++ units
+        run: |
+          set -euxo pipefail
+          export T="$RUNNER_TEMP/l623";mkdir -p "$T" evidence
+          echo '79e97beb0b0436755ad7275842150347da3ca06dbf025273d5e92fb4fd8c8a8c  profile/integrated.zip' | sha256sum -c -
+          unzip -q profile/integrated.zip -d "$T/profile"
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          for pair in 'system/core core f6a78079a81a177a3edebc9980829cbf39bf6655' 'bionic bionic f711b078b9656f7dbb52a046a7f992a450e8fa13' 'external/libcxx libcxx d2ee63bf5067ac6deb314d0de69fa63d38796161' 'hardware/libhardware hardware 233947c19821f78d3e1ea193b2cf893b7ebcdf2c' 'hardware/interfaces interfaces 92fc53371e9160bcc09eb1af4fe71c4309f5ed91' 'system/libhidl libhidl 9e74e9d823a701c87f2f7376e85463c2fee3a0b6' 'system/libhwbinder libhwbinder 7f83fa4a214e893ca9cfb2baf50ff73bd7d52e64' 'frameworks/native native 7d951867416234a6f3228eb9d888009184b1d0b7';do
+            read -r uri name pin <<< "$pair"
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$uri" "$T/$name"
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+            grep -qx "$pin" "evidence/$name.commit"
+          done
+          for pair in 'system/libfmq fmq 9a5bd7468f96ba10cb9f8de3f1475acfc4d25cdd' 'external/vulkan-validation-layers vvl 727ecf10b5c219bf14c82bd1e58d856861f0cb86';do
+            read -r uri name pin <<< "$pair"
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$uri" "$T/$name"
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+            grep -qx "$pin" "evidence/$name.commit"
+            git -C "$T/$name" show -s --format='%H %T %s' > "evidence/$name.source.txt"
+          done
+          python3 - <<'PY'
+          import os,pathlib
+          p=pathlib.Path(os.environ['T'])/'bionic/libc/include/malloc.h';s=p.read_text();a='#error "We should enable alloc_size for clang."'
+          assert s.count(a)==1;p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          PY
+          git -C "$T/bionic" diff > evidence/compiler-compat.patch
+          python3 tools/aosp-runtime-l615/build-surfaceflinger-frontier.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l629-surfaceflinger-frontier
+          path: evidence/

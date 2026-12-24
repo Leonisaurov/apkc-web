@@ -1,0 +1,63 @@
+name: Native ARM64 N4 profile probe
+on:
+  push:
+    branches: [chatgpt/native-n4-staging]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  system-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache-dependency-path: apkc/go.sum
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: d542ccbedb7ecc5d56d984f52548c7480ea1066d
+          path: emulator-d16
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: a919057b5a77ba8eea20848e234e0267171ed380
+          path: emulator-native-n2
+          persist-credentials: false
+      - name: Recover official API 26 ARM64 system image and inventory closure
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils
+          bash tools/nativeprofile/acquire-api26.sh "$RUNNER_TEMP/api26" 2>&1 | tee evidence/acquire.log
+          cp "$RUNNER_TEMP/api26/"{source-url.txt,source.sha256,build.prop,debugfs.log} evidence/
+          python3 tools/nativeprofile/pack.py "$RUNNER_TEMP/api26/extracted/lib64" "$RUNNER_TEMP/profile.zip" --source "$(cat evidence/source-url.txt)" --inventory evidence/profile-inventory.json
+          echo "APKC_N3_REAL_PROFILE=$RUNNER_TEMP/profile.zip" >> "$GITHUB_ENV"
+      - name: Diagnostic real service linkage (does not assert service functions)
+        run: |
+          set -o pipefail
+          cd apkc
+          go test -count=1 -v -run '^TestN3ProfileFromSystemImage$' ./nativearm64 | tee ../evidence/real-services.log
+      - name: Original Godot APK with full profile and D16
+        run: |
+          set -euo pipefail
+          cp emulator-native-n2/preview.go emulator-d16/preview.go
+          sh tools/materializar-emulador.sh . emulator-d16
+          curl -fsSL --retry 2 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
+          echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -
+          go -C apkc build -o "$RUNNER_TEMP/apkc" .
+          set +e
+          /usr/bin/time -v -o evidence/godot.time timeout 180 "$RUNNER_TEMP/apkc" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/godot.json 2> evidence/godot.stderr
+          rc=$?
+          set -e
+          echo "$rc" > evidence/godot.exit
+          python3 -c 'import json; d=json.load(open("evidence/godot.json")); e=d.get("ejecucion",{}); print("GODOT STEPS",e.get("pasos"),"NATIVE",e.get("intentosNativos"),"ERROR",e.get("error"))' | tee evidence/godot-summary.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-n4-probe
+          path: evidence/

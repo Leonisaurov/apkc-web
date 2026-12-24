@@ -1,0 +1,307 @@
+name: AOSP L6.14 Goldfish actual encoder wire differential over socketpair
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l614-goldfish-wire.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  encoders:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l613-integrated60-payload
+          run-id: 49182803730
+          github-token: ${{ github.token }}
+          path: profile
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-vector-release
+          run-id: 49186148480
+          github-token: ${{ github.token }}
+          path: vector
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49084253372
+          github-token: ${{ github.token }}
+          path: crt
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-driver-frontier
+          run-id: 49185483676
+          github-token: ${{ github.token }}
+          path: audit
+      - name: Acquire exact image and audit its real vendor driver paths
+        run: |
+          set -euxo pipefail
+          T="$RUNNER_TEMP/l614";mkdir -p "$T" evidence
+          echo "T=$T" >> "$GITHUB_ENV"
+          export T
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/source.sha256" evidence/
+          unzip -Z1 "$T/api26/image.zip" > evidence/image-inventory.txt
+          (cd profile;sha256sum -c SHA256SUMS)
+          mkdir -p "$T/vendor"
+          : > "$T/vendor-extract.log"
+          # Use explicit destination for debugfs rdump; retain all path evidence.
+          debugfs -R "rdump /vendor/lib64 $T/vendor" "$T/api26/system.raw.img" >> "$T/vendor-extract.log" 2>&1 || true
+          if ! find "$T/vendor" -type f -name '*EGL*so' | grep -q .;then
+            debugfs -R "rdump /system/vendor/lib64 $T/vendor" "$T/api26/system.raw.img" >> "$T/vendor-extract.log" 2>&1 || true
+          fi
+          if ! find "$T/vendor" -type f -name '*EGL*so' | grep -q .;then
+            python3 - <<'PY'
+          import os,pathlib,zipfile,shutil
+          T=pathlib.Path(os.environ['T'])
+          with zipfile.ZipFile(T/'api26/image.zip') as z:
+              a=[x for x in z.infolist() if x.filename.rsplit('/',1)[-1]=='vendor.img']
+              if a:
+                  assert len(a)==1 and 0<a[0].file_size<=8<<30
+                  with z.open(a[0]) as src,(T/'vendor.img').open('wb') as dst:shutil.copyfileobj(src,dst,1<<20)
+          PY
+            if [ -s "$T/vendor.img" ];then
+              if [[ $(od -An -tx4 -N4 "$T/vendor.img" | tr -d ' ') == ed26ff3a ]];then simg2img "$T/vendor.img" "$T/vendor.raw";else mv "$T/vendor.img" "$T/vendor.raw";fi
+              # The reference vendor.img can itself be a GPT disk. Apply the
+              # same CRC, bounds and ext4 validation as acquire-api26.sh.
+              python3 - <<'PY'
+          import pathlib,os,struct,zlib
+          T=pathlib.Path(os.environ['T']);p=T/'vendor.raw';size=p.stat().st_size
+          with p.open('rb') as f:
+              f.seek(512);h=f.read(512)
+              if h[:8]==b'EFI PART':
+                  hs=struct.unpack_from('<I',h,12)[0];assert 92<=hs<=512
+                  hc=struct.unpack_from('<I',h,16)[0];b=bytearray(h[:hs]);b[16:20]=bytes(4);assert zlib.crc32(b)==hc
+                  lba,count,esz,crc=struct.unpack_from('<QIII',h,72)
+                  assert 0<count<=4096 and 128<=esz<=4096 and lba*512+count*esz<=size
+                  f.seek(lba*512);entries=f.read(count*esz);assert zlib.crc32(entries)==crc
+                  ext=[]
+                  for i in range(count):
+                      e=entries[i*esz:(i+1)*esz]
+                      if not any(e[:16]):continue
+                      start,end=struct.unpack_from('<QQ',e,32);name=e[56:128].decode('utf-16le').rstrip('\0')
+                      assert 0<start<=end and (end+1)*512<=size
+                      f.seek(start*512+1080);valid=f.read(2)==b'\x53\xef'
+                      print('vendor GPT partition',name,start,end,'ext4',valid)
+                      if valid:ext.append((name,start,end))
+                  choices=[x for x in ext if x[0].lower() in ('vendor','vendor_a','vendor_b')] or ext
+                  assert len(choices)==1,choices
+                  _,start,end=choices[0];n=(end-start+1)*512;assert 0<n<=8<<30
+                  f.seek(start*512)
+                  with (T/'vendor.ext4').open('wb') as out:
+                      while n:
+                          data=f.read(min(n,1<<20));assert data;out.write(data);n-=len(data)
+              else:
+                  f.seek(1080);assert f.read(2)==b'\x53\xef'
+          if (T/'vendor.ext4').exists():(T/'vendor.ext4').replace(p)
+          PY
+              debugfs -R "ls -l /" "$T/vendor.raw" >> "$T/vendor-extract.log" 2>&1
+              debugfs -R "rdump /lib64 $T/vendor" "$T/vendor.raw" >> "$T/vendor-extract.log" 2>&1 || true
+            fi
+          fi
+          cp "$T/vendor-extract.log" evidence/
+          find "$T/vendor" -type f -printf '%P\n' | sort > evidence/vendor-files.txt
+          python3 - <<'PY'
+          import pathlib,os,hashlib,re,json,subprocess
+          T=pathlib.Path(os.environ['T']);E=pathlib.Path('evidence')
+          p=json.loads(pathlib.Path('profile/provenance/profile-manifest.json').read_text())['libraries']
+          sdk=T/'api26/extracted/lib64'
+          roots=sorted(x for x in (T/'vendor').rglob('*.so') if x.parent.name=='egl' and (x.name.startswith('libEGL') or x.name.startswith('libGLES')))
+          assert roots, 'no actual vendor EGL/GLES DSO found; inspect extraction log'
+          index={}
+          for x in sorted((T/'vendor').rglob('*.so')):index.setdefault(x.name,[]).append(x)
+          def elf(f):
+              s=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','-VW',str(f)],text=True)
+              assert 'AArch64' in s,f
+              h=hashlib.sha256(f.read_bytes()).hexdigest()
+              (E/(h[:12]+'-'+f.name+'.elf.txt')).write_text(s)
+              return {'sha256':h,'needed':re.findall(r'\(NEEDED\).*?\[(.*?)\]',s),'soname':re.findall(r'\(SONAME\).*?\[(.*?)\]',s)}
+          closure={};unresolved={}
+          def visit(f):
+              name=f.name
+              if name in closure:return
+              r=elf(f);r['path']=str(f.relative_to(T))
+              r['classification']='existing reconstructed candidate available' if name in p else 'SDK reference only; missing reconstructed provider'
+              closure[name]=r
+              for n in r['needed']:
+                  candidates=index.get(n,[])
+                  if len(candidates)>1:
+                      unresolved.setdefault(n,[]).append({'requester':name,'ambiguous_paths':[str(x.relative_to(T)) for x in candidates]});continue
+                  dest=candidates[0] if candidates else sdk/n
+                  if not dest.is_file():unresolved.setdefault(n,[]).append({'requester':name,'missing':True});continue
+                  visit(dest)
+          for f in roots:visit(f)
+          r={'classification':'static SDK reference inventory only; Android linker namespaces and dynamic loads not certified','roots':[str(x.relative_to(T)) for x in roots],'closure':closure,'unresolved':unresolved,'not_in_source_profile':sorted(set(closure)-set(p))}
+          (E/'driver-inventory.json').write_text(json.dumps(r,indent=2));print(json.dumps(r,indent=2))
+          PY
+      - name: Acquire exact source and toolchain
+        run: |
+          set -euxo pipefail
+          sudo apt-get install -y -qq qemu-user
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          for pair in 'device/generic/goldfish-opengl goldfish e877c8a2a0b1e2a092db0d89d7f4620aef561b7f' 'frameworks/native native 7d951867416234a6f3228eb9d888009184b1d0b7' 'system/core core f6a78079a81a177a3edebc9980829cbf39bf6655' 'bionic bionic f711b078b9656f7dbb52a046a7f992a450e8fa13' 'external/libcxx libcxx d2ee63bf5067ac6deb314d0de69fa63d38796161';do
+            read -r uri name pin <<< "$pair"
+            prefix=platform/
+            if [ "$name" = goldfish ];then prefix=;fi
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/$prefix$uri" "$T/$name"
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+            grep -qx "$pin" "evidence/$name.commit"
+          done
+          python3 - <<'PY'
+          import pathlib,hashlib,os,json
+          T=pathlib.Path(os.environ['T']);m=json.loads(pathlib.Path('audit/source-manifest.json').read_text())
+          for f in m['files']:assert hashlib.sha256((T/'goldfish'/f['path']).read_bytes()).hexdigest()==f['sha256'],f
+          assert json.loads(pathlib.Path('audit/driver-inventory.json').read_text())==json.loads(pathlib.Path('evidence/driver-inventory.json').read_text())
+          p=T/'bionic/libc/include/malloc.h';s=p.read_text();a='#error "We should enable alloc_size for clang."'
+          assert s.count(a)==1;p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          PY
+          git -C "$T/bionic" diff -- libc/include/malloc.h > evidence/compiler-compat.patch
+          cp "$T/goldfish/common.mk" "$T/goldfish/host/include/libOpenglRender/IOStream.h" "$T/goldfish/shared/OpenglCodecCommon/ChecksumCalculator.h" evidence/
+          cp "$T/goldfish/shared/OpenglCodecCommon/ChecksumCalculator.cpp" evidence/
+          mkdir -p link
+          cp profile/system/lib64/*.so link/
+          echo '4927231198f98219ffc8472759f1e96f1a760c36a096f17cb2ab37fecd6701cc  vector/libutils.so' | sha256sum -c -
+          cp vector/libutils.so link/
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-goldfish-encoders
+          run-id: 49188315330
+          github-token: ${{ github.token }}
+          path: encoders
+      - name: Build probes of exact generated encoder context and real QemuPipeStream
+        run: |
+          set -euxo pipefail
+          cat > evidence/wire-probe.cpp <<'CPP'
+          #include <sys/socket.h>
+          #include <unistd.h>
+          #include <errno.h>
+          #include <cstdio>
+          #include <cstring>
+          #include <cstdint>
+          #include <dlfcn.h>
+          #include <IOStream.h>
+          // Only this probe translation unit exposes the upstream private
+          // constructor accepting an already-open fd. No library/source edit.
+          #define private public
+          #include <QemuPipeStream.h>
+          #undef private
+          #include <ChecksumCalculator.h>
+          #if MODE == 1
+          #include "gl_enc.h"
+          #include "gl_opcodes.h"
+          using Encoder=gl_encoder_context_t;
+          #define CTOR "_ZN20gl_encoder_context_tC1EP8IOStreamP18ChecksumCalculator"
+          #elif MODE == 2
+          #include "gl2_enc.h"
+          #include "gl2_opcodes.h"
+          using Encoder=gl2_encoder_context_t;
+          #define CTOR "_ZN21gl2_encoder_context_tC1EP8IOStreamP18ChecksumCalculator"
+          #else
+          #include "renderControl_enc.h"
+          #include "renderControl_opcodes.h"
+          using Encoder=renderControl_encoder_context_t;
+          #define CTOR "_ZN31renderControl_encoder_context_tC1EP8IOStreamP18ChecksumCalculator"
+          #endif
+          #define REQUIRE(x) do {if(!(x)){fprintf(stderr,"FAIL %d %s errno=%d\n",__LINE__,#x,errno);return 2;}}while(0)
+          int main(int argc,char**argv){
+              REQUIRE(argc==3);void*h=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);REQUIRE(h);
+              Dl_info di{};void*p=dlsym(h,CTOR);REQUIRE(p&&dladdr(p,&di)&&!strcmp(di.dli_fname,argv[1]));
+              fprintf(stderr,"provider=%s\n",di.dli_fname);
+              int fds[2];REQUIRE(socketpair(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0,fds)==0);
+              QemuPipeStream stream(fds[0],4096);
+              ChecksumCalculator checksum;unsigned version=static_cast<unsigned>(atoi(argv[2]));
+              REQUIRE(checksum.setVersion(version));
+              Encoder encoder(&stream,&checksum);
+              #if MODE == 0
+              encoder.rcFBPost(&encoder,0x12345678u);
+              encoder.rcFBPost(&encoder,0x10203040u);
+              uint32_t expected[]={OP_rcFBPost,OP_rcFBPost};
+              const size_t payload[]={4,4};
+              #else
+              encoder.glClearColor(&encoder,1.0f,0.5f,0.25f,1.0f);
+              encoder.glClear(&encoder,0x4000);
+              encoder.glViewport(&encoder,1,2,64,48);
+              uint32_t expected[]={OP_glClearColor,OP_glClear,OP_glViewport};
+              const size_t payload[]={16,4,16};
+              #endif
+              REQUIRE(stream.flush()==0);REQUIRE(shutdown(fds[0],SHUT_WR)==0);
+              unsigned char wire[4096];size_t used=0;
+              for(;;){ssize_t n=read(fds[1],wire+used,sizeof(wire)-used);if(n==0)break;REQUIRE(n>0&&used+static_cast<size_t>(n)<sizeof(wire));used+=n;}
+              close(fds[1]);size_t off=0;
+              ChecksumCalculator verifier;REQUIRE(verifier.setVersion(version));
+              for(size_t j=0;j<sizeof(expected)/sizeof(*expected);j++){
+                  REQUIRE(off+8<=used);uint32_t op,len;memcpy(&op,wire+off,4);memcpy(&len,wire+off+4,4);
+                  REQUIRE(op==expected[j]&&len==8+payload[j]+verifier.checksumByteSize()&&off+len<=used);
+                  if(version){verifier.addBuffer(wire+off,len-verifier.checksumByteSize());REQUIRE(verifier.validate(wire+off+len-verifier.checksumByteSize(),verifier.checksumByteSize()));}
+                  off+=len;
+              }
+              REQUIRE(off==used);
+              for(size_t i=0;i<used;i++)printf("%02x",wire[i]);printf("\nWIRE_PASS version=%u bytes=%zu\n",version,used);
+              return 0;
+          }
+          CPP
+          N="$T/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          R="$T/goldfish";C="$T/core";B="$T/bionic";A="$T/api26/extracted/lib64"
+          flags=(-std=gnu++14 -O2 -fno-rtti -fno-exceptions -nostdinc++ -I"$T/libcxx/include" -I"$R/host/include/libOpenglRender" -I"$R/shared/OpenglCodecCommon" -I"$R/system/include" -I"$R/system/OpenglSystemCommon" -I"$R/system/GLESv1_enc" -I"$R/system/GLESv2_enc" -I"$R/system/renderControl_enc" -I"$C/include" -I"$C/libutils/include" -I"$C/liblog/include" -I"$C/libcutils/include" -I"$B/libc/include" -DPLATFORM_SDK_VERSION=26 -DNDEBUG -U__ANDROID_API__ -D__ANDROID_API__=10000)
+          for spec in '0 lib_renderControl_enc' '1 libGLESv1_enc' '2 libGLESv2_enc';do
+            read -r mode name <<< "$spec"
+            "$N/aarch64-linux-android26-clang++" "${flags[@]}" -DMODE="$mode" evidence/wire-probe.cpp "$R/system/OpenglSystemCommon/QemuPipeStream.cpp" -nostdlib++ -L"$A" -L"$T/vendor/lib64" -Wl,-rpath-link,"$A",--no-undefined -l:"$name.so" -l:libc++.so -l:liblog.so -ldl -o "evidence/$name-wire-probe"
+          done
+      - name: Compare actual bytes from source and SDK encoders in protocol versions zero and one
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import pathlib,json,hashlib
+          E=pathlib.Path('encoders');r=json.loads((E/'build-result.json').read_text())
+          for n in ('lib_renderControl_enc','libGLESv1_enc','libGLESv2_enc'):
+              assert r[n]['link']==0 and hashlib.sha256((E/n/(n+'.so')).read_bytes()).hexdigest()==r[n]['sha256']
+          PY
+          for profile in original candidate;do
+            R="$T/$profile";L="$R/system/lib64";mkdir -p "$L" "$R/system/bin" "$R/vendor/lib64"
+            if [ "$profile" = original ];then
+              cp -L "$T/api26/extracted/lib64/"*.so "$L/"
+              debugfs -R "dump /bin/linker64 $R/system/bin/linker64" "$T/api26/system.raw.img" > evidence/sdk-linker.log 2>&1
+              if ! test -s "$R/system/bin/linker64";then debugfs -R "dump /system/bin/linker64 $R/system/bin/linker64" "$T/api26/system.raw.img" >> evidence/sdk-linker.log 2>&1;fi
+            else
+              cp link/*.so "$L/";cp profile/system/bin/linker64 "$R/system/bin/"
+            fi
+            chmod 755 "$R/system/bin/linker64"
+            for n in lib_renderControl_enc libGLESv1_enc libGLESv2_enc;do
+              if [ "$profile" = original ];then cp "$T/vendor/lib64/$n.so" "$R/vendor/lib64/";else cp "encoders/$n/$n.so" "$R/vendor/lib64/";fi
+              for v in 0 1;do
+                set +e
+                timeout 30 qemu-aarch64 -strace -L "$R" -E LD_LIBRARY_PATH="$L:$R/vendor/lib64" "evidence/$n-wire-probe" "$R/vendor/lib64/$n.so" "$v" >"evidence/$profile-$n-$v.stdout" 2>"evidence/$profile-$n-$v.stderr"
+                echo $? >"evidence/$profile-$n-$v.exit"
+                set -e
+              done
+            done
+          done
+          python3 - <<'PY'
+          import pathlib,json,hashlib
+          E=pathlib.Path('evidence');rows={}
+          for n in ('lib_renderControl_enc','libGLESv1_enc','libGLESv2_enc'):
+              rows[n]={}
+              for v in (0,1):
+                  r={m:{'exit':int((E/f'{m}-{n}-{v}.exit').read_text()),'stdout':(E/f'{m}-{n}-{v}.stdout').read_text(),'provider':f'/vendor/lib64/{n}.so' in (E/f'{m}-{n}-{v}.stderr').read_text()} for m in ('original','candidate')}
+                  r['pass']=all(x['exit']==0 and x['provider'] and f'WIRE_PASS version={v}' in x['stdout'] for x in r.values()) and r['original']['stdout']==r['candidate']['stdout']
+                  if r['pass']:
+                      data=bytes.fromhex(r['candidate']['stdout'].splitlines()[0]);r['bytes']=len(data);r['sha256']=hashlib.sha256(data).hexdigest()
+                  rows[n][v]=r
+          (E/'wire-result.json').write_text(json.dumps({'local':rows,'actual_renderer':'NOT_TESTED','transport':'real QemuPipeStream implementation over local socketpair, no renderer response'},indent=2))
+          assert all(x['pass'] for row in rows.values() for x in row.values()),rows
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l614-goldfish-wire
+          path: evidence/

@@ -1,0 +1,460 @@
+name: AOSP L6.15 isolated relocatable EGL diagnostic and real Android pbuffer
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l615-relocatable-egl.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  encoders:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l613-integrated60-payload
+          run-id: 49182803730
+          github-token: ${{ github.token }}
+          path: profile
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-vector-release
+          run-id: 49186148480
+          github-token: ${{ github.token }}
+          path: vector
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49084253372
+          github-token: ${{ github.token }}
+          path: crt
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-driver-frontier
+          run-id: 49185483676
+          github-token: ${{ github.token }}
+          path: audit
+      - name: Acquire exact image and audit its real vendor driver paths
+        run: |
+          set -euxo pipefail
+          T="$RUNNER_TEMP/l614";mkdir -p "$T" evidence
+          echo "T=$T" >> "$GITHUB_ENV"
+          export T
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/source.sha256" evidence/
+          unzip -Z1 "$T/api26/image.zip" > evidence/image-inventory.txt
+          (cd profile;sha256sum -c SHA256SUMS)
+          mkdir -p "$T/vendor"
+          : > "$T/vendor-extract.log"
+          # Use explicit destination for debugfs rdump; retain all path evidence.
+          debugfs -R "rdump /vendor/lib64 $T/vendor" "$T/api26/system.raw.img" >> "$T/vendor-extract.log" 2>&1 || true
+          if ! find "$T/vendor" -type f -name '*EGL*so' | grep -q .;then
+            debugfs -R "rdump /system/vendor/lib64 $T/vendor" "$T/api26/system.raw.img" >> "$T/vendor-extract.log" 2>&1 || true
+          fi
+          if ! find "$T/vendor" -type f -name '*EGL*so' | grep -q .;then
+            python3 - <<'PY'
+          import os,pathlib,zipfile,shutil
+          T=pathlib.Path(os.environ['T'])
+          with zipfile.ZipFile(T/'api26/image.zip') as z:
+              a=[x for x in z.infolist() if x.filename.rsplit('/',1)[-1]=='vendor.img']
+              if a:
+                  assert len(a)==1 and 0<a[0].file_size<=8<<30
+                  with z.open(a[0]) as src,(T/'vendor.img').open('wb') as dst:shutil.copyfileobj(src,dst,1<<20)
+          PY
+            if [ -s "$T/vendor.img" ];then
+              if [[ $(od -An -tx4 -N4 "$T/vendor.img" | tr -d ' ') == ed26ff3a ]];then simg2img "$T/vendor.img" "$T/vendor.raw";else mv "$T/vendor.img" "$T/vendor.raw";fi
+              # The reference vendor.img can itself be a GPT disk. Apply the
+              # same CRC, bounds and ext4 validation as acquire-api26.sh.
+              python3 - <<'PY'
+          import pathlib,os,struct,zlib
+          T=pathlib.Path(os.environ['T']);p=T/'vendor.raw';size=p.stat().st_size
+          with p.open('rb') as f:
+              f.seek(512);h=f.read(512)
+              if h[:8]==b'EFI PART':
+                  hs=struct.unpack_from('<I',h,12)[0];assert 92<=hs<=512
+                  hc=struct.unpack_from('<I',h,16)[0];b=bytearray(h[:hs]);b[16:20]=bytes(4);assert zlib.crc32(b)==hc
+                  lba,count,esz,crc=struct.unpack_from('<QIII',h,72)
+                  assert 0<count<=4096 and 128<=esz<=4096 and lba*512+count*esz<=size
+                  f.seek(lba*512);entries=f.read(count*esz);assert zlib.crc32(entries)==crc
+                  ext=[]
+                  for i in range(count):
+                      e=entries[i*esz:(i+1)*esz]
+                      if not any(e[:16]):continue
+                      start,end=struct.unpack_from('<QQ',e,32);name=e[56:128].decode('utf-16le').rstrip('\0')
+                      assert 0<start<=end and (end+1)*512<=size
+                      f.seek(start*512+1080);valid=f.read(2)==b'\x53\xef'
+                      print('vendor GPT partition',name,start,end,'ext4',valid)
+                      if valid:ext.append((name,start,end))
+                  choices=[x for x in ext if x[0].lower() in ('vendor','vendor_a','vendor_b')] or ext
+                  assert len(choices)==1,choices
+                  _,start,end=choices[0];n=(end-start+1)*512;assert 0<n<=8<<30
+                  f.seek(start*512)
+                  with (T/'vendor.ext4').open('wb') as out:
+                      while n:
+                          data=f.read(min(n,1<<20));assert data;out.write(data);n-=len(data)
+              else:
+                  f.seek(1080);assert f.read(2)==b'\x53\xef'
+          if (T/'vendor.ext4').exists():(T/'vendor.ext4').replace(p)
+          PY
+              debugfs -R "ls -l /" "$T/vendor.raw" >> "$T/vendor-extract.log" 2>&1
+              debugfs -R "rdump /lib64 $T/vendor" "$T/vendor.raw" >> "$T/vendor-extract.log" 2>&1 || true
+            fi
+          fi
+          cp "$T/vendor-extract.log" evidence/
+          find "$T/vendor" -type f -printf '%P\n' | sort > evidence/vendor-files.txt
+          python3 - <<'PY'
+          import pathlib,os,hashlib,re,json,subprocess
+          T=pathlib.Path(os.environ['T']);E=pathlib.Path('evidence')
+          p=json.loads(pathlib.Path('profile/provenance/profile-manifest.json').read_text())['libraries']
+          sdk=T/'api26/extracted/lib64'
+          roots=sorted(x for x in (T/'vendor').rglob('*.so') if x.parent.name=='egl' and (x.name.startswith('libEGL') or x.name.startswith('libGLES')))
+          assert roots, 'no actual vendor EGL/GLES DSO found; inspect extraction log'
+          index={}
+          for x in sorted((T/'vendor').rglob('*.so')):index.setdefault(x.name,[]).append(x)
+          def elf(f):
+              s=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','-VW',str(f)],text=True)
+              assert 'AArch64' in s,f
+              h=hashlib.sha256(f.read_bytes()).hexdigest()
+              (E/(h[:12]+'-'+f.name+'.elf.txt')).write_text(s)
+              return {'sha256':h,'needed':re.findall(r'\(NEEDED\).*?\[(.*?)\]',s),'soname':re.findall(r'\(SONAME\).*?\[(.*?)\]',s)}
+          closure={};unresolved={}
+          def visit(f):
+              name=f.name
+              if name in closure:return
+              r=elf(f);r['path']=str(f.relative_to(T))
+              r['classification']='existing reconstructed candidate available' if name in p else 'SDK reference only; missing reconstructed provider'
+              closure[name]=r
+              for n in r['needed']:
+                  candidates=index.get(n,[])
+                  if len(candidates)>1:
+                      unresolved.setdefault(n,[]).append({'requester':name,'ambiguous_paths':[str(x.relative_to(T)) for x in candidates]});continue
+                  dest=candidates[0] if candidates else sdk/n
+                  if not dest.is_file():unresolved.setdefault(n,[]).append({'requester':name,'missing':True});continue
+                  visit(dest)
+          for f in roots:visit(f)
+          r={'classification':'static SDK reference inventory only; Android linker namespaces and dynamic loads not certified','roots':[str(x.relative_to(T)) for x in roots],'closure':closure,'unresolved':unresolved,'not_in_source_profile':sorted(set(closure)-set(p))}
+          (E/'driver-inventory.json').write_text(json.dumps(r,indent=2));print(json.dumps(r,indent=2))
+          PY
+      - name: Acquire exact source and toolchain
+        run: |
+          set -euxo pipefail
+          sudo apt-get install -y -qq qemu-user
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          for pair in 'device/generic/goldfish-opengl goldfish e877c8a2a0b1e2a092db0d89d7f4620aef561b7f' 'frameworks/native native 7d951867416234a6f3228eb9d888009184b1d0b7' 'system/core core f6a78079a81a177a3edebc9980829cbf39bf6655' 'bionic bionic f711b078b9656f7dbb52a046a7f992a450e8fa13' 'external/libcxx libcxx d2ee63bf5067ac6deb314d0de69fa63d38796161';do
+            read -r uri name pin <<< "$pair"
+            prefix=platform/
+            if [ "$name" = goldfish ];then prefix=;fi
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/$prefix$uri" "$T/$name"
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+            grep -qx "$pin" "evidence/$name.commit"
+          done
+          python3 - <<'PY'
+          import pathlib,hashlib,os,json
+          T=pathlib.Path(os.environ['T']);m=json.loads(pathlib.Path('audit/source-manifest.json').read_text())
+          for f in m['files']:assert hashlib.sha256((T/'goldfish'/f['path']).read_bytes()).hexdigest()==f['sha256'],f
+          assert json.loads(pathlib.Path('audit/driver-inventory.json').read_text())==json.loads(pathlib.Path('evidence/driver-inventory.json').read_text())
+          p=T/'bionic/libc/include/malloc.h';s=p.read_text();a='#error "We should enable alloc_size for clang."'
+          assert s.count(a)==1;p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          PY
+          git -C "$T/bionic" diff -- libc/include/malloc.h > evidence/compiler-compat.patch
+          cp "$T/goldfish/common.mk" "$T/goldfish/host/include/libOpenglRender/IOStream.h" "$T/goldfish/shared/OpenglCodecCommon/ChecksumCalculator.h" evidence/
+          cp "$T/goldfish/shared/OpenglCodecCommon/ChecksumCalculator.cpp" evidence/
+          mkdir -p link
+          cp profile/system/lib64/*.so link/
+          echo '4927231198f98219ffc8472759f1e96f1a760c36a096f17cb2ab37fecd6701cc  vector/libutils.so' | sha256sum -c -
+          cp vector/libutils.so link/
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-goldfish-encoders
+          run-id: 49188315330
+          github-token: ${{ github.token }}
+          path: encoders
+      - name: Acquire authentic hardware headers
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/hardware/libhardware "$T/hardware"
+          git -C "$T/hardware" rev-parse HEAD | tee evidence/hardware.commit
+          grep -qx 233947c19821f78d3e1ea193b2cf893b7ebcdf2c evidence/hardware.commit
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-goldfish-drivers
+          run-id: 49188730960
+          github-token: ${{ github.token }}
+          path: previous-drivers
+      - name: Patch only the diagnostic EGL sibling library search
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import pathlib,os,re,json
+          R=pathlib.Path(os.environ['T'])/'goldfish';changed=[]
+          for p in sorted((R/'system/egl').rglob('*')):
+              if p.suffix not in ('.cpp','.h','.c'):continue
+              s=p.read_text();old=s
+              # Upstream 64-bit path or path prefix, exclusively in EGL loader.
+              s=s.replace('/system/lib64/egl/libGLESv1_CM_emulation.so','libGLESv1_CM_emulation.so').replace('/system/lib64/egl/libGLESv2_emulation.so','libGLESv2_emulation.so')
+              s=s.replace('"/system/lib64/egl/"','""')
+              if s!=old:
+                  changed.append(str(p.relative_to(R)));p.write_text(s)
+          assert changed, 'no exact upstream 64-bit loader path found'
+          pathlib.Path('evidence/loader-changes.json').write_text(json.dumps({'changed':changed,'classification':'diagnostic only, resolve same two sibling sonames under explicitly supplied process LD_LIBRARY_PATH; no global policy edit'},indent=2))
+          PY
+          git -C "$T/goldfish" diff -- system/egl > evidence/egl-loader-diagnostic.patch
+          test -s evidence/egl-loader-diagnostic.patch
+      - name: Rebuild only EGL against exact six prior driver DSOs
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import pathlib,os,re,json,subprocess,hashlib,shlex
+          from concurrent.futures import ThreadPoolExecutor
+          T=pathlib.Path(os.environ['T']);R=T/'goldfish';E=pathlib.Path('evidence').resolve();F=pathlib.Path('link').resolve()
+          B=T/'bionic';C=T/'core';N=T/'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin';cc=N/'aarch64-linux-android26-clang++'
+          crt=pathlib.Path('crt/crt-l64').resolve()
+          manifest=json.loads((E/'driver-inventory.json').read_text())['closure']
+          sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          inc=[R/'host/include/libOpenglRender',R/'system/include',R/'shared/OpenglCodecCommon',R/'system/GLESv1_enc',R/'system/GLESv2_enc',R/'system/renderControl_enc',R/'system/OpenglSystemCommon',T/'native/include',T/'native/libs/nativewindow/include',C/'include',C/'libutils/include',C/'libcutils/include',C/'liblog/include',C/'libsystem/include',B/'libc',B/'libc/include',B/'libc/arch-arm64/include',B/'libc/kernel/uapi',B/'libc/kernel/uapi/asm-arm64',B/'libc/kernel/android/uapi',B/'libc/private',T/'hardware/include',R/'system/egl',R/'system/surfaceInterface',T/'native/libs/gui/include',T/'native/libs/ui/include',C/'libsync/include',C/'libnativebridge/include']
+          flags=['-std=gnu++14','-O2','-g0','-fPIC','-fno-rtti','-fno-exceptions','-nostdinc++','-I'+str(T/'libcxx/include'),'-include','atomic','-include','memory','-march=armv8-a','-mno-outline-atomics','-fcommon','-ffunction-sections','-fdata-sections','-D_GNU_SOURCE','-U__ANDROID_API__','-D__ANDROID_API__=10000','-DPLATFORM_SDK_VERSION=26','-DNDEBUG','-DWITH_GLES2','-DGOLDFISH_HIDL_GRALLOC','-Wno-error']+['-I'+str(p) for p in inc]
+          def run(cmd,log):
+              cmd=list(map(str,cmd));p=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              log.write_text(shlex.join(cmd)+'\n'+p.stdout);return p.returncode
+          def symbols(s):
+              out={}
+              for l in s.splitlines():
+                  m=re.match(r'^\s*\d+:\s+[0-9a-fA-F]+\s+(\d+)\s+(\S+)\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)',l)
+                  if m:
+                      size,kind,bind,vis,ndx,n=m.groups()
+                      if ndx!='UND' and n not in ('__bss_start','_edata','_end'):out[n]=[kind,bind,vis,int(size) if kind=='OBJECT' else None]
+              return out
+          rows={}
+          def save():(E/'build-result.json').write_text(json.dumps(rows,indent=2))
+          def compile_module(name,rel,count,tag,extra=()):
+              root=R/rel;d=E/name;d.mkdir(exist_ok=True)
+              mk=(root/'Android.mk').read_text();(d/'Android.mk').write_text(mk)
+              logical=re.sub(r'\\\n',' ',mk)
+              match=re.search(r'(?m)^(?:commonSources|LOCAL_SRC_FILES)\s*:=\s*([^\n]+)',logical)
+              src=match.group(1).split()
+              assert len(src)==count and all((root/f).is_file() for f in src),(name,src)
+              r={'sources':src,'objects':[],'link':'NOT_TESTED'};rows[name]=r;save()
+              def one(i):
+                  p=root/src[i];o=d/('%02d.o'%i)
+                  return {'name':src[i],'sha256':sha(p),'object':str(o),'exit':run([cc,*flags,*extra,*(['-DLOG_TAG="'+tag+'"'] if tag else []),'-c',p,'-o',o],d/('%02d.log'%i))}
+              with ThreadPoolExecutor(max_workers=4) as pool:r['objects']=list(pool.map(one,range(count)))
+              save();return r,d
+          prior=pathlib.Path('encoders').resolve()
+          cert=json.loads((prior/'build-result.json').read_text())
+          common=prior/'libOpenglCodecCommon/libOpenglCodecCommon.a'
+          assert sha(common)==cert['libOpenglCodecCommon']['sha256']
+          import shutil
+          for name in ('lib_renderControl_enc','libGLESv1_enc','libGLESv2_enc'):
+              r=cert[name];n=name+'.so';p=prior/name/n
+              assert r['link']==0 and sha(p)==r['sha256']
+              shutil.copyfile(p,F/n)
+          old=pathlib.Path('previous-drivers').resolve()
+          oldrows=json.loads((old/'build-result.json').read_text())
+          for name in ('libOpenglSystemCommon','libGLESv1_CM_emulation','libGLESv2_emulation'):
+              n=name+'.so';p=old/name/n;r=oldrows[name]
+              assert r['link']==0 and sha(p)==r['sha256']
+              shutil.copyfile(p,F/n)
+          for name,rel,count,tag,extra in [('libEGL_emulation','system/egl',3,'EGL_emulation',['-DEGL_EGLEXT_PROTOTYPES'])]:
+              r,d=compile_module(name,rel,count,tag,extra)
+              if any(o['exit'] for o in r['objects']):continue
+              n=name+'.so';sdk=T/manifest[n]['path'];assert sha(sdk)==manifest[n]['sha256']
+              ref=subprocess.check_output(['readelf','--dyn-syms','-W',str(sdk)],text=True);(d/'sdk-symbols.txt').write_text(ref);a=symbols(ref)
+              dep=manifest[n]['needed'];assert all((F/x).is_file() for x in dep)
+              out=d/n;builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
+              r['link']=run([cc,'-shared','-nostdlib','-Wl,-soname,'+n+',--no-undefined,-z,relro,-z,now,-z,noexecstack',crt/'crtbegin_so.c.o',crt/'crtbrand.S.o',*[o['object'] for o in r['objects']],common,builtins,'-Wl,--exclude-libs,'+builtins.name,'-Wl,--no-as-needed',*[F/x for x in dep],'-Wl,-rpath-link,'+str(F),crt/'crtend_so.S.o','-o',out],d/'link.log')
+              save()
+              if r['link']:continue
+              elf=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','-W',str(out)],text=True);(d/'candidate.elf.txt').write_text(elf);b=symbols(elf)
+              nd=re.findall(r'\(NEEDED\).*?\[(.*?)\]',elf)
+              r.update(sha256=sha(out),sdk_exports=len(a),candidate_exports=len(b),missing=sorted(a.keys()-b.keys()),extra=sorted(b.keys()-a.keys()),changed={n:[a[n],b[n]] for n in a.keys()&b.keys() if a[n]!=b[n]},sdk_needed=dep,candidate_needed=nd)
+              r['abi']='PASS' if a==b and dep==nd else 'DIFFERENT';save()
+              assert 'AArch64' in elf and nd==dep
+              assert b==symbols(subprocess.check_output(['readelf','--dyn-syms','-W',str(old/name/n)],text=True))
+              data=out.read_bytes()
+              assert b'/system/lib64/egl/libGLESv1_CM_emulation.so' not in data and b'/system/lib64/egl/libGLESv2_emulation.so' not in data
+              shutil.copyfile(out,F/n)
+          assert all(x['link']==0 for x in rows.values()),rows
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l615-relocatable-egl-build
+          path: evidence/
+  android:
+    needs: encoders
+    if: github.repository == 'Leonisaurov/apkc-web' && github.event.repository.private == false && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: macos-15
+    timeout-minutes: 50
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: l615-pbuffer-probe
+          run-id: 49194609121
+          github-token: ${{ github.token }}
+          path: probe
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-goldfish-encoders
+          run-id: 49188315330
+          github-token: ${{ github.token }}
+          path: encoders
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-goldfish-drivers
+          run-id: 49188730960
+          github-token: ${{ github.token }}
+          path: drivers
+      - uses: actions/download-artifact@v4
+        with:
+          name: l615-relocatable-egl-build
+          path: relocated
+      - name: Compare original and coherent source vendor driver pbuffer as ordinary shell
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 -m venv "$RUNNER_TEMP/l615venv"
+          "$RUNNER_TEMP/l615venv/bin/pip" install 'Pillow==11.3.0'
+          "$RUNNER_TEMP/l615venv/bin/python" -u - <<'PY' 2>&1 | tee evidence/console.txt
+          import hashlib,json,os,pathlib,re,shutil,signal,subprocess,time,traceback
+          from PIL import Image
+          E=pathlib.Path('evidence').resolve()
+          T=pathlib.Path(os.environ['RUNNER_TEMP'])/'l615-pbuffer';T.mkdir()
+          def save(n,s): (E/n).write_text(str(s)+'\n')
+          def run(args,name=None,timeout=60,check=True,stdin=None):
+              p=subprocess.run(list(map(str,args)),input=stdin,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=timeout)
+              s=p.stdout.decode(errors='replace')
+              if name: save(name,s)
+              if check and p.returncode: raise RuntimeError(f'command {args}: {p.returncode}: {s[-2000:]}')
+              return s.strip()
+          def sha(path):
+              with open(path,'rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+          proc=None;stage='host'
+          report={'classification':'diagnostic relocated EGL sibling loader; six unchanged source driver DSOs; real Android renderer without partition changes','results':{}}
+          try:
+              assert run(['uname','-m'],'host-arch.txt')=='arm64'
+              for line in pathlib.Path('probe/SHA256SUMS').read_text().splitlines():
+                  h,n=line.split('  ',1);assert sha(pathlib.Path('probe')/n)==h
+              stage='sdk'
+              old=pathlib.Path(os.environ.get('ANDROID_HOME',str(pathlib.Path.home()/'Library/Android/sdk')))
+              manager=old/'cmdline-tools/latest/bin/sdkmanager'
+              if not manager.exists(): manager=sorted(old.glob('cmdline-tools/*/bin/sdkmanager'))[-1]
+              sdk=T/'sdk'; sdk.mkdir()
+              if (old/'licenses').is_dir(): shutil.copytree(old/'licenses',sdk/'licenses')
+              os.environ.update(ANDROID_HOME=str(sdk),ANDROID_SDK_ROOT=str(sdk),ANDROID_I_WANT_MY_TCG='yes')
+              os.environ.pop('ANDROID_SDK_HOME',None)
+              run([manager,'--sdk_root='+str(sdk),'--channel=3','--licenses'],'licenses.log',timeout=120,check=False,stdin=b'y\n'*200)
+              if (old/'platform-tools/adb').exists(): (sdk/'platform-tools').symlink_to(old/'platform-tools',target_is_directory=True)
+              else: run([manager,'--sdk_root='+str(sdk),'platform-tools'],'platform-tools.log',timeout=300)
+              run([manager,'--sdk_root='+str(sdk),'--channel=3','emulators;latest'],'emulator-install.log',timeout=600)
+              em=sdk/'emulators/latest/emulator'
+              assert em.is_file()
+              run([em,'-version'],'emulator-version.txt',check=False)
+              ADB=sdk/'platform-tools/adb'
+              def adb(*args,**kw): return run([ADB,'-s','emulator-5554',*args],**kw)
+              stage='exact-image'
+              archive=T/'image.zip'
+              run(['curl','-fL','--retry','1','--max-time','300','https://dl.google.com/android/repository/sys-img/android/arm64-v8a-26_r01.zip','-o',archive],'image-download.log',timeout=320)
+              actual=sha(archive); save('image.sha256',actual)
+              assert actual=='d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b'
+              root=sdk/'system-images/android-26/default'; root.mkdir(parents=True)
+              run(['unzip','-q',archive,'-d',root],'image-unzip.log',timeout=120)
+              img=root/'arm64-v8a'; assert (img/'system.img').is_file()
+              stage='avd'
+              home=T/'user/avd'; d=home/'APKC26.avd'; d.mkdir(parents=True)
+              os.environ.update(ANDROID_USER_HOME=str(T/'user'),ANDROID_AVD_HOME=str(home),PATH=str(sdk/'platform-tools')+':'+os.environ['PATH'])
+              (home/'APKC26.ini').write_text(f'avd.ini.encoding=UTF-8\npath={d}\npath.rel=avd/APKC26.avd\ntarget=android-26\n')
+              config='\n'.join(['AvdId=APKC26','avd.ini.displayname=APKC26','image.sysdir.1=system-images/android-26/default/arm64-v8a/','target=android-26','tag.id=default','abi.type=arm64-v8a','hw.cpu.arch=arm64','hw.ramSize=4096','disk.dataPartition.size=2G','hw.lcd.width=480','hw.lcd.height=800','hw.lcd.density=160','hw.gpu.enabled=yes','hw.keyboard=yes'])+'\n'
+              (d/'config.ini').write_text(config); save('avd-config.ini',config)
+              run([ADB,'start-server'],'adb-start.txt')
+              stage='boot'
+              args=[em,'-avd','APKC26','-port','5554','-accel','off','-feature','-HVF','-gpu','lavapipe','-no-window','-no-audio','-no-boot-anim','-no-snapshot','-wipe-data','-cores','3','-memory','4096','-verbose','-show-kernel','-qemu','-accel','tcg']
+              save('emulator-command.txt',' '.join(map(str,args)))
+              with (E/'emulator.log').open('wb') as log:
+                  proc=subprocess.Popen(list(map(str,args)),stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+              start=time.monotonic()
+              with (E/'boot-poll.txt').open('w') as log:
+                  while time.monotonic()-start<1000:
+                      if proc.poll() is not None: raise RuntimeError(f'emulator exited {proc.returncode}')
+                      try:
+                          boot=adb('shell','getprop','sys.boot_completed',timeout=10,check=False)
+                          log.write(f'{time.monotonic()-start:.1f} {boot}\n'); log.flush()
+                          if boot=='1': break
+                      except subprocess.TimeoutExpired: pass
+                      time.sleep(5)
+                  else: raise RuntimeError('exact API26 boot timed out')
+              save('boot-seconds.txt',time.monotonic()-start)
+              stage='device'
+              props={k:adb('shell','getprop',k) for k in ['ro.build.fingerprint','ro.build.version.sdk','ro.product.cpu.abi','ro.kernel.qemu']}
+              props['uname']=adb('shell','uname','-m'); save('device.json',json.dumps(props,indent=2))
+              assert props['ro.build.version.sdk']=='26' and props['ro.product.cpu.abi']=='arm64-v8a' and props['uname']=='aarch64'
+              assert 'SurfaceFlinger' in adb('shell','service','list',name='services.txt')
+              adb('shell','input','keyevent','82',check=False)
+              stage='pbuffer'
+              assert adb('shell','getenforce')=='Enforcing' and adb('shell','id','-u')!='0'
+              D='/data/local/tmp/apkc-l615-pbuffer'
+              adb('shell','mkdir','-p',D+'/source')
+              adb('push','probe/pbuffer',D+'/pbuffer');adb('shell','chmod','755',D+'/pbuffer')
+              names={}
+              for directory in ('encoders','drivers'):
+                  for n,r in json.loads(pathlib.Path(directory,'build-result.json').read_text()).items():
+                      if n=='libOpenglCodecCommon':continue
+                      if n=='libEGL_emulation':
+                          p=pathlib.Path('relocated',n,n+'.so')
+                          r=json.loads(pathlib.Path('relocated/build-result.json').read_text())[n]
+                      else:p=pathlib.Path(directory,n,n+'.so')
+                      assert r['link']==0 and sha(p)==r['sha256']
+                      target=D+'/source/'+p.name;adb('push',p,target)
+                      assert adb('shell','sha256sum',target).split()[0]==r['sha256']
+                      names[p.name]=r['sha256']
+              assert len(names)==7
+              save('source-hashes.json',json.dumps(names,indent=2))
+              for mode in ('original','candidate'):
+                  stage=mode
+                  vendor='/vendor/lib64/egl' if mode=='original' else D+'/source'
+                  search='/vendor/lib64:/vendor/lib64/egl:/system/lib64' if mode=='original' else vendor+':/system/lib64'
+                  target=D+'/'+mode+'.rgba'
+                  q=subprocess.run([str(ADB),'-s','emulator-5554','shell',f'LD_LIBRARY_PATH={search} {D}/pbuffer {vendor}/libEGL_emulation.so {vendor}/libGLESv2_emulation.so {vendor}/libGLESv1_CM_emulation.so {target}'],capture_output=True,timeout=180)
+                  (E/(mode+'.stdout')).write_bytes(q.stdout);(E/(mode+'.stderr')).write_bytes(q.stderr)
+                  stdout=q.stdout.decode(errors='replace')
+                  maps=[x.split()[-1] for x in stdout.splitlines() if x.startswith('MAP ') and x.split()[-1].endswith('.so')]
+                  actual={n:sorted(set(p for p in maps if p.endswith('/'+n))) for n in names}
+                  r={'exit':q.returncode,'providers':actual,'pixels':0,'pass':False}
+                  if q.returncode==0 and 'PBUFFER_REAL_PASS 4096/4096' in stdout:
+                      adb('pull',target,E/(mode+'.rgba'))
+                      raw=(E/(mode+'.rgba')).read_bytes();assert len(raw)==16384
+                      assert all(raw[(y*64+x)*4:(y*64+x)*4+4]==(bytes((255,0,0,255)) if x<32 and y<32 else bytes((0,0,255,255))) for y in range(64) for x in range(64))
+                      r['pixels']=4096;r['sha256']=hashlib.sha256(raw).hexdigest()
+                      Image.frombytes('RGBA',(64,64),raw).transpose(Image.Transpose.FLIP_TOP_BOTTOM).resize((512,512),Image.Resampling.NEAREST).save(E/(mode+'.png'))
+                      expected_base=D+'/source' if mode=='candidate' else None
+                      r['pass']=all(bool(v) and (v==[expected_base+'/'+n] if expected_base else all(p.startswith('/vendor/lib64/') for p in v)) for n,v in actual.items())
+                  report['results'][mode]=r;save('result.json',json.dumps(report,indent=2))
+              assert all(x['pass'] for x in report['results'].values()),report
+              assert report['results']['original']['sha256']==report['results']['candidate']['sha256']
+              stage='complete'
+          except Exception:
+              save('failure.txt',traceback.format_exc());raise
+          finally:
+              report['stage']=stage;save('result.json',json.dumps(report,indent=2))
+              if 'adb' in locals():
+                  try:adb('logcat','-b','all','-d','-t','1500',name='final-logcat.txt',timeout=60,check=False)
+                  except Exception:pass
+              if proc is not None and proc.poll() is None:
+                  os.killpg(proc.pid,signal.SIGTERM)
+                  try:proc.wait(timeout=10)
+                  except subprocess.TimeoutExpired:os.killpg(proc.pid,signal.SIGKILL);proc.wait()
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l615-relocatable-egl-android
+          path: evidence/

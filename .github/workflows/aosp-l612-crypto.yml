@@ -1,0 +1,318 @@
+name: AOSP L6.12 BoringSSL libcrypto source reconstruction
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l612-crypto.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: hidl-gen-l67
+          run-id: 48943940368
+          github-token: ${{ github.token }}
+          path: generated-hidl
+      - name: Verify exact generated HIDL headers
+        run: |
+          set -euxo pipefail
+          test "$(cat generated-hidl/status)" = PASS
+          (cd generated-hidl/generated; sha256sum -c ../generated.sha256)
+      - uses: actions/download-artifact@v4
+        with:
+          name: l610-runtime-candidate
+          run-id: 49153539367
+          github-token: ${{ github.token }}
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49084253372
+          github-token: ${{ github.token }}
+          path: crt
+      - name: Acquire pinned Oreo sources and Android toolchain
+        run: |
+          set -euxo pipefail
+          T="$RUNNER_TEMP/l69"; mkdir -p "$T" evidence
+          echo "T=$T" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/source.sha256" evidence/
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          for pair in 'frameworks/native frameworks-native' 'system/core system-core' 'bionic bionic' 'external/libcxx libcxx' 'system/libhwbinder libhwbinder' 'system/libhidl libhidl' 'system/tools/hidl hidl-tools' 'external/boringssl boringssl'; do
+            read -r path name <<< "$pair"
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$path" "$T/$name"
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+          done
+          grep -qx 7d951867416234a6f3228eb9d888009184b1d0b7 evidence/frameworks-native.commit
+          grep -qx f6a78079a81a177a3edebc9980829cbf39bf6655 evidence/system-core.commit
+          grep -qx f711b078b9656f7dbb52a046a7f992a450e8fa13 evidence/bionic.commit
+          grep -qx d2ee63bf5067ac6deb314d0de69fa63d38796161 evidence/libcxx.commit
+          grep -qx 7f83fa4a214e893ca9cfb2baf50ff73bd7d52e64 evidence/libhwbinder.commit
+          grep -qx 9e74e9d823a701c87f2f7376e85463c2fee3a0b6 evidence/libhidl.commit
+          grep -qx bb165f573fa9e69ee9c517e9ccc7f93c816cc9ea evidence/hidl-tools.commit
+          grep -qx 2e8a405f1bd8f55597bd7e862e6507c15916417e evidence/boringssl.commit
+          # Same source-preserving attribute fix as the pinned L6 runtime.
+          python3 - "$T/bionic/libc/include/malloc.h" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path(sys.argv[1]);s=p.read_text();a='#error "We should enable alloc_size for clang."'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          PY
+          git -C "$T/bionic" diff -- libc/include/malloc.h > evidence/compiler-compat.patch
+      - name: Recover genuine historical GCC clz table source and license
+        run: |
+          set -euxo pipefail
+          commit=38a8aecfb882072900434499696b5c32a2274515
+          printf '%s\n' "$commit" > evidence/gcc-source.commit
+          for f in libgcc/libgcc2.c COPYING3 COPYING.RUNTIME; do
+            curl -fL --retry 2 --max-time 60 "https://android.googlesource.com/toolchain/gcc/+/$commit/gcc-4.9/$f?format=TEXT" | base64 -d > "evidence/gcc-${f##*/}"
+            test -s "evidence/gcc-${f##*/}"
+          done
+          sha256sum evidence/gcc-* > evidence/gcc-source.sha256
+      - name: Recover upstream compiler-rt division helper definitions
+        run: |
+          set -euxo pipefail
+          commit=3b5b5c1ec4a3095ab096dd780e84d7ab81f3d7ff
+          printf '%s\n' "$commit" > evidence/compiler-rt.commit
+          mkdir -p evidence/compiler-rt
+          for f in udivti3.c umodti3.c int_lib.h int_types.h int_util.h int_endianness.h; do
+            curl -fL --retry 2 --max-time 60 "https://raw.githubusercontent.com/llvm/llvm-project/$commit/compiler-rt/lib/builtins/$f" -o "evidence/compiler-rt/$f"
+          done
+          curl -fL --retry 2 --max-time 60 "https://raw.githubusercontent.com/llvm/llvm-project/$commit/compiler-rt/LICENSE.TXT" -o evidence/compiler-rt/LICENSE.TXT
+          (cd evidence/compiler-rt; sha256sum *) > evidence/compiler-rt-source.sha256
+      - name: Compile exact Android ARM64 crypto sources and compare SDK ABI
+        run: |
+          set -euxo pipefail
+          (cd candidate; sha256sum -c SHA256SUMS)
+          python3 - <<'PY'
+          import concurrent.futures,hashlib,json,os,pathlib,re,shlex,subprocess
+          T=pathlib.Path(os.environ['T']); E=pathlib.Path('evidence').resolve()
+          root=T/'boringssl'; A=T/'api26/extracted/lib64'; N=T/'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin'
+          F=pathlib.Path('candidate/system/lib64').resolve(); C=pathlib.Path('crt/crt-l64').resolve()
+          # Source module definitions, not file globbing. Preserve all build input text.
+          for p in root.glob('*.bp'): (E/p.name).write_bytes(p.read_bytes())
+          text='\n'.join(p.read_text() for p in root.glob('*.bp'))
+          text=re.sub(r'//[^\n]*','',text)
+          def modules(text):
+              out={}
+              for m in re.finditer(r'\bcc_(?:defaults|library(?:_shared|_static)?)\s*\{',text):
+                  start=m.end(); depth=1;i=start
+                  while depth:
+                      if text[i]=='{':depth+=1
+                      if text[i]=='}':depth-=1
+                      i+=1
+                  b=text[start:i-1]
+                  n=re.search(r'\bname:\s*"([^"]+)"',b)
+                  if n: out[n.group(1)]=b
+              return out
+          mods=modules(text); assert 'libcrypto' in mods and 'libcrypto_sources' in mods,sorted(mods)
+          def direct_arrays(block,key):
+              # Depth-zero arrays and arrays in target.android/android_arm64 or arch.arm64.
+              # Parse nested object scopes explicitly, never include host/x86 sources.
+              out=[]
+              def walk(b,scope):
+                  depth=0;i=0
+                  while i<len(b):
+                      m=re.match(r'\s*([A-Za-z0-9_]+)\s*:\s*',b[i:])
+                      if not m:i+=1;continue
+                      k=m.group(1);i+=m.end()
+                      if i>=len(b):break
+                      if b[i]=='{':
+                          start=i+1;d=1;i+=1
+                          while d:
+                              if b[i]=='{':d+=1
+                              if b[i]=='}':d-=1
+                              i+=1
+                          if k in ('target','arch','android','android_arm64','arm64'):
+                              walk(b[start:i-1],scope+(k,))
+                      elif b[i]=='[':
+                          j=b.index(']',i); val=b[i+1:j];i=j+1
+                          if k==key:out.extend(re.findall(r'"([^"]+)"',val))
+                      else:
+                          j=b.find(',',i);i=j+1 if j>=0 else len(b)
+              walk(block,())
+              return out
+          seen=set();src=[];flags=[]
+          def visit(n):
+              if n in seen:return
+              assert n in mods,n
+              seen.add(n);b=mods[n]
+              for d in direct_arrays(b,'defaults'):visit(d)
+              src.extend(direct_arrays(b,'srcs'))
+              flags.extend(direct_arrays(b,'cflags'))
+          visit('libcrypto')
+          src=list(dict.fromkeys(src))
+          assert len(src)>100 and all((root/n).is_file() and pathlib.Path(n).suffix in ('.c','.cc','.cpp','.S','.s') for n in src),src
+          # These three architecture-guarded C files are in upstream's common
+          # source list, not its x86 assembly target. Compile them as declared.
+          assert {n for n in src if 'x86' in n}=={'src/crypto/bn/asm/x86_64-gcc.c','src/crypto/curve25519/x25519-x86_64.c','src/crypto/ec/p256-x86_64.c'}
+          assert len([n for n in src if n.startswith('linux-aarch64/')])==7
+          assert not any('/test/' in n or n.startswith('linux-x86') for n in src),src
+          def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+          def elf(p):
+              s=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','--wide',str(p)],text=True)
+              rx=r'^\s*\d+:\s+[0-9a-fA-F]+\s+\d+\s+\S+\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)'
+              syms={m.group(4).split('@',1)[0] for line in s.splitlines() if (m:=re.match(rx,line)) and m.group(3)!='UND'}-{'__bss_start','_edata','_end'}
+              return s,syms,re.findall(r'\(NEEDED\).*?\[(.*?)\]',s)
+          a,oa,od=elf(A/'libcrypto.so');(E/'original.elf.txt').write_text(a)
+          assert oa and all((F/n).is_file() for n in od),od
+          assert all(re.fullmatch(r'[A-Za-z0-9_.$]+',n) for n in oa)
+          exp=E/'sdk-exports.map';exp.write_text('{ global:\n'+''.join('  "'+n+'";\n' for n in sorted(oa))+' local: *;\n};\n')
+          r={'source_commit':(E/'boringssl.commit').read_text().strip(),'modules':sorted(seen),'source_count':len(src),'source_files':src,'module_flags':flags,'objects':[],'link':'NOT_TESTED','abi':'NOT_TESTED','functional':'NOT_TESTED'}
+          def save():(E/'build-result.json').write_text(json.dumps(r,indent=2))
+          save()
+          cc=str(N/'aarch64-linux-android26-clang');cxx=cc+'++'
+          inc=[root/'src/include',root/'src/crypto',root/'include',T/'bionic/libc',T/'bionic/libc/include',T/'bionic/libc/arch-arm64/include',
+               T/'bionic/libc/kernel/uapi',T/'bionic/libc/kernel/uapi/asm-arm64',T/'bionic/libc/kernel/android/uapi']
+          common=['-O2','-fPIC','-march=armv8-a+crypto','-mno-outline-atomics','-U__ANDROID_API__','-D__ANDROID_API__=10000',
+                  '-DBORINGSSL_SHARED_LIBRARY','-DBORINGSSL_IMPLEMENTATION','-Wno-error']+['-I'+str(p) for p in inc]
+          common += [f for f in flags if f.startswith(('-D','-fvisibility','-U'))]
+          assert '-DOPENSSL_NO_ASM' not in common,common
+          objdir=E/'objects';objdir.mkdir()
+          def one(item):
+              i,n=item;p=root/n;o=objdir/('%04d.o'%i)
+              ext=p.suffix
+              cmd=[cxx if ext in ('.cc','.cpp') else cc,*common]
+              if ext in ('.cc','.cpp'):cmd+=['-std=gnu++14','-nostdinc++','-I'+str(T/'libcxx/include'),'-fno-exceptions','-fno-rtti']
+              elif ext=='.c':cmd+=['-std=gnu99']
+              cmd+=['-c',str(p),'-o',str(o)]
+              x=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              (objdir/('%04d.log'%i)).write_text(shlex.join(cmd)+'\n'+x.stdout)
+              return {'source':n,'sha256':sha(p),'exit':x.returncode,'object':str(o)}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+              for v in ex.map(one,enumerate(src)):r['objects'].append(v);save()
+          assert all(x['exit']==0 for x in r['objects']),[x for x in r['objects'] if x['exit']]
+          # Original libgcc2.c L_clz table is a real 256-byte OBJECT in the SDK,
+          # not a missing function. Compile only its authentic definition, retaining
+          # the upstream source/license; compare its exact bytes to the SDK.
+          import struct
+          raw=(E/'gcc-libgcc2.c').read_text()
+          m=re.search(r'const\s+UQItype\s+__clz_tab\s*\[\s*256\s*\]\s*=\s*\{[^}]+\}\s*;',raw,re.S)
+          assert m,'GCC source definition not found'
+          values=bytes(int(x) for x in re.findall(r'\d+',m.group().split('{',1)[1].split('}',1)[0]))
+          assert len(values)==256 and values==bytes(i.bit_length() for i in range(256))
+          def symbol_bytes(p,symbol):
+              data=p.read_bytes()
+              assert data[:6]==b'\x7fELF\x02\x01'
+              shoff=struct.unpack_from('<Q',data,40)[0];size,num=struct.unpack_from('<HH',data,58)
+              dyn=subprocess.check_output(['readelf','--dyn-syms','--wide',str(p)],text=True)
+              line=next(l for l in dyn.splitlines() if l.split() and l.split()[-1]==symbol)
+              fields=line.split();addr=int(fields[1],16);n=int(fields[2]);idx=int(fields[6])
+              assert fields[3]=='OBJECT' and n==256 and idx<num
+              sec=struct.unpack_from('<IIQQQQIIQQ',data,shoff+idx*size)
+              pos=sec[4]+addr-sec[3];assert pos>=sec[4] and pos+n<=sec[4]+sec[5]
+              return data[pos:pos+n]
+          assert symbol_bytes(A/'libcrypto.so','__clz_tab')==values
+          table=E/'gcc-clz-table.c'
+          header=raw[:raw.index('#include')] if '#include' in raw else ''
+          # Only retain the actual license comment and exact initializer from upstream.
+          lic=re.search(r'/\* Copyright.*?\*/',raw,re.S)
+          assert lic
+          table.write_text(lic.group()+'\n/* Original GCC libgcc2.c L_clz definition; isolated to avoid unrelated compiler helpers. */\ntypedef unsigned char UQItype;\n'+m.group()+'\n')
+          obj=E/'gcc-clz-table.o'
+          cmd=[cc,'-O2','-fPIC','-c',str(table),'-o',str(obj)]
+          q=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+          (E/'gcc-clz-table.compile.log').write_text(shlex.join(cmd)+'\n'+q.stdout);assert q.returncode==0
+          r['gcc_table']={'source_commit':(E/'gcc-source.commit').read_text().strip(),'source_sha256':sha(E/'gcc-libgcc2.c'),'object_sha256':sha(obj),'table_sha256':hashlib.sha256(values).hexdigest(),'sdk_bytes_equal':True}
+          save()
+          builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
+          # NDK compiler-rt archive definitions are intentionally hidden by
+          # --exclude-libs. Compile the genuine upstream exported wrappers separately;
+          # their implementation still uses the real compiler-rt __udivmodti4.
+          helpers=[]
+          for n in ('udivti3','umodti3'):
+              h=E/'compiler-rt'/(n+'.c');o=E/(n+'.o')
+              cmd=[cc,'-O2','-fPIC','-fvisibility=default','-c',str(h),'-o',str(o)]
+              q=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              (E/(n+'.compile.log')).write_text(shlex.join(cmd)+'\n'+q.stdout)
+              assert q.returncode==0
+              helpers.append(o)
+          r['compiler_rt_helpers']={'commit':(E/'compiler-rt.commit').read_text().strip(),'objects':{x.name:sha(x) for x in helpers}};save()
+          out=E/'libcrypto.so'
+          cmd=[cc,'-shared','-nostdlib','-Wl,-soname,libcrypto.so,--no-undefined,-z,relro,-z,now,-z,noexecstack',
+               '-Wl,--version-script='+str(exp)+',--no-undefined-version',C/'crtbegin_so.c.o',C/'crtbrand.S.o',
+               *[x['object'] for x in r['objects']],obj,*helpers,builtins,'-Wl,--exclude-libs,'+builtins.name,
+               '-Wl,--no-as-needed',*[F/n for n in od],'-Wl,-rpath-link,'+str(F),C/'crtend_so.S.o','-o',out]
+          def run(cmd,n):
+              p=subprocess.run(list(map(str,cmd)),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              (E/n).write_text(shlex.join(list(map(str,cmd)))+'\n'+p.stdout)
+              return p.returncode
+          r['link']=run(cmd,'link.log');save();assert r['link']==0
+          assert symbol_bytes(out,'__clz_tab')==values
+          b,ca,cd=elf(out);(E/'candidate.elf.txt').write_text(b)
+          r.update(sha256=sha(out),bytes=out.stat().st_size,sdk_exports=len(oa),candidate_exports=len(ca),missing=sorted(oa-ca),extra=sorted(ca-oa),sdk_needed=od,candidate_needed=cd)
+          r['abi']='PASS' if oa==ca and od==cd else 'FAIL';save();assert r['abi']=='PASS'
+          probe=E/'crypto-probe.c'
+          probe.write_text(r'''
+          #define _GNU_SOURCE
+          #include <openssl/sha.h>
+          #include <openssl/hmac.h>
+          #include <openssl/evp.h>
+          #include <dlfcn.h>
+          #include <stdio.h>
+          #include <string.h>
+          typedef unsigned __int128 u128;
+          extern u128 __udivti3(u128,u128);
+          extern u128 __umodti3(u128,u128);
+          static void hex(const unsigned char *v,unsigned n){for(unsigned i=0;i<n;i++)printf("%02x",v[i]);puts("");}
+          int main(int argc,char**argv){
+           if(argc!=2)return 1;
+           void*h=dlopen("libcrypto.so",RTLD_NOW|RTLD_LOCAL);if(!h){fprintf(stderr,"%s\n",dlerror());return 2;}
+           Dl_info i;if(!dladdr(dlsym(h,"SHA256"),&i)||strcmp(i.dli_fname,argv[1]))return 3;
+           fprintf(stderr,"provider=%s\n",i.dli_fname);
+           unsigned char o[64];unsigned n=0;
+           if(!SHA256((const unsigned char*)"abc",3,o))return 4;hex(o,32);
+           if(!HMAC(EVP_sha256(),"key",3,(const unsigned char*)"The quick brown fox jumps over the lazy dog",43,o,&n)||n!=32)return 5;hex(o,n);
+           volatile u128 num=((u128)0x123456789abcdef0ULL<<64)|0xfedcba9876543210ULL;
+           volatile u128 den=((u128)0x1234ULL<<64)|0x56789abcdef01234ULL;
+           u128 quo=__udivti3(num,den),rem=__umodti3(num,den);
+           printf("%016llx%016llx\\n",(unsigned long long)(quo>>64),(unsigned long long)quo);
+           printf("%016llx%016llx\\n",(unsigned long long)(rem>>64),(unsigned long long)rem);
+           return 0;
+          }
+          ''')
+          r['probe_link']=run([cc,'-I'+str(root/'src/include'),probe,'-L'+str(A),'-Wl,-rpath-link,'+str(A),'-l:libcrypto.so','-ldl','-o',E/'crypto-probe'],'probe.link.log');save();assert r['probe_link']==0
+          PY
+          mkdir -p "$T/original/system/bin" "$T/original/system/lib64" "$T/candidate/system/bin" "$T/candidate/system/lib64"
+          cp -L "$T/api26/extracted/lib64/"*.so "$T/original/system/lib64/"
+          debugfs -R "dump /bin/linker64 $T/original/system/bin/linker64" "$T/api26/system.raw.img" > evidence/sdk-linker.log 2>&1
+          if ! test -s "$T/original/system/bin/linker64"; then debugfs -R "dump /system/bin/linker64 $T/original/system/bin/linker64" "$T/api26/system.raw.img" >> evidence/sdk-linker.log 2>&1; fi
+          chmod 755 "$T/original/system/bin/linker64"
+          cp candidate/system/lib64/*.so "$T/candidate/system/lib64/"
+          cp candidate/system/bin/linker64 "$T/candidate/system/bin/"
+          cp evidence/libcrypto.so "$T/candidate/system/lib64/"
+          for mode in original candidate; do
+            R="$T/$mode"; L="$R/system/lib64"
+            set +e
+            timeout 60 qemu-aarch64 -strace -L "$R" -E LD_LIBRARY_PATH="$L" evidence/crypto-probe "$L/libcrypto.so" > "evidence/$mode.stdout" 2> "evidence/$mode.stderr"
+            echo $? > "evidence/$mode.exit"
+            set -e
+          done
+          python3 - <<'PY'
+          import pathlib,json,os,hashlib,hmac
+          e=pathlib.Path('evidence');r=json.loads((e/'build-result.json').read_text());t=pathlib.Path(os.environ['T'])
+          expected=hashlib.sha256(b'abc').hexdigest()+'\n'+hmac.new(b'key',b'The quick brown fox jumps over the lazy dog',hashlib.sha256).hexdigest()+'\n'
+          num=(0x123456789abcdef0<<64)|0xfedcba9876543210
+          den=(0x1234<<64)|0x56789abcdef01234
+          expected+=f'{num//den:032x}\n{num%den:032x}\n'
+          r['exits']={m:int((e/(m+'.exit')).read_text()) for m in ('original','candidate')}
+          r['providers_verified']=all('provider='+str(t/m/'system/lib64/libcrypto.so') in (e/(m+'.stderr')).read_text() for m in r['exits'])
+          r['functional']='PASS' if r['exits']=={'original':0,'candidate':0} and all((e/(m+'.stdout')).read_text()==expected for m in r['exits']) and r['providers_verified'] and str(t/'original') not in (e/'candidate.stderr').read_text() else 'FAIL'
+          (e/'build-result.json').write_text(json.dumps(r,indent=2));assert r['functional']=='PASS' and r['abi']=='PASS'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l612-crypto-build
+          path: evidence/

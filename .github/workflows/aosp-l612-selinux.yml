@@ -1,0 +1,253 @@
+name: AOSP L6.12 Oreo libselinux source reconstruction with certified PCRE2 and crypto
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l612-selinux.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  selinux:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l610-runtime-candidate
+          run-id: 49153539367
+          github-token: ${{ github.token }}
+          path: profile
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49084253372
+          github-token: ${{ github.token }}
+          path: crt
+      - uses: actions/download-artifact@v4
+        with:
+          name: l612-pcre2-build
+          run-id: 49178549864
+          github-token: ${{ github.token }}
+          path: pcre
+      - uses: actions/download-artifact@v4
+        with:
+          name: l612-crypto-build
+          run-id: 49172224713
+          github-token: ${{ github.token }}
+          path: crypto
+      - uses: actions/download-artifact@v4
+        with:
+          name: l612-crypto-runtime
+          run-id: 49172615306
+          github-token: ${{ github.token }}
+          path: crypto-runtime
+      - name: Acquire pinned source trees and reference
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence
+          T="$RUNNER_TEMP/selinux"; mkdir -p "$T"
+          echo "T=$T" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user e2fsprogs android-sdk-libsparse-utils
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/source.sha256" evidence/
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          for pair in 'external/selinux selinux 513d660a96626a5e00256986d7a45cff3044b70d' 'external/pcre pcre 9501ba8e6c687f66fb3910d221d4504c7b895233' 'external/boringssl boringssl 2e8a405f1bd8f55597bd7e862e6507c15916417e' 'system/core system-core f6a78079a81a177a3edebc9980829cbf39bf6655' 'bionic bionic f711b078b9656f7dbb52a046a7f992a450e8fa13'; do
+            read -r uri name sha <<< "$pair"
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$uri" "$T/$name"
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+            grep -qx "$sha" "evidence/$name.commit"
+          done
+          python3 - "$T/bionic/libc/include/malloc.h" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path(sys.argv[1]);s=p.read_text();a='#error "We should enable alloc_size for clang."'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          PY
+          git -C "$T/bionic" diff -- libc/include/malloc.h > evidence/compiler-compat.patch
+          (cd profile; sha256sum -c SHA256SUMS)
+          cp "$T/selinux/libselinux/Android.bp" "$T/selinux/libselinux/exported.map" "$T/selinux/libselinux/LICENSE" evidence/
+          cp "$T/selinux/libselinux/include/selinux/"{label,selinux,context}.h evidence/
+      - name: Compile exact Android target and verify complete ELF frontier
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import concurrent.futures,hashlib,json,os,pathlib,re,shlex,subprocess
+          T=pathlib.Path(os.environ['T']); E=pathlib.Path('evidence').resolve(); root=T/'selinux/libselinux'
+          A=T/'api26/extracted/lib64'; F=pathlib.Path('profile/system/lib64').resolve(); C=pathlib.Path('crt/crt-l64').resolve()
+          N=T/'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin'; cc=str(N/'aarch64-linux-android26-clang')
+          sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          bp=(root/'Android.bp').read_text()
+          module=bp.split('cc_library {',1)[1].split('\n}',1)[0]
+          assert 'name: "libselinux"' in module
+          def arr(s,k):
+              return re.findall(r'"([^"]+)"',re.search(r'\b'+k+r':\s*\[(.*?)\]',s,re.S).group(1))
+          android=module.split('android: {',1)[1]
+          src=arr(module.split('target:',1)[0],'srcs')+arr(android,'srcs')
+          assert len(src)==len(set(src))==42 and all((root/n).is_file() for n in src) and 'src/android/android_host.c' not in src
+          common=re.search(r'common_CFLAGS\s*=\s*\[(.*?)\]',bp,re.S).group(1)
+          flags=re.findall(r'"(-D[^"]+)"',common)
+          assert '-DUSE_PCRE2' in flags and '-DNO_PERSISTENTLY_STORED_PATTERNS' in flags
+          assert '-DAUDITD_LOG_TAG=1003' in android
+          # The Oreo C sources distinguish Android with ANDROID, not only __ANDROID__.
+          flags+=['-DANDROID','-DAUDITD_LOG_TAG=1003','-Wno-pointer-bool-conversion']
+          L=T/'link-lib64'; L.mkdir()
+          for f in F.glob('*.so'):(L/f.name).symlink_to(f)
+          for n,d,h in [('libpcre2.so','pcre','ecc0836c470d98d1411c22782582b297e246847b82b9e0a928ca87764a64c9bb'),('libcrypto.so','crypto','699b3146a7a0d88337ce4c76cdf3dc9c3466ac568420740f802a30b425769ba5')]:
+              f=pathlib.Path(d,n).resolve()
+              assert sha(f)==h
+              r=json.loads(pathlib.Path(d,'build-result.json').read_text());assert r['abi']=='PASS'
+              if d=='pcre':assert r['functional']=='PASS' and r['sha256']==h
+              else:
+                  q=json.loads(pathlib.Path('crypto-runtime/runtime-result.json').read_text());assert q['pass'] and q['candidate_sha256']==h
+              (L/n).symlink_to(f)
+          special={'__bss_start','_edata','_end'}
+          def elf(p):
+              s=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','-VW',str(p)],text=True)
+              syms={};imports={}
+              for line in s.splitlines():
+                  m=re.match(r'^\s*\d+:\s+[0-9a-fA-F]+\s+(\d+)\s+(\S+)\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)',line)
+                  if not m:continue
+                  size,kind,bind,vis,ndx,n=m.groups()
+                  if ndx=='UND':imports[n]=[kind,bind,vis]
+                  elif n not in special:syms[n]=[kind,bind,vis,int(size) if kind=='OBJECT' else None]
+              return s,syms,imports,re.findall(r'\(NEEDED\).*?\[(.*?)\]',s)
+          assert sha(A/'libselinux.so')=='57f06cd2f0ed53d52e529b42f34580c16a2a732f85c82507a43674b92041a9be'
+          a,oa,oi,od=elf(A/'libselinux.so');(E/'original.elf.txt').write_text(a)
+          assert len(oa)==35 and od==['libcrypto.so','liblog.so','libpcre2.so','libpackagelistparser.so','libc++.so','libdl.so','libc.so','libm.so']
+          closure={}
+          def visit(n):
+              if n in closure:return
+              p=L/n;assert p.is_file(),n
+              deps=elf(p)[3];closure[n]={'sha256':sha(p),'needed':deps}
+              for d in deps:visit(d)
+          for n in od:visit(n)
+          (E/'source-closure.json').write_text(json.dumps(closure,indent=2))
+          B=T/'bionic';core=T/'system-core'
+          inc=[root/'include',root/'src',T/'selinux/libsepol/include',T/'pcre/include',T/'boringssl/src/include',
+               core/'include',core/'liblog/include',core/'libpackagelistparser/include',core/'libcutils/include',
+               B/'libc',B/'libc/include',B/'libc/arch-arm64/include',B/'libc/kernel/uapi',B/'libc/kernel/uapi/asm-arm64',B/'libc/kernel/android/uapi']
+          flags+=['-std=gnu99','-O2','-fPIC','-fstack-protector-strong','-fno-strict-aliasing','-mno-outline-atomics','-U__ANDROID_API__','-D__ANDROID_API__=10000','-Wno-error']+['-I'+str(p) for p in inc]
+          r={'source_commit':'513d660a96626a5e00256986d7a45cff3044b70d','objects':[],'link':'NOT_TESTED','abi':'NOT_TESTED','functional':'NOT_TESTED','sources':src,'sdk_needed':od,'flags':flags,'kernel_selinux':'NOT_TESTED'}
+          def save():(E/'build-result.json').write_text(json.dumps(r,indent=2))
+          def run(cmd,name):
+              cmd=list(map(str,cmd));q=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              (E/name).write_text(shlex.join(cmd)+'\n'+q.stdout);return q.returncode
+          # Oreo Bionic has fgets, not fgets_unlocked. Its SDK libselinux
+          # imports __fgets_chk. Preserve real stdio semantics (with locking)
+          # rather than adding a fake export or an alternate libc.
+          compat={'src/label.c':['-Dfgets_unlocked=fgets']}
+          r['source_specific_flags']=compat
+          (E/'label-source.c').write_bytes((root/'src/label.c').read_bytes())
+          (E/'load_policy-source.c').write_bytes((root/'src/load_policy.c').read_bytes())
+          def one(item):
+              i,n=item;f=root/n;o=E/('%02d.o'%i)
+              return {'source':n,'sha256':sha(f),'object':str(o),'exit':run([cc,*flags,*compat.get(n,[]),'-c',f,'-o',o],'%02d.compile.log'%i)}
+          save()
+          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+              for x in pool.map(one,enumerate(src)):r['objects'].append(x);save()
+          assert all(x['exit']==0 for x in r['objects']),[x for x in r['objects'] if x['exit']]
+          out=E/'libselinux.so';builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
+          r['link']=run([cc,'-shared','-nostdlib','-Wl,-soname,libselinux.so,--no-undefined,-z,relro,-z,now,-z,noexecstack',
+              '-Wl,--version-script='+str(root/'exported.map')+',--no-undefined-version',C/'crtbegin_so.c.o',C/'crtbrand.S.o',*[x['object'] for x in r['objects']],
+              builtins,'-Wl,--exclude-libs,'+builtins.name,'-Wl,--no-as-needed',*[L/n for n in od],'-Wl,-rpath-link,'+str(L),C/'crtend_so.S.o','-o',out],'link.log')
+          save();assert r['link']==0
+          b,ca,ci,cd=elf(out);(E/'candidate.elf.txt').write_text(b)
+          r.update(sha256=sha(out),sdk_exports=len(oa),candidate_exports=len(ca),missing=sorted(oa.keys()-ca.keys()),extra=sorted(ca.keys()-oa.keys()),candidate_needed=cd,
+                   changed_definitions={n:[oa[n],ca[n]] for n in oa.keys()&ca.keys() if oa[n]!=ca[n]},sdk_imports=oi,candidate_imports=ci)
+          r['abi']='PASS' if oa==ca and od==cd and 'AArch64' in b else 'FAIL';save();assert r['abi']=='PASS',r
+          PY
+      - name: Differential real file context parsing and regex labels
+        run: |
+          set -euxo pipefail
+          cat > evidence/selinux-probe.c <<'C'
+          #define _GNU_SOURCE
+          #include <selinux/label.h>
+          #include <selinux/selinux.h>
+          #include <sys/stat.h>
+          #include <dlfcn.h>
+          #include <errno.h>
+          #include <stdio.h>
+          #include <string.h>
+          #define REQUIRE(c) do { if (!(c)) { fprintf(stderr,"FAIL line=%d: %s errno=%d\n",__LINE__,#c,errno); return 1; } } while (0)
+          #define LOAD(name) __typeof__(&name) fn_##name = (__typeof__(&name))dlsym(h,#name); \
+            REQUIRE(fn_##name && dladdr((void*)fn_##name,&info) && !strcmp(info.dli_fname,argv[1]));
+          int main(int argc,char **argv){
+            REQUIRE(argc==5);
+            void *h=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
+            if(!h){fprintf(stderr,"%s\n",dlerror());return 2;}
+            Dl_info info;
+            LOAD(selabel_open); LOAD(selabel_lookup); LOAD(selabel_close); LOAD(freecon);
+            fprintf(stderr,"provider=%s\n",info.dli_fname);
+            const char *syms[]={"pcre2_compile_8","SHA1","packagelist_parse"};
+            const char *libs[]={"libpcre2.so","libcrypto.so","libpackagelistparser.so"};
+            for(int i=0;i<3;i++){
+              void *p=dlsym(h,syms[i]);REQUIRE(p && dladdr(p,&info));
+              const char *last=strrchr(argv[1],'/'); REQUIRE(last);
+              char expected[1024]; int n=snprintf(expected,sizeof(expected),"%.*s/%s",(int)(last-argv[1]),argv[1],libs[i]);
+              REQUIRE(n>0 && (size_t)n<sizeof(expected) && !strcmp(expected,info.dli_fname));
+              fprintf(stderr,"%s-provider=%s\n",syms[i],info.dli_fname);
+            }
+            struct selinux_opt opt={SELABEL_OPT_PATH,argv[2]};
+            struct selabel_handle *sh=fn_selabel_open(SELABEL_CTX_FILE,&opt,1); REQUIRE(sh);
+            char *con=NULL;
+            REQUIRE(fn_selabel_lookup(sh,&con,"/apkc/oreotest/file",S_IFREG)==0 && con && !strcmp(con,"u:object_r:system_file:s0"));
+            printf("regex=%s\n",con);fn_freecon(con);con=NULL;
+            REQUIRE(fn_selabel_lookup(sh,&con,"/apkc/oreotest/secret",S_IFREG)==0 && con && !strcmp(con,"u:object_r:vendor_file:s0"));
+            printf("specific=%s\n",con);fn_freecon(con);con=NULL;
+            errno=0; REQUIRE(fn_selabel_lookup(sh,&con,"/apkc/unmatched",S_IFREG)==-1 && errno==ENOENT);
+            printf("unmatched=ENOENT\n");fn_selabel_close(sh);
+            opt.value=argv[3];errno=0;sh=fn_selabel_open(SELABEL_CTX_FILE,&opt,1);
+            REQUIRE(!sh && errno==ENOENT);puts("missing=ENOENT");
+            opt.value=argv[4];errno=0;sh=fn_selabel_open(SELABEL_CTX_FILE,&opt,1);
+            if(sh){
+              con=NULL;int rc=fn_selabel_lookup(sh,&con,"/apkc/invalid",S_IFREG);
+              REQUIRE(rc==-1);printf("invalid-lookup=%d errno=%d\n",rc,errno);fn_selabel_close(sh);
+            }else printf("invalid-open=FAIL errno=%d\n",errno);
+            REQUIRE(dlclose(h)==0);puts("SELINUX_LOCAL_PASS");return 0;
+          }
+          C
+          cat > evidence/file_contexts <<'CTX'
+          /apkc/oreotest(/.*)? u:object_r:system_file:s0
+          /apkc/oreotest/secret -- u:object_r:vendor_file:s0
+          CTX
+          printf '/apkc/( u:object_r:system_file:s0\n' > evidence/invalid_contexts
+          CC="$T/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          "$CC" -I"$T/selinux/libselinux/include" evidence/selinux-probe.c -ldl -o evidence/selinux-probe
+          readelf -dW -sW evidence/selinux-probe > evidence/probe.elf.txt
+          A="$T/api26/extracted/lib64"
+          mkdir -p "$T/original/system/bin" "$T/original/system/lib64" "$T/candidate/system/bin" "$T/candidate/system/lib64"
+          cp -L "$A/"*.so "$T/original/system/lib64/"
+          debugfs -R "dump /bin/linker64 $T/original/system/bin/linker64" "$T/api26/system.raw.img" > evidence/sdk-linker.log 2>&1
+          if ! test -s "$T/original/system/bin/linker64"; then debugfs -R "dump /system/bin/linker64 $T/original/system/bin/linker64" "$T/api26/system.raw.img" >> evidence/sdk-linker.log 2>&1; fi
+          chmod 755 "$T/original/system/bin/linker64"
+          cp -L "$T/link-lib64/"*.so "$T/candidate/system/lib64/"
+          cp profile/system/bin/linker64 "$T/candidate/system/bin/"
+          cp evidence/libselinux.so "$T/candidate/system/lib64/"
+          for mode in original candidate; do
+            R="$T/$mode"; L="$R/system/lib64"
+            set +e
+            timeout 60 qemu-aarch64 -strace -L "$R" -E LD_LIBRARY_PATH="$L" evidence/selinux-probe "$L/libselinux.so" "$PWD/evidence/file_contexts" "$PWD/evidence/nonexistent_contexts" "$PWD/evidence/invalid_contexts" > "evidence/$mode.stdout" 2> "evidence/$mode.stderr"
+            echo $? > "evidence/$mode.exit"
+            set -e
+          done
+          python3 - <<'PY'
+          import json,os,pathlib
+          e=pathlib.Path('evidence');t=pathlib.Path(os.environ['T']);r=json.loads((e/'build-result.json').read_text())
+          r['exits']={m:int((e/(m+'.exit')).read_text()) for m in ('original','candidate')}
+          pairs={'provider':'libselinux.so','pcre2_compile_8-provider':'libpcre2.so','SHA1-provider':'libcrypto.so','packagelist_parse-provider':'libpackagelistparser.so'}
+          r['providers_verified']=all(all(k+'='+str(t/m/'system/lib64'/v) in (e/(m+'.stderr')).read_text() for k,v in pairs.items()) for m in r['exits'])
+          r['functional']='PASS' if r['exits']=={'original':0,'candidate':0} and (e/'original.stdout').read_bytes()==(e/'candidate.stdout').read_bytes() and 'SELINUX_LOCAL_PASS' in (e/'candidate.stdout').read_text() and r['providers_verified'] and str(t/'original') not in (e/'candidate.stderr').read_text() else 'FAIL'
+          (e/'build-result.json').write_text(json.dumps(r,indent=2));print((e/'original.stdout').read_text());print((e/'candidate.stdout').read_text());assert r['functional']=='PASS' and r['abi']=='PASS'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l612-selinux-build
+          path: evidence/

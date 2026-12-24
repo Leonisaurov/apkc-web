@@ -1,0 +1,195 @@
+name: AOSP L6.12 exact Oreo PCRE2 source reconstruction and differential
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l612-pcre2.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  pcre2:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l610-runtime-candidate
+          run-id: 49153539367
+          github-token: ${{ github.token }}
+          path: profile
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49084253372
+          github-token: ${{ github.token }}
+          path: crt
+      - name: Recover exact original source, configuration, SDK and toolchain
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence
+          T="$RUNNER_TEMP/pcre2"; mkdir -p "$T"
+          echo "T=$T" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user e2fsprogs android-sdk-libsparse-utils
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/source.sha256" evidence/
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/external/pcre "$T/pcre"
+          git -C "$T/pcre" rev-parse HEAD | tee evidence/pcre.commit
+          grep -qx 9501ba8e6c687f66fb3910d221d4504c7b895233 evidence/pcre.commit
+          git -C "$T/pcre" diff --exit-code HEAD
+          (cd profile; sha256sum -c SHA256SUMS)
+          cp "$T/pcre/Android.bp" evidence/
+          cp "$T/pcre/NOTICE" evidence/NOTICE
+          cp "$T/pcre/dist2/LICENCE" evidence/LICENCE
+          cp "$T/pcre/include_internal/config.h" evidence/config.h
+          cp "$T/pcre/include/pcre2.h" evidence/pcre2-wrapper.h
+          cp "$T/pcre/dist2/src/pcre2.h.generic" evidence/pcre2.h.generic
+      - name: Compile authentic module and compare ELF definitions
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          import concurrent.futures,hashlib,json,os,pathlib,re,shlex,subprocess
+          T=pathlib.Path(os.environ['T']); E=pathlib.Path('evidence').resolve(); root=T/'pcre'
+          A=T/'api26/extracted/lib64'; F=pathlib.Path('profile/system/lib64').resolve()
+          C=pathlib.Path('crt/crt-l64').resolve()
+          N=T/'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin'; cc=str(N/'aarch64-linux-android26-clang')
+          sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+          bp=(root/'Android.bp').read_text()
+          src=re.findall(r'libpcre2_dist_prefix\s*\+\s*"(/src/[^"]+\.c)"',bp.split('cc_defaults',1)[0])
+          src=['dist2'+n for n in src]
+          assert len(src)==len(set(src))==24 and all((root/n).is_file() for n in src)
+          assert 'srcs: libpcre2_src_files' in bp and '"-DHAVE_CONFIG_H"' in bp
+          assert '#define SUPPORT_PCRE2_8 1' in (root/'include_internal/config.h').read_text()
+          assert (root/'dist2/src/pcre2_chartables.c').is_symlink()
+          assert (root/'dist2/src/pcre2_chartables.c').resolve()==root/'dist2/src/pcre2_chartables.c.dist'
+          special={'__bss_start','_edata','_end'}
+          def elf(p):
+              s=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','-VW',str(p)],text=True)
+              syms={}; imports={}
+              for line in s.splitlines():
+                  m=re.match(r'^\s*\d+:\s+[0-9a-fA-F]+\s+(\d+)\s+(\S+)\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)',line)
+                  if not m:continue
+                  size,kind,bind,vis,ndx,n=m.groups()
+                  if ndx=='UND':imports[n]=[kind,bind,vis]
+                  elif n not in special:syms[n]=[kind,bind,vis,int(size) if kind=='OBJECT' else None]
+              return s,syms,imports,re.findall(r'\(NEEDED\).*?\[(.*?)\]',s)
+          assert sha(A/'libpcre2.so')=='c2376ab98d69cb220445efb4c0b597be057392f163dcc06ccee082a810741034'
+          a,oa,oi,od=elf(A/'libpcre2.so');(E/'original.elf.txt').write_text(a)
+          assert len(oa)==91 and od==['libc++.so','libdl.so','libc.so','libm.so'],(len(oa),od)
+          assert all((F/n).is_file() for n in od)
+          assert all(re.fullmatch(r'[A-Za-z0-9_.$]+',n) for n in oa)
+          exp=E/'sdk-exports.map';exp.write_text('{ global:\n'+''.join('  "'+n+'";\n' for n in sorted(oa))+' local: *;\n};\n')
+          flags=['-std=gnu99','-O2','-fPIC','-fstack-protector-strong','-fno-strict-aliasing','-mno-outline-atomics','-DHAVE_CONFIG_H','-I'+str(root/'include_internal'),'-I'+str(root/'include')]
+          r={'source_commit':'9501ba8e6c687f66fb3910d221d4504c7b895233','objects':[],'link':'NOT_TESTED','abi':'NOT_TESTED','functional':'NOT_TESTED','sources':src,'sdk_needed':od}
+          def save():(E/'build-result.json').write_text(json.dumps(r,indent=2))
+          def run(cmd,name):
+              cmd=list(map(str,cmd)); q=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              (E/name).write_text(shlex.join(cmd)+'\n'+q.stdout);return q.returncode
+          def one(item):
+              i,n=item; f=root/n;o=E/('%02d.o'%i)
+              return {'source':n,'sha256':sha(f),'object':str(o),'exit':run([cc,*flags,'-c',f,'-o',o],'%02d.compile.log'%i)}
+          save()
+          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+              for x in pool.map(one,enumerate(src)):r['objects'].append(x);save()
+          assert all(x['exit']==0 for x in r['objects'])
+          out=E/'libpcre2.so'
+          builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
+          r['link']=run([cc,'-shared','-nostdlib','-Wl,-soname,libpcre2.so,--no-undefined,-z,relro,-z,now,-z,noexecstack',
+              '-Wl,--version-script='+str(exp)+',--no-undefined-version',C/'crtbegin_so.c.o',C/'crtbrand.S.o',*[x['object'] for x in r['objects']],
+              builtins,'-Wl,--exclude-libs,'+builtins.name,'-Wl,--no-as-needed',*[F/n for n in od],'-Wl,-rpath-link,'+str(F),C/'crtend_so.S.o','-o',out],'link.log')
+          save();assert r['link']==0
+          b,ca,ci,cd=elf(out);(E/'candidate.elf.txt').write_text(b)
+          r.update(sha256=sha(out),sdk_exports=len(oa),candidate_exports=len(ca),missing=sorted(oa.keys()-ca.keys()),extra=sorted(ca.keys()-oa.keys()),candidate_needed=cd,
+                   changed_definitions={n:[oa[n],ca[n]] for n in oa.keys()&ca.keys() if oa[n]!=ca[n]},sdk_imports=oi,candidate_imports=ci)
+          r['abi']='PASS' if oa==ca and od==cd and 'AArch64' in b else 'FAIL';save();assert r['abi']=='PASS',r
+          PY
+      - name: Run independent regex diagnostics against SDK and source-only profile
+        run: |
+          set -euxo pipefail
+          cat > evidence/pcre-probe.c <<'C'
+          #define _GNU_SOURCE
+          #include <pcre2.h>
+          #include <dlfcn.h>
+          #include <stdio.h>
+          #include <string.h>
+          #define REQUIRE(c) do { if (!(c)) { fprintf(stderr,"FAIL line=%d: %s\n",__LINE__,#c); return 1; } } while (0)
+          #define LOAD(name) __typeof__(&pcre2_##name) fn_##name = (__typeof__(&pcre2_##name))dlsym(h,"pcre2_" #name "_8"); \
+            REQUIRE(fn_##name && dladdr((void*)fn_##name,&info) && !strcmp(info.dli_fname,argv[1]));
+          int main(int argc,char **argv){
+            REQUIRE(argc==2);
+            void *h=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
+            if(!h){fprintf(stderr,"%s\n",dlerror());return 2;}
+            Dl_info info;
+            LOAD(compile); LOAD(code_free); LOAD(match_data_create_from_pattern); LOAD(match_data_free);
+            LOAD(match); LOAD(get_ovector_pointer); LOAD(get_error_message); LOAD(config);
+            LOAD(match_context_create); LOAD(match_context_free); LOAD(set_match_limit);
+            fprintf(stderr,"provider=%s\n",info.dli_fname);
+            PCRE2_UCHAR version[128]; REQUIRE(fn_config(PCRE2_CONFIG_VERSION,version)>0);
+            printf("version=%s\n",(char*)version);
+            uint32_t unicode=0,jit=0; REQUIRE(fn_config(PCRE2_CONFIG_UNICODE,&unicode)==0);
+            REQUIRE(fn_config(PCRE2_CONFIG_JIT,&jit)==0); printf("unicode=%u jit=%u\n",unicode,jit);
+            int err=0; PCRE2_SIZE off=0;
+            pcre2_code *code=fn_compile((PCRE2_SPTR)"^([a-z]+)-([0-9]+)$",PCRE2_ZERO_TERMINATED,0,&err,&off,NULL); REQUIRE(code);
+            pcre2_match_data *md=fn_match_data_create_from_pattern(code,NULL); REQUIRE(md);
+            REQUIRE(fn_match(code,(PCRE2_SPTR)"oreo-26",7,0,0,md,NULL)==3);
+            PCRE2_SIZE *v=fn_get_ovector_pointer(md); REQUIRE(v && v[0]==0&&v[1]==7&&v[2]==0&&v[3]==4&&v[4]==5&&v[5]==7);
+            puts("capture=0:7,0:4,5:7");
+            REQUIRE(fn_match(code,(PCRE2_SPTR)"oreo-no",7,0,0,md,NULL)==PCRE2_ERROR_NOMATCH); puts("nomatch=PASS");
+            fn_match_data_free(md); fn_code_free(code);
+            code=fn_compile((PCRE2_SPTR)"(",1,0,&err,&off,NULL); REQUIRE(!code && off==1);
+            PCRE2_UCHAR message[256]; REQUIRE(fn_get_error_message(err,message,sizeof(message))>0); printf("compile-error=%d offset=%zu %s\n",err,(size_t)off,(char*)message);
+            code=fn_compile((PCRE2_SPTR)"^(a+)+$",PCRE2_ZERO_TERMINATED,PCRE2_NO_AUTO_POSSESS|PCRE2_NO_START_OPTIMIZE,&err,&off,NULL); REQUIRE(code);
+            md=fn_match_data_create_from_pattern(code,NULL); REQUIRE(md);
+            pcre2_match_context *mc=fn_match_context_create(NULL); REQUIRE(mc && fn_set_match_limit(mc,1)==0);
+            const char *subject="aaaaaaaaaaaaaaaaaaaaaaaaaaaaab";
+            int limited=fn_match(code,(PCRE2_SPTR)subject,strlen(subject),0,0,md,mc);
+            printf("match-limit=%d\n",limited); REQUIRE(limited==PCRE2_ERROR_MATCHLIMIT);
+            fn_match_context_free(mc); fn_match_data_free(md); fn_code_free(code);
+            if(unicode){
+              code=fn_compile((PCRE2_SPTR)"^\\p{L}+$",PCRE2_ZERO_TERMINATED,PCRE2_UTF|PCRE2_UCP,&err,&off,NULL); REQUIRE(code);
+              md=fn_match_data_create_from_pattern(code,NULL); REQUIRE(md);
+              REQUIRE(fn_match(code,(PCRE2_SPTR)"\xc3\xa9",2,0,0,md,NULL)==1); puts("unicode-match=PASS");
+              fn_match_data_free(md); fn_code_free(code);
+            }
+            REQUIRE(dlclose(h)==0); puts("PCRE2_PASS"); return 0;
+          }
+          C
+          CC="$T/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          "$CC" -I"$T/pcre/include" evidence/pcre-probe.c -ldl -o evidence/pcre-probe
+          readelf -dW -sW evidence/pcre-probe > evidence/probe.elf.txt
+          A="$T/api26/extracted/lib64"
+          mkdir -p "$T/original/system/bin" "$T/original/system/lib64" "$T/candidate/system/bin" "$T/candidate/system/lib64"
+          cp -L "$A/"*.so "$T/original/system/lib64/"
+          debugfs -R "dump /bin/linker64 $T/original/system/bin/linker64" "$T/api26/system.raw.img" > evidence/sdk-linker.log 2>&1
+          if ! test -s "$T/original/system/bin/linker64"; then debugfs -R "dump /system/bin/linker64 $T/original/system/bin/linker64" "$T/api26/system.raw.img" >> evidence/sdk-linker.log 2>&1; fi
+          chmod 755 "$T/original/system/bin/linker64"
+          cp profile/system/lib64/*.so "$T/candidate/system/lib64/"
+          cp profile/system/bin/linker64 "$T/candidate/system/bin/"
+          cp evidence/libpcre2.so "$T/candidate/system/lib64/"
+          for mode in original candidate; do
+            R="$T/$mode"; L="$R/system/lib64"
+            set +e
+            timeout 60 qemu-aarch64 -strace -L "$R" -E LD_LIBRARY_PATH="$L" evidence/pcre-probe "$L/libpcre2.so" > "evidence/$mode.stdout" 2> "evidence/$mode.stderr"
+            echo $? > "evidence/$mode.exit"
+            set -e
+          done
+          python3 - <<'PY'
+          import json,os,pathlib
+          e=pathlib.Path('evidence');t=pathlib.Path(os.environ['T']);r=json.loads((e/'build-result.json').read_text())
+          r['exits']={m:int((e/(m+'.exit')).read_text()) for m in ('original','candidate')}
+          r['providers_verified']=all('provider='+str(t/m/'system/lib64/libpcre2.so') in (e/(m+'.stderr')).read_text() for m in r['exits'])
+          r['functional']='PASS' if r['exits']=={'original':0,'candidate':0} and (e/'original.stdout').read_bytes()==(e/'candidate.stdout').read_bytes() and 'PCRE2_PASS' in (e/'candidate.stdout').read_text() and r['providers_verified'] and str(t/'original') not in (e/'candidate.stderr').read_text() else 'FAIL'
+          (e/'build-result.json').write_text(json.dumps(r,indent=2));print((e/'original.stdout').read_text());print((e/'candidate.stdout').read_text());assert r['functional']=='PASS' and r['abi']=='PASS'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l612-pcre2-build
+          path: evidence/

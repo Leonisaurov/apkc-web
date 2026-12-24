@@ -1,0 +1,186 @@
+name: AOSP L6.12 tinyxml2 reconstruction and VINTF source inventory
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l612-tinyxml2.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: hidl-gen-l67
+          run-id: 48943940368
+          github-token: ${{ github.token }}
+          path: generated-hidl
+      - name: Verify exact generated HIDL headers
+        run: |
+          set -euxo pipefail
+          test "$(cat generated-hidl/status)" = PASS
+          (cd generated-hidl/generated; sha256sum -c ../generated.sha256)
+      - uses: actions/download-artifact@v4
+        with:
+          name: l610-runtime-candidate
+          run-id: 49153539367
+          github-token: ${{ github.token }}
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49084253372
+          github-token: ${{ github.token }}
+          path: crt
+      - name: Acquire pinned Oreo sources and Android toolchain
+        run: |
+          set -euxo pipefail
+          T="$RUNNER_TEMP/l69"; mkdir -p "$T" evidence
+          echo "T=$T" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/source.sha256" evidence/
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          for pair in 'frameworks/native frameworks-native' 'system/core system-core' 'bionic bionic' 'external/libcxx libcxx' 'system/libhwbinder libhwbinder' 'system/libhidl libhidl' 'system/tools/hidl hidl-tools' 'external/tinyxml2 tinyxml2' 'system/libvintf libvintf'; do
+            read -r path name <<< "$pair"
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$path" "$T/$name"
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+          done
+          grep -qx 7d951867416234a6f3228eb9d888009184b1d0b7 evidence/frameworks-native.commit
+          grep -qx f6a78079a81a177a3edebc9980829cbf39bf6655 evidence/system-core.commit
+          grep -qx f711b078b9656f7dbb52a046a7f992a450e8fa13 evidence/bionic.commit
+          grep -qx d2ee63bf5067ac6deb314d0de69fa63d38796161 evidence/libcxx.commit
+          grep -qx 7f83fa4a214e893ca9cfb2baf50ff73bd7d52e64 evidence/libhwbinder.commit
+          grep -qx 9e74e9d823a701c87f2f7376e85463c2fee3a0b6 evidence/libhidl.commit
+          grep -qx bb165f573fa9e69ee9c517e9ccc7f93c816cc9ea evidence/hidl-tools.commit
+          grep -qx 9bbf288ab95ced1328d7b09c537e0b8e42b7882c evidence/libvintf.commit
+          grep -qx 57ad9c9edf5f99f5d7fa5aeac6bee840254c6153 evidence/tinyxml2.commit
+          # Same source-preserving attribute fix as the pinned L6 runtime.
+          python3 - "$T/bionic/libc/include/malloc.h" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path(sys.argv[1]);s=p.read_text();a='#error "We should enable alloc_size for clang."'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          PY
+          git -C "$T/bionic" diff -- libc/include/malloc.h > evidence/compiler-compat.patch
+      - name: Build authentic tinyxml2 and inventory VINTF source module
+        run: |
+          set -euxo pipefail
+          (cd candidate; sha256sum -c SHA256SUMS)
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,re,shlex,subprocess
+          T=pathlib.Path(os.environ['T']); E=pathlib.Path('evidence').resolve()
+          root=T/'tinyxml2'; A=T/'api26/extracted/lib64'; N=T/'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin'
+          F=pathlib.Path('candidate/system/lib64').resolve(); C=pathlib.Path('crt/crt-l64').resolve()
+          for name in ('Android.bp','Android.mk'):
+              for tree in ('tinyxml2','libvintf'):
+                  p=T/tree/name
+                  if p.is_file(): (E/(tree+'-'+name)).write_bytes(p.read_bytes())
+          definitions='\n'.join(p.read_text() for p in root.glob('Android.*') if p.name in ('Android.bp','Android.mk'))
+          assert 'libtinyxml2' in definitions and 'tinyxml2.cpp' in definitions
+          def sha(p): return hashlib.sha256(p.read_bytes()).hexdigest()
+          def run(cmd,n):
+              p=subprocess.run(list(map(str,cmd)),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              (E/n).write_text(shlex.join(list(map(str,cmd)))+'\n'+p.stdout)
+              return p.returncode
+          def elf(p):
+              s=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','--wide',str(p)],text=True)
+              rx=r'^\s*\d+:\s+[0-9a-fA-F]+\s+\d+\s+\S+\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)'
+              syms={m.group(4).split('@',1)[0] for line in s.splitlines() if (m:=re.match(rx,line)) and m.group(3)!='UND'}-{'__bss_start','_edata','_end'}
+              return s,syms,re.findall(r'\(NEEDED\).*?\[(.*?)\]',s)
+          orig=A/'libtinyxml2.so'
+          a,oa,od=elf(orig)
+          (E/'original.elf.txt').write_text(a)
+          assert oa and all((F/n).is_file() for n in od),od
+          assert all(re.fullmatch(r'[A-Za-z0-9_.$]+',n) for n in oa)
+          exportmap=E/'sdk-exports.map'
+          exportmap.write_text('{ global:\n'+''.join('  "'+n+'";\n' for n in sorted(oa))+' local: *;\n};\n')
+          inc=[root,T/'libcxx/include',T/'bionic/libc',T/'bionic/libc/include',T/'bionic/libc/arch-arm64/include',
+               T/'bionic/libc/kernel/uapi',T/'bionic/libc/kernel/uapi/asm-arm64',T/'bionic/libc/kernel/android/uapi']
+          cc=str(N/'aarch64-linux-android26-clang++')
+          flags=['-std=gnu++14','-O2','-fPIC','-nostdinc++','-fno-rtti','-fno-exceptions','-mno-outline-atomics',
+                 '-U__ANDROID_API__','-D__ANDROID_API__=10000','-DPLATFORM_SDK_VERSION=26',
+                 '-include','atomic','-include','memory','-Wno-error','-DDEBUG','-DANDROID_NDK','-I'+str(T/'system-core/liblog/include'),'-I'+str(T/'system-core/include')]+['-I'+str(p) for p in inc]
+          p=root/'tinyxml2.cpp'; o=E/'tinyxml2.o'
+          r={'source_commit':(E/'tinyxml2.commit').read_text().strip(),'source_sha256':sha(p),'header_sha256':sha(root/'tinyxml2.h'),
+             'compile':'NOT_TESTED','link':'NOT_TESTED','abi':'NOT_TESTED','functional':'NOT_TESTED'}
+          def save(): (E/'build-result.json').write_text(json.dumps(r,indent=2))
+          r['compile']=run([cc,*flags,'-c',p,'-o',o],'compile.log');save()
+          assert r['compile']==0
+          builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
+          out=E/'libtinyxml2.so'
+          r['link']=run([cc,'-shared','-nostdlib','-Wl,-soname,libtinyxml2.so,--no-undefined,-z,relro,-z,now,-z,noexecstack',
+              '-Wl,--version-script='+str(exportmap)+',--no-undefined-version',
+              C/'crtbegin_so.c.o',C/'crtbrand.S.o',o,builtins,'-Wl,--exclude-libs,'+builtins.name,
+              '-Wl,--no-as-needed',*[F/n for n in od],'-Wl,-rpath-link,'+str(F),C/'crtend_so.S.o','-o',out],'link.log');save()
+          assert r['link']==0
+          b,ca,cd=elf(out);(E/'candidate.elf.txt').write_text(b)
+          r.update(sha256=sha(out),bytes=out.stat().st_size,sdk_exports=len(oa),candidate_exports=len(ca),missing=sorted(oa-ca),extra=sorted(ca-oa),sdk_needed=od,candidate_needed=cd)
+          r['abi']='PASS' if oa==ca and od==cd else 'FAIL';save()
+          assert r['abi']=='PASS'
+          probe=E/'xml-probe.cpp'
+          probe.write_text(r'''
+          #include "tinyxml2.h"
+          #include <dlfcn.h>
+          #include <cstdio>
+          #include <cstring>
+          using namespace tinyxml2;
+          int main(int argc,char**argv){
+            if(argc!=2)return 1;
+            void*h=dlopen("libtinyxml2.so",RTLD_NOW|RTLD_LOCAL);
+            if(!h){fprintf(stderr,"%s\n",dlerror());return 2;}
+            void*f=dlsym(h,"_ZN8tinyxml211XMLDocument5ParseEPKc");Dl_info info{};
+            if(!f||!dladdr(f,&info)||strcmp(info.dli_fname,argv[1]))return 3;
+            fprintf(stderr,"provider=%s\n",info.dli_fname);
+            XMLDocument doc;
+            if(doc.Parse("<manifest version='1.0'><hal format='hidl'><name>android.hardware.graphics.allocator</name><version>2.0</version><interface><name>IAllocator</name><instance>default</instance></interface></hal></manifest>")!=XML_SUCCESS)return 4;
+            auto*r=doc.RootElement();if(!r||strcmp(r->Name(),"manifest")||strcmp(r->Attribute("version"),"1.0"))return 5;
+            auto*hal=r->FirstChildElement("hal");if(!hal||strcmp(hal->Attribute("format"),"hidl"))return 6;
+            auto*i=hal->FirstChildElement("interface");if(!i||strcmp(i->FirstChildElement("instance")->GetText(),"default"))return 7;
+            printf("%s|%s|%s|%s\n",hal->FirstChildElement("name")->GetText(),hal->FirstChildElement("version")->GetText(),i->FirstChildElement("name")->GetText(),i->FirstChildElement("instance")->GetText());
+            XMLDocument bad;if(bad.Parse("<manifest><hal></manifest>")==XML_SUCCESS)return 8;
+            XMLDocument escaped;if(escaped.Parse("<x a='&amp;'>&lt;foo&gt;</x>")!=XML_SUCCESS||strcmp(escaped.RootElement()->GetText(),"<foo>")||strcmp(escaped.RootElement()->Attribute("a"),"&"))return 9;
+            XMLPrinter printer;doc.Print(&printer);XMLDocument round;if(round.Parse(printer.CStr())!=XML_SUCCESS||strcmp(round.RootElement()->Name(),"manifest"))return 10;
+            puts("XML_PASS manifest, malformed, entities, roundtrip");return 0;
+          }
+          ''')
+          r['probe_link']=run([cc,*flags,probe,'-nostdlib++','-L'+str(A),'-Wl,-rpath-link,'+str(A),'-l:libtinyxml2.so','-l:libc++.so','-ldl','-o',E/'xml-probe'],'probe.link.log');save()
+          assert r['probe_link']==0
+          PY
+          mkdir -p "$T/original/system/bin" "$T/original/system/lib64" "$T/candidate/system/bin" "$T/candidate/system/lib64"
+          cp -L "$T/api26/extracted/lib64/"*.so "$T/original/system/lib64/"
+          debugfs -R "dump /bin/linker64 $T/original/system/bin/linker64" "$T/api26/system.raw.img" > evidence/sdk-linker.log 2>&1
+          if ! test -s "$T/original/system/bin/linker64"; then debugfs -R "dump /system/bin/linker64 $T/original/system/bin/linker64" "$T/api26/system.raw.img" >> evidence/sdk-linker.log 2>&1; fi
+          chmod 755 "$T/original/system/bin/linker64"
+          cp candidate/system/lib64/*.so "$T/candidate/system/lib64/"
+          cp candidate/system/bin/linker64 "$T/candidate/system/bin/"
+          cp evidence/libtinyxml2.so "$T/candidate/system/lib64/"
+          for mode in original candidate; do
+            R="$T/$mode"; L="$R/system/lib64"
+            set +e
+            timeout 60 qemu-aarch64 -strace -L "$R" -E LD_LIBRARY_PATH="$L" evidence/xml-probe "$L/libtinyxml2.so" > "evidence/$mode.stdout" 2> "evidence/$mode.stderr"
+            echo $? > "evidence/$mode.exit"
+            set -e
+          done
+          python3 - <<'PY'
+          import pathlib,json,os
+          e=pathlib.Path('evidence');r=json.loads((e/'build-result.json').read_text()); t=pathlib.Path(os.environ['T'])
+          r['exits']={m:int((e/(m+'.exit')).read_text()) for m in ('original','candidate')}
+          r['outputs_equal']=(e/'original.stdout').read_bytes()==(e/'candidate.stdout').read_bytes()
+          r['providers_verified']=all('provider='+str(t/m/'system/lib64/libtinyxml2.so') in (e/(m+'.stderr')).read_text() for m in r['exits'])
+          r['functional']='PASS' if r['exits']=={'original':0,'candidate':0} and r['outputs_equal'] and r['providers_verified'] and 'XML_PASS' in (e/'candidate.stdout').read_text() and str(t/'original') not in (e/'candidate.stderr').read_text() else 'FAIL'
+          (e/'build-result.json').write_text(json.dumps(r,indent=2)); print(json.dumps(r,indent=2));assert r['functional']=='PASS' and r['abi']=='PASS'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l612-tinyxml2-build
+          path: evidence/

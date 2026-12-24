@@ -1,0 +1,767 @@
+name: Native ARM64 N12
+on:
+  push:
+    branches: [chatgpt/native-n10-godot]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: a10322045d188e8d5ea4b0cdbf7a0cd253e9a00f
+          path: emulator-n1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: 994b1ed570665b6f30d0649925182ba1c48cb35f
+          path: emulator-native-n1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-studio
+          ref: 7333393a6403f2f892d7e98b2c530a37aef1ddbe
+          path: studio
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache-dependency-path: apkc/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Materialize exact companion branch (no gitlink changes)
+        run: |
+          mkdir -p evidence
+          git -C emulator-native-n1 fetch --depth=1 origin c49a99e08766376a3670bec0cbc231a8d8e80cbe
+          git -C emulator-native-n1 fetch --depth=1 origin 173eea23c1f8fcd63cb7e4c029493189b108fe02
+          git -C emulator-native-n1 diff --no-ext-diff c49a99e08766376a3670bec0cbc231a8d8e80cbe 173eea23c1f8fcd63cb7e4c029493189b108fe02 -- preview.go previewvirtualfs.go > evidence/native-bridge.patch
+          test -s evidence/native-bridge.patch
+          git -C emulator-n1 apply --check "$PWD/evidence/native-bridge.patch"
+          git -C emulator-n1 apply "$PWD/evidence/native-bridge.patch"
+          git -C emulator-native-n1 show 173eea23c1f8fcd63cb7e4c029493189b108fe02:preview.go > "$RUNNER_TEMP/preview-native-before.go"
+          python3 -c 'import pathlib,sys; old=pathlib.Path(sys.argv[1]).read_bytes().rstrip(); new=pathlib.Path(sys.argv[2]).read_bytes(); assert new.startswith(old+b"\n\n// InvokeJNIClassLoaderMethod bridges"); extra=new[len(old):]; dst=pathlib.Path(sys.argv[3]); assert b"func (m *maquinaDalvik) InvokeJNIClassLoaderMethod" not in dst.read_bytes(); dst.write_bytes(dst.read_bytes().rstrip()+extra)' "$RUNNER_TEMP/preview-native-before.go" "emulator-native-n1/preview.go" "emulator-n1/preview.go"
+          grep -q aplicaColoresVistaD17 emulator-n1/preview.go
+          grep -q 'func (f filesystemVirtualDalvik) Readlink' emulator-n1/previewvirtualfs.go
+          git -C emulator-n1 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n10-companion-test.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n10-companion-test.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n11-companion-string.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n11-companion-string.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n11-companion-cwd.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n11-companion-cwd.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n11-companion-callback.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n11-companion-callback.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n12-companion-surface.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n12-companion-surface.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n12-companion-xml-surface.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n12-companion-xml-surface.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n13-companion-locale.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n13-companion-locale.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n13-companion-window.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n13-companion-window.patch"
+          sh tools/materializar-emulador.sh . emulator-n1
+          mkdir -p studio/apkc-emulador evidence
+          cp emulator-n1/rom.json studio/apkc-emulador/
+          clang --target=aarch64-linux-android34 -fuse-ld=lld -nostdlib -shared -fPIC -O2 -Wl,-soname,liblarge.so -Wl,-z,max-page-size=16384 -o "$RUNNER_TEMP/liblarge.so" apkc/nativearm64/testdata/large.c
+          readelf -lW "$RUNNER_TEMP/liblarge.so" > evidence/large-elf.txt
+          sha256sum "$RUNNER_TEMP/liblarge.so" > evidence/fixture.sha256
+          echo "APKC_LARGE_ELF_FIXTURE=$RUNNER_TEMP/liblarge.so" >> "$GITHUB_ENV"
+          sh apkc/nativearm64/testdata/n2-build.sh "$RUNNER_TEMP/n2-fixtures" | tee evidence/n2-fixture.log
+          echo "APKC_N2_FIXTURES=$RUNNER_TEMP/n2-fixtures" >> "$GITHUB_ENV"
+      - name: N3 fixtures and real Android Bionic / Termux corpus
+        run: |
+          set -euo pipefail
+          sh apkc/nativearm64/testdata/n3-build.sh "$RUNNER_TEMP/n3-fixtures" | tee evidence/n3-fixture.log
+          echo "APKC_N3_FIXTURES=$RUNNER_TEMP/n3-fixtures" >> "$GITHUB_ENV"
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/build-tools_r34-linux.zip -o "$RUNNER_TEMP/bt34.zip"
+          unzip -q "$RUNNER_TEMP/bt34.zip" 'android-14/renderscript/lib/intermediates/arm64-v8a/*' -d "$RUNNER_TEMP/bt34"
+          B="$RUNNER_TEMP/bt34/android-14/renderscript/lib/intermediates/arm64-v8a"
+          echo "dba9e91341c1ac3213f939e8ea796c2ef08e8ceb8c46a2c33919902b7bdf66f6  $B/libc.so" | sha256sum -c -
+          echo "06058af55fc85804d8a5f9b7b38ef726e22953e0a79b3b59cbcfad490872da85  $B/libm.so" | sha256sum -c -
+          echo "APKC_ANDROID_BIONIC_LIBC_FIXTURE=$B/libc.so" >> "$GITHUB_ENV"
+          echo "APKC_N3_LIBM_FIXTURE=$B/libm.so" >> "$GITHUB_ENV"
+          curl -fsSL --retry 3 'https://github.com/termux/termux-app/releases/download/v0.118.3/termux-app_v0.118.3+github-debug_arm64-v8a.apk' -o "$RUNNER_TEMP/termux.apk"
+          echo "72fdb596045116bf5ba1b5bdf5b26fddb9acc0bd074ad9f2da9eb0ae85e83a4e  $RUNNER_TEMP/termux.apk" | sha256sum -c -
+          python3 tools/nativeprofile/extract-termux.py "$RUNNER_TEMP/termux.apk" "$RUNNER_TEMP/termux" | tee evidence/termux-corpus.log
+          echo "APKC_TERMUX_UPDATE_ALTERNATIVES_FIXTURE=$RUNNER_TEMP/termux/update-alternatives" >> "$GITHUB_ENV"
+          echo "APKC_TERMUX_ELF_FIXTURE=$RUNNER_TEMP/termux/libtermux.so" >> "$GITHUB_ENV"
+      - name: Compile N4 AArch64 permission fixture
+        run: |
+          set -o pipefail
+          sh apkc/nativearm64/testdata/n4-build.sh "$RUNNER_TEMP/n4-fixtures" | tee evidence/n4-fixture.log
+          echo "APKC_N4_FIXTURES=$RUNNER_TEMP/n4-fixtures" >> "$GITHUB_ENV"
+      - name: Compile modern and legacy APS2 fixtures
+        run: |
+          set -o pipefail
+          sh apkc/nativearm64/testdata/n5-build.sh "$RUNNER_TEMP/n5-fixtures" | tee evidence/n5-fixture.log
+          echo "APKC_N5_FIXTURES=$RUNNER_TEMP/n5-fixtures" >> "$GITHUB_ENV"
+      - name: Compile N6 emulated TLS and heap fixture
+        run: |
+          set -o pipefail
+          sh apkc/nativearm64/testdata/n6-build.sh "$RUNNER_TEMP/n6-fixtures" | tee evidence/n6-fixture.log
+          echo "APKC_N6_FIXTURES=$RUNNER_TEMP/n6-fixtures" >> "$GITHUB_ENV"
+      - name: Compile N7 SIMD and native TLS fixtures
+        run: |
+          set -o pipefail
+          sh apkc/nativearm64/testdata/n7-build.sh "$RUNNER_TEMP/n7-fixtures" | tee evidence/n7-fixture.log
+          echo "APKC_N7_FIXTURES=$RUNNER_TEMP/n7-fixtures" >> "$GITHUB_ENV"
+      - name: Compile N8 SIMD fixture
+        run: |
+          set -o pipefail
+          sh apkc/nativearm64/testdata/n8-build.sh "$RUNNER_TEMP/n8-fixtures" | tee evidence/n8-fixture.log
+          echo "APKC_N8_FIXTURES=$RUNNER_TEMP/n8-fixtures" >> "$GITHUB_ENV"
+      - name: Compile N10 AArch64 pthread fixture
+        run: |
+          bash apkc/nativearm64/testdata/n10-build.sh "$RUNNER_TEMP/n10"
+          echo "APKC_N10_FIXTURE=$RUNNER_TEMP/n10/libn10.so" >> "$GITHUB_ENV"
+      - name: ARM64 ELF and JNI, Go and WASM
+        run: |
+          set -o pipefail
+          cd apkc
+          go test -count=1 -v ./nativearm64 | tee ../evidence/native.log
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestLargeELF|TestN2|TestN3|TestN4|TestN5|TestN6|TestN7|TestN8|TestN9|TestN10|TestN11|TestN12|TestN13|TestN14|TestN15|TestLoadRealAndroidBionicLibcVersions|TestRunRealTermuxUpdateAlternativesHelp|TestRunVirtualShellDispatchesRealTermuxELFThroughGuestLinker|TestRunRealTermuxUpdateAlternativesInstallPersistsGuestState)' ./nativearm64 | tee ../evidence/native-wasm.log
+          go test -count=1 -v -run '^(TestN1NativeAPK|TestN5ROMReadlink)' . | tee ../evidence/extraction.log
+      - name: Actual guest EGL frame (Mesa laboratory only)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1 libegl-mesa0 libgl1-mesa-dri
+          sh apkc/nativearm64/testdata/n12/build.sh "$RUNNER_TEMP/n12"
+          APKC_N12_RENDER_ELF="$RUNNER_TEMP/n12/librenderprobe.so" APKC_N12_RENDER_PNG="$PWD/evidence/n12-frame.png" LIBGL_ALWAYS_SOFTWARE=1 go -C apkc test -tags apkc_egl_lab -count=1 -v -run '^(TestN12ActualGuestRender(Program)?|TestN13ActualNativeWindowRender|TestN14ActualEGLSession|TestN15ActualGLLimits|TestN15ActualIndexedRender|TestN154ActualRenderTarget|TestN15ActualTextureTransfers|TestN15ActualPackedTextureTransfers|TestN15ActualReadback|TestN156TextureTransferBounds|TestN156PackedTextureBounds|TestN15ActualQueryObjects|TestN15ActualUniforms|TestN15ActualVertexValues|TestN15ActualSyncObjects|TestN15ActualRasterState|TestN15ActualRenderbuffers)$' ./nativearm64 | tee evidence/n12-egl.log
+      - name: Compile native and WASM
+        run: |
+          cd apkc
+          go build -o "$RUNNER_TEMP/apkc-native" .
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o "$RUNNER_TEMP/apkc.wasm" .
+          sha256sum "$RUNNER_TEMP/apkc-native" "$RUNNER_TEMP/apkc.wasm" | tee ../evidence/build.sha256
+      - name: Prepare SDK and generate the AOSP reference stub (existing android-jar workflow)
+        run: |
+          set -euo pipefail
+          SDK="$RUNNER_TEMP/apkc-sdk34"
+          mkdir -p "$SDK/platforms" "$RUNNER_TEMP/aosp" "$RUNNER_TEMP/stub"
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/platform-34-ext7_r03.zip -o "$RUNNER_TEMP/platform34.zip"
+          unzip -q "$RUNNER_TEMP/platform34.zip" -d "$SDK/platforms"
+          echo "APKC_ANDROID_JAR=$SDK/platforms/android-34/android.jar" >> "$GITHUB_ENV"
+          echo "JAVAC17=$JAVA_HOME/bin/javac" >> "$GITHUB_ENV"
+          base="https://android.googlesource.com/platform"
+          tag=android-14.0.0_r75
+          curl -fsSL --retry 3 "$base/frameworks/base/+/refs/tags/$tag/core/api/current.txt?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/current.txt"
+          curl -fsSL --retry 3 "$base/libcore/+/refs/tags/$tag/api/current.txt?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/libcore-current.txt"
+          for f in public-final.xml attrs.xml attrs_manifest.xml; do
+            curl -fsSL --retry 3 "$base/frameworks/base/+/refs/tags/$tag/core/res/res/values/$f?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/$f"
+          done
+          curl -fsSL --retry 3 "$base/frameworks/base/+/refs/tags/$tag/NOTICE?format=TEXT" | base64 -d > "$RUNNER_TEMP/aosp/NOTICE-frameworks-base"
+          curl -fsSL --retry 3 https://www.apache.org/licenses/LICENSE-2.0.txt -o "$RUNNER_TEMP/aosp/LICENSE"
+          go -C tools/androidjar run . -in "$RUNNER_TEMP/aosp" -out "$RUNNER_TEMP/stub" -api 34 -tag "$tag" -notice "$RUNNER_TEMP/aosp/NOTICE-frameworks-base" -license "$RUNNER_TEMP/aosp/LICENSE"
+          test -s "$RUNNER_TEMP/stub/android-stub-34.jar"
+          sha256sum "$RUNNER_TEMP/stub/android-stub-34.jar" | tee evidence/reference-stub.sha256
+          echo "APKC_STUB_JAR=$RUNNER_TEMP/stub/android-stub-34.jar" >> "$GITHUB_ENV"
+      - name: Full Go suite (missing external fixture failures remain visible)
+        env:
+          LC_ALL: C.UTF-8
+          JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF-8
+        run: |
+          set -o pipefail
+          cd apkc
+          go test -count=1 -json ./... | tee ../evidence/full-suite.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-n12-evidence
+          path: evidence/
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: a10322045d188e8d5ea4b0cdbf7a0cd253e9a00f
+          path: emulator-n1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: 994b1ed570665b6f30d0649925182ba1c48cb35f
+          path: emulator-native-n1
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache-dependency-path: apkc/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build laboratory and DEX fixture using SDK 34
+        run: |
+          mkdir -p evidence
+          git -C emulator-native-n1 fetch --depth=1 origin c49a99e08766376a3670bec0cbc231a8d8e80cbe
+          git -C emulator-native-n1 fetch --depth=1 origin 173eea23c1f8fcd63cb7e4c029493189b108fe02
+          git -C emulator-native-n1 diff --no-ext-diff c49a99e08766376a3670bec0cbc231a8d8e80cbe 173eea23c1f8fcd63cb7e4c029493189b108fe02 -- preview.go previewvirtualfs.go > evidence/native-bridge.patch
+          test -s evidence/native-bridge.patch
+          git -C emulator-n1 apply --check "$PWD/evidence/native-bridge.patch"
+          git -C emulator-n1 apply "$PWD/evidence/native-bridge.patch"
+          git -C emulator-native-n1 show 173eea23c1f8fcd63cb7e4c029493189b108fe02:preview.go > "$RUNNER_TEMP/preview-native-before.go"
+          python3 -c 'import pathlib,sys; old=pathlib.Path(sys.argv[1]).read_bytes().rstrip(); new=pathlib.Path(sys.argv[2]).read_bytes(); assert new.startswith(old+b"\n\n// InvokeJNIClassLoaderMethod bridges"); extra=new[len(old):]; dst=pathlib.Path(sys.argv[3]); assert b"func (m *maquinaDalvik) InvokeJNIClassLoaderMethod" not in dst.read_bytes(); dst.write_bytes(dst.read_bytes().rstrip()+extra)' "$RUNNER_TEMP/preview-native-before.go" "emulator-native-n1/preview.go" "emulator-n1/preview.go"
+          grep -q aplicaColoresVistaD17 emulator-n1/preview.go
+          grep -q 'func (f filesystemVirtualDalvik) Readlink' emulator-n1/previewvirtualfs.go
+          git -C emulator-n1 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n11-companion-string.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n11-companion-string.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n11-companion-cwd.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n11-companion-cwd.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n11-companion-callback.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n11-companion-callback.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n12-companion-surface.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n12-companion-surface.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n12-companion-xml-surface.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n12-companion-xml-surface.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n13-companion-locale.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n13-companion-locale.patch"
+          git -C emulator-n1 apply --check "$PWD/tools/nativeprofile/n13-companion-window.patch"
+          git -C emulator-n1 apply "$PWD/tools/nativeprofile/n13-companion-window.patch"
+          sh emulator-n1/laboratorio/preparar.sh "$PWD" "$PWD/dist"
+          export ANDROID_HOME="$RUNNER_TEMP/apkc-sdk34"
+          mkdir -p "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$RUNNER_TEMP/apkc-bt" evidence
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/platform-34-ext7_r03.zip -o "$RUNNER_TEMP/platform34.zip"
+          unzip -q "$RUNNER_TEMP/platform34.zip" -d "$ANDROID_HOME/platforms"
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/build-tools_r34-linux.zip -o "$RUNNER_TEMP/bt34.zip"
+          unzip -q "$RUNNER_TEMP/bt34.zip" -d "$RUNNER_TEMP/apkc-bt"
+          mv "$RUNNER_TEMP/apkc-bt/android-14" "$ANDROID_HOME/build-tools/34.0.0"
+          chmod +x "$ANDROID_HOME/build-tools/34.0.0/"{aapt2,d8,apksigner}
+          bash emulator-n1/laboratorio/fixtures/contador/build.sh "$PWD/evidence/contador.apk"
+          bash emulator-n1/laboratorio/fixtures/d19/build.sh "$PWD/evidence/d19.apk"
+      - name: Existing Chromium and OPFS integration harness
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+          BROWSER=$(python3 -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          sudo ln -sf "$BROWSER" /usr/bin/chromium
+          python3 emulator-n1/laboratorio/servir.py dist --port 8765 >evidence/server.log 2>&1 &
+          SERVER=$!
+          trap 'kill "$SERVER" 2>/dev/null || true' EXIT
+          for i in {1..20}; do curl -fsS http://127.0.0.1:8765/ >/dev/null && break; sleep 1; done
+          set -o pipefail
+          python3 emulator-n1/laboratorio/fixtures/prueba-integrada.py dist evidence/contador.apk evidence/opfs contador --url http://127.0.0.1:8765/ | tee evidence/opfs.log
+          python3 emulator-n1/laboratorio/fixtures/prueba-integrada.py dist evidence/d19.apk evidence/d19 d19 --url http://127.0.0.1:8765/ | tee evidence/d19.log
+          python3 emulator-n1/laboratorio/fixtures/prueba-opfs.py dist evidence/contador.apk evidence/perfil http://127.0.0.1:8765/ | tee evidence/opfs-restart.log
+      - name: Actual guest ARM64 render through Chromium WebGL2
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/n12-browser"
+          sh apkc/nativearm64/testdata/n12/build.sh "$RUNNER_TEMP/n12-browser"
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -c -o "$RUNNER_TEMP/n12-browser/n12.test.wasm" ./nativearm64
+          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$RUNNER_TEMP/n12-browser/"
+          python3 apkc/nativearm64/testdata/n12/browser.py "$RUNNER_TEMP/n12-browser" evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-n12-browser
+          path: evidence/
+  source-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exact native source and cumulative patch
+        run: |
+          set -euo pipefail
+          mkdir -p source
+          git rev-parse HEAD > source/commit.txt
+          git fetch --depth=1 origin 7274f15c07e31b1cbc2c6570f7751b2e7d11ab45
+          git diff 7274f15c07e31b1cbc2c6570f7751b2e7d11ab45 HEAD -- apkc/nativearm64 tools/nativeprofile .github/workflows/native-n1.yml > source/N14.patch
+          git archive --format=zip --output=source/native-source.zip HEAD apkc/nativearm64 tools/nativeprofile .github/workflows/native-n1.yml
+          (cd source && sha256sum commit.txt N14.patch native-source.zip > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-n14-source
+          path: source/
+  system-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache-dependency-path: apkc/go.sum
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: a10322045d188e8d5ea4b0cdbf7a0cd253e9a00f
+          path: emulator-d16
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Leonisaurov/apkc-emulador
+          ref: 994b1ed570665b6f30d0649925182ba1c48cb35f
+          path: emulator-native-n2
+          persist-credentials: false
+      - name: Recover official API 26 ARM64 system image and inventory closure
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user
+          bash tools/nativeprofile/acquire-api26.sh "$RUNNER_TEMP/api26" 2>&1 | tee evidence/acquire.log
+          cp "$RUNNER_TEMP/api26/"{source-url.txt,source.sha256,build.prop,debugfs.log} evidence/
+          python3 tools/nativeprofile/pack.py "$RUNNER_TEMP/api26/extracted/lib64" "$RUNNER_TEMP/profile.zip" --source "$(cat evidence/source-url.txt)" --inventory evidence/profile-inventory.json
+          echo "APKC_N3_REAL_PROFILE=$RUNNER_TEMP/profile.zip" >> "$GITHUB_ENV"
+      - name: Compile SIMD corpus and compare with independent QEMU
+        run: |
+          set -euo pipefail
+          sh apkc/nativearm64/testdata/n7-build.sh "$RUNNER_TEMP/n7"
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n7-oracle" apkc/nativearm64/testdata/n7-oracle.S apkc/nativearm64/testdata/n7-vectors.S
+          qemu-aarch64 "$RUNNER_TEMP/n7-oracle" > evidence/qemu-simd.bin
+          test "$(wc -c < evidence/qemu-simd.bin)" = 432
+          sha256sum evidence/qemu-simd.bin | tee evidence/qemu-simd.sha256
+          echo "APKC_N7_QEMU_ORACLE=$PWD/evidence/qemu-simd.bin" >> "$GITHUB_ENV"
+          echo "APKC_N7_FIXTURES=$RUNNER_TEMP/n7" >> "$GITHUB_ENV"
+      - name: Compile N8 SIMD corpus and independent QEMU oracle
+        run: |
+          set -euo pipefail
+          sh apkc/nativearm64/testdata/n8-build.sh "$RUNNER_TEMP/n8"
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n8-oracle" apkc/nativearm64/testdata/n8-oracle.S apkc/nativearm64/testdata/n8-vectors.S
+          qemu-aarch64 "$RUNNER_TEMP/n8-oracle" > evidence/qemu-n8.bin
+          test "$(wc -c < evidence/qemu-n8.bin)" = 512
+          sha256sum evidence/qemu-n8.bin | tee evidence/qemu-n8.sha256
+          echo "APKC_N8_QEMU_ORACLE=$PWD/evidence/qemu-n8.bin" >> "$GITHUB_ENV"
+          echo "APKC_N8_FIXTURES=$RUNNER_TEMP/n8" >> "$GITHUB_ENV"
+      - name: Compile N10 AArch64 pthread fixture
+        run: |
+          bash apkc/nativearm64/testdata/n10-build.sh "$RUNNER_TEMP/n10"
+          echo "APKC_N10_FIXTURE=$RUNNER_TEMP/n10/libn10.so" >> "$GITHUB_ENV"
+      - name: Independent QEMU oracle for NEG ABS SLI SRI
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n14-oracle" apkc/nativearm64/testdata/n14-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n14-oracle" > evidence/qemu-n14.bin
+          test "$(wc -c < evidence/qemu-n14.bin)" = 176
+          sha256sum evidence/qemu-n14.bin | tee evidence/qemu-n14.sha256
+          echo "APKC_N14_QEMU_ORACLE=$PWD/evidence/qemu-n14.bin" >> "$GITHUB_ENV"
+      - name: Independent QEMU oracle for SIMD widening add and subtract
+        run: |
+          set -euo pipefail
+          python3 tools/nativeprofile/n156-widen-add-oracle.py > "$RUNNER_TEMP/n156-widen-add-oracle.S"
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-widen-add-oracle" "$RUNNER_TEMP/n156-widen-add-oracle.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-widen-add-oracle" > evidence/qemu-n156-widen-add.bin
+          test "$(wc -c < evidence/qemu-n156-widen-add.bin)" = 3840
+          APKC_N156_WIDEN_ADD_ORACLE="$PWD/evidence/qemu-n156-widen-add.bin" go -C apkc test -count=1 -v -run '^TestN156SIMDWidenAddSub$' ./nativearm64 | tee evidence/n156-widen-add-native.log
+          APKC_N156_WIDEN_ADD_ORACLE="$PWD/evidence/qemu-n156-widen-add.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156SIMDWidenAddSub$' ./nativearm64 | tee evidence/n156-widen-add-wasm.log
+      - name: Independent QEMU oracle for scalar integer ADDP
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-scalar-addp-oracle" tools/nativeprofile/n156-scalar-addp-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n156-scalar-addp-oracle" > evidence/qemu-n156-scalar-addp.bin
+          test "$(wc -c < evidence/qemu-n156-scalar-addp.bin)" = 96
+          APKC_N156_SCALAR_ADDP_ORACLE="$PWD/evidence/qemu-n156-scalar-addp.bin" go -C apkc test -count=1 -v -run '^TestN156ScalarADDP$' ./nativearm64 | tee evidence/n156-scalar-addp-native.log
+          APKC_N156_SCALAR_ADDP_ORACLE="$PWD/evidence/qemu-n156-scalar-addp.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156ScalarADDP$' ./nativearm64 | tee evidence/n156-scalar-addp-wasm.log
+      - name: Independent QEMU oracle for scalar and vector FABD
+        run: |
+          set -euo pipefail
+          APKC_N156_FABD_ASM="$RUNNER_TEMP/n156-fabd.S" go -C apkc test -count=1 -run '^TestN156FABD$' ./nativearm64
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-fabd" "$RUNNER_TEMP/n156-fabd.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-fabd" > evidence/qemu-n156-fabd.bin
+          test "$(wc -c < evidence/qemu-n156-fabd.bin)" = 2880
+          APKC_N156_FABD_ORACLE="$PWD/evidence/qemu-n156-fabd.bin" go -C apkc test -count=1 -v -run '^TestN156FABD$' ./nativearm64 | tee evidence/n156-fabd-native.log
+          APKC_N156_FABD_ORACLE="$PWD/evidence/qemu-n156-fabd.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156FABD$' ./nativearm64 | tee evidence/n156-fabd-wasm.log
+      - name: Independent QEMU oracle for SIMD floating point comparisons
+        run: |
+          set -euo pipefail
+          APKC_N156_FCOMPARE_ASM="$RUNNER_TEMP/n156-fcompare.S" go -C apkc test -count=1 -run '^TestN156SIMDFCompare$' ./nativearm64
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-fcompare" "$RUNNER_TEMP/n156-fcompare.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-fcompare" > evidence/qemu-n156-fcompare.bin
+          test "$(wc -c < evidence/qemu-n156-fcompare.bin)" = 24000
+          APKC_N156_FCOMPARE_ORACLE="$PWD/evidence/qemu-n156-fcompare.bin" go -C apkc test -count=1 -v -run '^TestN156SIMDFCompare$' ./nativearm64 | tee evidence/n156-fcompare-native.log
+          APKC_N156_FCOMPARE_ORACLE="$PWD/evidence/qemu-n156-fcompare.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156SIMDFCompare$' ./nativearm64 | tee evidence/n156-fcompare-wasm.log
+      - name: Independent QEMU oracle for FRINTI and FRINTX result registers
+        run: |
+          set -euo pipefail
+          APKC_N156_FRINT_CURRENT_ASM="$RUNNER_TEMP/n156-frint-current.S" go -C apkc test -count=1 -run '^TestN156FRINTCurrent$' ./nativearm64
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-frint-current" "$RUNNER_TEMP/n156-frint-current.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-frint-current" > evidence/qemu-n156-frint-current.bin
+          test "$(wc -c < evidence/qemu-n156-frint-current.bin)" = 5440
+          APKC_N156_FRINT_CURRENT_ORACLE="$PWD/evidence/qemu-n156-frint-current.bin" go -C apkc test -count=1 -v -run '^TestN156FRINTCurrent$' ./nativearm64 | tee evidence/n156-frint-current-native.log
+          APKC_N156_FRINT_CURRENT_ORACLE="$PWD/evidence/qemu-n156-frint-current.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156FRINTCurrent$' ./nativearm64 | tee evidence/n156-frint-current-wasm.log
+      - name: Independent QEMU oracle for integer SIMD comparisons
+        run: |
+          set -euo pipefail
+          APKC_N156_ICOMPARE_ASM="$RUNNER_TEMP/n156-icompare.S" go -C apkc test -count=1 -run '^TestN156IntegerCompare$' ./nativearm64
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-icompare" "$RUNNER_TEMP/n156-icompare.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-icompare" > evidence/qemu-n156-icompare.bin
+          test "$(wc -c < evidence/qemu-n156-icompare.bin)" = 50688
+          APKC_N156_ICOMPARE_ORACLE="$PWD/evidence/qemu-n156-icompare.bin" go -C apkc test -count=1 -v -run '^TestN156IntegerCompare$' ./nativearm64 | tee evidence/n156-icompare-native.log
+          APKC_N156_ICOMPARE_ORACLE="$PWD/evidence/qemu-n156-icompare.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156IntegerCompare$' ./nativearm64 | tee evidence/n156-icompare-wasm.log
+      - name: Independent QEMU oracle for scalar FNMUL
+        run: |
+          set -euo pipefail
+          APKC_N156_FNMUL_ASM="$RUNNER_TEMP/n156-fnmul.S" go -C apkc test -count=1 -run '^TestN156FNMUL$' ./nativearm64
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-fnmul" "$RUNNER_TEMP/n156-fnmul.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-fnmul" > evidence/qemu-n156-fnmul.bin
+          test "$(wc -c < evidence/qemu-n156-fnmul.bin)" = 2048
+          APKC_N156_FNMUL_ORACLE="$PWD/evidence/qemu-n156-fnmul.bin" go -C apkc test -count=1 -v -run '^TestN156FNMUL$' ./nativearm64 | tee evidence/n156-fnmul-native.log
+          APKC_N156_FNMUL_ORACLE="$PWD/evidence/qemu-n156-fnmul.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156FNMUL$' ./nativearm64 | tee evidence/n156-fnmul-wasm.log
+      - name: Independent QEMU oracle for ADC ADCS SBC SBCS and NZCV
+        run: |
+          set -euo pipefail
+          APKC_N156_CARRY_ASM="$RUNNER_TEMP/n156-carry.S" go -C apkc test -count=1 -run '^TestN156CarryArithmetic$' ./nativearm64
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-carry" "$RUNNER_TEMP/n156-carry.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-carry" > evidence/qemu-n156-carry.bin
+          test "$(wc -c < evidence/qemu-n156-carry.bin)" = 18432
+          APKC_N156_CARRY_ORACLE="$PWD/evidence/qemu-n156-carry.bin" go -C apkc test -count=1 -v -run '^TestN156CarryArithmetic$' ./nativearm64 | tee evidence/n156-carry-native.log
+          APKC_N156_CARRY_ORACLE="$PWD/evidence/qemu-n156-carry.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156CarryArithmetic$' ./nativearm64 | tee evidence/n156-carry-wasm.log
+      - name: Diagnostic real service linkage (does not assert service functions)
+        run: |
+          set -o pipefail
+          cd apkc
+          export APKC_ANDROID_BIONIC_LIBC_FIXTURE="$RUNNER_TEMP/api26/extracted/lib64/libc.so"
+          go test -count=1 -v -run '^(TestN7.*|TestN8.*|TestN9.*|TestN10.*|TestN11.*|TestN12.*|TestN13.*|TestN14.*|TestN3ProfileFromSystemImage)$' ./nativearm64 | tee ../evidence/real-services.log
+      - name: Original Godot APK with full profile and D20
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          git -C emulator-native-n2 fetch --depth=1 origin c49a99e08766376a3670bec0cbc231a8d8e80cbe
+          git -C emulator-native-n2 fetch --depth=1 origin 173eea23c1f8fcd63cb7e4c029493189b108fe02
+          git -C emulator-native-n2 diff --no-ext-diff c49a99e08766376a3670bec0cbc231a8d8e80cbe 173eea23c1f8fcd63cb7e4c029493189b108fe02 -- preview.go previewvirtualfs.go > evidence/native-bridge.patch
+          test -s evidence/native-bridge.patch
+          git -C emulator-d16 apply --check "$PWD/evidence/native-bridge.patch"
+          git -C emulator-d16 apply "$PWD/evidence/native-bridge.patch"
+          git -C emulator-native-n2 show 173eea23c1f8fcd63cb7e4c029493189b108fe02:preview.go > "$RUNNER_TEMP/preview-native-before.go"
+          python3 -c 'import pathlib,sys; old=pathlib.Path(sys.argv[1]).read_bytes().rstrip(); new=pathlib.Path(sys.argv[2]).read_bytes(); assert new.startswith(old+b"\n\n// InvokeJNIClassLoaderMethod bridges"); extra=new[len(old):]; dst=pathlib.Path(sys.argv[3]); assert b"func (m *maquinaDalvik) InvokeJNIClassLoaderMethod" not in dst.read_bytes(); dst.write_bytes(dst.read_bytes().rstrip()+extra)' "$RUNNER_TEMP/preview-native-before.go" "emulator-native-n2/preview.go" "emulator-d16/preview.go"
+          grep -q aplicaColoresVistaD17 emulator-d16/preview.go
+          grep -q 'func (f filesystemVirtualDalvik) Readlink' emulator-d16/previewvirtualfs.go
+          git -C emulator-d16 hash-object preview.go previewvirtualfs.go | tee evidence/merged-bridge.sha
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n10-companion-test.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n10-companion-test.patch"
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n11-companion-string.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n11-companion-string.patch"
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n11-companion-cwd.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n11-companion-cwd.patch"
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n11-companion-callback.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n11-companion-callback.patch"
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n12-companion-surface.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n12-companion-surface.patch"
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n12-companion-xml-surface.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n12-companion-xml-surface.patch"
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n13-companion-locale.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n13-companion-locale.patch"
+          git -C emulator-d16 apply --check "$PWD/tools/nativeprofile/n13-companion-window.patch"
+          git -C emulator-d16 apply "$PWD/tools/nativeprofile/n13-companion-window.patch"
+          python3 tools/nativeprofile/n14-companion-egl.py emulator-d16
+          python3 tools/nativeprofile/n15-companion-layout.py emulator-d16
+          python3 tools/nativeprofile/n153-companion-traversal.py emulator-d16
+          git -C emulator-native-n2 fetch --depth=1 origin 971ddb3d9e91ee1435c592462d811ed9f21d6cd8
+          git -C emulator-native-n2 show 971ddb3d9e91ee1435c592462d811ed9f21d6cd8:previewinterprete.go > "$RUNNER_TEMP/d217-preview.go"
+          python3 tools/nativeprofile/n155-companion-d217.py emulator-d16 "$RUNNER_TEMP/d217-preview.go"
+          python3 tools/nativeprofile/n156-companion-trace.py emulator-d16
+          python3 tools/nativeprofile/n156b-companion-subsequence.py emulator-d16
+          python3 tools/nativeprofile/n156c-companion-class-name.py emulator-d16
+          python3 tools/nativeprofile/n156d-companion-reflection.py emulator-d16
+          python3 tools/nativeprofile/n156e-companion-fields.py emulator-d16
+          python3 tools/nativeprofile/n156f-companion-array-origin.py emulator-d16
+          python3 tools/nativeprofile/n156h-companion-java-reflection.py emulator-d16
+          python3 tools/nativeprofile/n156ah-companion-frame-observer.py emulator-d16
+          gofmt -w emulator-d16/preview.go emulator-d16/preview_native_test.go
+          gofmt -w emulator-d16/previewinterprete.go
+          sh tools/materializar-emulador.sh . emulator-d16
+          curl -fsSL --retry 3 --max-time 180 https://f-droid.org/repo/com.yepgoryo.EggReturnsHome_1.apk -o "$RUNNER_TEMP/godot.apk"
+          echo "74220e46faec9517e49d4472720577904ed80152d6d757d83bfd66a8ed4801b9  $RUNNER_TEMP/godot.apk" | sha256sum -c -
+          APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^TestN8OriginalGodotNativeLoad$' ./nativearm64 | tee evidence/godot-native-gate.log
+          APKC_N8_GODOT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^(TestN8DEXClassLoaderBridge|TestN9JNIInternalClassNames|TestN9APKAssetProvider|TestN9OriginalGodotAssets|TestN15RenderTreeMeasurement|TestN153CanonicalLayoutAndRoot|TestN155D217ViewAndQueue|TestN156BStringSubSequence|TestN156CJNIClassName|TestN156DJNIReflectionMetadata|TestN156EJNIFieldMetadata|TestN156FArrayLengthNullSemantics|TestN156HJavaDeclaredMethods)$' . | tee evidence/classbridge.log
+          go -C apkc build -o "$RUNNER_TEMP/apkc" .
+      - name: Independent QEMU oracle for original Godot approximate pair routine
+        run: |
+          set -euo pipefail
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_APPROX_ASM="$RUNNER_TEMP/n156-original-approx.S" go -C apkc test -count=1 -v -run '^TestN156OriginalApproxPair$' ./nativearm64 | tee evidence/n156-original-approx-generate.log
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-original-approx" "$RUNNER_TEMP/n156-original-approx.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-original-approx" > evidence/qemu-n156-original-approx.bin
+          test "$(wc -c < evidence/qemu-n156-original-approx.bin)" = 14
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_APPROX_ORACLE="$PWD/evidence/qemu-n156-original-approx.bin" go -C apkc test -count=1 -v -run '^TestN156OriginalApproxPair$' ./nativearm64 | tee evidence/n156-original-approx-native.log
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_APPROX_ORACLE="$PWD/evidence/qemu-n156-original-approx.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156OriginalApproxPair$' ./nativearm64 | tee evidence/n156-original-approx-wasm.log
+      - name: Independent QEMU oracle for original Godot scale and round blocks
+        run: |
+          set -euo pipefail
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_SCALE_ASM="$RUNNER_TEMP/n156-original-scale.S" go -C apkc test -count=1 -v -run '^TestN156OriginalScaleRound$' ./nativearm64 | tee evidence/n156-original-scale-generate.log
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-original-scale" "$RUNNER_TEMP/n156-original-scale.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-original-scale" > evidence/qemu-n156-original-scale.bin
+          test "$(wc -c < evidence/qemu-n156-original-scale.bin)" = 448
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_SCALE_ORACLE="$PWD/evidence/qemu-n156-original-scale.bin" go -C apkc test -count=1 -v -run '^TestN156OriginalScaleRound$' ./nativearm64 | tee evidence/n156-original-scale-native.log
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_SCALE_ORACLE="$PWD/evidence/qemu-n156-original-scale.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156OriginalScaleRound$' ./nativearm64 | tee evidence/n156-original-scale-wasm.log
+      - name: Independent QEMU oracle for original Godot worker compare-select block
+        run: |
+          set -euo pipefail
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_SELECT_ASM="$RUNNER_TEMP/n156-original-select.S" go -C apkc test -count=1 -v -run '^TestN156OriginalCompareSelect$' ./nativearm64 | tee evidence/n156-original-select-generate.log
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-original-select" "$RUNNER_TEMP/n156-original-select.S"
+          qemu-aarch64 "$RUNNER_TEMP/n156-original-select" > evidence/qemu-n156-original-select.bin
+          test "$(wc -c < evidence/qemu-n156-original-select.bin)" = 384
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_SELECT_ORACLE="$PWD/evidence/qemu-n156-original-select.bin" go -C apkc test -count=1 -v -run '^TestN156OriginalCompareSelect$' ./nativearm64 | tee evidence/n156-original-select-native.log
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ORIGINAL_SELECT_ORACLE="$PWD/evidence/qemu-n156-original-select.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156OriginalCompareSelect$' ./nativearm64 | tee evidence/n156-original-select-wasm.log
+      - name: Original Godot carry arithmetic and FNMUL conditional compare against QEMU
+        run: |
+          set -euo pipefail
+          export APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk"
+          for spec in 'WIDE TestN156OriginalWideArithmetic 3072' 'FNMUL TestN156OriginalNegativeMultiplyCompare 288'; do
+            read -r tag test size <<< "$spec"
+            prefix="APKC_N156_ORIGINAL_${tag}"
+            base="$RUNNER_TEMP/n156-original-${tag,,}"
+            env "${prefix}_ASM=$base.S" go -C apkc test -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-original-${tag,,}-generate.log"
+            clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$base" "$base.S"
+            oracle="$PWD/evidence/qemu-n156-original-${tag,,}.bin"
+            qemu-aarch64 "$base" > "$oracle"
+            test "$(wc -c < "$oracle")" = "$size"
+            env "${prefix}_ORACLE=$oracle" go -C apkc test -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-original-${tag,,}-native.log"
+            env "${prefix}_ORACLE=$oracle" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-original-${tag,,}-wasm.log"
+          done
+      - name: Independent QEMU oracle for NZCV and original FreeType block
+        run: |
+          set -euo pipefail
+          export APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk"
+          for spec in 'NZCV TestN156NZCV 2048' 'ORIGINAL_NZCV TestN156OriginalNZCV 3840'; do
+            read -r tag test size <<< "$spec"
+            prefix="APKC_N156_${tag}"
+            base="$RUNNER_TEMP/n156-${tag,,}"
+            env "${prefix}_ASM=$base.S" go -C apkc test -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-${tag,,}-generate.log"
+            clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$base" "$base.S"
+            oracle="$PWD/evidence/qemu-n156-${tag,,}.bin"
+            qemu-aarch64 "$base" > "$oracle"
+            test "$(wc -c < "$oracle")" = "$size"
+            env "${prefix}_ORACLE=$oracle" go -C apkc test -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-${tag,,}-native.log"
+            env "${prefix}_ORACLE=$oracle" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-${tag,,}-wasm.log"
+          done
+      - name: Independent QEMU oracle for pairwise widening, popcount and FP resize
+        run: |
+          set -euo pipefail
+          export APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk"
+          for spec in 'PAIRWISE_LONG TestN156PairwiseLong 18432' 'ORIGINAL_POPCOUNT TestN156OriginalPopcount 2816' 'FP_RESIZE TestN156FPResize 12288' 'ORIGINAL_FP_RESIZE TestN156OriginalFPResize 512'; do
+            read -r tag test size <<< "$spec"
+            prefix="APKC_N156_${tag}"
+            base="$RUNNER_TEMP/n156-${tag,,}"
+            env "${prefix}_ASM=$base.S" go -C apkc test -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-${tag,,}-generate.log"
+            clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$base" "$base.S"
+            oracle="$PWD/evidence/qemu-n156-${tag,,}.bin"
+            qemu-aarch64 "$base" > "$oracle"
+            test "$(wc -c < "$oracle")" = "$size"
+            env "${prefix}_ORACLE=$oracle" go -C apkc test -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-${tag,,}-native.log"
+            env "${prefix}_ORACLE=$oracle" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-${tag,,}-wasm.log"
+          done
+      - name: Independent QEMU oracles for SIMD arithmetic and original WebP predictors
+        run: |
+          set -euo pipefail
+          export APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk"
+          for spec in 'MUL_HIGH TestN156SaturatingMulHigh 60480' 'ORIGINAL_MUL_HIGH TestN156OriginalMulHigh 1024' 'HALVING TestN156Halving 139968' 'ORIGINAL_HALVING TestN156OriginalHalving 1024' 'ABSDIFF TestN156AbsDiff 93312' 'SAT_NARROW TestN156SaturatingNarrow 18144' 'ORIGINAL_WEBP_PREDICTORS TestN156OriginalWebPPredictors 4608' 'BITFIELD TestN156Bitfield 122880' 'RBIT TestN156VectorRbit 24576' 'ORIGINAL_RBIT TestN156OriginalRbitLoop 6144' 'LDPSW TestN156LDPSW 42336' 'SHIFT_NARROW TestN156ShiftNarrow 473088' 'ORIGINAL_SHIFT_NARROW TestN156OriginalShiftNarrow 6144' 'MODIFIED_IMM TestN156ModifiedImmediate 258048' 'ORIGINAL_MODIFIED_IMM TestN156OriginalModifiedImmediate 1024' 'ROUND_SHIFT TestN156RoundingShift 307200' 'VECTOR_MINMAX TestN156VectorFPMinMax 202752' 'ORIGINAL_VECTOR_LAYOUT TestN156OriginalVectorLayout 38912'; do
+            read -r tag test size <<< "$spec"
+            prefix="APKC_N156_${tag}"
+            base="$RUNNER_TEMP/n156-${tag,,}"
+            env "${prefix}_ASM=$base.S" go -C apkc test -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-${tag,,}-generate.log"
+            clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$base" "$base.S"
+            oracle="$PWD/evidence/qemu-n156-${tag,,}.bin"
+            qemu-aarch64 "$base" > "$oracle"
+            test "$(wc -c < "$oracle")" = "$size"
+            env "${prefix}_ORACLE=$oracle" go -C apkc test -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-${tag,,}-native.log"
+            env "${prefix}_ORACLE=$oracle" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run "^$test$" ./nativearm64 | tee "evidence/n156-${tag,,}-wasm.log"
+          done
+      - name: Original Godot index and neighbour table regression
+        run: |
+          set -euo pipefail
+          export APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk"
+          go -C apkc test -count=1 -v -run '^TestN156(OriginalIndex(Tables|Neighbours)Local|OriginalRoundingShift|OriginalVectorFPMinMax)$' ./nativearm64 | tee evidence/n156-index-tables-native.log
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156(OriginalIndex(Tables|Neighbours)Local|OriginalRoundingShift|OriginalVectorFPMinMax)$' ./nativearm64 | tee evidence/n156-index-tables-wasm.log
+      - name: Original APK with actual EGL backend (Mesa diagnostic)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1 libegl-mesa0 libgl1-mesa-dri
+          mkdir -p evidence/egl
+          go -C apkc build -tags apkc_egl_lab -o "$RUNNER_TEMP/apkc-egl" .
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc build -o "$RUNNER_TEMP/apkc-egl.wasm" .
+          sha256sum "$RUNNER_TEMP/apkc-egl" "$RUNNER_TEMP/apkc-egl.wasm" > evidence/egl/build.sha256
+          set +e
+          LIBGL_ALWAYS_SOFTWARE=1 APKC_NATIVE_EGL_BRIDGE=1 APKC_NATIVE_AUDIO_UNAVAILABLE=1 APKC_JNI_DIAGNOSTICS=1 APKC_JNI_INSTRUCTION_BUDGET=800000000 APKC_NATIVE_HEAP_MIB=192 /usr/bin/time -v -o evidence/egl/godot.time timeout 600 "$RUNNER_TEMP/apkc-egl" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/egl/godot.json 2> evidence/egl/godot.stderr
+          rc=$?
+          set -e
+          echo "$rc" > evidence/egl/godot.exit
+          grep -E 'EGL14-DIAG|EGL14-HOLDER|EGL15-|JNI-TRACE|JNI-FAIL|JNI-HEAP|JNI-ASSET|SURFACE-DIAG' evidence/egl/godot.stderr | tee evidence/egl/godot-trace.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: n153-early-egl
+          path: |
+            evidence/egl/
+            evidence/classbridge.log
+            emulator-d16/preview.go
+            emulator-d16/previewinterprete.go
+          if-no-files-found: warn
+      - name: Original Godot APK in Chromium — actual framebuffer gate
+        continue-on-error: true
+        # BH was still making progress at the 15-minute wall-clock limit.
+        # Keep the guest instruction and memory limits unchanged.
+        timeout-minutes: 26
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/chromium "$RUNNER_TEMP/godot-browser"
+          # This one diagnostic uses a landscape display matching the original
+          # APK manifest. Keep the earlier Mesa baseline and other D20 tests intact.
+          cp apkc/preview.go "$RUNNER_TEMP/n156bf-preview.go"
+          cp apkc/previewinterprete.go "$RUNNER_TEMP/n156bf-previewinterprete.go"
+          trap 'cat "$RUNNER_TEMP/n156bf-preview.go" > apkc/preview.go; cat "$RUNNER_TEMP/n156bf-previewinterprete.go" > apkc/previewinterprete.go; rm -f apkc/preview_n14_browser_test.go' EXIT
+          python3 tools/nativeprofile/n156bf-landscape-lab.py apkc
+          python3 -m unittest discover -s tools/nativeprofile -p 'test_frame_history.py' -v 2>&1 | tee evidence/chromium/frame-history-test.log
+          sha256sum apkc/preview.go apkc/previewinterprete.go > evidence/chromium/landscape-companion.sha256
+          cp tools/nativeprofile/n14-browser-godot_test.go.in apkc/preview_n14_browser_test.go
+          gofmt -w apkc/preview_n14_browser_test.go
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -c -o "$RUNNER_TEMP/godot-browser/apkc.test.wasm" .
+          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" "$RUNNER_TEMP/godot-browser/"
+          cp "$RUNNER_TEMP/godot.apk" "$RUNNER_TEMP/godot-browser/"
+          cp "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot-browser/profile.zip"
+          python3 -m pip install playwright
+          python3 -m playwright install --with-deps chromium
+          python3 tools/nativeprofile/n14-browser-godot.py "$RUNNER_TEMP/godot-browser" evidence/chromium
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: n153-early-chromium
+          path: evidence/chromium/
+          if-no-files-found: warn
+      - name: Independent libwebp oracle for all original main menu textures
+        run: |
+          set -euo pipefail
+          python3 -m pip install pillow
+          python3 tools/nativeprofile/n156-webp-oracle.py "$RUNNER_TEMP/godot.apk" "$PWD/evidence/n156-webp-menu-oracle.json" | tee evidence/n156-webp-menu-oracle.log
+          export APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_WEBP_MENU_ORACLE="$PWD/evidence/n156-webp-menu-oracle.json"
+          go -C apkc test -count=1 -v -run '^TestN156OriginalWebPMenu$' ./nativearm64 | tee evidence/n156-webp-menu-go.log
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156OriginalWebPMenu$' ./nativearm64 | tee evidence/n156-webp-menu-wasm.log
+      - name: Independent QEMU oracle for widening multiply
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-widen-oracle" apkc/nativearm64/testdata/n156-widen-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n156-widen-oracle" > evidence/qemu-n156-widen.bin
+          test "$(wc -c < evidence/qemu-n156-widen.bin)" = 640
+          sha256sum evidence/qemu-n156-widen.bin | tee evidence/qemu-n156-widen.sha256
+          APKC_N156_WIDEN_ORACLE="$PWD/evidence/qemu-n156-widen.bin" go -C apkc test -count=1 -v -run '^TestN156SIMDWiden' ./nativearm64 | tee evidence/n156-widen-compare.log
+          APKC_N156_WIDEN_ORACLE="$PWD/evidence/qemu-n156-widen.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156SIMDWiden' ./nativearm64 | tee evidence/n156-widen-wasm-compare.log
+      - name: Independent QEMU oracle for vector NOT
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-not-oracle" apkc/nativearm64/testdata/n156-not-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n156-not-oracle" > evidence/qemu-n156-not.bin
+          test "$(wc -c < evidence/qemu-n156-not.bin)" = 64
+          APKC_N156_NOT_ORACLE="$PWD/evidence/qemu-n156-not.bin" go -C apkc test -count=1 -v -run '^TestN156SIMDNot$' ./nativearm64 | tee evidence/n156-not-compare.log
+          APKC_N156_NOT_ORACLE="$PWD/evidence/qemu-n156-not.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156SIMDNot$' ./nativearm64 | tee evidence/n156-not-wasm-compare.log
+      - name: Independent QEMU oracle for shift accumulate and original tables
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-shiftacc-oracle" apkc/nativearm64/testdata/n156-shiftacc-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n156-shiftacc-oracle" > evidence/qemu-n156-shiftacc.bin
+          test "$(wc -c < evidence/qemu-n156-shiftacc.bin)" = 560
+          APKC_N156_SHIFTACC_ORACLE="$PWD/evidence/qemu-n156-shiftacc.bin" go -C apkc test -count=1 -v -run '^TestN156SIMDShiftAccumulate' ./nativearm64 | tee evidence/n156-shiftacc-compare.log
+          APKC_N156_SHIFTACC_ORACLE="$PWD/evidence/qemu-n156-shiftacc.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156SIMDShiftAccumulate' ./nativearm64 | tee evidence/n156-shiftacc-wasm-compare.log
+          python3 tools/nativeprofile/n156-tables-oracle.py "$RUNNER_TEMP/godot.apk" "$RUNNER_TEMP/n156-tables" | tee evidence/n156-tables-oracle.log
+          cp "$RUNNER_TEMP/n156-tables/"{partition-oracle.bin,weight-oracle.bin} evidence/
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_PARTITION_ORACLE="$PWD/evidence/partition-oracle.bin" APKC_N156_WEIGHT_ORACLE="$PWD/evidence/weight-oracle.bin" go -C apkc test -count=1 -v -run '^TestN156Original(PartitionTables|WeightTable)$' ./nativearm64 | tee evidence/n156-tables-compare.log
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_PARTITION_ORACLE="$PWD/evidence/partition-oracle.bin" APKC_N156_WEIGHT_ORACLE="$PWD/evidence/weight-oracle.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156Original(PartitionTables|WeightTable)$' ./nativearm64 | tee evidence/n156-tables-wasm-compare.log
+      - name: Independent QEMU oracle for conditional floating-point comparisons
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-fccmp-oracle" apkc/nativearm64/testdata/n156-fccmp-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n156-fccmp-oracle" > evidence/qemu-n156-fccmp.bin
+          test "$(wc -c < evidence/qemu-n156-fccmp.bin)" = 296
+          APKC_N156_FCCMP_ORACLE="$PWD/evidence/qemu-n156-fccmp.bin" go -C apkc test -count=1 -v -run '^TestN156FCCMP$' ./nativearm64 | tee evidence/n156-fccmp-compare.log
+          APKC_N156_FCCMP_ORACLE="$PWD/evidence/qemu-n156-fccmp.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156FCCMP$' ./nativearm64 | tee evidence/n156-fccmp-wasm-compare.log
+      - name: Independent QEMU oracle for scalar FP minimum and maximum
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-minmax-oracle" apkc/nativearm64/testdata/n156-minmax-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n156-minmax-oracle" > evidence/qemu-n156-minmax.bin
+          test "$(wc -c < evidence/qemu-n156-minmax.bin)" = 1792
+          APKC_N156_MINMAX_ORACLE="$PWD/evidence/qemu-n156-minmax.bin" go -C apkc test -count=1 -v -run '^TestN156ScalarFPMinMax$' ./nativearm64 | tee evidence/n156-minmax-compare.log
+          APKC_N156_MINMAX_ORACLE="$PWD/evidence/qemu-n156-minmax.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156ScalarFPMinMax$' ./nativearm64 | tee evidence/n156-minmax-wasm-compare.log
+      - name: Independent QEMU oracle for scalar SIMD conversions
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-scalar-convert-oracle" apkc/nativearm64/testdata/n156-scalar-convert-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n156-scalar-convert-oracle" > evidence/qemu-n156-scalar-convert.bin
+          test "$(wc -c < evidence/qemu-n156-scalar-convert.bin)" = 5760
+          APKC_N156_SCALAR_CONVERT_ORACLE="$PWD/evidence/qemu-n156-scalar-convert.bin" go -C apkc test -count=1 -v -run '^TestN156ScalarSIMDConvert$' ./nativearm64 | tee evidence/n156-scalar-convert-compare.log
+          APKC_N156_SCALAR_CONVERT_ORACLE="$PWD/evidence/qemu-n156-scalar-convert.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156ScalarSIMDConvert$' ./nativearm64 | tee evidence/n156-scalar-convert-wasm-compare.log
+      - name: Independent QEMU oracle for full SIMD load and store structures
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-structure-oracle" apkc/nativearm64/testdata/n156-structure-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n156-structure-oracle" > evidence/qemu-n156-structure.bin
+          test "$(wc -c < evidence/qemu-n156-structure.bin)" = 22968
+          APKC_N156_STRUCT_ORACLE="$PWD/evidence/qemu-n156-structure.bin" go -C apkc test -count=1 -v -run '^TestN156SIMD(MultipleStructures|StructureMemoryProtection)$' ./nativearm64 | tee evidence/n156-structure-compare.log
+          APKC_N156_STRUCT_ORACLE="$PWD/evidence/qemu-n156-structure.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156SIMD(MultipleStructures|StructureMemoryProtection)$' ./nativearm64 | tee evidence/n156-structure-wasm-compare.log
+      - name: Independent QEMU oracle for vector FRINT
+        run: |
+          set -euo pipefail
+          clang --target=aarch64-linux-gnu -fuse-ld=lld -nostdlib -static -Wl,-e,_start -o "$RUNNER_TEMP/n156-frint-oracle" apkc/nativearm64/testdata/n156-frint-oracle.S
+          qemu-aarch64 "$RUNNER_TEMP/n156-frint-oracle" > evidence/qemu-n156-frint.bin
+          test "$(wc -c < evidence/qemu-n156-frint.bin)" = 2880
+          APKC_N156_FRINT_ORACLE="$PWD/evidence/qemu-n156-frint.bin" go -C apkc test -count=1 -v -run '^TestN156VectorFRINT$' ./nativearm64 | tee evidence/n156-frint-compare.log
+          APKC_N156_FRINT_ORACLE="$PWD/evidence/qemu-n156-frint.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestN156VectorFRINT$' ./nativearm64 | tee evidence/n156-frint-wasm-compare.log
+      - name: Compare original ARM64 ZSTD resource decompression with host zstd
+        run: |
+          set -euo pipefail
+          command -v zstd >/dev/null || sudo apt-get install -y -qq zstd
+          python3 tools/nativeprofile/n156-zstd-oracle.py "$RUNNER_TEMP/godot.apk" "$RUNNER_TEMP/n156-zstd-oracle.bin" | tee evidence/n156-zstd-oracle.log
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ZSTD_ORACLE="$RUNNER_TEMP/n156-zstd-oracle.bin" go -C apkc test -count=1 -v -run '^(TestN156SIMDXTN|TestN156OriginalZstdResources)$' ./nativearm64 | tee evidence/n156-zstd-native.log
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_ZSTD_ORACLE="$RUNNER_TEMP/n156-zstd-oracle.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestN156SIMDXTN|TestN156OriginalZstdResources)$' ./nativearm64 | tee evidence/n156-zstd-wasm.log
+      - name: Compare isolated original Godot quantization with QEMU
+        run: |
+          set -euo pipefail
+          python3 tools/nativeprofile/n156-quant-oracle.py "$RUNNER_TEMP/godot.apk" "$RUNNER_TEMP/n156-quant" | tee evidence/n156-quant-oracle.log
+          cp "$RUNNER_TEMP/n156-quant/quant-oracle.bin" evidence/n156-quant-oracle.bin
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_QUANT_ORACLE="$PWD/evidence/n156-quant-oracle.bin" go -C apkc test -count=1 -v -run '^TestN156OriginalQuantization$' ./nativearm64 | tee evidence/n156-quant-compare.log
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" go -C apkc test -count=1 -v -run '^TestN156OriginalGraphicsInventory$' ./nativearm64 | tee evidence/n156-graphics-inventory.log
+          APKC_N156_QUANT_APK="$RUNNER_TEMP/godot.apk" APKC_N156_QUANT_ORACLE="$PWD/evidence/n156-quant-oracle.bin" GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestN156OriginalQuantization|TestN156OriginalGraphicsInventory)$' ./nativearm64 | tee evidence/n156-quant-wasm-compare.log
+      - name: Normal Godot APK (non-EGL baseline)
+        run: |
+          set -euo pipefail
+          set +e
+          APKC_JNI_DIAGNOSTICS=1 APKC_JNI_INSTRUCTION_BUDGET=300000000 /usr/bin/time -v -o evidence/godot.time timeout 600 "$RUNNER_TEMP/apkc" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/godot.json 2> evidence/godot.stderr
+          rc=$?
+          set -e
+          echo "$rc" > evidence/godot.exit
+          python3 -c 'import json; d=json.load(open("evidence/godot.json")); e=d.get("ejecucion",{}); print("GODOT STEPS",e.get("pasos"),"NATIVE",e.get("intentosNativos"),"ERROR",e.get("error"))' | tee evidence/godot-summary.log
+          python3 -c 'import json; e=json.load(open("evidence/godot.json"))["ejecucion"]; assert any(x.get("biblioteca")=="libgodot_android.so" and x.get("estado")=="cargada" for x in e.get("intentosNativos",[])), "Godot native load regression"'
+          python3 -c 'import pathlib,re; lines=pathlib.Path("evidence/godot.stderr").read_text().splitlines(); traces=[x for x in lines if x.startswith("JNI-TRACE ")]; print(*traces,sep="\n"); print(*[x for x in lines if x.startswith(("JNI-FAIL ","SURFACE-DIAG "))],sep="\n"); assert any(re.search(r"GodotLib\.initialize\(.*\)Z returned steps=[0-9]+ boolean=true$",x) for x in traces), "Godot initialize regression"' | tee evidence/godot-jni-calls.log
+          python3 -c 'import pathlib,re; s=pathlib.Path("evidence/godot.stderr").read_text(); assert re.search(r"JNI-THREADS created=[1-9][0-9]* executed=[1-9][0-9]*",s), "No Godot guest thread executed"; print(*[l for l in s.splitlines() if l.startswith("JNI-THREADS")],sep="\n")' | tee evidence/godot-threads.log
+          python3 -c 'import pathlib,re,json; s=pathlib.Path("evidence/godot.stderr").read_text(); m=re.search(r"^JNI-TRACE .*GodotLib\.setup\(.*\)Z (returned|failed|exception) steps=([0-9]+)(?: boolean=(true|false))?$",s,re.M); assert m, "Godot setup trace missing"; e=json.load(open("evidence/godot.json"))["ejecucion"]; err=str(e.get("error","")); assert "worker syscall 167 not implemented" not in err and "unsupported AArch64 instruction FCSEL" not in err and "JNI string function expected java/lang/String, got java/lang/String" not in err and "unimplemented guest import "+chr(34)+"chdir"+chr(34) not in err and "el registro guarda *nativearm64.GuestString y se esperaba un long" not in err and "unsupported AArch64 instruction CNT" not in err and "unsupported AArch64 instruction UADDLV" not in err and "unterminated guest string at 0x13c0183b within 3 bytes" not in err, "Previously reached barrier regressed"; assert m[1]=="returned" and m[3]=="true", "Godot setup must return true"; assert "android.view.SurfaceHolder.addCallback sobre un objeto nulo" not in err, "SurfaceHolder regression"; print("SETUP STATUS",m[1],"STEPS",m[2],"BOOLEAN",m[3])' | tee evidence/godot-setup-progress.log
+      - name: Original Godot APK, explicit unavailable audio resource (diagnostic only)
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/no-audio
+          set +e
+          APKC_NATIVE_AUDIO_UNAVAILABLE=1 APKC_JNI_DIAGNOSTICS=1 APKC_JNI_INSTRUCTION_BUDGET=300000000 /usr/bin/time -v -o evidence/no-audio/godot.time timeout 240 "$RUNNER_TEMP/apkc" preview --perfil-sistema "$APKC_N3_REAL_PROFILE" "$RUNNER_TEMP/godot.apk" > evidence/no-audio/godot.json 2> evidence/no-audio/godot.stderr
+          rc=$?
+          set -e
+          echo "$rc" > evidence/no-audio/godot.exit
+          grep -E 'JNI-TRACE|JNI-FAIL|SURFACE-DIAG|OpenSL ES slCreateEngine|JNI-THREADS' evidence/no-audio/godot.stderr | tee evidence/no-audio/godot-trace.log || true
+          python3 -c 'import json,pathlib; p=pathlib.Path("evidence/no-audio/godot.json"); print("NO-AUDIO RESULT", json.loads(p.read_text()).get("ejecucion",{}).get("error")) if p.stat().st_size else print("NO-AUDIO no completed result")'
+      - name: Preserve exact N14 source delta
+        if: always()
+        run: |
+          mkdir -p evidence/source
+          git rev-parse HEAD > evidence/source/commit.txt
+          git cat-file -e 7274f15c07e31b1cbc2c6570f7751b2e7d11ab45^{commit} || git fetch --depth=1 origin 7274f15c07e31b1cbc2c6570f7751b2e7d11ab45
+          git diff 7274f15c07e31b1cbc2c6570f7751b2e7d11ab45 HEAD -- apkc/nativearm64 tools/nativeprofile .github/workflows/native-n1.yml > evidence/source/N14.patch
+          if [ -f emulator-d16/previewinterprete.go ]; then cp emulator-d16/previewinterprete.go evidence/source/previewinterprete.go; fi
+          (cd evidence/source && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-n12-system-image
+          path: evidence/

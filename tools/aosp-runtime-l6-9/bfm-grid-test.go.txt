@@ -1,0 +1,57 @@
+package nativearm64
+
+import (
+    "encoding/binary"
+    "testing"
+)
+
+// Independent bit-by-bit definition of BFM alias semantics.
+// Test every architecturally valid immediate pair for W and X, with diverse operands.
+func TestL610BFMGrid(t *testing.T) {
+    const entry = uint64(0x1000)
+    pairs := [][2]uint64{
+        {0x7599090075990900,0x3409997534099975},
+        {0xffffffffffffffff,0},
+        {0,0xffffffffffffffff},
+        {0x0123456789abcdef,0xfedcba9876543210},
+        {0xaaaaaaaaaaaaaaaa,0x5555555555555555},
+    }
+    total := 0
+    for _, width := range []int{32,64} {
+        for r:=0;r<width;r++ {
+            for s:=0;s<width;s++ {
+                op := uint32(0x33000020) | uint32(r)<<16 | uint32(s)<<10
+                if width==64 {op |= 0x80400000}
+                for _,p := range pairs {
+                    want:=p[0]
+                    if width==32 {want &= 0xffffffff}
+                    if s>=r {
+                        for j:=0;j<=s-r;j++ {
+                            b:=uint64(1)<<uint(j)
+                            want=(want &^ b) | (((p[1]>>uint(r+j))&1)<<uint(j))
+                        }
+                    } else {
+                        lsb:=width-r
+                        for j:=0;j<=s;j++ {
+                            b:=uint64(1)<<uint(lsb+j)
+                            want=(want &^ b) | (((p[1]>>uint(j))&1)<<uint(lsb+j))
+                        }
+                    }
+                    code:=make([]byte,4)
+                    binary.LittleEndian.PutUint32(code,op)
+                    mem:=NewMemory()
+                    if err:=mem.Map(entry,code);err!=nil{t.Fatal(err)}
+                    cpu:=NewCPU(mem)
+                    cpu.PC=entry
+                    cpu.X[0]=p[0]
+                    cpu.X[1]=p[1]
+                    if err:=cpu.step();err!=nil{t.Fatalf("width=%d r=%d s=%d: %v",width,r,s,err)}
+                    if cpu.X[0]!=want{t.Fatalf("width=%d r=%d s=%d op=%#08x rd=%#x rn=%#x got=%#x want=%#x",width,r,s,op,p[0],p[1],cpu.X[0],want)}
+                    total++
+                }
+            }
+        }
+    }
+    if total!=25600{t.Fatal(total)}
+    t.Logf("BFM_GRID_PASS %d",total)
+}

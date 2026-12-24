@@ -1,0 +1,88 @@
+name: AOSP L6.10 actual EGL no-context calls in Go and WASM
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l610-egl-guest.yml','tools/aosp-runtime-l6-9/source-egl-test.go.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l610-browser-profile
+          run-id: 49167781838
+          github-token: ${{ github.token }}
+          path: profile
+      - name: Verify exact reconstructed profile and isolated patch
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence
+          cp profile/integrated.zip profile/isolated-bfxil.patch profile/profile-verification.json evidence/
+          echo "c9cb417f610a2df46a4ecd968924cfa5173a3026a86193ca3eef81327e54b61f  evidence/integrated.zip" | sha256sum -c -
+          echo "d6afe1fa7e09c32fdf684e3ce437fc2de5b1cc7736a6c31f44a5af794c5aad54  evidence/isolated-bfxil.patch" | sha256sum -c -
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 7222d8f895ded9386074815a4aa6d6f915a827ae
+          path: engine
+          persist-credentials: false
+      - name: Run actual mapped EGL exports without graphics bridge
+        run: |
+          set -euxo pipefail
+          E="$PWD/evidence"
+          export APKC_L2_PROFILES="$E"
+          git -C engine rev-parse HEAD > "$E/engine.sha"
+          git -C engine apply --check "$E/isolated-bfxil.patch"
+          git -C engine apply "$E/isolated-bfxil.patch"
+          cp tools/aosp-runtime-l6-9/source-egl-test.go.txt engine/apkc/nativearm64/l610_source_egl_test.go
+          cp tools/aosp-runtime-l6-9/bfxil-test.go.txt engine/apkc/nativearm64/l69_bfxil_test.go
+          cp tools/aosp-runtime-l6-9/bfm-grid-test.go.txt engine/apkc/nativearm64/l610_bfm_grid_test.go
+          set +e
+          (cd engine/apkc; go test -count=1 -v -run '^(TestL610SourceEGL)$' ./nativearm64) > "$E/go.log" 2>&1
+          echo $? > "$E/go.exit"
+          (cd engine/apkc; GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^(TestL610SourceEGL)$' ./nativearm64) > "$E/wasm.log" 2>&1
+          echo $? > "$E/wasm.exit"
+          set -e
+          for mode in go wasm; do
+            test "$(cat "$E/$mode.exit")" != 0
+            grep -q EGL_LOAD_PASS "$E/$mode.log"
+            test "$(grep -c EGL_CALL_PASS "$E/$mode.log")" = 5
+            grep -q 'unimplemented guest import "vsnprintf"' "$E/$mode.log"
+          done
+          python3 - <<'PY'
+          import pathlib
+          p=pathlib.Path('engine/apkc/nativearm64/guest.go')
+          s=p.read_text()
+          old='(guestRealBionicThreadImport(symbol) || symbol == "strerror")'
+          new='(guestRealBionicThreadImport(symbol) || symbol == "strerror" || symbol == "vsnprintf")'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,new))
+          PY
+          gofmt -w engine/apkc/nativearm64/guest.go
+          git -C engine diff -- apkc/nativearm64/guest.go > "$E/isolated-vsnprintf.patch"
+          sha256sum "$E/isolated-vsnprintf.patch" > "$E/isolated-vsnprintf.sha256"
+          set +e
+          (cd engine/apkc; go test -count=1 -v -run '^TestL610SourceEGL$' ./nativearm64) > "$E/patched-go.log" 2>&1
+          echo $? > "$E/patched-go.exit"
+          (cd engine/apkc; GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestL610SourceEGL$' ./nativearm64) > "$E/patched-wasm.log" 2>&1
+          echo $? > "$E/patched-wasm.exit"
+          set -e
+          for mode in go wasm; do
+            cat "$E/patched-$mode.log"
+            test "$(cat "$E/patched-$mode.exit")" = 0
+            grep -q 'SOURCE_EGL_NO_CONTEXT_PASS 6/6' "$E/patched-$mode.log"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l610-source-egl-guest
+          path: evidence/

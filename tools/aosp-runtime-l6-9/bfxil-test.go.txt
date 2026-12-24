@@ -1,0 +1,24 @@
+package nativearm64
+
+import (
+ "encoding/binary"
+ "testing"
+)
+
+func TestL69BFXILDictionaryByte(t *testing.T) {
+ // BFXIL W0,W1,#24,#8: insert high byte of W1 into low byte of W0.
+ // These operands reproduce the SDK dictionary identifier discrepancy;
+ // actual instruction flow in inflate is audited separately.
+ const entry = uint64(0x1000)
+ code := make([]byte,4)
+ binary.LittleEndian.PutUint32(code,0x33187c20)
+ memory:=NewMemory()
+ if err:=memory.Map(entry,code);err!=nil {t.Fatal(err)}
+ cpu:=NewCPU(memory)
+ cpu.PC=entry
+ cpu.X[0]=0x75990900
+ cpu.X[1]=0x34099975
+ if err:=cpu.step();err!=nil {t.Fatal(err)}
+ t.Logf("BFXIL dictionary-byte result=%#x want=%#x",cpu.X[0],uint64(0x75990934))
+ if cpu.X[0]!=0x75990934 {t.Fatalf("BFXIL result %#x; ARM64 expects %#x",cpu.X[0],uint64(0x75990934))}
+}

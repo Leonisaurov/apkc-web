@@ -1,0 +1,566 @@
+name: AOSP L6.29 cross branch GPU composition N15.6bk
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l629-native-bk.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ba7f985ccf9af52ef49dc46a257c2053a553f05f
+          path: engine
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-browser60r
+          run-id: 49188436530
+          github-token: ${{ github.token }}
+          path: profile
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-goldfish-encoders
+          run-id: 49188315330
+          github-token: ${{ github.token }}
+          path: encoders
+      - uses: actions/download-artifact@v4
+        with:
+          name: l615-live-wire
+          run-id: 49195470370
+          github-token: ${{ github.token }}
+          path: live
+      - uses: actions/download-artifact@v4
+        with:
+          name: l614-goldfish-drivers
+          run-id: 49188730960
+          github-token: ${{ github.token }}
+          path: drivers
+      - uses: actions/download-artifact@v4
+        with:
+          name: l615-relocatable-egl-build
+          run-id: 49195699096
+          github-token: ${{ github.token }}
+          path: egl
+      - uses: actions/download-artifact@v4
+        with:
+          name: l620-gralloc-link
+          run-id: 49227652046
+          github-token: ${{ github.token }}
+          path: gralloc
+      - uses: actions/download-artifact@v4
+        with:
+          name: l623-gralloc-hidl
+          run-id: 49231777332
+          github-token: ${{ github.token }}
+          path: implementations
+      - uses: actions/download-artifact@v4
+        with:
+          name: hidl-gen-l67
+          run-id: 48943940368
+          github-token: ${{ github.token }}
+          path: hidl
+      - uses: actions/download-artifact@v4
+        with:
+          name: l627-renderengine-component
+          run-id: 49241577088
+          github-token: ${{ github.token }}
+          path: renderengine
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache: false
+      - name: Build private ARM64 diagnostic DSO with upstream QemuPipeStream and genuine encoder dependency
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence browser
+          T="$RUNNER_TEMP/l615wasm";mkdir -p "$T"
+          git -C engine rev-parse HEAD | tee evidence/engine.sha
+          echo '79e97beb0b0436755ad7275842150347da3ca06dbf025273d5e92fb4fd8c8a8c  profile/integrated.zip' | sha256sum -c -
+          echo '846fe725b42a56e47c66a4ce3b0dfd848f535c52b2702cdce08b9a1c18a55ae7  profile/isolated-adc.patch' | sha256sum -c -
+          git -C engine rev-parse HEAD | tee evidence/native-engine.commit
+          test "$(cat evidence/native-engine.commit)" = ba7f985ccf9af52ef49dc46a257c2053a553f05f
+          # If the exact historic ADC patch has already landed, prove it
+          # through reverse application; otherwise require clean application.
+          if git -C engine apply --reverse --check "$PWD/profile/isolated-adc.patch"; then
+            echo ALREADY_PRESENT > evidence/adc-status.txt
+          else
+            git -C engine apply --check "$PWD/profile/isolated-adc.patch"
+            git -C engine apply "$PWD/profile/isolated-adc.patch"
+            echo APPLIED > evidence/adc-status.txt
+          fi
+          cp profile/isolated-adc.patch evidence/
+          # The pinned interpreter exposes vsnprintf as a deferred import.
+          # Route the actual versioned Bionic symbol to the reconstructed libc
+          # implementation instead; do not format or inject the pipe name in JS.
+          # For open(), route through the existing explicit guest fd abstraction
+          # used by __open_2; only this lab test accepts the qemu_pipe path.
+          python3 - <<'PY'
+          import pathlib
+          p=pathlib.Path('engine/apkc/nativearm64/guest.go');s=p.read_text()
+          a='(guestRealBionicThreadImport(symbol) || symbol == "strerror")'
+          assert s.count(a)==1
+          s=s.replace(a,'(guestRealBionicThreadImport(symbol) || symbol == "strerror" || symbol == "vsnprintf" || symbol == "asprintf")')
+          a='"strdup", "__open_2", "grantpt"'
+          assert s.count(a)==1
+          s=s.replace(a,'"strdup", "open", "access", "fstat", "mmap", "mmap64", "munmap", "dup", "__open_2", "grantpt"')
+          p.write_text(s)
+          # AOSP HALs use gralloc.goldfish.so rather than a lib-prefixed name.
+          # Admit only this exact basename in the private manifest; the
+          # existing public allowlist and checkAccess remain unchanged.
+          p=pathlib.Path('engine/apkc/nativearm64/android_system_profile.go');s=p.read_text()
+          a='name == "ld-android.so")'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,'name == "ld-android.so" || name == "gralloc.goldfish.so")'))
+          PY
+          # Only libui's two exact HIDL discovery imports are redirected.
+          # The mapped target is an independently verified private ARM64
+          # DSO containing source factories, not a Go/C++ API stub.
+          python3 - <<'PY'
+          import pathlib
+          p=pathlib.Path('engine/apkc/nativearm64/guest.go');s=p.read_text()
+          a='func (r *Guest) resolveLibraryImport(current *pendingGuestLibrary, requirement ImportRequirement, pending map[string]*pendingGuestLibrary) (uint64, bool, error) {\n\tsymbol := requirement.Name'
+          b=a+'''
+           if current.name=="libui.so" && r.systemProfile.strict() {
+             target:=""
+             switch symbol {
+             case "_ZN7android8hardware8graphics6mapper4V2_07IMapper10getServiceERKNSt3__112basic_stringIcNS5_11char_traitsIcEENS5_9allocatorIcEEEEb": target="apkc_local_mapper"
+             case "_ZN7android8hardware8graphics9allocator4V2_010IAllocator10getServiceERKNSt3__112basic_stringIcNS5_11char_traitsIcEENS5_9allocatorIcEEEEb": target="apkc_local_allocator"
+             }
+             if target!="" {
+               provider:="libapkcgrallocservice.so"
+               im:=r.loaded[provider]
+               if !r.systemProfile.isPrivate(provider)||im==nil||!r.initDone[provider]||im.ExportedSymbols[target]==0 {
+                 return 0,false,fmt.Errorf("missing verified local graphics provider %s",target)
+               }
+               r.recordGuestDiagnostic("local diagnostic graphics service "+target)
+               return im.ExportedSymbols[target],true,nil
+             }
+           }
+          '''
+          assert s.count(a)==1;s=s.replace(a,b)
+          # Keep the real Bionic mmap/munmap for binder libraries. Only the
+          # source gralloc HAL uses the diagnostic ashmem mapping boundary.
+          a='if requirement.Library != "" && r.systemProfile != nil &&'
+          b='if (current.name=="libbinder.so"||current.name=="libhwbinder.so")&&(symbol=="mmap"||symbol=="mmap64"||symbol=="munmap"){ realBionicImport=true };\n\t'+a
+          assert s.count(a)==1;s=s.replace(a,b)
+          a='case path == "/dev/binder":'
+          assert s.count(a)==1;s=s.replace(a,'case path == "/dev/binder" || path == "/dev/hwbinder":')
+          p.write_text(s)
+          p=pathlib.Path('engine/apkc/nativearm64/guest_binder.go');s=p.read_text()
+          a='r == nil || path != "/dev/binder"'
+          assert s.count(a)==1;p.write_text(s.replace(a,'r == nil || (path != "/dev/binder" && path != "/dev/hwbinder")'))
+          PY
+          gofmt -w engine/apkc/nativearm64/guest.go engine/apkc/nativearm64/guest_binder.go
+          git -C engine diff -- apkc/nativearm64/guest.go apkc/nativearm64/android_system_profile.go apkc/nativearm64/guest_binder.go > evidence/isolated-pipe-imports.patch
+          # Verify the newly discovered interpreter bug before applying the
+          # isolated fix. Do not modify or merge the native agent branch.
+          cp tools/aosp-runtime-l615/simd-scalar-memory-test.go engine/apkc/nativearm64/l622_scalar_memory_test.go
+          cp tools/aosp-runtime-l615/simd-scalar-memory-test.go evidence/
+          set +e
+          (cd engine/apkc;go test ./nativearm64 -run '^TestL622SIMDScalarMemory$' -count=1) > evidence/simd-before.log 2>&1
+          rc=$?
+          set -e
+          test "$rc" != 0
+          grep -q '3c5fe020 load got' evidence/simd-before.log
+          python3 tools/aosp-runtime-l615/patch-simd-scalar-memory.py
+          gofmt -w engine/apkc/nativearm64/cpu.go
+          git -C engine diff -- apkc/nativearm64/cpu.go > evidence/isolated-cpu.patch
+          (cd engine/apkc;go test ./nativearm64 -run '^TestL622SIMDScalarMemory$' -count=1 -v) | tee evidence/simd-after.log
+          unzip -q profile/integrated.zip -d "$T/profile"
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo '59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  '"$T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          for pair in 'device/generic/goldfish-opengl goldfish e877c8a2a0b1e2a092db0d89d7f4620aef561b7f' 'system/core core f6a78079a81a177a3edebc9980829cbf39bf6655' 'bionic bionic f711b078b9656f7dbb52a046a7f992a450e8fa13' 'external/libcxx libcxx d2ee63bf5067ac6deb314d0de69fa63d38796161' 'hardware/libhardware hardware 233947c19821f78d3e1ea193b2cf893b7ebcdf2c' 'frameworks/native native 7d951867416234a6f3228eb9d888009184b1d0b7' 'hardware/interfaces interfaces 92fc53371e9160bcc09eb1af4fe71c4309f5ed91' 'system/libhidl libhidl 9e74e9d823a701c87f2f7376e85463c2fee3a0b6' 'system/libhwbinder libhwbinder 7f83fa4a214e893ca9cfb2baf50ff73bd7d52e64';do
+            read -r uri name pin <<< "$pair"
+            prefix=platform/;if [ "$name" = goldfish ];then prefix=;fi
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/$prefix$uri" "$T/$name"
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+            grep -qx "$pin" "evidence/$name.commit"
+          done
+          python3 - "$T" <<'PY'
+          import pathlib,json,hashlib,sys
+          T=pathlib.Path(sys.argv[1])
+          p=T/'bionic/libc/include/malloc.h';s=p.read_text();a='#error "We should enable alloc_size for clang."'
+          assert s.count(a)==1;p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          f=pathlib.Path('encoders/libGLESv2_enc/libGLESv2_enc.so')
+          r=json.loads(pathlib.Path('encoders/build-result.json').read_text())['libGLESv2_enc']
+          assert hashlib.sha256(f.read_bytes()).hexdigest()==r['sha256'] and r['link']==0
+          (T/'profile/lib'/f.name).write_bytes(f.read_bytes())
+          f=pathlib.Path('encoders/lib_renderControl_enc/lib_renderControl_enc.so')
+          r=json.loads(pathlib.Path('encoders/build-result.json').read_text())['lib_renderControl_enc']
+          assert hashlib.sha256(f.read_bytes()).hexdigest()==r['sha256'] and r['link']==0
+          (T/'profile/lib'/f.name).write_bytes(f.read_bytes())
+          assert (T/'goldfish/system/GLESv2_enc/gl2_enc.cpp').read_bytes()==pathlib.Path('live/gl2_enc.cpp').read_bytes()
+          pin='e877c8a2a0b1e2a092db0d89d7f4620aef561b7f'
+          records={}
+          for root,names in [('encoders',['libGLESv1_enc','libGLESv2_enc','lib_renderControl_enc']),('drivers',['libOpenglSystemCommon','libGLESv1_CM_emulation','libGLESv2_emulation']),('egl',['libEGL_emulation'])]:
+              root=pathlib.Path(root)
+              assert (root/'goldfish.commit').read_text().strip()==pin
+              report=json.loads((root/'build-result.json').read_text())
+              for name in names:
+                  f=root/name/(name+'.so')
+                  h=hashlib.sha256(f.read_bytes()).hexdigest()
+                  assert report[name]['link']==0 and h==report[name]['sha256']
+                  (T/'profile/lib'/f.name).write_bytes(f.read_bytes())
+                  records[f.name]={'sha256':h,'source':pin,'artifact':str(root)}
+          g=pathlib.Path('gralloc/gralloc.goldfish.so')
+          gr=json.loads(pathlib.Path('gralloc/result.json').read_text())
+          h=hashlib.sha256(g.read_bytes()).hexdigest()
+          assert h==gr['sha256']=='9993801ad84a5395cab46e7bcc7f537978d94f4ba5c894dd2e3a5fc6e38a6867' and gr['runtime']=='PASS_LOCAL_MODULE_DESCRIPTOR' and gr['source']==pin
+          (T/'profile/lib'/g.name).write_bytes(g.read_bytes())
+          records[g.name]={'sha256':h,'source':pin,'artifact':'gralloc'}
+          for row in json.loads(pathlib.Path('implementations/result.json').read_text())['modules']:
+              n=row['name'];f=pathlib.Path('implementations')/n/(n+'.so')
+              assert row['source_commit']=='92fc53371e9160bcc09eb1af4fe71c4309f5ed91' and row['link']==0 and hashlib.sha256(f.read_bytes()).hexdigest()==row['sha256']
+              (T/'profile/lib'/f.name).write_bytes(f.read_bytes())
+              records[f.name]={'sha256':row['sha256'],'source':row['source_commit'],'artifact':'implementations'}
+          row=json.loads(pathlib.Path('renderengine/result.json').read_text())
+          f=pathlib.Path('renderengine/libapkc_renderengine.so')
+          h=hashlib.sha256(f.read_bytes()).hexdigest()
+          assert row['strict_link']==0 and row['source_commit']=='7d951867416234a6f3228eb9d888009184b1d0b7' and h==row['sha256']=='1d5d1fe3c007edcf9cd115a1e795c18f84f99b95f836638e05e40271517a8a96'
+          (T/'profile/lib'/f.name).write_bytes(f.read_bytes())
+          records[f.name]={'sha256':h,'source':row['source_commit'],'artifact':'renderengine'}
+          pathlib.Path('evidence/drivers.json').write_text(json.dumps(records,indent=2))
+          pathlib.Path('evidence/egl-loader-diagnostic.patch').write_bytes(pathlib.Path('egl/egl-loader-diagnostic.patch').read_bytes())
+          PY
+          git -C "$T/bionic" diff -- libc/include/malloc.h > evidence/compiler-compat.patch
+          (cd hidl/generated;sha256sum -c ../generated.sha256)
+          cp tools/aosp-runtime-l615/gpu-composition-probe.cpp evidence/probe.cpp
+          git -C "$T/goldfish" grep -n -A35 'rcBindTexture' -- system > evidence/eglimage-encoder-source.txt
+          git -C "$T/goldfish" grep -n -A20 'samplerExternalOES' -- system shared > evidence/external-shader-source.txt
+          test -s evidence/eglimage-encoder-source.txt;test -s evidence/external-shader-source.txt
+          cp tools/aosp-runtime-l615/local-gralloc-service.cpp evidence/local-gralloc-service.cpp
+          R="$T/goldfish";C="$T/core";B="$T/bionic";N="$T/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          flags=(-std=gnu++14 -O1 -fPIC -fno-rtti -fno-exceptions -nostdinc++ -I"$T/libcxx/include" -I"$R/host/include/libOpenglRender" -I"$R/shared/OpenglCodecCommon" -I"$R/system/include" -I"$R/system/OpenglSystemCommon" -I"$R/system/GLESv2_enc" -I"$R/system/renderControl_enc" -I"$C/include" -I"$C/libutils/include" -I"$C/liblog/include" -I"$C/libcutils/include" -I"$B/libc/include" -I"$B/libc/kernel/uapi" -I"$B/libc/kernel/uapi/asm-arm64" -I"$B/libc/kernel/android/uapi" -I"$T/hardware/include" -I"$C/libsystem/include" -I"$T/native/include" -I"$T/native/libs/nativewindow/include" -I"$T/native/libs/nativebase/include" -I"$T/native/libs/arect/include" -I"$T/native/libs/ui/include" -I"$T/native/services/surfaceflinger" -I"$T/native/libs/gui/include" -I"$T/native/libs/gui" -I"$T/native/libs/binder/include" -I"$T/native/libs/math/include" -I"$T/native/libs/gralloc/types/include" -I"$T/native/opengl/include" -I"$T/libhidl/transport/token/1.0/utils/include" -I"$T/interfaces/configstore/utils/include" -I"$C/libsync/include" -I"$PWD/hidl/generated" -I"$T/interfaces/graphics/mapper/2.0/default" -I"$T/interfaces/graphics/allocator/2.0/default" -I"$T/libhidl/base/include" -I"$T/libhidl/transport/include" -I"$T/libhwbinder/include" -I"$C/base/include" -include atomic -include memory -DPLATFORM_SDK_VERSION=26 -DNDEBUG -U__ANDROID_API__ -D__ANDROID_API__=10000)
+          "$N/aarch64-linux-android26-clang++" "${flags[@]}" -shared -nostdlib++ -Wl,--hash-style=sysv,-soname,libapkcgrallocservice.so,--no-undefined -L"$T/profile/lib" -Wl,-rpath-link,"$T/profile/lib" evidence/local-gralloc-service.cpp -l:gralloc.goldfish.so -l:android.hardware.graphics.mapper@2.0-impl.so -l:android.hardware.graphics.allocator@2.0-impl.so -l:android.hardware.graphics.mapper@2.0.so -l:android.hardware.graphics.allocator@2.0.so -l:libhidlbase.so -l:libhidltransport.so -l:libutils.so -l:libc++.so -l:liblog.so -ldl -o "$T/profile/lib/libapkcgrallocservice.so"
+          cp "$T/profile/lib/libapkcgrallocservice.so" evidence/
+          readelf -h -dW -sW evidence/libapkcgrallocservice.so > evidence/local-service.elf.txt
+          "$N/aarch64-linux-android26-clang++" "${flags[@]}" -shared -nostdlib++ -Wl,--hash-style=sysv,-soname,libgoldfishwireprobe.so,--no-undefined -L"$T/profile/lib" -Wl,-rpath-link,"$T/profile/lib" evidence/probe.cpp -l:libapkc_renderengine.so -l:libapkcgrallocservice.so -l:libgui.so -l:libui.so -l:libbinder.so -l:libnativewindow.so -l:libEGL.so -l:libGLESv2.so -l:libutils.so -l:libcutils.so -l:libOpenglSystemCommon.so -l:libc++.so -l:liblog.so -ldl -o "$T/profile/lib/libgoldfishwireprobe.so"
+          readelf -h -dW -sW "$T/profile/lib/libgoldfishwireprobe.so" > evidence/probe.elf.txt
+          python3 - "$T/profile/lib/libgoldfishwireprobe.so" <<'PY'
+          import re,subprocess,sys
+          deps=set(re.findall(r'\(NEEDED\).*?\[(.*?)\]',subprocess.check_output(['readelf','-dW',sys.argv[1]],text=True)))
+          assert {'libapkc_renderengine.so','libapkcgrallocservice.so','libgui.so','libui.so','libEGL.so','libGLESv2.so'}<=deps,deps
+          PY
+          cp "$T/profile/lib/libgoldfishwireprobe.so" evidence/
+          cp "$T/profile/lib/libgoldfishwireprobe.so" browser/app.so
+          cp tools/aosp-runtime-l615/goldfish-{wire,pipe,resources}.mjs browser/
+          cp tools/aosp-runtime-l615/goldfish-{wire,pipe,resources}.mjs evidence/
+          node tools/aosp-runtime-l615/process-pipe-test.mjs | tee evidence/process-pipe-unit.log
+          q=$(find "$T/goldfish" -name qemu_pipe.h | head -1)
+          test -n "$q";cp "$q" evidence/qemu_pipe.h
+          cp "$T/goldfish/system/OpenglSystemCommon/HostConnection.cpp" evidence/
+          find "$T/goldfish" -iname "*processpipe*" -type f -exec cp {} evidence/ \;
+          cp "$T/goldfish/system/GLESv2_enc/gl2_enc.cpp" "$T/goldfish/system/GLESv2_enc/gl2_opcodes.h" evidence/
+          grep -Eq "#define[[:space:]]+OP_glReadPixels[[:space:]]+2140" evidence/gl2_opcodes.h
+          cp "$T/goldfish/system/renderControl_enc/renderControl_enc.cpp" "$T/goldfish/system/renderControl_enc/renderControl_opcodes.h" evidence/
+          grep -Eq '#define[[:space:]]+OP_rcGetGLString[[:space:]]+10003' evidence/renderControl_opcodes.h
+          grep -Eq '#define[[:space:]]+OP_rcSelectChecksumHelper[[:space:]]+10028' evidence/renderControl_opcodes.h
+          grep -n -E 'opengles|qemu_pipe|pipe:|O_RDWR|open\(|write\(' "$q" > evidence/handshake-source.txt
+          grep -n -E 'qemu_pipe_open|connect\(' "$T/goldfish/system/OpenglSystemCommon/QemuPipeStream.cpp" >> evidence/handshake-source.txt
+          grep -n -E 'pClientFlags|commitBuffer' evidence/HostConnection.cpp >> evidence/handshake-source.txt
+          python3 - "$T/profile" <<'PY'
+          import pathlib,json,zipfile,hashlib,subprocess,re,sys
+          R=pathlib.Path(sys.argv[1]);p=json.loads((R/'profile.json').read_text())
+          assert p['version']==2 and len(p['libraries'])==60
+          for n in p['libraries']:assert hashlib.sha256((R/'lib'/n).read_bytes()).hexdigest()==p['sha256'][n]
+          pins={'libEGL.so':'0a061b364aa8671b9020bf2ce9ffc9754df121aeda7f396f490b1893f6524462','libGLESv2.so':'4ca10e4288db56578e09cdfe3410dd427263955c79399c851715648c9bca43c0','libGLESv1_CM.so':'a9ee3d449928279cc833be8cbea36ffd1ad1005b9f09f2eab998b47d3e397871','libGLESv3.so':'99b1add570a92fd1cdd4e6edaae75ecf81f5a17f2f8b176eeb52a4b8f79059e2'}
+          assert all(p['sha256'][n]==h and n not in p['privateLibraries'] for n,h in pins.items())
+          pathlib.Path('evidence/public-pins.json').write_text(json.dumps(pins,indent=2))
+          new=set(json.loads(pathlib.Path('evidence/drivers.json').read_text()))|{'libgoldfishwireprobe.so','libapkcgrallocservice.so'}
+          for n in sorted(new):
+              f=R/'lib'/n;d=subprocess.check_output(['readelf','-dW',str(f)],text=True)
+              deps=re.findall(r'\(NEEDED\).*?\[(.*?)\]',d)
+              assert set(deps)<=set(p['libraries'])|new
+              p['libraries'].append(n);p['privateLibraries'].append(n);p['sha256'][n]=hashlib.sha256(f.read_bytes()).hexdigest()
+          p['libraries'].sort();p['privateLibraries'].sort();p['source']='diagnostic 60r + seven same-revision Goldfish drivers + gralloc HAL + trusted private probe; not distributable production profile'
+          with zipfile.ZipFile('browser/profile.zip','w',zipfile.ZIP_DEFLATED) as z:
+              z.writestr('profile.json',json.dumps(p,sort_keys=True,indent=2))
+              for n in p['libraries']:z.write(R/'lib'/n,'lib/'+n)
+          pathlib.Path('evidence/profile.json').write_text(json.dumps(p,indent=2))
+          PY
+      - name: Compile isolated test-only fd transport hook on pinned Go WASM engine
+        run: |
+          set -euxo pipefail
+          cat > engine/apkc/nativearm64/l615_wire_test.go <<'GO'
+          //go:build js && wasm
+
+          package nativearm64
+
+          import (
+              "fmt"
+              "strings"
+              "syscall/js"
+              "testing"
+          )
+          func TestL615Wire(t *testing.T) {
+              raw:=js.Global().Get("l615Profile")
+              data:=make([]byte,raw.Get("byteLength").Int())
+              if js.CopyBytesToGo(data,raw)!=len(data){t.Fatal("short archive")}
+              p,e:=NewAndroidGuestSystemProfileFromArchive(data);if e!=nil {t.Fatal(e)}
+              if !p.strict()||len(p.libraries)!=73||!p.isPrivate("lib_renderControl_enc.so")||!p.isPrivate("libGLESv2_enc.so")||p.isPrivate("libEGL.so")||p.isPrivate("libGLESv2.so"){t.Fatal("diagnostic namespace")}
+              for v:=0;v<1;v++ {
+                  g,e:=NewGuest(26);if e!=nil{t.Fatal(e)}
+                  if e=g.SetAndroidSystemProfile(p);e!=nil{t.Fatal(e)}
+                  if _,e=p.OpenLibrary("libGLESv2_emulation.so");e==nil{t.Fatal("public accessor exposed private driver")}
+                  blob:=p.libraries["libgoldfishwireprobe.so"]
+                  if len(blob)==0{t.Fatal("missing trusted probe")}
+                  if !p.isPrivate("gralloc.goldfish.so")||!p.isPrivate("libgoldfishwireprobe.so"){t.Fatal("private HAL namespace")}
+                  if _,e=p.OpenLibrary("gralloc.goldfish.so");e==nil{t.Fatal("public accessor exposed HAL")}
+                  ash:=newL621Ashmem(g);ash.hook()
+                  resolver:=func(n string)([]byte,error){return nil,fmt.Errorf("unexpected external provider %s",n)}
+                  g.libraryResolver=resolver
+                  // Configure only the actual virtual Goldfish hardware. All
+                  // other properties follow the pinned guest implementation.
+                  propAddr:=g.stub("__system_property_get")
+                  propFallback:=g.cpu.Imports[propAddr]
+                  g.cpu.Imports[propAddr]=func(c *CPU)error{
+                      key,err:=readCStringLimit(c.Memory,c.X[0],92);if err!=nil{return err}
+                      switch key{case "ro.kernel.qemu","ro.kernel.qemu.gles","qemu.gles":
+                          if err:=c.Memory.Write(c.X[1],[]byte{49,0});err!=nil{return err}
+                          c.X[0]=1;t.Logf("VIRTUAL_GOLDFISH_PROPERTY %s=1",key);return nil
+                      }
+                      return propFallback(c)
+                  }
+                  accessAddr:=g.stub("access")
+                  g.cpu.Imports[accessAddr]=func(c *CPU)error{
+                      path,err:=readCStringLimit(c.Memory,c.X[0],4096);if err!=nil{return err}
+                      const dir="/vendor/lib64/egl/"
+                      if strings.HasPrefix(path,dir)&&(c.X[1]==0||c.X[1]==4){
+                          name:=strings.TrimPrefix(path,dir)
+                          switch name{case "libEGL_emulation.so","libGLESv1_CM_emulation.so","libGLESv2_emulation.so":
+                              if p.HasLibrary(name)&&p.isPrivate(name){c.X[0]=0;t.Logf("VIRTUAL_GOLDFISH_ACCESS %s",path);return nil}
+                          }
+                      }
+                      t.Logf("VIRTUAL_GOLDFISH_ACCESS_MISS %s mode=%d",path,c.X[1]);return g.failGuestSyscall(c,2)
+                  }
+                  // read/write return ssize_t, not int.
+                  failIO:=func(c *CPU,errno uint32)error{if e:=g.failGuestSyscall(c,errno);e!=nil{return e};c.X[0]=^uint64(0);return nil}
+                  fds:=map[int]bool{}
+                  opens,writes,reads,closed:=0,0,0,0
+                  // Diagnostic attachment to the pinned engine, not a change
+                  // to the native agent branch. Ordinary descriptors use
+                  // the original engine dispatch.
+                  for _,name:=range []string{"__open_2","open","read","write","close"}{
+                      name:=name
+                      addr:=g.stub(name);fallback:=g.cpu.Imports[addr]
+                      g.cpu.Imports[addr]=func(c *CPU)error{
+                          if name=="__open_2"||name=="open"{
+                              path,err:=readCStringLimit(c.Memory,c.X[0],4096)
+                              if err!=nil{return g.failGuestSyscall(c,14)}
+                              if path=="/dev/ashmem"{return ash.open(c)}
+                              if path!="/dev/qemu_pipe"{
+                                  t.Logf("VIRTUAL_OPEN_OTHER %s flags=%#x",path,c.X[1])
+                                  if name=="open"{return g.cpu.Imports[g.stub("__open_2")](c)}
+                                  return fallback(c)
+                              }
+                              newFD,err:=g.OpenVirtualFileDescriptor("goldfish-pipe-diagnostic");if err!=nil{return g.failGuestSyscall(c,24)}
+                              rc:=js.Global().Call("l615Open",newFD,path,int(c.X[1])).Int()
+                              if rc<0{delete(g.fileDescriptors,newFD);return g.failGuestSyscall(c,uint32(-rc))}
+                              fds[newFD]=true;opens++;c.X[0]=uint64(newFD);return nil
+                          }
+                          if name=="close"&&ash.close(c){return nil}
+                          fd:=int(int32(c.X[0]));if !fds[fd]{return fallback(c)}
+                          if name=="close"{
+                              rc:=js.Global().Call("l615Close",fd).Int();closed++;delete(fds,fd)
+                              delete(g.fileDescriptors,fd)
+                              if rc<0{return g.failGuestSyscall(c,uint32(-rc))}
+                              c.X[0]=0;return nil
+                          }
+                          n:=c.X[2];if n>65536{return failIO(c,22)}
+                          if n==0{c.X[0]=0;return nil}
+                          if name=="write"{
+                              b:=make([]byte,int(n));if err:=c.Memory.Read(c.X[1],b);err!=nil{return failIO(c,14)}
+                              a:=js.Global().Get("Uint8Array").New(len(b));if js.CopyBytesToJS(a,b)!=len(b){return fmt.Errorf("short JS write")}
+                              rc:=js.Global().Call("l615Write",fd,a).Int();if rc<0{return failIO(c,uint32(-rc))}
+                              if rc>len(b){return fmt.Errorf("invalid write result")}
+                              writes++;c.X[0]=uint64(rc);return nil
+                          }
+                          r:=js.Global().Call("l615Read",fd,int(n))
+                          errno:=r.Get("errno").Int();if errno!=0{return failIO(c,uint32(errno))}
+                          a:=r.Get("bytes");size:=a.Get("byteLength").Int()
+                          if size>int(n){return fmt.Errorf("oversized renderer reply")}
+                          b:=make([]byte,size);if js.CopyBytesToGo(b,a)!=size{return fmt.Errorf("short host reply")}
+                          if err:=c.Memory.Write(c.X[1],b);err!=nil{return failIO(c,14)}
+                          reads++;c.X[0]=uint64(size);return nil
+                      }
+                  }
+                  colors:=[2][3]uint64{{19,87,213},{231,42,105}};color:=colors[v]
+                  js.Global().Call("l615Begin")
+                  defer js.Global().Call("l615Finish")
+                  if _,_,e=g.LoadLibraryWithResolver("libgoldfishwireprobe.so",blob,resolver);e==nil{t.Fatal("private probe exposed")}
+                  local:="libapkcgrallocservice.so"
+                  if !p.isPrivate(local){t.Fatal("local service must be private")}
+                  if _,_,e=g.LoadLibraryWithResolver(local,p.libraries[local],resolver);e==nil{t.Fatal("service exposed to app")}
+                  if _,_,e=g.loadLibraryResolved(local,p.libraries[local],g.resolveLibraryData,false,false);e!=nil{t.Fatal("local provider load",e)}
+                  defer func(){for _,x:=range g.guestDiagnostics{t.Logf("GUEST %s",x)}}()
+                  im,_,e:=g.loadLibraryResolved("libgoldfishwireprobe.so",blob,g.resolveLibraryData,false,false);if e!=nil{t.Fatal("trusted gralloc probe load",e)}
+                  if g.renderBridge{t.Fatal("unexpected GLES API bridge")}
+                  for _,name:=range []string{"gralloc.goldfish.so","libcutils.so","libOpenglSystemCommon.so","lib_renderControl_enc.so"}{image,ok:=g.LoadedImage(name);if !ok||image==nil{t.Fatal("source provider missing",name)};t.Logf("MAPPED_SOURCE_PROVIDER %s %#x",name,image.Base)}
+                  entry:=im.ExportedSymbols["goldfish_live"];if entry==0{t.Fatal("no entry")}
+                  // L6.18f public initialization plus readback used 2,027,028 steps.
+                  // Additional shader compilation and buffer state work have a
+                  // separate bounded 8M-step diagnostic budget, not a production change.
+                  g.cpu.MaxSteps=16_000_000
+                  t.Logf("APP_MAPPING base=%#x entry=%#x end=%#x",im.Base,entry,im.Base+im.MaxVAddr)
+                  result,e:=g.Call(entry,[]uint64{uint64(v),color[0],color[1],color[2]},nil)
+                  t.Logf("APP_EXECUTION steps=%d pc=%#x appOffset=%#x",g.cpu.Steps,g.cpu.PC,g.cpu.PC-im.Base)
+                  t.Logf("ASHMEM opened=%d duplicated=%d closed=%d mapped=%d unmapped=%d liveFD=%d liveMaps=%d",ash.opened,ash.duplicated,ash.closed,ash.mapped,ash.unmapped,len(ash.regions),len(ash.maps))
+                  t.Logf("SOURCE_EGL_CALL status=%#x error=%v opens=%d writes=%d reads=%d closed=%d",result,e,opens,writes,reads,closed)
+                  if e!=nil||result!=0{t.Fatalf("source public EGL status=%#x err=%v dlerror=%s",result,e,g.dlopenError)}
+                  if opens!=2||writes<3||reads<3||len(fds)>2{t.Fatal("transport not exercised",opens,writes,reads,closed,len(fds))}
+                  if ash.opened<2||ash.duplicated!=ash.opened||ash.closed!=ash.opened+ash.duplicated||ash.mapped!=ash.unmapped||len(ash.regions)!=0||len(ash.maps)!=0{t.Fatal("ashmem lifecycle incomplete")}
+                  for fd:=range fds{if js.Global().Call("l615Close",fd).Int()!=0{t.Fatal("process teardown failed")};delete(g.fileDescriptors,fd);delete(fds,fd)}
+                  t.Log("EXPLICIT_DIAGNOSTIC_FD_TEARDOWN_PASS")
+                  for _,name:=range []string{"gralloc.goldfish.so","libcutils.so","libOpenglSystemCommon.so","libGLESv1_enc.so","lib_renderControl_enc.so"}{image,ok:=g.LoadedImage(name);if !ok||image==nil{t.Fatal("missing dynamically loaded source GLES driver",name)};t.Logf("MAPPED_SOURCE_DRIVER %s %#x",name,image.Base)}
+                  t.Log("GO_WASM_GPU_SURFACE_COMPOSITION_PASS")
+              }
+          }
+          GO
+          cp tools/aosp-runtime-l615/ashmem-diagnostic.go engine/apkc/nativearm64/l621_ashmem_test.go
+          gofmt -w engine/apkc/nativearm64/l615_wire_test.go engine/apkc/nativearm64/l621_ashmem_test.go
+          cp engine/apkc/nativearm64/l621_ashmem_test.go evidence/
+          cp engine/apkc/nativearm64/l615_wire_test.go evidence/
+          (cd engine/apkc;GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -c -o "$GITHUB_WORKSPACE/browser/wire.test.wasm" ./nativearm64)
+          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" browser/
+      - name: Execute real ARM64 source encoder through test-only virtual descriptor in Chromium
+        run: |
+          set -euxo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install playwright pillow
+          "$RUNNER_TEMP/venv/bin/playwright" install --with-deps chromium
+          cat > browser/index.html <<'HTML'
+          <!doctype html><meta charset="utf-8"><style>body{margin:0}canvas{width:512px;height:512px;image-rendering:pixelated}</style><canvas id="canvas" width="64" height="64"></canvas>
+          <script src="wasm_exec.js"></script><script type="module">
+          import {GoldfishPipeDevice} from "./goldfish-pipe.mjs";
+          import {createGoldfishResourceSession} from "./goldfish-resources.mjs";
+          const display=document.getElementById("canvas").getContext("2d");
+          if(!display)throw Error("display unavailable");
+          let device,errors,wire,events,finished,frames,created;window.results=[];
+          window.l615Begin=()=>{
+            if(device)device.dispose();
+            errors=[];wire=[];events=[];finished=false;frames=[];created=0;
+            device=new GoldfishPipeDevice({processService:true,createSession:fd=>{
+              const session=createGoldfishResourceSession({diagnosticEGLVersion:[1,3],diagnosticWindow:true,diagnosticNativeImage:true,createCanvas:()=>{created++;return document.createElement("canvas")},present:f=>{frames.push(f);display.putImageData(new ImageData(new Uint8ClampedArray(f.pixels),f.width,f.height),0,0)}});
+              const pixels=session.sink.readPixels;
+              session.sink.readPixels=(...a)=>{const data=pixels(...a);frames.push({width:a[2],height:a[3],pixels:Array.from(data)});const topDown=new Uint8ClampedArray(data.length);for(let i=0;i<a[3];i++)topDown.set(data.subarray(i*a[2]*4,(i+1)*a[2]*4),(a[3]-1-i)*a[2]*4);display.putImageData(new ImageData(topDown,a[2],a[3]),0,0);return data};
+              const readColor=session.sink.rcReadColorBuffer;
+              session.sink.rcReadColorBuffer=(...a)=>{const data=readColor(...a);frames.push({id:a[0],width:a[3],height:a[4],pixels:Array.from(data)});return data};
+              const query=session.sink.getError;
+              session.sink.getError=()=>{const e=query();errors.push(e);return e};
+              return {sink:session.sink,close:()=>{session.close();finished=true}};
+            }});
+          };
+          window.l615Open=(fd,path,flags)=>{const rc=device.open(fd,path,flags);events.push({op:"open",fd,path,flags,rc});return rc};
+          window.l615Write=(fd,bytes)=>{wire.push(...bytes);const rc=device.write(fd,bytes);events.push({op:"write",fd,length:bytes.length,rc,state:device.state(fd),error:device.lastError(fd)});return rc};
+          window.l615Read=(fd,n)=>{const r=device.read(fd,n);events.push({op:"read",fd,n,errno:r.errno,length:r.bytes.length});return r};
+          window.l615Close=fd=>{const state=device.state(fd);const rc=device.close(fd);events.push({op:"close",fd,state,rc});return rc};
+          window.l615Finish=()=>{
+            window.results.push({wire,errors,events,created,finished,frames});
+          };
+          const go=new Go();go.argv=["wire.test","-test.v","-test.run=^TestL615Wire$"];go.exit=code=>{window.done=code};
+          window.l618App=new Uint8Array(await(await fetch("app.so")).arrayBuffer());
+          window.l615Profile=new Uint8Array(await(await fetch("profile.zip")).arrayBuffer());
+          const wasm=await WebAssembly.instantiateStreaming(fetch("wire.test.wasm"),go.importObject);await go.run(wasm.instance);
+          </script>
+          HTML
+          cat > evidence/browser.py <<'PY'
+          import pathlib,threading,http.server,functools,json,hashlib,struct
+          from playwright.sync_api import sync_playwright
+          from PIL import Image
+          E=pathlib.Path('evidence');server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(pathlib.Path('browser').resolve())))
+          threading.Thread(target=server.serve_forever,daemon=True).start();logs=[];rows=[]
+          try:
+              with sync_playwright() as p:
+                  b=p.chromium.launch(headless=True,args=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
+                  page=b.new_page(viewport={'width':512,'height':512},device_scale_factor=1)
+                  page.on('console',lambda m:logs.append(m.text));page.on('pageerror',lambda e:logs.append(str(e)))
+                  page.goto(f'http://127.0.0.1:{server.server_port}/')
+                  page.wait_for_function('window.done!==undefined',timeout=180000)
+                  code=page.evaluate('window.done')
+                  for i,r in enumerate(page.evaluate('window.results')):
+                      wire=bytes(r.pop('wire'));(E/f'v{i}.wire').write_bytes(wire)
+                      r['wire_sha256']=hashlib.sha256(wire).hexdigest()
+                      rows.append(r)
+                  # Independent mathematical reference, not a capture of the guest.
+                  reference=[]
+                  for i in range(3):
+                      image=bytearray()
+                      for y in range(32):
+                          for x in range(32):
+                              c=[0,0,0,255]
+                              if 4<=x<20 and 4<=y<20:
+                                  c[0]=255
+                                  if y>=12:c[1]=255
+                              if 12<=x<28 and 12<=y<28:
+                                  c[0]=127 if c[0] else 0
+                                  c[1]=127 if c[1] else 0
+                                  if x<20:
+                                      c[1]+=128
+                                      if i==2:c[2]=128
+                                  else:
+                                      c[2]=128
+                                      if i==1:c[0]+=128
+                              image.extend(c)
+                      reference.append(bytes(image))
+                  b.close()
+                  (E/'reference.rgba').write_bytes(b''.join(reference))
+                  assert code==0 and len(rows)==1 and any('GO_WASM_GPU_SURFACE_COMPOSITION_PASS' in x for x in logs),(code,logs[-20:])
+                  assert rows[0]['created']==3 and len(rows[0]['frames'])==3 and rows[0]['finished'] is True,rows[0]
+                  ids=[f['id'] for f in rows[0]['frames']]
+                  assert len(set(ids))>=2,ids
+                  for index,frame in enumerate(rows[0]['frames']):
+                      assert (frame['width'],frame['height'])==(32,32)
+                      pixels=bytes(frame.pop('pixels'));assert pixels==reference[index]
+                      frame['sha256']=hashlib.sha256(pixels).hexdigest();frame['pixel_count']=frame['width']*frame['height']
+                      (E/f'surface-{index}.rgba').write_bytes(pixels)
+                      Image.frombytes('RGBA',(frame['width'],frame['height']),pixels).transpose(Image.Transpose.FLIP_TOP_BOTTOM).resize((frame['width']*8,frame['height']*8),Image.Resampling.NEAREST).save(E/f'surface-{index}.png')
+                  # Reconstruct each pipe separately from real guest writes.
+                  raw=(E/'v0.wire').read_bytes();pos=0;streams={}
+                  for event in rows[0]['events']:
+                      if event['op']!='write':continue
+                      n=event['length'];assert event['rc']==n and event['error'] is None,event
+                      streams.setdefault(event['fd'],bytearray()).extend(raw[pos:pos+n]);pos+=n
+                  assert pos==len(raw)
+                  service=b'pipe:opengles'+bytes([0])
+                  graphics=next(bytes(x) for x in streams.values() if x.startswith(service))
+                  assert graphics[len(service):len(service)+4]==bytes(4)
+                  data=graphics[len(service)+4:];pos=0;version=seq=0;packets=[]
+                  while pos<len(data):
+                      op,n=struct.unpack_from('<II',data,pos);assert n>=8 and pos+n<=len(data)
+                      body=data[pos:pos+n]
+                      if version:
+                          h,q=struct.unpack_from('<II',body,n-8)
+                          assert h==int(f'{n-8:032b}'[::-1],2) and q==seq,(op,n,h,q,seq)
+                          seq+=1
+                      packets.append(op)
+                      if op==10024:
+                          assert struct.unpack_from('<I',body,36)[0]==0, 'unexpected guest pixel upload'
+                      if op==10028:
+                          assert not version
+                          version=struct.unpack_from('<I',body,8)[0];assert version==1
+                      pos+=n
+                  required={10012,10025,10020,10022,10023,10024,10014,10010,10015,10017,10016,10011,10009,2153,2090,2086,2111,2093,2249,2088,2073,2074,2254,2068,2137,2177,2161,2058}
+                  # glGetError's exact upstream opcode is 2108 (0x83c).
+                  assert required<=set(packets),sorted(required-set(packets))
+                  assert packets.count(10012)==6 and packets.count(10025)==6 and packets.count(10020)==6 and packets.count(10023)==3 and packets.count(10016)==9 and packets.count(2088)==6 and packets.count(2153)==1 and packets.count(2073)==24 and packets.count(2249)==12 and packets.count(10024)==3 and packets.count(10008)==3 and packets.count(10010)==3 and packets.count(10014)==12 and packets.count(10011)==3 and packets.count(10009)==3 and packets.count(2161)==6
+                  (E/'packet-audit.json').write_text(json.dumps({'opcodes':packets,'checksum_version':version,'checked_packets':seq,'required':sorted(required)},indent=2))
+          finally:
+              (E/'browser.log').write_text('\n'.join(logs));(E/'result.json').write_text(json.dumps({'profiles':rows,'classification':'pinned native N15.6bk Go WASM interpreter, isolated AOSP boundary patches and actual source DSO, original QemuPipeStream and original Surface/BufferQueue/GraphicBuffer with two actual GPU producer Surface queues and source RenderEngine compositing into third Surface, EGLImage imports, no CPU writes of source pixels, synchronized host copies; independent pixel reference; exact local graphics service discovery injection; no remote HIDL or compositor through original HostConnection and seven pinned private Goldfish DSOs; isolated guest fd attachment, virtual Goldfish properties and explicit process teardown'},indent=2));print('\n'.join(logs));server.shutdown()
+          PY
+          "$RUNNER_TEMP/venv/bin/python" evidence/browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l629-native-bk
+          path: evidence/

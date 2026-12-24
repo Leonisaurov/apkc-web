@@ -1,0 +1,75 @@
+name: AOSP L6.26 original SurfaceFlinger trace protobuf generation
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l626-trace-proto.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  generate:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Build source protoc for Oreo and generate SurfaceFlinger trace classes
+        shell: bash
+        run: |
+          set -euxo pipefail
+          T="$RUNNER_TEMP/trace-proto";mkdir -p "$T" evidence
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/frameworks/native "$T/native"
+          test "$(git -C "$T/native" rev-parse HEAD)" = 7d951867416234a6f3228eb9d888009184b1d0b7
+          git clone --depth 1 --branch android-8.0.0_r1 https://android.googlesource.com/platform/external/protobuf "$T/protobuf"
+          git -C "$T/protobuf" rev-parse HEAD | tee evidence/protobuf.commit
+          git -C "$T/native" rev-parse HEAD | tee evidence/native.commit
+          git -C "$T/protobuf" show -s --format='%H %T %s' > evidence/protobuf-source.txt
+          git -C "$T/protobuf" ls-files --stage > evidence/protobuf-source-index.txt
+          # The source tree's host build is used instead of a modern system protoc.
+          # Oreo's Android fork includes config.h unconditionally. Generate
+          # the actual host configuration with its autotools build, not a
+          # guessed empty header or a modern prebuilt generator.
+          E="$PWD/evidence"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq autoconf automake libtool
+          test -f "$T/protobuf/configure.ac"
+          # Android adds the javamicro generator to main.cc, but its
+          # upstream autotools manifest omits those original source units.
+          python3 - "$T/protobuf" <<'PY'
+          import pathlib,sys,re
+          root=pathlib.Path(sys.argv[1]);p=root/'src/Makefile.am';s=p.read_text()
+          units=sorted(x.relative_to(root/'src').as_posix() for x in (root/'src/google/protobuf/compiler/javamicro').glob('*.cc') if 'test' not in x.name)
+          assert units and any('generator' in x for x in units),units
+          assert not any(x in s for x in units)
+          assert 'libprotoc_la_SOURCES' in s
+          p.write_text(s+'\nlibprotoc_la_SOURCES += '+' '.join(units)+'\n')
+          PY
+          git -C "$T/protobuf" diff -- src/Makefile.am > "$E/javamicro-build.patch"
+          (cd "$T/protobuf"; autoreconf -fi) 2>&1 | tee "$E/autoreconf.log"
+          mkdir -p "$T/host"
+          (cd "$T/host"; "$T/protobuf/configure" --disable-shared --enable-static --without-zlib CXXFLAGS="-O2 -std=gnu++11") 2>&1 | tee "$E/configure.log"
+          test -f "$T/host/config.h"
+          cp "$T/host/config.h" "$E/host-config.h"
+          make -C "$T/host/src" -j2 protoc 2>&1 | tee "$E/build.log"
+          PROTOC=$(find "$T/host" -type f -name protoc -executable | head -1)
+          test -n "$PROTOC"
+          "$PROTOC" --version | tee evidence/protoc-version.txt
+          sha256sum "$PROTOC" > evidence/protoc.sha256
+          ldd "$PROTOC" > evidence/protoc-ldd.txt
+          src="$T/native/cmds/surfacereplayer/proto/src"
+          test -f "$src/trace.proto"
+          out="$PWD/evidence/generated/frameworks/native/cmds/surfacereplayer/proto/src"
+          mkdir -p "$out"
+          cp "$src/trace.proto" evidence/
+          "$PROTOC" --proto_path="$src" --cpp_out="$out" "$src/trace.proto"
+          test -s "$out/trace.pb.h";test -s "$out/trace.pb.cc"
+          # Retain matching source headers for the later ARM64 object build.
+          mkdir -p evidence/protobuf-headers
+          (cd "$T/protobuf/src"; find google/protobuf -type f \( -name '*.h' -o -name '*.inc' \) -exec cp --parents '{}' "$OLDPWD/evidence/protobuf-headers/" \;)
+          (cd evidence;find generated protobuf-headers -type f -print0 | sort -z | xargs -0 sha256sum) > evidence/generated.sha256
+          (cd evidence;sha256sum -c generated.sha256)
+          printf '%s\n' 'PASS_SOURCE_PROTO_GENERATION' > evidence/status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l626-trace-proto
+          path: evidence/

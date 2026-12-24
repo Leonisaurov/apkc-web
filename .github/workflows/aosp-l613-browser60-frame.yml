@@ -1,0 +1,217 @@
+name: AOSP L6.13 full 60 source profile actual Chromium frame
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l613-browser60-frame.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  browser:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5305fe3d8d6f5894e225f55df1e13d0ec602b19c
+          path: engine
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: l613-adc-crypto
+          run-id: 49183824528
+          github-token: ${{ github.token }}
+          path: profile
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache: false
+      - name: Pin source profile and build an ARM64 client with genuine DT_NEEDED imports
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence browser
+          git -C engine rev-parse HEAD | tee evidence/engine.sha
+          echo 'dedd5cf36a23de8e821ef1eabc489d0ad1fbb40e90a42671f509fce2392f152f  profile/integrated.zip' | sha256sum -c -
+          echo '846fe725b42a56e47c66a4ce3b0dfd848f535c52b2702cdce08b9a1c18a55ae7  profile/isolated-adc.patch' | sha256sum -c -
+          git -C engine apply --check "$PWD/profile/isolated-adc.patch"
+          git -C engine apply "$PWD/profile/isolated-adc.patch"
+          cp profile/isolated-adc.patch profile/runtime-result.json evidence/
+          cp profile/integrated.zip browser/profile.zip
+          unzip -q profile/integrated.zip -d profile/unpacked
+          cat > evidence/bridge.c <<'C'
+          typedef unsigned long handle;
+          extern handle eglGetCurrentDisplay(void);
+          extern handle eglGetCurrentContext(void);
+          extern unsigned eglSwapBuffers(handle,handle);
+          extern void glClearColor(float,float,float,float);
+          extern void glClear(unsigned);
+          extern void glEnable(unsigned);
+          extern void glDisable(unsigned);
+          extern void glScissor(int,int,int,int);
+          extern void glViewport(int,int,int,int);
+          __attribute__((visibility("default"))) unsigned long draw(handle surface) {
+              handle display=eglGetCurrentDisplay();
+              if (!display || !eglGetCurrentContext()) return 2;
+              glViewport(0,0,64,64);
+              glClearColor(0,0,1,1); glClear(0x4000);
+              glEnable(0x0c11);glScissor(0,0,32,32);
+              glClearColor(1,0,0,1);glClear(0x4000);
+              glDisable(0x0c11);
+              return eglSwapBuffers(display,surface);
+          }
+          C
+          clang --target=aarch64-linux-android26 -fPIC -fno-stack-protector -shared -nostdlib -fuse-ld=lld \
+            -Wl,--hash-style=sysv,-soname,libaospbridgeprobe.so,--no-undefined,--allow-shlib-undefined \
+            -O1 evidence/bridge.c -Lprofile/unpacked/lib -Wl,--no-as-needed -l:libEGL.so -l:libGLESv2.so -o browser/libaospbridgeprobe.so
+          readelf -h -dW -sW browser/libaospbridgeprobe.so > evidence/client.elf.txt
+          python3 - <<'PY'
+          import pathlib,re
+          s=pathlib.Path('evidence/client.elf.txt').read_text()
+          assert 'AArch64' in s and re.findall(r'\(NEEDED\).*?\[(.*?)\]',s)==['libEGL.so','libGLESv2.so']
+          for n in ('glClear','glClearColor','eglSwapBuffers','eglGetCurrentDisplay'):
+              assert re.search(r'UND\s+'+n+r'(?:\s|@|$)',s,re.M),n
+          PY
+          cp browser/libaospbridgeprobe.so evidence/
+          cat > engine/apkc/nativearm64/l613_source_webgl_test.go <<'GO'
+          //go:build js && wasm
+
+          package nativearm64
+
+          import (
+              "crypto/sha256"
+              "fmt"
+              "syscall/js"
+              "testing"
+          )
+
+          func l613Bytes(t *testing.T,key string) []byte {
+              t.Helper()
+              v:=js.Global().Get(key)
+              if v.IsUndefined() {t.Fatal("missing",key)}
+              n:=v.Get("byteLength").Int()
+              if n<1 || n>64<<20 {t.Fatal("bad length",n)}
+              b:=make([]byte,n)
+              if js.CopyBytesToGo(b,v)!=n {t.Fatal("short copy",key)}
+              return b
+          }
+          func l613Profile(t *testing.T) *AndroidGuestSystemProfile {
+              t.Helper()
+              raw:=l613Bytes(t,"l613Profile")
+              if fmt.Sprintf("%x",sha256.Sum256(raw))!="dedd5cf36a23de8e821ef1eabc489d0ad1fbb40e90a42671f509fce2392f152f" {t.Fatal("profile hash mismatch")}
+              p,e:=NewAndroidGuestSystemProfileFromArchive(raw);if e!=nil {t.Fatal(e)}
+              if len(p.libraries)!=60||!p.strict(){t.Fatal("expected full 60 library private namespace profile")}
+              b,e:=p.OpenLibrary("libEGL.so");if e!=nil {t.Fatal(e)}
+              if fmt.Sprintf("%x",sha256.Sum256(b))!="0a061b364aa8671b9020bf2ce9ffc9754df121aeda7f396f490b1893f6524462" {t.Fatal("EGL hash mismatch")}
+              return p
+          }
+          func TestL613SourceEGLExports(t *testing.T) {
+              p:=l613Profile(t)
+              g,e:=NewGuest(26);if e!=nil {t.Fatal(e)}
+              if e=g.SetAndroidSystemProfile(p);e!=nil {t.Fatal(e)}
+              data,e:=p.OpenLibrary("libEGL.so");if e!=nil {t.Fatal(e)}
+              if g.renderBridge {t.Fatal("unexpected bridge")}
+              im,_,e:=g.LoadLibraryWithResolver("libEGL.so",data,func(n string)([]byte,error){return nil,fmt.Errorf("unexpected external resolver %s",n)})
+              if e!=nil {t.Fatal("source EGL load",e)}
+              for _,q:=range []struct{name string;args []uint64;want uint64}{
+                  {"eglGetCurrentContext",nil,0},{"eglGetCurrentDisplay",nil,0},
+                  {"eglGetCurrentSurface",[]uint64{0x3059},0},{"eglGetCurrentSurface",[]uint64{0x305a},0},
+                  {"eglGetError",nil,0x3000},
+              } {
+                  addr:=im.ExportedSymbols[q.name]
+                  if addr==0||addr<im.Base+im.MinVAddr||addr>=im.Base+im.MaxVAddr {t.Fatal("invalid address",q.name,addr)}
+                  v,e:=g.Call(addr,q.args,nil);if e!=nil||v!=q.want {t.Fatal(q.name,v,e)}
+                  t.Logf("SOURCE_EXPORT_PASS %s %#x",q.name,v)
+              }
+              t.Log("SOURCE_EGL_NO_CONTEXT_5_PASS")
+          }
+          func TestL613SourceProfileWebGLBoundary(t *testing.T) {
+              p:=l613Profile(t)
+              g,e:=NewGuest(26);if e!=nil {t.Fatal(e)}
+              if e=g.SetAndroidSystemProfile(p);e!=nil {t.Fatal(e)}
+              // This is an explicit framework/host EGL adapter, not the AOSP EGL loader.
+              g.PrepareRenderBridge()
+              session:=NewEGLSession(g,NewWebGL2Backend);defer session.Terminate()
+              if code,e:=session.Initialize();code!=EGLSuccess||e!=nil {t.Fatal(code,e)}
+              ctx,code:=session.CreateContext(3,0);if ctx==0||code!=EGLSuccess {t.Fatal(ctx,code)}
+              s:=new(RenderSurface);if e=s.Attach(64,64);e!=nil {t.Fatal(e)}
+              win,code:=session.CreateWindow(s);if win==0||code!=EGLSuccess {t.Fatal(win,code)}
+              if code,e:=session.MakeCurrent(win,win,ctx);code!=EGLSuccess||e!=nil {t.Fatal(code,e)}
+              if st,pix:=s.Snapshot();st.Sequence!=0||len(pix)!=0 {t.Fatal("fabricated initial frame")}
+              im,_,e:=g.LoadLibraryWithResolver("libaospbridgeprobe.so",l613Bytes(t,"l613Client"),func(n string)([]byte,error){return nil,fmt.Errorf("unexpected external resolver %s",n)})
+              if e!=nil {t.Fatal("real ELF import load",e)}
+              for _,name:=range []string{"libEGL.so","libGLESv2.so"} {
+                  x,ok:=g.LoadedImage(name);if !ok||x==nil {t.Fatal("missing mapped DSO",name)}
+                  t.Logf("MAPPED_SOURCE_DSO %s base=%#x",name,x.Base)
+              }
+              entry:=im.ExportedSymbols["draw"];if entry==0 {t.Fatal("missing draw")}
+              v,e:=g.Call(entry,[]uint64{renderWindow},nil);if v!=1||e!=nil {t.Fatal("guest draw",v,e)}
+              state,pix:=s.Snapshot()
+              if state.Sequence!=1||len(pix)!=64*64*4 {t.Fatal(state,len(pix))}
+              red,blue:=0,0
+              for y:=0;y<64;y++ {for x:=0;x<64;x++ {
+                  want:=[4]byte{0,0,255,255}
+                  if x<32&&y>=32 {want=[4]byte{255,0,0,255};red++} else {blue++}
+                  i:=(y*64+x)*4
+                  if [4]byte(pix[i:i+4])!=want {t.Fatalf("pixel %d,%d got %v want %v",x,y,pix[i:i+4],want)}
+              }}
+              a:=js.Global().Get("Uint8Array").New(len(pix))
+              if js.CopyBytesToJS(a,pix)!=len(pix){t.Fatal("short readback")}
+              js.Global().Set("l613Frame",a)
+              t.Logf("EXPLICIT_BRIDGE_FRAME 4096/4096 red=%d blue=%d sha256=%x",red,blue,sha256.Sum256(pix))
+              if code,e:=session.MakeCurrent(0,0,0);code!=EGLSuccess||e!=nil {t.Fatal(code,e)}
+              if v,e:=g.Call(entry,[]uint64{renderWindow},nil);e!=nil||v!=2 {t.Fatal("unbound context not rejected",v,e)}
+              if st,_:=s.Snapshot();st.Sequence!=1 {t.Fatal("unbound draw produced frame")}
+          }
+          GO
+          gofmt -w engine/apkc/nativearm64/l613_source_webgl_test.go
+          cp engine/apkc/nativearm64/l613_source_webgl_test.go evidence/
+          (cd engine/apkc; GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -c -o "$GITHUB_WORKSPACE/browser/bridge.test.wasm" ./nativearm64)
+          cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" browser/
+      - name: Run actual Chromium and capture the rendered readback
+        run: |
+          set -euxo pipefail
+          python3 -m venv "$RUNNER_TEMP/browser-venv"
+          "$RUNNER_TEMP/browser-venv/bin/pip" install playwright pillow
+          "$RUNNER_TEMP/browser-venv/bin/playwright" install --with-deps chromium
+          cat > browser/index.html <<'HTML'
+          <!doctype html><meta charset="utf-8"><style>body{margin:0}canvas{width:512px;height:512px;image-rendering:pixelated}</style><canvas id="frame" width="64" height="64"></canvas><script src="wasm_exec.js"></script><script>
+          (async()=>{const go=new Go();go.argv=['bridge.test','-test.v','-test.run=^TestL613(SourceEGLExports|SourceProfileWebGLBoundary)$'];go.exit=code=>{window.done=code};window.l613Profile=new Uint8Array(await(await fetch('profile.zip')).arrayBuffer());window.l613Client=new Uint8Array(await(await fetch('libaospbridgeprobe.so')).arrayBuffer());const w=await WebAssembly.instantiateStreaming(fetch('bridge.test.wasm'),go.importObject);await go.run(w.instance)})().catch(e=>{console.error(String(e));window.done=255});
+          </script>
+          HTML
+          cat > evidence/browser.py <<'PY'
+          import pathlib,threading,http.server,functools,json,hashlib
+          from playwright.sync_api import sync_playwright
+          from PIL import Image
+          root=pathlib.Path('browser').resolve(); out=pathlib.Path('evidence')
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=root))
+          threading.Thread(target=server.serve_forever,daemon=True).start(); logs=[]
+          try:
+              with sync_playwright() as p:
+                  b=p.chromium.launch(headless=True,args=['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
+                  page=b.new_page(viewport={'width':512,'height':512},device_scale_factor=1)
+                  page.on('console',lambda m:logs.append(m.text));page.on('pageerror',lambda e:logs.append(str(e)))
+                  page.goto(f'http://127.0.0.1:{server.server_port}/')
+                  page.wait_for_function('window.done !== undefined',timeout=180000)
+                  code=page.evaluate('window.done')
+                  if page.evaluate('!!window.l613Frame'):
+                      data=bytes(page.evaluate('Array.from(window.l613Frame)'));assert len(data)==16384
+                      (out/'frame.rgba').write_bytes(data)
+                      page.evaluate("document.getElementById('frame').getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(window.l613Frame),64,64),0,0)")
+                      page.locator('canvas').screenshot(path=str(out/'browser-frame.png'))
+                      with Image.open(out/'browser-frame.png') as im:
+                          im=im.convert('RGBA');assert im.size==(512,512)
+                          assert all(im.getpixel((x,y))==tuple(data[((y//8)*64+x//8)*4:((y//8)*64+x//8)*4+4]) for y in range(512) for x in range(512))
+                      (out/'frame-result.json').write_text(json.dumps({'pixels':4096,'rgba_sha256':hashlib.sha256(data).hexdigest(),'browser_screenshot_exact_nearest_neighbor':True,'classification':'ARM64 client imports bound explicitly to WebGL bridge; source DSOs mapped; not execution of AOSP driver or EGL loader'},indent=2))
+                  b.close()
+                  assert code==0 and any('SOURCE_EGL_NO_CONTEXT_5_PASS' in s for s in logs) and any('EXPLICIT_BRIDGE_FRAME 4096/4096' in s for s in logs)
+          finally:
+              (out/'browser.log').write_text('\n'.join(logs)+'\n');print('\n'.join(logs));server.shutdown()
+          PY
+          "$RUNNER_TEMP/browser-venv/bin/python" evidence/browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l613-browser60-frame
+          path: evidence/

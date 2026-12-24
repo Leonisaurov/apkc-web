@@ -1,0 +1,30 @@
+name: AOSP L6.16 experimental autonomous RenderControl resources
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['tools/aosp-runtime-l615/goldfish-resources.mjs','tools/aosp-runtime-l615/resource-test.html','tools/aosp-runtime-l615/resource-config-test.mjs','tools/aosp-runtime-l615/goldfish-wire.mjs','.github/workflows/aosp-l616-resources.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify real WebGL2 lifecycle
+        run: |
+          set -euxo pipefail
+          mkdir evidence
+          cp tools/aosp-runtime-l615/{goldfish-wire.mjs,goldfish-pipe.mjs,goldfish-resources.mjs,resource-test.html,resource-config-test.mjs} evidence/
+          node evidence/resource-config-test.mjs | tee evidence/config-result.json
+          python3 -m http.server 8765 --directory evidence > evidence/http.log 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          google-chrome --headless --no-sandbox --disable-dev-shm-usage --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --dump-dom --virtual-time-budget=15000 http://127.0.0.1:8765/resource-test.html > evidence/result.html 2> evidence/chromium.log
+          grep -q '<title>PASS</title>' evidence/result.html
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l616-resource-lifecycle
+          path: evidence/

@@ -1,0 +1,206 @@
+name: AOSP L6.11 HIDL utility library source build and differential
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l611-hidl-utils.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: hidl-gen-l67
+          run-id: 48943940368
+          github-token: ${{ github.token }}
+          path: generated-hidl
+      - name: Verify exact generated HIDL headers
+        run: |
+          set -euxo pipefail
+          test "$(cat generated-hidl/status)" = PASS
+          (cd generated-hidl/generated; sha256sum -c ../generated.sha256)
+      - uses: actions/download-artifact@v4
+        with:
+          name: l610-runtime-candidate
+          run-id: 49153539367
+          github-token: ${{ github.token }}
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: l67-bufferqueue-evidence
+          run-id: 49084253372
+          github-token: ${{ github.token }}
+          path: crt
+      - name: Acquire pinned Oreo sources and Android toolchain
+        run: |
+          set -euxo pipefail
+          T="$RUNNER_TEMP/l69"; mkdir -p "$T" evidence
+          echo "T=$T" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils qemu-user
+          bash tools/nativeprofile/acquire-api26.sh "$T/api26" > evidence/sdk-acquire.log 2>&1
+          grep -q d3c06ce21adb5cd6ed67970b6426928b3e6bd45713e1e441b8eb7ad81fd7fe6b "$T/api26/source.sha256"
+          cp "$T/api26/source.sha256" evidence/
+          curl -fL --retry 2 --max-time 600 https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$T/ndk.zip"
+          echo "59c2f6dc96743b5daf5d1626684640b20a6bd2b1d85b13156b90333741bad5cc  $T/ndk.zip" | sha256sum -c -
+          unzip -q "$T/ndk.zip" -d "$T"
+          for pair in 'frameworks/native frameworks-native' 'system/core system-core' 'bionic bionic' 'external/libcxx libcxx' 'system/libhwbinder libhwbinder' 'system/libhidl libhidl' 'system/tools/hidl hidl-tools'; do
+            read -r path name <<< "$pair"
+            git clone --depth 1 --branch android-8.0.0_r1 "https://android.googlesource.com/platform/$path" "$T/$name"
+            git -C "$T/$name" rev-parse HEAD | tee "evidence/$name.commit"
+          done
+          grep -qx 7d951867416234a6f3228eb9d888009184b1d0b7 evidence/frameworks-native.commit
+          grep -qx f6a78079a81a177a3edebc9980829cbf39bf6655 evidence/system-core.commit
+          grep -qx f711b078b9656f7dbb52a046a7f992a450e8fa13 evidence/bionic.commit
+          grep -qx d2ee63bf5067ac6deb314d0de69fa63d38796161 evidence/libcxx.commit
+          grep -qx 7f83fa4a214e893ca9cfb2baf50ff73bd7d52e64 evidence/libhwbinder.commit
+          grep -qx 9e74e9d823a701c87f2f7376e85463c2fee3a0b6 evidence/libhidl.commit
+          grep -qx bb165f573fa9e69ee9c517e9ccc7f93c816cc9ea evidence/hidl-tools.commit
+          # Same source-preserving attribute fix as the pinned L6 runtime.
+          python3 - "$T/bionic/libc/include/malloc.h" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path(sys.argv[1]);s=p.read_text();a='#error "We should enable alloc_size for clang."'
+          assert s.count(a)==1
+          p.write_text(s.replace(a,'#define __BIONIC_ALLOC_SIZE(...) __attribute__((__alloc_size__(__VA_ARGS__)))'))
+          PY
+          git -C "$T/bionic" diff -- libc/include/malloc.h > evidence/compiler-compat.patch
+      - name: Build real libhidl-gen-utils and compare FQName behavior
+        run: |
+          set -euxo pipefail
+          (cd candidate; sha256sum -c SHA256SUMS)
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,re,shlex,subprocess
+          T=pathlib.Path(os.environ['T']); E=pathlib.Path('evidence').resolve(); root=T/'hidl-tools'
+          A=T/'api26/extracted/lib64'; N=T/'android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin'
+          F=pathlib.Path('candidate/system/lib64').resolve(); C=pathlib.Path('crt/crt-l64').resolve()
+          bp=root/'utils/Android.bp'; module=bp.read_text()
+          (E/'utils.Android.bp').write_text(module); (E/'hidl.Android.bp').write_text((root/'Android.bp').read_text())
+          assert re.search(r'\bname:\s*"libhidl-gen-utils"',module)
+          def arr(s,key):
+              m=re.search(r'(?m)^\s*'+key+r'\s*[:=]\s*\[(.*?)\]',s,re.S)
+              return re.findall(r'"([^"]+)"',m.group(1)) if m else []
+          src=arr(module,'srcs')
+          assert sorted(src)==['FQName.cpp','Formatter.cpp','StringHelper.cpp'],src
+          shared=arr(module,'shared_libs');assert shared==['libbase','liblog'],shared
+          assert not arr(module,'static_libs')
+          defaults=arr((root/'Android.bp').read_text(),'hidl_flags')
+          inc=[root/'utils/include',root/'utils/include/hidl-util',T/'libcxx/include',
+               T/'system-core/base/include',T/'system-core/include',T/'system-core/liblog/include',
+               T/'bionic/libc',T/'bionic/libc/include',T/'bionic/libc/arch-arm64/include',
+               T/'bionic/libc/kernel/uapi',T/'bionic/libc/kernel/uapi/asm-arm64',T/'bionic/libc/kernel/android/uapi']
+          cc=str(N/'aarch64-linux-android26-clang++')
+          flags=['-std=gnu++14','-O2','-fPIC','-nostdinc++','-fno-rtti','-fno-exceptions','-mno-outline-atomics',
+                 '-U__ANDROID_API__','-D__ANDROID_API__=10000','-DPLATFORM_SDK_VERSION=26',
+                 '-include','atomic','-include','memory','-Wno-error']+['-I'+str(p) for p in inc]
+          flags += [x for x in defaults if not x.startswith('-Werror')]
+          def sha(p): return hashlib.sha256(p.read_bytes()).hexdigest()
+          report={'source_commit':(E/'hidl-tools.commit').read_text().strip(),'module_sources':src,'module_shared':shared,'hidl_flags':defaults,
+                  'objects':[],'link':'NOT_TESTED','abi':'NOT_TESTED','functional':'NOT_TESTED'}
+          def save(): (E/'build-result.json').write_text(json.dumps(report,indent=2))
+          def run(cmd,n):
+              p=subprocess.run(list(map(str,cmd)),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+              (E/n).write_text(shlex.join(list(map(str,cmd)))+'\n'+p.stdout)
+              return p.returncode
+          objs=[]
+          for i,n in enumerate(src):
+              p=root/'utils'/n; out=E/('%02d.o'%i)
+              rc=run([cc,*flags,'-c',p,'-o',out],'%02d.compile.log'%i)
+              report['objects'].append({'source':n,'sha256':sha(p),'exit':rc})
+              objs.append(out);save()
+          assert all(r['exit']==0 for r in report['objects'])
+          assert json.loads((C/'results.json').read_text())[-1]['status']=='PASS'
+          builtins=pathlib.Path(subprocess.check_output([cc,'-print-libgcc-file-name'],text=True).strip())
+          # Previous modern build emitted all 408 SDK exports plus 99 extra weak/private
+          # C++ definitions. Restrict dynamic visibility to authentic existing definitions;
+          # no export is synthesized. Reproduce the SDK dependency ordering as well.
+          orig=A/'libhidl-gen-utils.so'
+          refdyn=subprocess.check_output(['readelf','-dW','--dyn-syms','--wide',str(orig)],text=True)
+          rx=r'^\s*\d+:\s+[0-9a-fA-F]+\s+\d+\s+\S+\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)'
+          names=sorted({m.group(4).split('@',1)[0] for line in refdyn.splitlines() if (m:=re.match(rx,line)) and m.group(3)!='UND'}-{'__bss_start','_edata','_end'})
+          assert len(names)==408 and all(re.fullmatch(r'[A-Za-z0-9_.$]+',n) for n in names)
+          exportmap=E/'sdk-exports.map'
+          exportmap.write_text('{ global:\n'+''.join('  "'+n+'";\n' for n in names)+' local: *;\n};\n')
+          deps=[n.removesuffix('.so') for n in re.findall(r'\(NEEDED\).*?\[(.*?)\]',refdyn)]
+          assert set(deps)==set(shared+['libc++','libc','libm','libdl'])
+          out=E/'libhidl-gen-utils.so'
+          report['link']=run([cc,'-shared','-nostdlib','-Wl,-soname,libhidl-gen-utils.so,--no-undefined,-z,relro,-z,now,-z,noexecstack',
+              '-Wl,--version-script='+str(exportmap)+',--no-undefined-version',C/'crtbegin_so.c.o',C/'crtbrand.S.o',*objs,builtins,'-Wl,--exclude-libs,'+builtins.name,
+              '-Wl,--no-as-needed',*[F/(n+'.so') for n in deps],'-Wl,-rpath-link,'+str(F),C/'crtend_so.S.o','-o',out],'link.log');save()
+          assert report['link']==0
+          def elf(p):
+              s=subprocess.check_output(['readelf','-h','-dW','--dyn-syms','--wide',str(p)],text=True)
+              rx=r'^\s*\d+:\s+[0-9a-fA-F]+\s+\d+\s+\S+\s+(GLOBAL|WEAK)\s+(DEFAULT|PROTECTED)\s+(\S+)\s+(\S+)'
+              syms={m.group(4).split('@',1)[0] for line in s.splitlines() if (m:=re.match(rx,line)) and m.group(3)!='UND'}-{'__bss_start','_edata','_end'}
+              return s,syms,re.findall(r'\(NEEDED\).*?\[(.*?)\]',s)
+          orig=A/out.name
+          a,oa,od=elf(orig);b,ca,cd=elf(out)
+          (E/'original.elf.txt').write_text(a);(E/'candidate.elf.txt').write_text(b)
+          report.update(sha256=sha(out),bytes=out.stat().st_size,sdk_exports=len(oa),candidate_exports=len(ca),missing=sorted(oa-ca),extra=sorted(ca-oa),sdk_needed=od,candidate_needed=cd)
+          report['abi']='PASS' if oa==ca and od==cd else 'FAIL';save()
+          # Test real FQName methods on both exact SDK and source profile. Compile against
+          # original headers/libraries and verify dladdr points to the intended file.
+          probe=E/'fqname-probe.cpp'
+          probe.write_text(r'''
+          #include <hidl-util/FQName.h>
+          #include <dlfcn.h>
+          #include <cstdio>
+          #include <cstring>
+          int main(int argc,char**argv){
+           if(argc!=2)return 1;
+           void*h=dlopen("libhidl-gen-utils.so",RTLD_NOW|RTLD_LOCAL);
+           if(!h){fprintf(stderr,"%s\n",dlerror());return 2;}
+           void*f=dlsym(h,"_ZNK7android6FQName7isValidEv");Dl_info info{};
+           if(!f||!dladdr(f,&info)||strcmp(info.dli_fname,argv[1]))return 3;
+           fprintf(stderr,"provider=%s\n",info.dli_fname);
+           const char* names[]={"android.hardware.graphics.allocator@2.0::IAllocator","android.hidl.manager@1.0::IServiceManager","android.hidl.token@1.0::ITokenManager","android.hardware.graphics.mapper@2.0::IMapper"};
+           for(const char* n:names){
+            android::FQName q{std::string(n)};
+            if(!q.isValid()||!q.isFullyQualified()||q.string()!=n||!q.hasVersion())return 4;
+            printf("%s|%s|%s|%s|%zu|%zu\n",q.string().c_str(),q.package().c_str(),q.version().c_str(),q.name().c_str(),q.getPackageMajorVersion(),q.getPackageMinorVersion());
+           }
+           android::FQName bad{std::string("invalid @ :!")};
+           if(bad.isValid())return 5;
+           puts("FQNAME_PASS 4/4 + invalid");return 0;
+          }
+          ''')
+          report['probe_link']=run([cc,*flags,probe,'-nostdlib++','-L'+str(A),'-Wl,-rpath-link,'+str(A),'-l:libhidl-gen-utils.so','-l:libc++.so','-ldl','-o',E/'fqname-probe'],'probe.link.log');save()
+          assert report['probe_link']==0
+          PY
+          # Native Android interpreter and real AArch64 execution via QEMU user;
+          # SDK only in oracle path, rebuilt linker and closure in candidate path.
+          mkdir -p "$T/original/system/bin" "$T/original/system/lib64" "$T/candidate/system/bin" "$T/candidate/system/lib64"
+          cp -L "$T/api26/extracted/lib64/"*.so "$T/original/system/lib64/"
+          debugfs -R "dump /bin/linker64 $T/original/system/bin/linker64" "$T/api26/system.raw.img" > evidence/sdk-linker.log 2>&1
+          if ! test -s "$T/original/system/bin/linker64"; then debugfs -R "dump /system/bin/linker64 $T/original/system/bin/linker64" "$T/api26/system.raw.img" >> evidence/sdk-linker.log 2>&1; fi
+          chmod 755 "$T/original/system/bin/linker64"
+          cp candidate/system/lib64/*.so "$T/candidate/system/lib64/"
+          cp candidate/system/bin/linker64 "$T/candidate/system/bin/"
+          cp evidence/libhidl-gen-utils.so "$T/candidate/system/lib64/"
+          for mode in original candidate; do
+            R="$T/$mode"; L="$R/system/lib64"
+            set +e
+            timeout 60 qemu-aarch64 -strace -L "$R" -E LD_LIBRARY_PATH="$L" evidence/fqname-probe "$L/libhidl-gen-utils.so" > "evidence/$mode.stdout" 2> "evidence/$mode.stderr"
+            echo $? > "evidence/$mode.exit"
+            set -e
+          done
+          python3 - <<'PY'
+          import pathlib,json,os
+          e=pathlib.Path('evidence');r=json.loads((e/'build-result.json').read_text())
+          t=pathlib.Path(os.environ['T'])
+          r['exits']={m:int((e/(m+'.exit')).read_text()) for m in ('original','candidate')}
+          r['outputs_equal']=(e/'original.stdout').read_bytes()==(e/'candidate.stdout').read_bytes()
+          r['providers_verified']=all('provider='+str(t/m/'system/lib64/libhidl-gen-utils.so') in (e/(m+'.stderr')).read_text() for m in r['exits'])
+          r['functional']='PASS' if r['exits']=={'original':0,'candidate':0} and r['outputs_equal'] and r['providers_verified'] and 'FQNAME_PASS 4/4 + invalid' in (e/'candidate.stdout').read_text() and str(t/'original') not in (e/'candidate.stderr').read_text() else 'FAIL'
+          (e/'build-result.json').write_text(json.dumps(r,indent=2))
+          print(json.dumps(r,indent=2));assert r['functional']=='PASS' and r['abi']=='PASS'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l611-hidl-utils-build
+          path: evidence/

@@ -1,0 +1,152 @@
+name: AOSP L6.13 complete source profile archive and Go/WASM validation
+on:
+  push:
+    branches: [chatgpt/aosp-runtime-l6-6]
+    paths: ['.github/workflows/aosp-l613-browser60.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  profile:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/chatgpt/aosp-runtime-l6-6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: l613-integrated60-payload
+          run-id: 49182803730
+          github-token: ${{ github.token }}
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          name: l610-browser-profile
+          run-id: 49167781838
+          github-token: ${{ github.token }}
+          path: previous
+      - name: Pack exact 60 source DSOs without public namespace escalation
+        run: |
+          set -euxo pipefail
+          mkdir -p evidence
+          (cd candidate; sha256sum -c SHA256SUMS)
+          python3 - <<'PY'
+          import json,pathlib,hashlib,subprocess,zipfile,re
+          E=pathlib.Path('evidence'); C=pathlib.Path('candidate')
+          m=json.loads((C/'provenance/profile-manifest.json').read_text())
+          rt=json.loads((C/'provenance/runtime-result.json').read_text())
+          assert len(m['libraries'])==60 and len(rt['local_tests'])==11 and all(x['pass'] for x in rt['local_tests'].values())
+          public=set('libc.so libm.so libdl.so ld-android.so liblog.so libandroid.so libz.so libstdc++.so libEGL.so libGLESv1_CM.so libGLESv2.so libGLESv3.so libOpenSLES.so libjnigraphics.so libvulkan.so libmediandk.so libnativewindow.so libcamera2ndk.so libaaudio.so libamidi.so libbinder_ndk.so libneuralnetworks.so'.split())
+          args=['python3','tools/nativeprofile/pack.py','--oreo-source-linker-marker','candidate/system/lib64','evidence/integrated.zip','--source','AOSP Oreo L6.13g 60 exact source libraries; private namespace preserved; no vendor graphics driver','--inventory','evidence/inventory.json']
+          for n in sorted(m['libraries']):args.extend(['--root' if n in public else '--private-root',n])
+          subprocess.run(args,check=True)
+          inv=json.loads((E/'inventory.json').read_text())
+          with zipfile.ZipFile(E/'integrated.zip') as z:
+              p=json.loads(z.read('profile.json'))
+              assert z.testzip() is None and p['version']==2 and p['apiLevel']==26 and p['abi']=='arm64-v8a'
+              assert set(p['libraries'])==set(m['libraries'])==set(inv['libraries'])
+              assert set(p['privateLibraries'])==set(m['libraries'])-public
+              for n,h in p['sha256'].items():assert hashlib.sha256(z.read('lib/'+n)).hexdigest()==h==m['libraries'][n]['sha256']
+          assert not inv['missing']
+          # Both kinds of root must be explicitly classified; no changes to the default public closure.
+          negative=[]
+          for root,option in [('libcrypto.so','--root'),('libc.so','--private-root'),('../libevil.so','--private-root')]:
+              out=E/'rejected.zip'
+              q=subprocess.run(['python3','tools/nativeprofile/pack.py','--oreo-source-linker-marker','candidate/system/lib64',str(out),'--source','negative','--inventory',str(E/'rejected.json'),'--root','libc.so',option,root],capture_output=True,text=True)
+              assert q.returncode!=0 and not out.exists()
+              negative.append({'root':root,'option':option,'exit':q.returncode,'stderr':q.stderr})
+          (E/'negative-roots.json').write_text(json.dumps(negative,indent=2))
+          (E/'profile-verification.json').write_text(json.dumps({'count':60,'public_count':len(set(m['libraries'])&public),'private_count':len(p['privateLibraries']),'profile_sha256':hashlib.sha256((E/'integrated.zip').read_bytes()).hexdigest(),'classification':'archive completeness, not runtime validation of every DSO'},indent=2))
+          PY
+          cp previous/libl2probe.so evidence/
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 5305fe3d8d6f5894e225f55df1e13d0ec602b19c
+          path: engine
+          persist-credentials: false
+      - name: Validate namespace and execute real reconstructed zlib and crypto in Go and WASM
+        run: |
+          set -euxo pipefail
+          E="$PWD/evidence";export APKC_L2_PROFILES="$E"
+          git -C engine rev-parse HEAD > "$E/engine.sha"
+          python3 - <<'PY'
+          import pathlib
+          s=pathlib.Path('tools/aosp-runtime-l4-3/core-engine-test.go.txt').read_text()
+          assert s.count('[]string{"original","candidate","source-core"}')==1
+          s=s.replace('[]string{"original","candidate","source-core"}','[]string{"integrated"}').replace('TestL2AOSPZlib','TestL613FullZlib')
+          pathlib.Path('engine/apkc/nativearm64/l613_full_zlib_test.go').write_text(s)
+          PY
+          cat > engine/apkc/nativearm64/l613_full_profile_test.go <<'GO'
+          package nativearm64
+          import("testing";"os";"path/filepath";"fmt";"crypto/sha256";"bytes")
+          func l613FullProfile(t *testing.T)*AndroidGuestSystemProfile{
+              t.Helper()
+              raw,e:=os.ReadFile(filepath.Join(os.Getenv("APKC_L2_PROFILES"),"integrated.zip"));if e!=nil{t.Fatal(e)}
+              p,e:=NewAndroidGuestSystemProfileFromArchive(raw);if e!=nil{t.Fatal(e)}
+              if len(p.libraries)!=60||!p.strict(){t.Fatal("wrong profile size or namespace")}
+              return p
+          }
+          func TestL613FullNamespace(t *testing.T){
+              p:=l613FullProfile(t)
+              for _,n:=range []string{"libcrypto.so","libselinux.so","libvintf.so","libpcre2.so","libnetd_client.so","libgui.so"}{
+                  if !p.HasLibrary(n)||!p.isPrivate(n){t.Fatal("missing private library",n)}
+                  if e:=p.checkAccess("<app>",n);e==nil{t.Fatal("private library exposed",n)}
+                  if e:=p.checkAccess("libc.so",n);e!=nil{t.Fatal("system requester rejected",n,e)}
+                  g,e:=NewGuest(26);if e!=nil{t.Fatal(e)};if e=g.SetAndroidSystemProfile(p);e!=nil{t.Fatal(e)}
+                  if _,_,e=g.LoadLibrary(n,p.libraries[n]);e==nil{t.Fatal("app loaded private library",n)}
+              }
+              t.Log("FULL_PROFILE_NAMESPACE_PASS")
+          }
+          func TestL613FullCrypto(t *testing.T){
+              p:=l613FullProfile(t)
+              g,e:=NewGuest(26);if e!=nil{t.Fatal(e)};if e=g.SetAndroidSystemProfile(p);e!=nil{t.Fatal(e)}
+              // Trusted system diagnostic only. Public application LoadLibrary remains forbidden.
+              im,_,e:=g.loadLibraryResolved("libcrypto.so",p.libraries["libcrypto.so"],g.resolveLibraryData,false,false)
+              if e!=nil{t.Fatal("crypto source load",e)}
+              addr:=im.ExportedSymbols["SHA256"];if addr==0{t.Fatal("missing SHA256")}
+              for _,n:=range []int{0,3,64,1024}{
+                  in:=bytes.Repeat([]byte{0x61},n);if n==3{in=[]byte("abc")}
+                  ptr,e:=g.allocate(uint64(n+1));if e!=nil{t.Fatal(e)}
+                  out,e:=g.allocate(32);if e!=nil{t.Fatal(e)}
+                  if e=g.memory.Write(ptr,in);e!=nil{t.Fatal(e)}
+                  v,e:=g.Call(addr,[]uint64{ptr,uint64(n),out},nil);if e!=nil||v!=out{t.Fatalf("SHA256 n=%d return=%#x err=%v",n,v,e)}
+                  want:=sha256.Sum256(in)
+                  got:=make([]byte,32)
+                  for i:=range got { b,e:=g.memory.ReadUint(out+uint64(i),1);if e!=nil{t.Fatal(e)};got[i]=byte(b) }
+                  if !bytes.Equal(got,want[:]){t.Fatalf("n=%d got=%x expected=%x",n,got,want)}
+                  t.Log(fmt.Sprintf("CRYPTO_SOURCE_SHA256_PASS n=%d",n))
+              }
+          }
+          GO
+          gofmt -w engine/apkc/nativearm64/l613_full_*_test.go
+          cp engine/apkc/nativearm64/l613_full_*_test.go evidence/
+          for mode in go wasm; do
+            set +e
+            if [ "$mode" = go ]; then
+              (cd engine/apkc; go test -count=1 -v -run '^TestL613Full(Namespace|Zlib|Crypto)$' ./nativearm64) > "$E/$mode.log" 2>&1
+            else
+              (cd engine/apkc; GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" -count=1 -v -run '^TestL613Full(Namespace|Zlib|Crypto)$' ./nativearm64) > "$E/$mode.log" 2>&1
+            fi
+            echo $? > "$E/$mode.exit"
+            set -e
+            cat "$E/$mode.log"
+          done
+          python3 - <<'PY'
+          import json,pathlib
+          E=pathlib.Path('evidence');r={}
+          for m in ('go','wasm'):
+              s=(E/(m+'.log')).read_text()
+              r[m]={'exit':int((E/(m+'.exit')).read_text()),'namespace':'FULL_PROFILE_NAMESPACE_PASS' in s,'zlib':'SPLIT_RESULT integrated 46/46' in s,'crypto_cases':s.count('CRYPTO_SOURCE_SHA256_PASS')}
+          (E/'runtime-result.json').write_text(json.dumps(r,indent=2))
+          assert all(x['exit']==0 and x['namespace'] and x['zlib'] and x['crypto_cases']==4 for x in r.values()),r
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l613-browser60
+          path: evidence/
