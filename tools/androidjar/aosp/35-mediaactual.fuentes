@@ -1,0 +1,5 @@
+mediaactual-current.txt packages/modules/Media 579b22cdf08d463034146603014a1eab2a08274a apex/framework/api/current.txt
+mediaactual-framework-license.bp packages/modules/Media 579b22cdf08d463034146603014a1eab2a08274a apex/framework/Android.bp
+mediaactual-license.txt build/soong 3fe78dc9b32f1ac3f7eb279ae9376d7037b18452 licenses/LICENSE
+mediaactual-public-oracle.txt prebuilts/sdk 1f359de81be0287e8be26dfb0af2a694423e728c 35/public/api/android.txt
+mediaactual-soong-license.bp build/soong 3fe78dc9b32f1ac3f7eb279ae9376d7037b18452 licenses/Android.bp

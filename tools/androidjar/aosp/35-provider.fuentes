@@ -1,0 +1,5 @@
+provider-current.txt packages/providers/MediaProvider 8a53c6d378a9c6ff61ef751d260a1281985b93fe apex/framework/api/current.txt
+provider-framework-license.bp packages/providers/MediaProvider 8a53c6d378a9c6ff61ef751d260a1281985b93fe apex/framework/Android.bp
+provider-license.txt build/soong 3fe78dc9b32f1ac3f7eb279ae9376d7037b18452 licenses/LICENSE
+provider-public-oracle.txt prebuilts/sdk 1f359de81be0287e8be26dfb0af2a694423e728c 35/public/api/android.txt
+provider-soong-license.bp build/soong 3fe78dc9b32f1ac3f7eb279ae9376d7037b18452 licenses/Android.bp

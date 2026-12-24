@@ -577,12 +577,16 @@ func vueltaDe(desc string) string {
 // contextoJava lleva lo que todas las clases del mismo fuente comparten: el buscador del jar, las clases
 // del propio fuente por su nombre internal (para doblar la constante de `R.layout.main`) y el paquete.
 type contextoJava struct {
-	busc    *classpathDeClases
-	paquete string
-	imports []string
-	orden   []*jclas // en el orden del fuente, para resolver sin depender del azar de un mapa
-	propias map[string]*jclas
-	archivo string // el SourceFile que anota javac: el nombre del fuente, sin rutas
+	// Serializing a bound or a source supertype may re-enter signature emission.
+	// The explicit outer source use is validated once; internal comparisons must
+	// not recursively run the same bound validator.
+	validandoCotasClase bool
+	busc                *classpathDeClases
+	paquete             string
+	imports             []string
+	orden               []*jclas // en el orden del fuente, para resolver sin depender del azar de un mapa
+	propias             map[string]*jclas
+	archivo             string // el SourceFile que anota javac: el nombre del fuente, sin rutas
 	// unidad: el índice del fuente que se está emitiendo, para resolver un nombre simple primero contra
 	// su propio compilation unit (JLS 6.5.5.1).
 	unidad int
@@ -617,7 +621,8 @@ type contextoJava struct {
 	// objeto son los métodos que declara `java/lang/Object`, por `nombre descriptor` (ver
 	// `metodoDeObject`). Se llena una sola vez, la primera vez que una llamada sobre una interfaz
 	// necesita saber si el método es de `Object`.
-	objeto map[string]bool
+	objeto            map[string]bool
+	constantesActivas map[string]bool // protege la resolución de alias circulares
 }
 
 // claseRepetida: la clase que declararon dos fuentes del proyecto, con las dos rutas para nombrarlas.
@@ -960,24 +965,32 @@ func (ctx *contextoJava) hay(internal string) bool {
 // proyecto: antes se barrían todas las clases del proyecto primero y un `Helper` de otro paquete se
 // comía al `import com.x.Helper` (medido con javac 17: el import gana incluso al del mismo paquete).
 func (ctx *contextoJava) resolverSimple(nombre string) (string, error) {
-	// 1. el mismo compilation unit: javac lo pone por delante de los imports y, si además hay un import
-	//    del mismo nombre simple, lo rechaza como «already defined in this compilation unit»
-	for _, c := range ctx.orden {
-		if c.unidad != ctx.unidad {
-			continue
-		}
-		if simpleDeClase(c) == nombre {
-			return internoDe(c.paquete, c.nombre), nil
-		}
-	}
-	// 2. un import concreto
+	// Collect exact single-type imports first so two different imported types
+	// with the same simple name cannot silently select the first.
+	importado := ""
 	for _, imp := range ctx.imports {
 		if strings.HasSuffix(imp, ".*") || sinPaquete(imp) != nombre {
 			continue
 		}
-		if c := strings.ReplaceAll(imp, ".", "/"); ctx.hay(c) {
-			return c, nil
+		if c, ok := ctx.tipoCalificadoReal(imp); ok {
+			if importado != "" && importado != c {
+				return "", fmt.Errorf("imports ambiguos para %s: %s y %s", nombre, importado, c)
+			}
+			importado = c
 		}
+	}
+	for _, c := range ctx.orden {
+		if c.unidad != ctx.unidad || simpleDeClase(c) != nombre {
+			continue
+		}
+		interno := internoDe(c.paquete, c.nombre)
+		if c.encierre == nil && importado != "" && importado != interno {
+			return "", fmt.Errorf("import %s en conflicto con %s declarado en la unidad", importado, interno)
+		}
+		return interno, nil
+	}
+	if importado != "" {
+		return importado, nil
 	}
 	// 3. una clase del mismo paquete, del proyecto o del classpath
 	for _, c := range ctx.orden {
@@ -996,8 +1009,7 @@ func (ctx *contextoJava) resolverSimple(nombre string) (string, error) {
 		if !strings.HasSuffix(imp, ".*") {
 			continue
 		}
-		c := strings.ReplaceAll(strings.TrimSuffix(imp, ".*"), ".", "/") + "/" + nombre
-		if ctx.hay(c) {
+		if c, ok := ctx.tipoCalificadoReal(strings.TrimSuffix(imp, ".*") + "." + nombre); ok {
 			return c, nil
 		}
 	}
@@ -1119,7 +1131,7 @@ func (ctx *contextoJava) clasePropia(internal string) (*jclas, bool) {
 // `Signature: Landroid/widget/ArrayAdapter<Lcom/hola/apkcstudio/Apk;>;`. El argumento no toca el
 // descriptor: es el borrado (type erasure), y sólo viaja en esta firma.
 func (ctx *contextoJava) firmaDeClase(c *jclas) (string, error) {
-	generica := len(c.superArgs) > 0
+	generica := c.firmaFormales != "" || len(c.superArgs) > 0
 	for _, args := range c.implementaArgs {
 		if len(args) > 0 {
 			generica = true
@@ -1141,6 +1153,7 @@ func (ctx *contextoJava) firmaDeClase(c *jclas) (string, error) {
 		}
 	}
 	sb := strings.Builder{}
+	sb.WriteString(c.firmaFormales)
 	sb.WriteString(firma)
 	for i, im := range c.implementa {
 		var args []tipoArgumento
@@ -1166,6 +1179,12 @@ func (ctx *contextoJava) firmaDeClausula(nombre string, args []tipoArgumento) (s
 	}
 	if len(args) == 0 {
 		return "L" + interno + ";", nil
+	}
+	if err := ctx.validaAridadClase(interno, len(args)); err != nil {
+		return "", err
+	}
+	if err := ctx.validaCotasClase(interno, args); err != nil {
+		return "", err
 	}
 	sb := strings.Builder{}
 	sb.WriteString("L" + interno + "<")
@@ -1195,6 +1214,22 @@ func (ctx *contextoJava) firmaDeArgumento(t tipoArgumento) (string, error) {
 		}
 		return string(t.comodin) + cota, nil
 	}
+	if t.formalBorrado != "" {
+		if len(t.args) != 0 {
+			return "", fmt.Errorf("una variable de tipo %s no admite argumentos de tipo", t.nombre)
+		}
+		return strings.Repeat("[", t.arreglos) + "T" + t.nombre + ";", nil
+	}
+	// A primitive array is a reference type and therefore a legal
+	// generic argument (e.g. List<int[]>). Its Signature uses [I, not
+	// a fabricated class Lint;. A scalar primitive or void is not a
+	// valid generic argument and must not be accepted by this route.
+	if d, primitivo := descPrimitivo[t.nombre]; primitivo {
+		if t.arreglos <= 0 || d == "V" || len(t.args) > 0 {
+			return "", fmt.Errorf("tipo primitivo %s no válido como argumento genérico", t.nombre)
+		}
+		return strings.Repeat("[", t.arreglos) + d, nil
+	}
 	firma, err := ctx.firmaDeClausula(t.nombre, t.args)
 	if err != nil {
 		return "", err
@@ -1208,7 +1243,7 @@ func (ctx *contextoJava) firmaDeArgumento(t tipoArgumento) (string, error) {
 // `--release 8`: `void guardar(List<Apk> copia)` deja el descriptor `(Ljava/util/List;)V` y la firma
 // `(Ljava/util/List<Lcom/hola/apkcstudio/Apk;>;)V`.
 func (ctx *contextoJava) firmaDeMetodo(m jmetodo) (string, error) {
-	generica := m.retornoGenerico != nil
+	generica := m.firmaFormales != "" || len(m.firmaThrows) > 0 || m.retornoGenerico != nil
 	for _, p := range m.params {
 		if p.generico != nil {
 			generica = true
@@ -1218,6 +1253,7 @@ func (ctx *contextoJava) firmaDeMetodo(m jmetodo) (string, error) {
 		return "", nil
 	}
 	sb := strings.Builder{}
+	sb.WriteString(m.firmaFormales)
 	sb.WriteString("(")
 	for _, p := range m.params {
 		var firma string
@@ -1250,6 +1286,11 @@ func (ctx *contextoJava) firmaDeMetodo(m jmetodo) (string, error) {
 		}
 	}
 	sb.WriteString(vuelta)
+	// Generic throws use the proved source Signature, while Exceptions
+	// receives the erased class names. Ordinary concrete throws stay unchanged.
+	for _, f := range m.firmaThrows {
+		sb.WriteString("^" + f)
+	}
 	// los `throws` NO van aquí: en una `Signature` solo caben los de tipo variable (`^TT;`), que están
 	// fuera de este subconjunto; los concretos viajan en el atributo `Exceptions` del method_info.
 	// Medido con javac 17 `--release 8` y por defecto: `void guardar(List<Apk>) throws IOException,
@@ -1396,8 +1437,11 @@ func (ctx *contextoJava) accesosDe(internal string) (int, error) {
 		if c.esEstatica {
 			acc |= accStatic
 		}
-		if c.final {
+		if c.final || c.esEnum {
 			acc |= accFinal
+		}
+		if c.esEnum {
+			acc |= accEnum
 		}
 		if c.abstracta {
 			acc |= accAbstract
@@ -1495,14 +1539,33 @@ func (ctx *contextoJava) elegirSobrecarga(interno, nombre string, cands []candid
 	}
 	if len(cands) == 1 {
 		c := cands[0]
+		_, _, ps := splitDescriptor(c.desc)
 		if c.varargs {
 			// con una sola candidata no hay eleccion, pero si hay que decidir la forma: un arreglo del
 			// tipo declarado se pasa tal cual y cualquier otra cosa se empaqueta. El `null` cabe en el
 			// arreglo por la fase estricta, y javac lo pasa **como el arreglo** (`aconst_null;
 			// invokestatic f:([Ljava/lang/String;)V`), no envuelto en un `new String[]{null}`.
-			_, _, ps := splitDescriptor(c.desc)
 			c.empaquetar = len(ps) == 0 || len(tipos) != len(ps) ||
 				!ctx.asignableEstricto(tipos[len(ps)-1], ps[len(ps)-1])
+		}
+		// Una sola candidata no prueba aplicabilidad. En particular, dos
+		// arreglos ocupan una palabra aunque sus elementos sean incompatibles.
+		// Comprueba también los elementos del varargs que se empaquetará.
+		for i, desde := range tipos {
+			var hasta string
+			if c.empaquetar && len(ps) > 0 && i >= len(ps)-1 {
+				arreglo := ps[len(ps)-1]
+				if esArreglo(arreglo) && len(arreglo) > 1 {
+					hasta = arreglo[1:]
+				}
+			} else if i < len(ps) {
+				hasta = ps[i]
+			}
+			if hasta != "" && (esArreglo(desde) || esArreglo(hasta)) &&
+				!ctx.asignableEstricto(desde, hasta) {
+				return candidato{}, fmt.Errorf("el argumento %d es %s y el parámetro %s no admite esa conversión de arreglo", i+1, desde, hasta)
+			}
+
 		}
 		return c, nil
 	}
@@ -1945,10 +2008,14 @@ func (ctx *contextoJava) asignableEstricto(desde, hasta string) bool {
 	if !esTipoDeReferencia(desde) || !esTipoDeReferencia(hasta) {
 		return false
 	}
+	// Toda referencia sube a Object, incluso si su jerarquía no está
+	// materializada en el classpath. También es la base de la covarianza.
+	if hasta == "Ljava/lang/Object;" {
+		return true
+	}
 	if desde[0] == '[' {
 		// JVMS 4.10.3: todo arreglo es subtipo de Object, Cloneable y Serializable
-		if hasta == "Ljava/lang/Object;" || hasta == "Ljava/lang/Cloneable;" ||
-			hasta == "Ljava/io/Serializable;" {
+		if hasta == "Ljava/lang/Cloneable;" || hasta == "Ljava/io/Serializable;" {
 			return true
 		}
 		// y la covarianza de arreglos (JLS 4.10.3) es solo entre elementos de REFERENCIA:
@@ -2042,6 +2109,11 @@ func (ctx *contextoJava) superEInterfaces(interno string) (padre string, interfa
 	return padre, interfaces, nil
 }
 
+// esArreglo distingue los tipos de referencia de arreglo de los escalares.
+func esArreglo(desc string) bool {
+	return len(desc) > 0 && desc[0] == '['
+}
+
 func esTipoDeReferencia(desc string) bool {
 	return len(desc) > 0 && (desc[0] == 'L' || desc[0] == '[')
 }
@@ -2054,6 +2126,18 @@ func aridadSirve(n int, varargs bool, argc int) bool {
 		return argc >= n-1
 	}
 	return n == argc
+}
+
+// puenteSinteticoDeClasspath distinguishes javac's generated JVM dispatch
+// bridge from a source-level declaration. Such a bridge may have a wider
+// erased parameter (Box.map(Object)) than the actual declared method
+// (Box.map(Box)); it is not another source overload. Do not remove it from
+// classFull.Methods: DEX/linkage and inherited bridge obligations require the
+// real bytecode member. Genuine ancestor declarations still participate (raw
+// receiver and visibility bridge cases). Only the two positively measured
+// flags together identify this kind of generated method.
+func puenteSinteticoDeClasspath(m classMethod) bool {
+	return m.Access&(accBridge|accSynthetic) == accBridge|accSynthetic
 }
 
 // candidatos: las sobrecargas de nombre y aridad exactos, en el orden de la jerarquia (la clase propia
@@ -2077,6 +2161,7 @@ func (ctx *contextoJava) candidatosDe(interno, nombre string, argc int, conVarar
 		vistas[c.desc] = true
 		sal = append(sal, c)
 	}
+	var interfacesPendientes []string
 	actual := interno
 	for visits := 0; actual != "" && visits < 32; visits++ {
 		propia, esPropia := ctx.clasePropia(actual)
@@ -2088,7 +2173,10 @@ func (ctx *contextoJava) candidatosDe(interno, nombre string, argc int, conVarar
 			for _, c := range cs {
 				poner(c)
 			}
-			return sal, nil
+			if nombre == "<init>" {
+				return sal, nil
+			}
+			break
 		}
 		for mi := range propia.metodos {
 			m := &propia.metodos[mi]
@@ -2120,24 +2208,45 @@ func (ctx *contextoJava) candidatosDe(interno, nombre string, argc int, conVarar
 			}
 			poner(candidato{desc: d, acceso: acceso, dueño: actual, varargs: m.varargs, decl: m})
 		}
-		if nombre == "<init>" && propia.encierre != nil && !propia.anonima {
-			// el constructor de una anidada no estatica lo sintetiza el emisor con el exterior delante;
-			// el AST no lo tiene, así que lo ofrecemos aquí a la resolución de `new Hija()`.
+		if nombre == "<init>" {
+			// The default constructor belongs to this class, never its ancestor.
 			explicito := false
 			for _, m := range propia.metodos {
 				if m.nombre == "<init>" {
 					explicito = true
 				}
 			}
-			if !explicito && !propia.esEstatica {
-				ext := internoDe(propia.encierre.paquete, propia.encierre.nombre)
-				poner(candidato{desc: "(L" + ext + ";)V", acceso: 0})
+			if !explicito && !propia.esInterface && !propia.esEnum && !propia.anonima {
+				desc, acceso := "()V", 0
+				if propia.esPublica {
+					acceso = accPublic
+				}
+				if propia.esPrivada {
+					acceso = accPrivate
+				}
+				if propia.encierre != nil && !propia.esEstatica {
+					ext := internoDe(propia.encierre.paquete, propia.encierre.nombre)
+					desc = "(L" + ext + ";)V"
+				}
+				if cuentaArgumentosJava(desc) == argc {
+					poner(candidato{desc: desc, acceso: acceso, dueño: actual})
+				}
 			}
-			// la anidada estatica privada que se instancia desde fuera: javac le pone `private` al
-			// constructor que el emisor sintetiza, y esa es la firma que la resolucion tiene que ver
-			if !explicito && propia.esEstatica && ctx.ctorSintetico[interno] != "" {
-				poner(candidato{desc: "()V", acceso: accPrivate})
+			return sal, nil
+		}
+		// Constructors have already returned above. Source classes, like
+		// classpath classes, inherit instance methods of their interfaces.
+		if err := ctx.enAlcanceDe(propia, func() error {
+			for _, im := range propia.implementa {
+				ri, e := ctx.tipoAInterno(im)
+				if e != nil {
+					return e
+				}
+				interfacesPendientes = append(interfacesPendientes, ri)
 			}
+			return nil
+		}); err != nil {
+			return nil, err
 		}
 		if actual == "java/lang/Object" {
 			break
@@ -2145,6 +2254,29 @@ func (ctx *contextoJava) candidatosDe(interno, nombre string, argc int, conVarar
 		var err error
 		if actual, err = ctx.padreDe(propia); err != nil {
 			return nil, err
+		}
+	}
+	// Class declarations dominate interface declarations of exactly the
+	// same JVM descriptor; among interfaces a more specific declaration
+	// replaces an ancestor's declaration instead of depending on queue order.
+	ics, err := ctx.candidatosInterfacesFuente(interfacesPendientes, nombre, argc, conVarargs)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range ics {
+		if !vistas[c.desc] {
+			poner(c)
+			continue
+		}
+		for i, anterior := range sal {
+			if anterior.desc != c.desc || anterior.dueño == c.dueño {
+				continue
+			}
+			a, e := ctx.accesosDe(anterior.dueño)
+			if e == nil && a&accInterface != 0 && ctx.subclaseDe(c.dueño, anterior.dueño) {
+				sal[i] = c
+			}
+			break
 		}
 	}
 	return sal, nil
@@ -2174,6 +2306,12 @@ func (cp *classpathDeClases) candidatosDelJar(interno, nombre string, argc int, 
 			return "", nil, err
 		}
 		for _, m := range c.Methods {
+			if puenteSinteticoDeClasspath(m) {
+				continue
+			}
+			if actual != interno && c.Access&accInterface != 0 && m.Access&(accStatic|accPrivate) != 0 {
+				continue
+			}
 			varargs := m.Access&accVarargs != 0
 			match := cuentaArgumentosJava(m.Desc) == argc
 			if !match && conVarargs {
@@ -2201,6 +2339,9 @@ func (cp *classpathDeClases) candidatosDelJar(interno, nombre string, argc int, 
 		padre, interfaces, err := recorre(actual)
 		if err != nil {
 			return nil, err
+		}
+		if nombre == "<init>" {
+			return sal, nil
 		}
 		pendientes = append(pendientes, interfaces...)
 		if padre == "" || visitadas[padre] {
@@ -2230,11 +2371,13 @@ func (cp *classpathDeClases) candidatosDelJar(interno, nombre string, argc int, 
 }
 
 type campoResuelto struct {
-	desc      string
-	acceso    int
-	dueño     string // el tipo contra el que se escribe el Fieldref, que es el que nombra javac
-	constante bool
-	valor     int32
+	desc       string
+	acceso     int
+	dueño      string // el tipo contra el que se escribe el Fieldref, que es el que nombra javac
+	declarante string // propietario del field_info, para el acceso de alias
+	constante  bool
+	valor      int32
+	valorLargo int64
 	// esCadena y cadena: un `static final String` con `ConstantValue` (tag 8). javac lo sustituye por
 	// un `ldc` de la cadena y no deja ni `getstatic` ni el Fieldref, así que el valor viaja como el
 	// literal, no como entero. Es el `Intent.ACTION_SEND` de ApkShare (§130 para el atributo).
@@ -2261,98 +2404,85 @@ var pliegaCadenaEstatica = true
 // referencia y hay entero». Solo lo apaga `TestCadenaEstaticaHeredadaFalsificacion`.
 var pliegaCadenaHeredada = true
 
-// buscarCampo recorre la clase y sus padres. Una constante de compilacion trae el valor: javac la dobla en
-// el llamador y aqui no se escribe getstatic.
-func (ctx *contextoJava) buscarCampo(dueño, nombre string) (campoResuelto, error) {
-	actual := dueño
-	for visits := 0; actual != "" && visits < 32; visits++ {
-		if propia, esPropia := ctx.clasePropia(actual); esPropia {
-			for _, f := range propia.campos {
-				if f.nombre != nombre {
-					continue
-				}
-				d, err := ctx.descriptorDeEn(propia, f.tipo)
-				if err != nil {
-					return campoResuelto{}, err
-				}
-				acc := 0
-				if f.esPublico {
-					acc |= accPublic
-				}
-				if f.esPrivado {
-					acc |= accPrivate
-				}
-				if f.esProtegido {
-					acc |= accProtected
-				}
-				if f.esEstatico {
-					acc |= accStatic
-				}
-				if f.esFinal {
-					acc |= accFinal
-				}
-				// solo un `static final` es constante de compilación: un `val$x` final de instancia se
-				// lee con `getfield` y no se dobla (5.14)
-				cr := campoResuelto{desc: d, acceso: acc, dueño: dueño, constante: f.esFinal && f.esEstatico, generico: f.generico}
-				if cr.constante {
-					lit, esLit := f.valor.(jlit)
-					if !esLit {
-						return campoResuelto{}, fmt.Errorf("el campo %s.%s dice ser final pero su inicializador no es un literal", actual, nombre)
-					}
-					if lit.tipoJ != 'i' && lit.tipoJ != 'c' {
-						return campoResuelto{}, fmt.Errorf("doblar una constante %s.%s que no es un entero no esta medida", actual, nombre)
-					}
-					// un `static final char` lleva `ConstantValue` con una entrada `Integer`: medido en
-					// `Letras`, `CONSTE` es `ConstantValue: int 90` (parrafo 87)
-					cr.valor = lit.entero
-				}
-				return cr, nil
+func (ctx *contextoJava) campoDeclarado(actual, dueño, nombre string) (campoResuelto, error) {
+	if propia, esPropia := ctx.clasePropia(actual); esPropia {
+		for _, f := range propia.campos {
+			if f.nombre != nombre {
+				continue
 			}
-			if actual == "java/lang/Object" {
-				break
-			}
-			p, err := ctx.padreDe(propia)
+			d, err := ctx.descriptorDeEn(propia, f.tipo)
 			if err != nil {
 				return campoResuelto{}, err
 			}
-			actual = p
-			continue
-		}
-		c, err := ctx.busc.claseDelJar(actual)
-		if err != nil {
-			return campoResuelto{}, err
-		}
-		for _, f := range c.Fields {
-			if f.Name != nombre {
-				continue
+			acc := 0
+			if f.esPublico {
+				acc |= accPublic
 			}
-			cr := campoResuelto{desc: f.Desc, acceso: f.Access, dueño: dueño}
-			if f.HasConst {
-				switch f.ConstTag {
-				case cpInteger:
-					cr.constante = true
-					cr.valor = f.ConstInt
-				case cpString:
-					if !pliegaCadenaEstatica {
-						return campoResuelto{}, fmt.Errorf("la constante %s.%s no es un entero: doblarla no esta medida", actual, nombre)
-					}
-					// un `static final String` con `ConstantValue` es constante de compilación: javac la
-					// sustituye por su literal y el valor tiene que viajar como cadena, no como entero
-					cr.constante = true
-					cr.esCadena = true
-					cr.cadena = f.ConstStr
-				default:
-					return campoResuelto{}, fmt.Errorf("la constante %s.%s no es un entero ni una cadena: doblarla no esta medida", actual, nombre)
+			if f.esPrivado {
+				acc |= accPrivate
+			}
+			if f.esProtegido {
+				acc |= accProtected
+			}
+			if f.esEstatico {
+				acc |= accStatic
+			}
+			if f.esFinal {
+				acc |= accFinal
+			}
+			// Una constante estática propia se resuelve con su tipo y
+			// el alcance de su declaración, no con el del consumidor.
+			if propia.esInterface {
+				acc |= accPublic | accStatic | accFinal
+			}
+			cr := campoResuelto{desc: d, acceso: acc, dueño: dueño, declarante: actual, constante: acc&(accStatic|accFinal) == (accStatic | accFinal), generico: f.generico}
+			if cr.constante {
+				cv, err := ctx.evaluarConstanteCampo(propia, f, d)
+				if err != nil {
+					return campoResuelto{}, err
 				}
+				cr.valor, cr.valorLargo, cr.esCadena, cr.cadena = cv.valor, cv.valorLargo, cv.esCadena, cv.cadena
 			}
 			return cr, nil
 		}
-		if c.Super == "" {
-			break
-		}
-		actual = internoDeDescriptor(c.Super)
+		return campoResuelto{}, campoAusente
 	}
-	return campoResuelto{}, fmt.Errorf("el campo %s no esta en %s ni en sus padres", nombre, dueño)
+	c, err := ctx.busc.claseDelJar(actual)
+	if err != nil {
+		return campoResuelto{}, err
+	}
+	for _, f := range c.Fields {
+		if f.Name != nombre {
+			continue
+		}
+		cr := campoResuelto{desc: f.Desc, acceso: f.Access, dueño: dueño, declarante: actual}
+		if f.HasConst && f.Access&accStatic != 0 {
+			switch f.ConstTag {
+			case cpInteger:
+				cr.constante = true
+				cr.valor = f.ConstInt
+			case cpLong, cpDouble:
+				cr.constante = true
+				cr.valorLargo = f.ConstLong
+			case cpFloat:
+				cr.constante = true
+				cr.valor = f.ConstInt
+			case cpString:
+				if !pliegaCadenaEstatica {
+					return campoResuelto{}, fmt.Errorf("la constante %s.%s no es un entero: doblarla no esta medida", actual, nombre)
+				}
+				// un `static final String` con `ConstantValue` es constante de compilación: javac la
+				// sustituye por su literal y el valor tiene que viajar como cadena, no como entero
+				cr.constante = true
+				cr.esCadena = true
+				cr.cadena = f.ConstStr
+			default:
+				return campoResuelto{}, fmt.Errorf("la constante %s.%s tiene un ConstantValue no medido", actual, nombre)
+			}
+		}
+		return cr, nil
+	}
+	return campoResuelto{}, campoAusente
 }
 
 // accesorPara devuelve el `access$NNN` del exterior con el que una anonima toca un miembro privado, y lo
@@ -2504,6 +2634,14 @@ func compilarProyectoJavaConClasspath(fuentes []fuenteJava, rutas []string) ([]c
 					strings.ReplaceAll(interno, "/", "."), ruta)}
 		}
 	}
+	if err := ctx.preparaFormalesFuente(); err != nil {
+		return nil, err
+	}
+	for _, c := range ctx.orden {
+		if err := ctx.preparaSupertipoAnonimo(c); err != nil {
+			return nil, &errorDeFuente{fuente: ctx.origen[internoDe(c.paquete, c.nombre)], etapa: "registro", err: fmt.Errorf("linea %d: %w", c.linea, err)}
+		}
+	}
 	var salida []claseEmitida
 	for i, p := range todos {
 		ctx.paquete = p.a.paquete
@@ -2580,22 +2718,24 @@ func (ctx *contextoJava) emmitirArbol(c *jclas) ([]claseEmitida, error) {
 
 // emisor lleva el pool de la clase, lo que es de la clase y lo que es del metodo que se esta emitiendo.
 type emisor struct {
-	ctx      *contextoJava
-	pool     *poolBuilder
-	c        *jclas
-	interno  string
-	menciona []string // nombres con `$` que el codigo usa, en el orden del primer uso
-	vistas   map[string]bool
+	ultimaLlamada *resultadoLlamada
+	ctx           *contextoJava
+	pool          *poolBuilder
+	c             *jclas
+	interno       string
+	menciona      []string // nombres con `$` que el codigo usa, en el orden del primer uso
+	vistas        map[string]bool
 
 	// del metodo actual
 	estatico bool
 	desc     string
 	// esCtor marca el metodo que se emite como el constructor de la clase: los marcos de antes de su
 	// `super`/`this` llevan `uninitializedThis`, y eso cambia la forma comprimida que javac elige.
-	esCtor    bool
-	vuelta    string
-	locales   map[string]localVar
-	siguiente int
+	esCtor                  bool
+	vuelta                  string
+	vueltaGenericaDeclarada *tipoArgumento
+	locales                 map[string]localVar
+	siguiente               int
 	// ambitos es la pila de bloques abiertos: al cerrar cada uno se devuelve `siguiente` a lo que
 	// valía al abrirlo, que es el reparto de javac (ver `ambito`).
 	ambitos []ambito
@@ -2634,6 +2774,7 @@ type emisor struct {
 	continuar []int
 	// excepciones es la exception_table del Code (parrafo 71)
 	excepciones []entradaTry
+	checked     excepcionesFuente
 	// finalmente es la pila de `finally` vivos: un `return` o un `break` que los cruza copia el bloque
 	// antes de salir (parrafo 76)
 	finalmente []*pendienteTry
@@ -2682,6 +2823,8 @@ type localVar struct {
 	// nil quiere decir «no se sabe si traía argumentos»: con eso `vueltaSinEmitir` no estima, en vez de
 	// devolver el borrado en silencio.
 	generico *tipoArgumento
+	// genericoDeclarado distingue el AST de una inferencia de var.
+	genericoDeclarado bool
 }
 
 // ambito es un bloque abierto del fuente: el reparto de locales con el que empezó y los nombres que
@@ -3047,6 +3190,16 @@ func (e *emisor) reservaConGenerico(nombre, desc string, generico *tipoArgumento
 	return i
 }
 
+// reservaGenericoDeclarado conserva la procedencia de la declaración explícita.
+func (e *emisor) reservaGenericoDeclarado(nombre, desc string, g *tipoArgumento) int {
+	i := e.reservaConGenerico(nombre, desc, g)
+	if lv, ok := e.locales[nombre]; ok && g != nil {
+		lv.genericoDeclarado = true
+		e.locales[nombre] = lv
+	}
+	return i
+}
+
 // genericoDeLocal: el tipo declarado con argumentos de una local, deducido del valor que se le da. El
 // analizador guarda el borrado (`List<Apk> apks` llega como `List`), así que los argumentos de tipo de
 // una local solo quedan en su inicializador: `List<Apk> apks = app.apks` los trae en el campo. Si el
@@ -3363,8 +3516,16 @@ func (e *emisor) inicializador(f jcampo) error {
 	if err != nil {
 		return err
 	}
+	// El descriptor borrado debe ser asignable antes de contrastar sus
+	// argumentos genéricos. Se conserva el diagnóstico histórico de un
+	// String asignado a un List y no se confunde con invariancia entre Lists.
 	if !e.cabeElInicializador(f.valor, d, desc) {
 		return fmt.Errorf("linea %d: el campo %s es %s y su inicializador deja %s", f.donde.linea, f.nombre, desc, d)
+	}
+	if f.generico != nil && len(f.generico.args) > 0 && !esLiteralNulo(f.valor) {
+		if t, ok := e.tipoGenericoExpresion(f.valor); ok && e.ctx.subtipoGenerico(t, *f.generico, true) == genericoIncompatible {
+			return fmt.Errorf("linea %d: tipo genérico incompatible en inicializador de %s", f.donde.linea, f.nombre)
+		}
 	}
 	if f.esEstatico {
 		e.putstaticDe(idx, desc)
@@ -3392,8 +3553,18 @@ func (e *emisor) cabeElInicializador(x jexpr, dv, hasta string) bool {
 // invoca escribe el opcode con su indice (y el conteo, si es invokeinterface) y ajusta la pila simulada.
 func (e *emisor) invoca(opcode byte, dueño, nombre, desc string, enPila int) {
 	esInterface := opcode == opInvointf
+	// Since classfile version 52 invokestatic on an interface declaration
+	// requires CONSTANT_InterfaceMethodref, but it still has *only* two
+	// operand bytes. Do not conflate constant-pool kind with opcode.
+	refInterfaz := esInterface
+	if opcode == opInvokestat && e.ctx != nil {
+		if flags, err := e.ctx.accesosDe(dueño); err == nil && flags&accInterface != 0 {
+			refInterfaz = true
+		}
+	}
+
 	var idx int
-	if esInterface {
+	if refInterfaz {
 		idx = e.pool.metodoInterface(dueño, nombre, desc)
 	} else {
 		idx = e.pool.metodo(dueño, nombre, desc)
@@ -3623,17 +3794,41 @@ func (e *emisor) exp(x jexpr) (string, error) {
 			}
 			return destino, nil
 		}
-		interno, err := e.ctx.tipoAInterno(v.tipo)
+		// A runtime checkcast is not proof that the explicit Java source
+		// conversion exists. Keep unknown nonarray metadata on its legacy
+		// path, but reject measured disjoint reference types.
+		destino, err := e.ctx.descriptorDe(v.tipo)
 		if err != nil {
 			return "", fmt.Errorf("linea %d: %w", v.donde.linea, err)
 		}
-		if _, err := e.exp(v.dentro); err != nil {
+		d, err := e.exp(v.dentro)
+		if err != nil {
 			return "", err
 		}
-		e.usar(interno)
-		idx := e.pool.clase(interno)
-		e.emite(opCheckcast, byte(idx>>8), byte(idx))
-		return "L" + interno + ";", nil
+		if esTipoDeReferencia(d) && esTipoDeReferencia(destino) {
+			if posible, medida := e.ctx.compatibilidadMoldeReferencia(d, destino); medida {
+				if !posible {
+					if esArreglo(d) || esArreglo(destino) {
+						return "", fmt.Errorf("linea %d: molde de arreglo de %s a %s no compatible", v.donde.linea, d, destino)
+					}
+					return "", fmt.Errorf("linea %d: molde de referencia de %s a %s no compatible", v.donde.linea, d, destino)
+				}
+				if (esArreglo(d) || esArreglo(destino)) && e.ctx.asignableEstricto(d, destino) {
+					return destino, nil
+				}
+				e.checkcastDe(destino)
+				return destino, nil
+			}
+		}
+		// Do not broaden legacy array conversions on incomplete metadata.
+		if esArreglo(destino) || esArreglo(d) {
+			return "", fmt.Errorf("linea %d: molde de arreglo de %s a %s no compatible o no medido", v.donde.linea, d, destino)
+		}
+		if !esTipoDeReferencia(destino) {
+			return "", fmt.Errorf("linea %d: molde a %s no medido", v.donde.linea, destino)
+		}
+		e.checkcastDe(destino)
+		return destino, nil
 	case jacceso:
 		return e.acceso(v)
 	case jllamada:
@@ -4167,9 +4362,9 @@ func (e *emisor) plegarConstante(x jexpr) (constNum, bool) {
 		if len(segs) == 1 {
 			if _, esLocal := e.locales[segs[0]]; !esLocal && !e.tapaLaCaptura(segs[0]) {
 				if _, cr, encontrado := e.duenioDelCampo(segs[0]); encontrado &&
-					cr.constante && !cr.esCadena && cr.acceso&accStatic != 0 && esConstanteEntera(cr.desc) {
-					if pliegaCampoSuelto {
-						return constNum{tipo: 'I', entero: int64(cr.valor)}, true
+					cr.constante && cr.acceso&accStatic != 0 && pliegaCampoSuelto {
+					if n, ok := cr.numeroConstante(); ok {
+						return n, true
 					}
 				}
 			}
@@ -4189,10 +4384,14 @@ func (e *emisor) plegarConstante(x jexpr) (constNum, bool) {
 			}
 			tipo = anidada
 		}
-		cr, err := e.ctx.buscarCampo(tipo, resto[len(resto)-1])
+		cr, err := e.buscarCampo(tipo, resto[len(resto)-1])
 		// una constante de `String` no pliega como número: se emite por `accesoEstatico`, que la
 		// escribe como `ldc` del literal
-		if err != nil || !cr.constante || cr.esCadena || cr.acceso&accStatic == 0 {
+		if err != nil || !cr.constante || cr.acceso&accStatic == 0 {
+			return constNum{}, false
+		}
+		numero, ok := cr.numeroConstante()
+		if !ok {
 			return constNum{}, false
 		}
 		// el pool se anota solo al final, cuando el plegado es seguro: es lo mismo que hace
@@ -4203,7 +4402,7 @@ func (e *emisor) plegarConstante(x jexpr) (constNum, bool) {
 			tipo += "$" + seg
 			e.usar(tipo)
 		}
-		return constNum{tipo: 'I', entero: int64(cr.valor)}, true
+		return numero, true
 	}
 	return constNum{}, false
 }
@@ -4320,7 +4519,7 @@ func (e *emisor) cadenaDeCampos(desc string, segs []string, donde pos) (string, 
 			return "", fmt.Errorf("%s: %s no es un objeto, no se le puede sacar %s", donde.sitio(), actual, seg)
 		}
 		dueño := actual[1 : len(actual)-1]
-		cr, err := e.ctx.buscarCampo(dueño, seg)
+		cr, err := e.buscarCampo(dueño, seg)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", donde.sitio(), err)
 		}
@@ -4391,7 +4590,7 @@ func (e *emisor) escribeCampoDe(segs []string, base jexpr, donde pos, valor jexp
 		return fmt.Errorf("linea %d: al asignar a %s: el receptor es %s y no un objeto", donde.linea, nombre, dr)
 	}
 	dueño := dr[1 : len(dr)-1]
-	cr, err := e.ctx.buscarCampo(dueño, campo)
+	cr, err := e.buscarCampo(dueño, campo)
 	if err != nil {
 		return fmt.Errorf("linea %d: al asignar a %s: %w", donde.linea, nombre, err)
 	}
@@ -4404,7 +4603,7 @@ func (e *emisor) escribeCampoDe(segs []string, base jexpr, donde pos, valor jexp
 		return fmt.Errorf("linea %d: asignar a %s: %s es un campo estatico y escribirlo por una instancia no esta medido",
 			donde.linea, nombre, campo)
 	}
-	dv, err := e.expA(valor, cr.desc)
+	dv, err := e.expAGenerico(valor, cr.desc, cr.generico)
 	if err != nil {
 		e.baja(1) // el receptor que ya estaba contado
 		return err
@@ -4436,7 +4635,7 @@ func (e *emisor) accesoEstatico(interno string, segs []string, donde pos) (strin
 			tipo = anidada
 			continue
 		}
-		cr, err := e.ctx.buscarCampo(tipo, seg)
+		cr, err := e.buscarCampo(tipo, seg)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", donde.sitio(), err)
 		}
@@ -4444,14 +4643,10 @@ func (e *emisor) accesoEstatico(interno string, segs []string, donde pos) (strin
 			return "", fmt.Errorf("%s: tras el campo %s no hay nada medido", donde.sitio(), seg)
 		}
 		if cr.constante {
-			if cr.esCadena {
-				// `Intent.ACTION_SEND`: javac escribe `ldc` de la cadena y no `getstatic` del campo
-				e.ldc(e.pool.cadena(cr.cadena))
-				e.sube()
-				return cr.desc, nil
+			if err := e.cargaConstanteCampo(cr); err != nil {
+				return "", err
 			}
-			e.cargaEntero(cr.valor)
-			return "I", nil
+			return cr.desc, nil
 		}
 		if cr.acceso&accStatic == 0 {
 			return "", fmt.Errorf("%s: %s.%s no es estatico y no se puede nombrar por el tipo", donde.sitio(), tipo, seg)
@@ -4463,39 +4658,21 @@ func (e *emisor) accesoEstatico(interno string, segs []string, donde pos) (strin
 	return "", fmt.Errorf("%s: no se resuelve %s.%s", donde.sitio(), interno, strings.Join(segs, "."))
 }
 
-// literalDeClase emite `X.class` con la forma que midió el párrafo 89: un tipo de referencia o un
-// arreglo es `ldc` de CONSTANT_Class (el nombre es el interno, o el descriptor si lleva `[]`), y un
-// primitivo suelto es `getstatic Wrapper.TYPE:Ljava/lang/Class;` porque javac no lo dobla a `ldc`.
+// literalDeClase emits the JVM class constant or Wrapper.TYPE. Its
+// static Class<T> is handled by tipoSinEmitirCompleto; the stack remains
+// the exact erased Class reference used by the existing emitter.
 func (e *emisor) literalDeClase(v jclase) (string, error) {
-	if v.primitivo && v.dimensiones == 0 {
-		envoltorio, ok := envoltorioDePrimitivo[v.nombre]
-		if !ok {
-			return "", fmt.Errorf("linea %d: no hay envoltorio medido para `%s.class`", v.donde.linea, v.nombre)
-		}
-		return e.accesoEstatico(envoltorio, []string{"TYPE"}, v.donde)
+	desc, err := e.ctx.descriptorLiteralDeClase(v)
+	if err != nil {
+		return "", fmt.Errorf("linea %d: %w", v.donde.linea, err)
 	}
-	var nombre string
-	if v.primitivo {
-		d, ok := descPrimitivo[v.nombre]
-		if !ok {
-			return "", fmt.Errorf("linea %d: `%s` no es un primitivo medido en un literal de clase", v.donde.linea, v.nombre)
-		}
-		nombre = d
-		for i := 0; i < v.dimensiones; i++ {
-			nombre = "[" + nombre
-		}
-	} else {
-		interno, err := e.ctx.resolverSimple(v.nombre)
-		if err != nil {
-			return "", fmt.Errorf("linea %d: %w", v.donde.linea, err)
-		}
-		nombre = interno
-		if v.dimensiones > 0 {
-			nombre = "L" + interno + ";"
-			for i := 0; i < v.dimensiones; i++ {
-				nombre = "[" + nombre
-			}
-		}
+	if v.primitivo && v.dimensiones == 0 {
+		return e.accesoEstatico(envoltorioDePrimitivo[v.nombre], []string{"TYPE"}, v.donde)
+	}
+	e.usarDescriptor(desc)
+	nombre := desc
+	if !esArreglo(desc) {
+		nombre = internoDeDescriptor(desc)
 	}
 	e.ldc(e.pool.clase(nombre))
 	e.sube()
@@ -4526,13 +4703,13 @@ func (e *emisor) capturaDeExterior(nombre string) (string, campoResuelto, bool) 
 	campo := "val$" + nombre
 	for c := e.c; c != nil; {
 		interno := internoDe(c.paquete, c.nombre)
-		if cr, err := e.ctx.buscarCampo(interno, campo); err == nil {
+		if cr, err := e.buscarCampo(interno, campo); err == nil {
 			return interno, cr, true
 		}
 		if c != e.c && c.anonima && c.metodoEncierre != nil && !tieneCampoPropio(c, nombre) {
 			if tipo, ok := c.metodoEncierre.locales[nombre]; ok {
 				registraCapturaEn(c, nombre, tipo)
-				if cr, err := e.ctx.buscarCampo(interno, campo); err == nil {
+				if cr, err := e.buscarCampo(interno, campo); err == nil {
 					return interno, cr, true
 				}
 			}
@@ -4582,17 +4759,21 @@ func registraCapturaEn(c *jclas, nombre, tipo string) {
 // la anonima. Recorre la cadena entera de exteriores, no solo el inmediato: una anonima anidada puede
 // leer un campo de la clase de dos saltos arriba.
 func (e *emisor) duenioDelCampo(nombre string) (string, campoResuelto, bool) {
-	if cr, err := e.ctx.buscarCampo(e.interno, nombre); err == nil {
+	if cr, err := e.buscarCampo(e.interno, nombre); err == nil {
 		return e.interno, cr, true
+	} else if bloqueaCampoExterior(err) {
+		return "", campoResuelto{}, false
 	}
 	for _, ext := range clasesEnAlcance(e.c) {
 		interno := internoDe(ext.paquete, ext.nombre)
-		if cr, err := e.ctx.buscarCampo(interno, nombre); err == nil {
+		if cr, err := e.buscarCampo(interno, nombre); err == nil {
 			// si el campo del exterior es privado, javac no escribe el getfield contra el campo sino contra
 			// sus metodos sinteticos `access$NNN` (parrafo 72: `access$000` para leer, `access$002` para
 			// escribir, y el de escritura devuelve el valor, de ahi el `pop`); los dos llamadores lo
 			// distinguen por el flag y pasan por el accesor
 			return interno, cr, true
+		} else if bloqueaCampoExterior(err) {
+			return "", campoResuelto{}, false
 		}
 	}
 	return "", campoResuelto{}, false
@@ -4621,24 +4802,14 @@ func (e *emisor) campoDeLaClaseActual(nombre string, linea int) (string, bool, e
 		return "", false, nil
 	}
 	if cr.constante {
-		if cr.esCadena {
-			if !pliegaCadenaHeredada {
-				// la falsificación: el defecto anterior, un entero con descriptor de referencia
-				e.cargaEntero(cr.valor)
-				return cr.desc, true, nil
-			}
-			e.ldc(e.pool.cadena(cr.cadena))
-			e.sube()
-			return cr.desc, true, nil
-		}
-		switch cr.desc {
-		case "I", "C", "S", "B", "Z":
+		if cr.esCadena && !pliegaCadenaHeredada {
 			e.cargaEntero(cr.valor)
 			return cr.desc, true, nil
 		}
-		// una constante que no viaja como entero no tiene forma de plegarse por esta ruta: emitir un
-		// `iconst` con el descriptor de referencia produce bytecode inválido, así que se rechaza
-		return "", false, fmt.Errorf("la constante %s no se puede doblar con el descriptor %s", nombre, cr.desc)
+		if err := e.cargaConstanteCampo(cr); err != nil {
+			return "", false, err
+		}
+		return cr.desc, true, nil
 	}
 	estatico := cr.acceso&accStatic != 0
 	if dueño != e.interno && cr.acceso&accPrivate != 0 {
@@ -4671,37 +4842,15 @@ func (e *emisor) campoDeLaClaseActual(nombre string, linea int) (string, bool, e
 
 // llamada: los cuatro casos del subconjunto, con el Methodref en el sitio que pone javac (parrafo 40).
 func (e *emisor) llamada(l jllamada) (string, error) {
+	return e.llamadaConDestino(l, nil)
+}
+
+// The explicit assignment/return target belongs to this invocation only.
+// Nested expressions get their own context, not a mutable ambient target.
+func (e *emisor) llamadaConDestino(l jllamada, dest *tipoArgumento) (string, error) {
 	argc := len(l.args)
 	if l.constructorPropio {
-		// `this(...)`: javac escribe `aload_0; argumentos; invokespecial <init>` contra la MISMA
-		// clase (parrafo 91). La delegacion no baja los inicializadores de campo; eso lo hace el
-		// constructor al que se delega.
-		e.cargaDe(0, "L")
-		if e.hayEmpaquetadoEn(e.interno, "<init>", l.args) || e.necesitaConversionEn(e.interno, "<init>", l.args) {
-			// un `this(...)` con un constructor varargs: la aridad del fuente no es la del descriptor,
-			// asi que se resuelve con los tipos estimados antes de bajar los argumentos (§194). El
-			// ensanchamiento entra por la misma puerta: `S(long)` llamado con `this(n)` es
-			// `aload_0; iload_1; i2l; invokespecial` y el `int` ocupa una palabra y no dos.
-			cand, n, err := e.argumentosResueltos(e.interno, "<init>", l.args)
-			if err != nil {
-				return "", fmt.Errorf("linea %d: %w", l.donde.linea, err)
-			}
-			e.invoca(opInvokespec, e.interno, "<init>", cand.desc, n+1)
-			return "V", nil
-		}
-		tipos, err := e.argumentos(l.args)
-		if err != nil {
-			return "", err
-		}
-		cand, err := e.ctx.buscarMetodo(e.interno, "<init>", argc, tipos)
-		if err != nil {
-			return "", fmt.Errorf("linea %d: %w", l.donde.linea, err)
-		}
-		if err := revisaAnchosDeArgumentos(tipos, cand.desc, l.donde.linea); err != nil {
-			return "", err
-		}
-		e.invoca(opInvokespec, e.interno, "<init>", cand.desc, argc+1)
-		return "V", nil
+		return e.delegaConstructor(e.interno, l, false)
 	}
 	if l.super {
 		if e.estatico {
@@ -4711,22 +4860,26 @@ func (e *emisor) llamada(l jllamada) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("linea %d: %w", l.donde.linea, err)
 		}
+		if l.nombre == "<init>" {
+			return e.delegaConstructor(dueño, l, true)
+		}
+
 		e.cargaDe(0, "L")
 		if e.hayEmpaquetadoEn(dueño, l.nombre, l.args) || e.necesitaConversionEn(dueño, l.nombre, l.args) {
 			// `super(...)` con un constructor varargs del padre: mismo orden que `this(...)`, y por la
 			// misma cuenta el ensanchamiento de un argumento también se resuelve antes de bajarlo
-			cand, n, err := e.argumentosResueltos(dueño, l.nombre, l.args)
+			cand, n, err := e.argumentosResueltos(dueño, l, dest)
 			if err != nil {
 				return "", fmt.Errorf("linea %d: %w", l.donde.linea, err)
 			}
 			e.invoca(opInvokespec, dueño, l.nombre, cand.desc, n+1)
-			return vueltaDe(cand.desc), nil
+			return e.registraVueltaLlamadaConDestino(l, dueño, cand, dest)
 		}
 		tipos, err := e.argumentos(l.args)
 		if err != nil {
 			return "", err
 		}
-		cand, err := e.ctx.buscarMetodo(dueño, l.nombre, argc, tipos)
+		cand, err := e.buscarMetodoTipado(dueño, l.nombre, l.args, tipos)
 		if err != nil {
 			return "", fmt.Errorf("linea %d: %w", l.donde.linea, err)
 		}
@@ -4734,7 +4887,7 @@ func (e *emisor) llamada(l jllamada) (string, error) {
 			return "", err
 		}
 		e.invoca(opInvokespec, dueño, l.nombre, cand.desc, argc+1)
-		return vueltaDe(cand.desc), nil
+		return e.registraVueltaLlamadaConDestino(l, dueño, cand, dest)
 	}
 	if l.base == nil {
 		if e.estatico {
@@ -4750,19 +4903,19 @@ func (e *emisor) llamada(l jllamada) (string, error) {
 				}
 				tipos = append(tipos, d)
 			}
-			cand, err := e.ctx.buscarMetodo(e.interno, l.nombre, argc, tipos)
+			cand, err := e.buscarMetodoTipado(e.interno, l.nombre, l.args, tipos)
 			if err != nil {
 				return "", fmt.Errorf("linea %d: %w", l.donde.linea, err)
 			}
 			if cand.acceso&accStatic == 0 {
 				return "", fmt.Errorf("linea %d: %s no es estatico y desde un metodo estatico hace falta receptor", l.donde.linea, l.nombre)
 			}
-			n, err := e.argumentosDeLlamada(l.args, cand)
+			n, err := e.argumentosDeLlamadaConDestino(l, e.interno, cand, dest)
 			if err != nil {
 				return "", err
 			}
 			e.invoca(opInvokestat, e.interno, l.nombre, cand.desc, n)
-			return vueltaDe(cand.desc), nil
+			return e.registraVueltaLlamadaConDestino(l, e.interno, cand, dest)
 		}
 		// Una anonima resuelve el nombre suelto primero en si misma y, si no hay ninguna candidata, en la
 		// clase que la creo (parrafo 72): un metodo no privado del exterior se llama con la captura
@@ -4788,7 +4941,7 @@ func (e *emisor) llamada(l jllamada) (string, error) {
 				var primero error
 				for _, c := range clasesEnAlcance(e.c) {
 					interno := internoDe(c.paquete, c.nombre)
-					encontrado, err := e.ctx.buscarMetodo(interno, l.nombre, argc, tipos)
+					encontrado, err := e.buscarMetodoTipado(interno, l.nombre, l.args, tipos)
 					if err != nil {
 						if primero == nil {
 							primero = err
@@ -4803,7 +4956,7 @@ func (e *emisor) llamada(l jllamada) (string, error) {
 						l.donde.linea, l.nombre, argc, e.interno, e.encierreInterno(), primero)
 				}
 				if cand.acceso&accStatic != 0 {
-					n, err := e.argumentosDeLlamada(l.args, cand)
+					n, err := e.argumentosDeLlamadaConDestino(l, externo, cand, dest)
 					if err != nil {
 						return "", err
 					}
@@ -4814,12 +4967,12 @@ func (e *emisor) llamada(l jllamada) (string, error) {
 					} else {
 						e.invoca(opInvokestat, externo, l.nombre, cand.desc, n)
 					}
-					return vueltaDe(cand.desc), nil
+					return e.registraVueltaLlamadaConDestino(l, externo, cand, dest)
 				}
 				if err := e.cargaDelExteriorHasta(externo); err != nil {
 					return "", fmt.Errorf("linea %d: al llamar a %s, %w", l.donde.linea, l.nombre, err)
 				}
-				n, err := e.argumentosDeLlamada(l.args, cand)
+				n, err := e.argumentosDeLlamadaConDestino(l, externo, cand, dest)
 				if err != nil {
 					return "", err
 				}
@@ -4829,7 +4982,7 @@ func (e *emisor) llamada(l jllamada) (string, error) {
 				} else {
 					e.invoca(opInvokevirt, externo, l.nombre, cand.desc, n+1)
 				}
-				return vueltaDe(cand.desc), nil
+				return e.registraVueltaLlamadaConDestino(l, externo, cand, dest)
 			}
 		}
 		// receptor implicito: el Methodref va contra la clase actual, medido en el parrafo 40. Un
@@ -4844,21 +4997,21 @@ func (e *emisor) llamada(l jllamada) (string, error) {
 			}
 			tipos = append(tipos, d)
 		}
-		cand, err := e.ctx.buscarMetodo(e.interno, l.nombre, argc, tipos)
+		cand, err := e.buscarMetodoTipado(e.interno, l.nombre, l.args, tipos)
 		if err != nil {
 			return "", fmt.Errorf("linea %d: no existe %s con %d argumentos en %s ni en sus padres: %w",
 				l.donde.linea, l.nombre, argc, e.interno, err)
 		}
 		if cand.acceso&accStatic != 0 {
-			n, err := e.argumentosDeLlamada(l.args, cand)
+			n, err := e.argumentosDeLlamadaConDestino(l, e.interno, cand, dest)
 			if err != nil {
 				return "", err
 			}
 			e.invoca(opInvokestat, e.interno, l.nombre, cand.desc, n)
-			return vueltaDe(cand.desc), nil
+			return e.registraVueltaLlamadaConDestino(l, e.interno, cand, dest)
 		}
 		e.cargaDe(0, "L")
-		n, err := e.argumentosDeLlamada(l.args, cand)
+		n, err := e.argumentosDeLlamadaConDestino(l, e.interno, cand, dest)
 		if err != nil {
 			return "", err
 		}
@@ -4868,7 +5021,7 @@ func (e *emisor) llamada(l jllamada) (string, error) {
 			opcode = opInvokespec
 		}
 		e.invoca(opcode, e.interno, l.nombre, cand.desc, n+1)
-		return vueltaDe(cand.desc), nil
+		return e.registraVueltaLlamadaConDestino(l, e.interno, cand, dest)
 	}
 	// una llamada estática sobre un nombre de tipo, simple (`Helper.doble`) o cualificado
 	// (`com.x.dos.Helper.doble`): el tipo es el prefijo más largo que resuelve y no puede quedar nada
@@ -4877,12 +5030,12 @@ func (e *emisor) llamada(l jllamada) (string, error) {
 	if acc, esAcceso := l.base.(jacceso); esAcceso {
 		segs, base := aplanar(acc)
 		if base == nil && len(segs) > 0 && e.locales[segs[0]].desc == "" {
-			interno, resto, ok := e.ctx.tipoDeReferencia(segs)
+			interno, resto, ok := e.ctx.tipoDeReceptorEstatico(segs)
 			if ok && len(resto) == 0 {
 				// el mismo orden que en el receptor de instancia: con un primitivo que cae en un
 				// parametro de referencia hay que estimar y boxear antes de invocar (§194)
 				if e.hayEmpaquetadoEn(interno, l.nombre, l.args) || e.necesitaConversionEn(interno, l.nombre, l.args) {
-					cand, n, err := e.argumentosResueltos(interno, l.nombre, l.args)
+					cand, n, err := e.argumentosResueltos(interno, l, dest)
 					if err != nil {
 						return "", fmt.Errorf("linea %d: %w", l.donde.linea, err)
 					}
@@ -4890,13 +5043,13 @@ func (e *emisor) llamada(l jllamada) (string, error) {
 						return "", fmt.Errorf("linea %d: %s.%s no es estatico y no se puede llamar sobre el tipo", l.donde.linea, interno, l.nombre)
 					}
 					e.invoca(opInvokestat, interno, l.nombre, cand.desc, n)
-					return vueltaDe(cand.desc), nil
+					return e.registraVueltaLlamadaConDestino(l, interno, cand, dest)
 				}
 				tipos, err := e.argumentos(l.args)
 				if err != nil {
 					return "", err
 				}
-				cand, err := e.ctx.buscarMetodo(interno, l.nombre, argc, tipos)
+				cand, err := e.buscarMetodoTipado(interno, l.nombre, l.args, tipos)
 				if err != nil {
 					return "", fmt.Errorf("linea %d: %w", l.donde.linea, err)
 				}
@@ -4907,11 +5060,11 @@ func (e *emisor) llamada(l jllamada) (string, error) {
 					return "", fmt.Errorf("linea %d: %s.%s no es estatico y no se puede llamar sobre el tipo", l.donde.linea, interno, l.nombre)
 				}
 				e.invoca(opInvokestat, interno, l.nombre, cand.desc, argc)
-				return vueltaDe(cand.desc), nil
+				return e.registraVueltaLlamadaConDestino(l, interno, cand, dest)
 			}
 		}
 	}
-	d, err := e.exp(l.base)
+	d, err := e.expReceptor(l.base)
 	if err != nil {
 		return "", err
 	}
@@ -4927,7 +5080,7 @@ func (e *emisor) llamada(l jllamada) (string, error) {
 		// del `invoke` la fija el descriptor y no el fuente, y porque el boxing (`Integer.valueOf`)
 		// se escribe entre el valor y la llamada. Bajar primero el literal deja un `int` que el
 		// descriptor rechaza. El receptor va delante en los dos caminos (§194)
-		cand, n, err = e.argumentosResueltos(receptor, l.nombre, l.args)
+		cand, n, err = e.argumentosResueltos(receptor, l, dest)
 		if err != nil {
 			return "", fmt.Errorf("linea %d: %w", l.donde.linea, err)
 		}
@@ -4936,7 +5089,7 @@ func (e *emisor) llamada(l jllamada) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		cand, err = e.ctx.buscarMetodo(receptor, l.nombre, argc, tipos)
+		cand, err = e.buscarMetodoTipado(receptor, l.nombre, l.args, tipos)
 		if err != nil {
 			return "", fmt.Errorf("linea %d: %w", l.donde.linea, err)
 		}
@@ -4974,7 +5127,7 @@ func (e *emisor) llamada(l jllamada) (string, error) {
 		dueño = receptor
 	}
 	e.invoca(opcode, dueño, l.nombre, cand.desc, n+1)
-	return vueltaDe(cand.desc), nil
+	return e.registraVueltaLlamadaConDestino(l, receptor, cand, dest)
 }
 
 // argumentosEsperados: baja los argumentos con el tipo que la sobrecarga ya elegida espera. Es lo
@@ -5004,6 +5157,19 @@ func (e *emisor) argumentosEsperados(args []jexpr, desc string) ([]string, error
 // dup; indice; valor; *astore`, la misma cadena de `new T[] {…}` (§194). Devuelve la aridad que ve el
 // `invoke`, que es la del descriptor y no la del fuente.
 func (e *emisor) argumentosDeLlamada(args []jexpr, cand candidato) (int, error) {
+	return e.argumentosDeLlamadaConArreglo(args, cand, "")
+}
+func (e *emisor) argumentosDeLlamadaConDestino(l jllamada, receptor string, cand candidato, dest *tipoArgumento) (int, error) {
+	a, err := e.arregloVarargsContextual(l, receptor, cand, dest)
+	if err != nil {
+		return 0, err
+	}
+	if !cand.varargs && !cand.empaquetar {
+		return e.argumentosFijosConDestino(l, receptor, cand, dest)
+	}
+	return e.argumentosDeLlamadaConArreglo(l.args, cand, a)
+}
+func (e *emisor) argumentosDeLlamadaConArreglo(args []jexpr, cand candidato, reificado string) (int, error) {
 	_, _, ps := splitDescriptor(cand.desc)
 	if !cand.empaquetar || len(ps) == 0 {
 		if _, err := e.argumentosEsperados(args, cand.desc); err != nil {
@@ -5020,7 +5186,11 @@ func (e *emisor) argumentosDeLlamada(args []jexpr, cand candidato) (int, error) 
 			return 0, err
 		}
 	}
-	if err := e.empaquetaVarargs(args[fijos:], ps[fijos]); err != nil {
+	arreglo := ps[fijos]
+	if reificado != "" {
+		arreglo = reificado
+	}
+	if err := e.empaquetaVarargs(args[fijos:], arreglo); err != nil {
 		return 0, err
 	}
 	return len(ps), nil
@@ -5159,7 +5329,7 @@ func (e *emisor) necesitaConversionEn(clase, nombre string, args []jexpr) bool {
 		}
 		tipos = append(tipos, d)
 	}
-	cand, err := e.ctx.buscarMetodo(clase, nombre, len(args), tipos)
+	cand, err := e.buscarMetodoTipado(clase, nombre, args, tipos)
 	if err != nil {
 		return false
 	}
@@ -5170,6 +5340,11 @@ func (e *emisor) necesitaConversionEn(clase, nombre string, args []jexpr) bool {
 	for i := range ps {
 		if i >= len(tipos) {
 			break
+		}
+		// Una llamada anidada que se estima como referencia puede dejar su
+		// borrado en la pila; expA confirma y convierte antes del invoke.
+		if _, llamada := args[i].(jllamada); llamada && esTipoDeReferencia(tipos[i]) && esTipoDeReferencia(ps[i]) {
+			return true
 		}
 		if tipos[i] == ps[i] {
 			continue
@@ -5313,7 +5488,8 @@ func revisaAnchosDeArgumentos(tipos []string, desc string, linea int) error {
 
 // argumentosResueltos: estima los tipos de los argumentos (sin escribir nada), resuelve la sobrecarga
 // y baja los argumentos con la forma de la candidata. Devuelve la candidata y la aridad del `invoke`.
-func (e *emisor) argumentosResueltos(clase, nombre string, args []jexpr) (candidato, int, error) {
+func (e *emisor) argumentosResueltos(clase string, l jllamada, dest *tipoArgumento) (candidato, int, error) {
+	nombre, args := l.nombre, l.args
 	tipos := make([]string, 0, len(args))
 	for _, arg := range args {
 		d, err := e.tipoEstimado(arg)
@@ -5322,11 +5498,11 @@ func (e *emisor) argumentosResueltos(clase, nombre string, args []jexpr) (candid
 		}
 		tipos = append(tipos, d)
 	}
-	cand, err := e.ctx.buscarMetodo(clase, nombre, len(args), tipos)
+	cand, err := e.buscarMetodoTipado(clase, nombre, args, tipos)
 	if err != nil {
 		return candidato{}, 0, err
 	}
-	n, err := e.argumentosDeLlamada(args, cand)
+	n, err := e.argumentosDeLlamadaConDestino(l, clase, cand, dest)
 	if err != nil {
 		return candidato{}, 0, err
 	}
@@ -5358,6 +5534,9 @@ func (e *emisor) superDe() (string, error) { return e.ctx.padreDe(e.c) }
 // nuevo: `new Tipo(args)`. Una clase anonima baja el exterior a un campo this$0 y ese camino se comprueba
 // aparte, con su propio parrafo de medicion.
 func (e *emisor) nuevo(n jnuevo) (string, error) {
+	if err := e.ctx.validaAridadTipo(n.generico); err != nil {
+		return "", fmt.Errorf("linea %d: %w", n.donde.linea, err)
+	}
 	if n.cuerpo != nil {
 		// la anonima se nombra Exterior$N como la nombra javac y su constructor recibe primero la captura
 		// del exterior: medido en el parrafo 42 (`new #28; dup; aload_0; invokespecial <init>
@@ -5416,6 +5595,13 @@ func (e *emisor) nuevo(n jnuevo) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("linea %d: %w", n.donde.linea, err)
 	}
+	flags, err := e.ctx.accesosDe(interno)
+	if err != nil {
+		return "", err
+	}
+	if flags&(accEnum|accAbstract|accInterface) != 0 {
+		return "", fmt.Errorf("linea %d: no se puede instanciar %s (enum, interfaz o clase abstracta)", n.donde.linea, interno)
+	}
 	// `new Hija()` dentro de la clase exterior (o de otra anidada suya) pasa el exterior como primer
 	// argumento del constructor, que es lo que javac escribe para una anidada con nombre no estatica.
 	externo, externoDesc := "", ""
@@ -5451,12 +5637,23 @@ func (e *emisor) nuevo(n jnuevo) (string, error) {
 	cantArgs := len(tipos)
 	var cand candidato
 	if conLambda {
-		cand, err = e.ctx.buscarCtorConLambdas(interno, tipos)
+		cand, err = e.buscarCtorConLambdas(interno, tipos)
 	} else {
-		cand, err = e.ctx.buscarMetodo(interno, "<init>", cantArgs, tipos)
+		cand, err = e.buscaCtorAccesible(interno, tipos, false)
 	}
 	if err != nil {
 		return "", fmt.Errorf("linea %d: %s: %w", n.donde.linea, interno, err)
+	}
+	if err := e.compruebaExcepcionesInvocacion(jllamada{nombre: "<init>", args: n.args, donde: n.donde}, interno, cand, n.generico, nil); err != nil {
+		return "", err
+	}
+	if err := e.validaAccesoCtor(interno, cand, false); err != nil {
+		return "", fmt.Errorf("linea %d: %w", n.donde.linea, err)
+	}
+	if externoDesc == "" {
+		if err := e.validaArgumentosGenericos(jllamada{nombre: "<init>", args: n.args, donde: n.donde}, interno, cand, n.generico); err != nil {
+			return "", err
+		}
 	}
 	// Un constructor privado no se puede llamar desde fuera de su clase: javac 17 con --release 8
 	// escribe un constructor sintetico con un ultimo parametro de una clase marcador (Exterior$1)
@@ -5493,9 +5690,17 @@ func (e *emisor) nuevo(n jnuevo) (string, error) {
 		}
 	}
 	if cand.empaquetar {
-		// un `new X(...)` que tenga que empaquetar varargs no está medido: se rechaza con nombre en vez
-		// de escribir bytes que no serían los de javac
-		return "", fmt.Errorf("linea %d: el constructor varargs de %s no esta medido", n.donde.linea, interno)
+		// The measured non-static inner constructor and private bridge have
+		// hidden parameters; do not apply source arity to those descriptors.
+		if externoDesc != "" || marcador != "" || conLambda {
+			return "", fmt.Errorf("constructor varargs con parámetros sinteticos o lambda no medido")
+		}
+		nargs, err := e.argumentosDeLlamada(n.args, cand)
+		if err != nil {
+			return "", err
+		}
+		e.invoca(opInvokespec, interno, "<init>", cand.desc, nargs+1)
+		return "L" + interno + ";", nil
 	}
 	// Los argumentos se bajan con el descriptor del parametro que les toca: una lambda se convierte en
 	// su clase sintetica con el tipo funcional del parametro formal, y el resto pasa por `expA` como
@@ -5786,7 +5991,7 @@ func (e *emisor) descDeCampos(actual string, segs []string) (string, *tipoArgume
 		if len(actual) == 0 || actual[0] != 'L' {
 			return "", nil, false
 		}
-		cr, err := e.ctx.buscarCampo(actual[1:len(actual)-1], seg)
+		cr, err := e.buscarCampo(actual[1:len(actual)-1], seg)
 		if err != nil {
 			return "", nil, false
 		}
@@ -5812,6 +6017,15 @@ func (e *emisor) tipoSinEmitir(x jexpr) (string, bool) {
 // genérico encadenado: `List.get` declara `(I)TE;` y el argumento de tipo lo pone el campo.
 func (e *emisor) tipoSinEmitirCompleto(x jexpr) (string, *tipoArgumento, bool) {
 	switch v := x.(type) {
+	case jclase:
+		if g, ok := e.ctx.tipoLiteralDeClase(v); ok {
+			return "Ljava/lang/Class;", &g, true
+		}
+		return "", nil, false
+	case jllamada:
+		if vv, ok, err := e.estimaVueltaCompleta(v); ok && err == nil {
+			return vv.desc, vv.tipo, true
+		}
 	case jacceso:
 		segs, base := aplanar(v)
 		if len(segs) == 0 {
@@ -5873,7 +6087,7 @@ func (e *emisor) tipoSinEmitirCompleto(x jexpr) (string, *tipoArgumento, bool) {
 		if err != nil {
 			return "", nil, false
 		}
-		return "L" + interno + ";", nil, true
+		return "L" + interno + ";", v.generico, true
 	}
 	// literales, `this`, `X.class`, elementos de arreglo, negaciones y cuentas ya se prevén sin código
 	d, ok := e.tipoPrevisto(x)
@@ -5942,7 +6156,7 @@ func (e *emisor) unaCandidataPorTipos(interno, nombre string, cands []candidato,
 		}
 		tipos = append(tipos, d)
 	}
-	cand, err := e.ctx.elegirSobrecarga(interno, nombre, cands, len(args), tipos)
+	cand, err := e.elegirSobrecargaTipada(interno, nombre, cands, args, tipos)
 	if err != nil {
 		return cands
 	}
@@ -5962,43 +6176,11 @@ func (e *emisor) unaCandidataPorTipos(interno, nombre string, cands []candidato,
 // ok falso cuando el receptor no se sabe sin código: el llamador devuelve el rechazo de siempre, sin
 // adivinar. El orden de evaluación no cambia, porque aquí no se escribe ninguna instrucción.
 func (e *emisor) vueltaSinEmitir(v jllamada) (string, bool, error) {
-	if !estimaLlamadaEncadenada || v.base == nil || v.super {
+	if !estimaLlamadaEncadenada {
 		return "", false, nil
 	}
-	d, generico, ok := e.tipoSinEmitirCompleto(v.base)
-	if !ok || len(d) == 0 || d[0] != 'L' {
-		return "", false, nil
-	}
-	receptor := d[1 : len(d)-1]
-	// la sobrecarga se resuelve con los tipos de los argumentos de la propia llamada, estimados como
-	// los de cualquier otra; si alguno no se sabe sin código, el rechazo es el de siempre
-	tipos := make([]string, 0, len(v.args))
-	for _, arg := range v.args {
-		da, err := e.tipoEstimado(arg)
-		if err != nil {
-			return "", false, nil
-		}
-		tipos = append(tipos, da)
-	}
-	cand, err := e.ctx.buscarMetodo(receptor, v.nombre, len(v.args), tipos)
-	if err != nil {
-		return "", true, fmt.Errorf("%s: al estimar el tipo de %s(), %w", v.donde.sitio(), v.nombre, err)
-	}
-	if vuelta, ok := e.vueltaGenerica(receptor, v.nombre, cand.desc, generico); ok {
-		return vuelta, true, nil
-	}
-	if !propagaGenericoDeLocal {
-		// la sonda: el borrado en silencio de `c0b40e9`, que elige `usa(Object)` y se come el `check-cast`
-		return vueltaDe(cand.desc), true, nil
-	}
-	if e.vueltaConTipoVariable(receptor, v.nombre, cand.desc) {
-		// la vuelta declarada es un tipo variable (`List.get` declara `(I)TE;`) y el argumento que lo
-		// sustituye no se conoce —una local cuyo tipo declarado con argumentos no viaja en el fuente,
-		// o un método heredado de otra clase—. Se devuelve el rechazo explícito de antes en vez del
-		// borrado: `Object` no es el tipo con el que resuelve javac y la sobrecarga elegida sería otra.
-		return "", false, nil
-	}
-	return vueltaDe(cand.desc), true, nil
+	vv, ok, err := e.estimaVueltaCompleta(v)
+	return vv.desc, ok, err
 }
 
 // vueltaEstaticaCualificada: el descriptor de la vuelta de una llamada **estática calificada por el
@@ -6025,7 +6207,7 @@ func (e *emisor) vueltaEstaticaCualificada(v jllamada) (string, bool, error) {
 	if base != nil || len(segs) == 0 || e.locales[segs[0]].desc != "" {
 		return "", false, nil
 	}
-	interno, resto, ok := e.ctx.tipoDeReferencia(segs)
+	interno, resto, ok := e.ctx.tipoDeReceptorEstatico(segs)
 	if !ok || len(resto) != 0 {
 		return "", false, nil
 	}
@@ -6038,7 +6220,7 @@ func (e *emisor) vueltaEstaticaCualificada(v jllamada) (string, bool, error) {
 		}
 		tipos = append(tipos, d)
 	}
-	cand, err := e.ctx.buscarMetodo(interno, v.nombre, len(v.args), tipos)
+	cand, err := e.buscarMetodoTipado(interno, v.nombre, v.args, tipos)
 	if err != nil {
 		// el receptor sí es un nombre de tipo y la candidata no existe: se devuelve **su** motivo, que
 		// es el del argumento de tipo incorrecto, y no un «no se puede estimar» que escondería la causa
@@ -6050,9 +6232,15 @@ func (e *emisor) vueltaEstaticaCualificada(v jllamada) (string, bool, error) {
 		return "", false, nil
 	}
 	if e.vueltaConTipoVariable(interno, v.nombre, cand.desc) {
-		// la vuelta declara un tipo variable y el argumento que lo sustituye no viaja en la llamada
-		// (`Collections.emptyList()`): el borrado elegiría otra sobrecarga, así que se rechaza
-		return "", false, nil
+		// A class parameterized by method formals has a known erased
+		// outer class, unlike T or T[]. Estimate only that outer class
+		// for overload selection; the selected formal must still check
+		// the generic result under its invocation context.
+		f, err := e.ctx.firmaMetodoVuelta(cand, v.nombre)
+		i := strings.IndexByte(f, ')')
+		if err != nil || i < 0 || i+1 >= len(f) || f[i+1] != 'L' || !strings.Contains(f[i+1:], "<") {
+			return "", false, nil
+		}
 	}
 	return vueltaDe(cand.desc), true, nil
 }
@@ -6378,6 +6566,20 @@ func (e *emisor) tipoEstimado(x jexpr) (string, error) {
 		}
 		return d, nil
 	case jthis:
+		if e.estatico {
+			return "", fmt.Errorf("linea %d: `this` en un metodo estatico no es Java", v.donde.linea)
+		}
+		if v.nombre != "" {
+			// Follow precisely the instance chain traversed by exp(jthis).
+			// A qualified Outer.this is not the anonymous/current receiver.
+			for _, c := range exteriores(e.c) {
+				interno := internoDe(c.paquete, c.nombre)
+				if sinPaquete(interno) == v.nombre {
+					return "L" + interno + ";", nil
+				}
+			}
+			return "", fmt.Errorf("linea %d: `%s.this` no tiene exterior alcanzable", v.donde.linea, v.nombre)
+		}
 		return "L" + e.interno + ";", nil
 	case jindice:
 		if acc, ok := v.base.(jacceso); ok && acc.base == nil {
@@ -6607,6 +6809,10 @@ func (e *emisor) tipoPrevisto(x jexpr) (string, bool) {
 // javac en su sitio: `i2l` (0x85) para un entero que llena un `long`, `i2f`/`i2d` para los flotantes y
 // la subida de `byte`/`short`/`char`, que en la pila ya es un entero, sin opcode de por medio.
 func (e *emisor) expA(x jexpr, deseado string) (string, error) {
+	return e.expAConDestinoGenerico(x, deseado, nil)
+}
+
+func (e *emisor) expAConDestinoGenerico(x jexpr, deseado string, dest *tipoArgumento) (string, error) {
 	// La promocion de un literal se hace **sobre la constante**, antes de elegir su forma: medido en el
 	// parrafo 85, `d + 1` es `dconst_1`, `l + 2` es `ldc2_w 2l` y `f * -2` es `ldc -2.0f`, ninguno con la
 	// conversion del parrafo 77 detras. Si el operando no es una constante plegable, la conversion si va
@@ -6647,7 +6853,13 @@ func (e *emisor) expA(x jexpr, deseado string) (string, error) {
 			return deseado, nil
 		}
 	}
-	d, err := e.exp(x)
+	var d string
+	var err error
+	if l, ok := x.(jllamada); ok && dest != nil {
+		d, err = e.llamadaConDestino(l, dest)
+	} else {
+		d, err = e.exp(x)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -6656,8 +6868,54 @@ func (e *emisor) expA(x jexpr, deseado string) (string, error) {
 	if esLiteralNulo(x) && esTipoDeReferencia(deseado) {
 		return deseado, nil
 	}
+	if _, esLlamada := x.(jllamada); esLlamada && e.ultimaLlamada != nil && deseado != "" && esTipoDeReferencia(d) {
+		vv, err := e.vistaVueltaConDestino(*e.ultimaLlamada, deseado, dest)
+		if err != nil {
+			return "", fmt.Errorf("linea %d: %w", lineaDeExpr(x), err)
+		}
+		sem := vv.desc
+		if esTipoDeReferencia(deseado) {
+			if !e.ctx.asignableEstricto(sem, deseado) {
+				return "", fmt.Errorf("linea %d: retorno de llamada %s no asignable a %s", lineaDeExpr(x), sem, deseado)
+			}
+			if e.ctx.asignableEstricto(d, deseado) {
+				return deseado, nil
+			}
+			if insertaCheckcast && e.ctx.asignableEstricto(deseado, d) {
+				e.checkcastDe(deseado)
+				return deseado, nil
+			}
+			return d, nil
+		}
+		if e.desenvuelve(sem, deseado) && sem != d && insertaCheckcast {
+			if !e.ctx.asignableEstricto(sem, d) {
+				return "", fmt.Errorf("retorno genérico incompatible")
+			}
+			e.checkcastDe(sem)
+			d = sem
+		}
+	}
 	if d == deseado {
 		return d, nil
+	}
+	// JLS 4.10.3 y 5.2: una referencia a un arreglo no se convierte
+	// como sus elementos escalares. Usa la misma relación que la
+	// resolución de sobrecargas, no la primera letra del descriptor.
+	if deseado != "" && (esArreglo(d) || esArreglo(deseado)) {
+		if e.ctx.asignableEstricto(d, deseado) {
+			return deseado, nil // solo subida de referencia; no hay opcode
+		}
+		// Una vuelta genérica puede llegar borrada en la pila. Solo
+		// estrecha cuando el tipo estimado del fuente ya lo admite:
+		// de Object[] a String[] sin cast explícito no es Java.
+		if esArreglo(deseado) && esTipoDeReferencia(d) && insertaCheckcast &&
+			e.ctx.asignableEstricto(deseado, d) {
+			if previsto, err := e.tipoEstimado(x); err == nil && e.ctx.asignableEstricto(previsto, deseado) {
+				e.checkcastDe(deseado)
+				return deseado, nil
+			}
+		}
+		return "", fmt.Errorf("linea %d: no se puede asignar %s a %s: conversión de arreglo incompatible", lineaDeExpr(x), d, deseado)
 	}
 	// boxing: javac 17 escribe `Integer.valueOf` (y el resto de envoltorios) antes de la llamada a la
 	// sobrecarga que toma un Objeto; medido con `javap -c` sobre `box(7)`.
@@ -7792,7 +8050,7 @@ func (e *emisor) asignacionValor(v jasignExp) (string, error) {
 		return "", fmt.Errorf("linea %d: una asignacion como valor solo esta medida sobre una variable local, y %s no lo es",
 			v.donde.linea, segs[0])
 	}
-	dv, err := e.expA(v.valor, lv.desc)
+	dv, err := e.expAGenerico(v.valor, lv.desc, lv.generico)
 	if err != nil {
 		return "", err
 	}
@@ -7823,10 +8081,11 @@ type entradaTry struct {
 // el bloque cierra su tramo ([trozo, pc donde empieza la copia]), que puede estar mas adelante que el
 // principio del `try` porque el tramo anterior ya lo cerró otra salida.
 type pendienteTry struct {
-	bloque      jstmt
-	lineaCierre int
-	trozo       int
-	registra    func(inicio, fin int)
+	bloque       jstmt
+	lineaCierre  int
+	trozo        int
+	registra     func(inicio, fin int)
+	checkedDepth int
 }
 
 // finalmenteVivo: el `finally` mas cercano por delante de donde esta el emisor.
@@ -7850,7 +8109,7 @@ func (e *emisor) sueltaTrozo(c *pendienteTry) {
 // (medido en `Fin5.ramaVoid`: la copia en 4, el `return` en 9 y el trozo que sigue arranca en 10).
 func (e *emisor) copiaElFinally(c *pendienteTry) error {
 	e.sueltaTrozo(c)
-	return e.stm(c.bloque)
+	return e.emiteFinallyComprobado(c)
 }
 
 // copiaLosFinally: la cadena de `finally` que cruza una salida, de dentro a fuera. Hoy el emisor
@@ -7861,7 +8120,7 @@ func (e *emisor) copiaLosFinally() error {
 	for i := len(e.finalmente) - 1; i >= 0; i-- {
 		c := e.finalmente[i]
 		e.sueltaTrozo(c)
-		if err := e.stm(c.bloque); err != nil {
+		if err := e.emiteFinallyComprobado(c); err != nil {
 			return err
 		}
 	}
@@ -8039,6 +8298,13 @@ func (e *emisor) recursoAnidado(v jtry, recursos []jdecl, cuerpo jstmt) error {
 	if err != nil {
 		return fmt.Errorf("linea %d: %w", v.donde.linea, err)
 	}
+	cierre, err := e.buscarMetodoTipado(dueño, "close", nil, nil)
+	if err != nil || cierre.desc != "()V" || cierre.acceso&accStatic != 0 {
+		return fmt.Errorf("linea %d: close de recurso no acreditado: %v", v.donde.linea, err)
+	}
+	if err := e.compruebaExcepcionesInvocacion(jllamada{nombre: "close", donde: v.donde}, dueño, cierre, r.generico, nil); err != nil {
+		return err
+	}
 	opCierre := byte(opInvokevirt)
 	if accesos&accInterface != 0 {
 		opCierre = opInvointf
@@ -8149,6 +8415,9 @@ func (e *emisor) intenta(v jtry) error {
 			if err != nil {
 				return fmt.Errorf("linea %d: %w", v.donde.linea, err)
 			}
+			if !e.ctx.asignableEstricto(desc, "Ljava/lang/Throwable;") {
+				return fmt.Errorf("linea %d: tipo catch %s no acredita Throwable", v.donde.linea, t)
+			}
 			descs[i] = append(descs[i], desc)
 		}
 		locales[i] = descs[i][0]
@@ -8191,7 +8460,7 @@ func (e *emisor) intenta(v jtry) error {
 	// las filas `any` del cuerpo y de los cuerpos del catch, con el manejador por rellenar al final
 	var filasCuerpo, filasCatch []entradaTry
 	nuevoTrozo := func(registra func(int, int)) *pendienteTry {
-		return &pendienteTry{bloque: finalmente, lineaCierre: v.lineaCierre, registra: registra}
+		return &pendienteTry{bloque: finalmente, lineaCierre: v.lineaCierre, registra: registra, checkedDepth: len(e.checked.capturas)}
 	}
 	ctxCuerpo := nuevoTrozo(func(a, b int) {
 		filasCuerpo = append(filasCuerpo, entradaTry{inicio: a, fin: b, tipo: ""})
@@ -8203,7 +8472,11 @@ func (e *emisor) intenta(v jtry) error {
 		ctxCuerpo.trozo = inicio
 		e.finalmente = append(e.finalmente, ctxCuerpo)
 	}
-	if err := e.stm(v.cuerpo); err != nil {
+	var checkedTipos []string
+	for _, tipos := range descs {
+		checkedTipos = append(checkedTipos, tipos...)
+	}
+	if err := e.emiteTryComprobado(v.cuerpo, checkedTipos); err != nil {
 		return err
 	}
 	if finalmente != nil {
@@ -8456,6 +8729,11 @@ func (e *emisor) lanza(v jlanza) error {
 	if !esTipoDeReferencia(d) {
 		return fmt.Errorf("linea %d: se lanza un %s, que no es una referencia", v.donde.linea, d)
 	}
+	if !esLiteralNulo(v.e) {
+		if err := e.compruebaExcepcionFuente(d, v.donde.linea); err != nil {
+			return err
+		}
+	}
 	e.emite(0xbf)
 	e.baja(1)
 	return nil
@@ -8511,7 +8789,7 @@ func (e *emisor) stm(s jstmt) error {
 			return nil
 		}
 		e.marcaLinea(v.donde.linea)
-		d, err := e.expA(v.e, e.vuelta)
+		d, err := e.expAGenerico(v.e, e.vuelta, e.vueltaGenericaDeclarada)
 		if err != nil {
 			return err
 		}
@@ -8540,6 +8818,9 @@ func (e *emisor) stm(s jstmt) error {
 		}
 		return nil
 	case jdecl:
+		if err := e.ctx.validaAridadTipo(v.generico); err != nil {
+			return fmt.Errorf("linea %d: %w", v.donde.linea, err)
+		}
 		if v.tipo == "var" {
 			// Java 10 infiere el tipo del inicializador; aquí se emite primero y se reserva el local
 			// con el descriptor que dejó en la pila (medido en §179).
@@ -8547,11 +8828,12 @@ func (e *emisor) stm(s jstmt) error {
 			if v.valor == nil {
 				return fmt.Errorf("linea %d: `var` necesita inicializador", v.donde.linea)
 			}
-			dv, err := e.exp(v.valor)
+			dv, err := e.expReceptor(v.valor)
 			if err != nil {
 				return err
 			}
-			indice := e.reserva(v.nombre, dv)
+			_, g, _ := e.tipoSinEmitirCompleto(v.valor)
+			indice := e.reservaConGenerico(v.nombre, dv, g)
 			e.guardaDe(indice, dv)
 			e.almacenaEnBloque(indice)
 			return nil
@@ -8564,7 +8846,7 @@ func (e *emisor) stm(s jstmt) error {
 		// así que los argumentos de tipo solo se saben por el valor que se le da: `List<Apk> apks =
 		// app.apks` los trae en el campo. Sin ellos la local queda sin tipo declarado conocido y la
 		// ruta de la llamada encadenada no estima, en vez de devolver el borrado en silencio.
-		indice := e.reservaConGenerico(v.nombre, d, e.genericoDeLocal(v.valor, d))
+		indice := e.reservaGenericoDeclarado(v.nombre, d, v.generico)
 		if v.valor == nil {
 			// una declaracion sin inicializador no escribe ni un byte, y javac no le pone fila en la
 			// LineNumberTable: medido contra javac 17 en la copia de la linea 187 de ApkShare, donde
@@ -8574,7 +8856,11 @@ func (e *emisor) stm(s jstmt) error {
 			return nil
 		}
 		e.marcaLinea(v.donde.linea)
-		dv, err := e.expA(v.valor, d)
+		destino := v.generico
+		if destino == nil {
+			destino = destinoCrudoDeclarado(d)
+		}
+		dv, err := e.expAGenerico(v.valor, d, destino)
 		if err != nil {
 			return err
 		}
@@ -8614,7 +8900,7 @@ func (e *emisor) stm(s jstmt) error {
 		}
 		if !porThis {
 			if lv, ok := e.locales[segs[0]]; ok {
-				dv, err := e.expA(v.valor, lv.desc)
+				dv, err := e.expAGenerico(v.valor, lv.desc, lv.generico)
 				if err != nil {
 					return err
 				}
@@ -8633,7 +8919,7 @@ func (e *emisor) stm(s jstmt) error {
 		// `this` es la propia anonima.
 		dueño, cr, encontrado := "", campoResuelto{}, false
 		if porThis {
-			if c, err := e.ctx.buscarCampo(e.interno, segs[0]); err == nil {
+			if c, err := e.buscarCampo(e.interno, segs[0]); err == nil {
 				dueño, cr, encontrado = e.interno, c, true
 			}
 		} else {
@@ -8664,7 +8950,7 @@ func (e *emisor) stm(s jstmt) error {
 				e.cargaDelDuenio(dueño)
 				enPila = 2
 			}
-			dv, err := e.expA(v.valor, cr.desc)
+			dv, err := e.expAGenerico(v.valor, cr.desc, cr.generico)
 			if err != nil {
 				e.baja(enPila - 1)
 				return err
@@ -8689,7 +8975,7 @@ func (e *emisor) stm(s jstmt) error {
 			}
 			e.cargaDelDuenio(dueño)
 		}
-		dv, err := e.expA(v.valor, cr.desc)
+		dv, err := e.expAGenerico(v.valor, cr.desc, cr.generico)
 		if err != nil {
 			if !esEstatico {
 				e.baja(1) // el receptor que ya se habia contado
@@ -8810,18 +9096,12 @@ func (e *emisor) descDeAccesoEstatico(interno string, segs []string) (string, er
 			tipo = anidada
 			continue
 		}
-		cr, err := e.ctx.buscarCampo(tipo, seg)
+		cr, err := e.buscarCampo(tipo, seg)
 		if err != nil {
 			return "", err
 		}
-		if cr.constante {
-			// la constante entera se dobla como `int`; la de `String` conserva su descriptor y se
-			// emite como el literal, que es lo que hace javac
-			if cr.esCadena {
-				return cr.desc, nil
-			}
-			return "I", nil
-		}
+		// El descriptor de una constante de compilación es su tipo Java,
+		// aun cuando byte/char/short usen una entrada Integer del pool.
 		return cr.desc, nil
 	}
 	return "", fmt.Errorf("no se resuelve %s.%s", interno, strings.Join(segs, "."))
@@ -8967,12 +9247,12 @@ func (ctx *contextoJava) emmitirEnum(c *jclas) ([]byte, error) {
 	attrs = append(attrs, attrInfo(e.pool, "Signature", u2be(uint16(e.pool.utf8(firmaClase))))...)
 	conteAttrs++
 	if len(c.anotaciones) > 0 {
-		an, err := e.anotacionesAttr(c.anotaciones)
+		an, nAnot, err := e.anotacionesAttr(c.anotaciones, destinoAnotacionClase(c))
 		if err != nil {
 			return nil, err
 		}
 		attrs = append(attrs, an...)
-		conteAttrs++
+		conteAttrs += nAnot
 	}
 
 	access := accSuper | accFinal | accEnum
@@ -9000,7 +9280,40 @@ func (ctx *contextoJava) emmitirEnum(c *jclas) ([]byte, error) {
 
 // emmitirClase escribe el ClassFile de una declaracion. El pool se arma emitiendo los miembros, asi que el
 // InnerClasses se calcula al final, cuando ya se sabe que anidadas menciona el codigo.
+// Java source signatures are name + parameter types, after erasure;
+// return type, staticness, visibility and varargs spelling do not
+// distinguish overloads. Check declared methods before synthesizing
+// bridges, accessors or constructors. JVM permits some descriptors Java
+// source does not (return-only overloads), so checking classfile keys
+// alone is insufficient.
+func (ctx *contextoJava) validaSobrecargasDeclaradas(c *jclas) error {
+	vistas := map[string]jmetodo{}
+	for _, m := range c.metodos {
+		d, err := ctx.descDeMetodoEn(c, m)
+		if err != nil {
+			continue
+		} // preserve existing emission diagnostic for unresolved signatures
+		fin := strings.IndexByte(d, ')')
+		if fin < 0 {
+			continue
+		}
+		clave := m.nombre + d[:fin+1]
+		if previo, repetido := vistas[clave]; repetido {
+			return fmt.Errorf("linea %d: firma de método duplicada tras borrado %s (declarada también en línea %d)", m.linea, clave, previo.linea)
+		}
+		vistas[clave] = m
+	}
+	return nil
+}
+
 func (ctx *contextoJava) emmitirClase(c *jclas) ([]byte, error) {
+	if err := ctx.validaSobrecargasDeclaradas(c); err != nil {
+		return nil, err
+	}
+	var obligacionesPuente []puenteObligacion
+	if err := ctx.validaObligacionesAbstractas(c, &obligacionesPuente); err != nil {
+		return nil, err
+	}
 	if c.esEnum {
 		return ctx.emmitirEnum(c)
 	}
@@ -9016,6 +9329,13 @@ func (ctx *contextoJava) emmitirClase(c *jclas) ([]byte, error) {
 		s, err := ctx.tipoAInterno(c.super)
 		if err != nil {
 			return nil, err
+		}
+		flags, err := ctx.accesosDe(s)
+		if err != nil {
+			return nil, err
+		}
+		if flags&(accFinal|accEnum|accInterface) != 0 {
+			return nil, fmt.Errorf("no se puede extender %s (final, enum o interfaz)", s)
 		}
 		e.usar(s)
 		superIdx = e.pool.clase(s)
@@ -9159,7 +9479,7 @@ func (ctx *contextoJava) emmitirClase(c *jclas) ([]byte, error) {
 	// `access$NNN` (medido con javac 17 sobre una clase que sobrescribe con `String` un `Object` y
 	// lleva a la vez un `access$002`: el orden del ClassFile es `m()Ljava/lang/String;`,
 	// `m()Ljava/lang/Object;`, `access$002`, `static {}`)
-	puentes, err := e.puentesCovariantes()
+	puentes, err := e.puentesCovariantes(obligacionesPuente)
 	if err != nil {
 		return nil, err
 	}
@@ -9304,12 +9624,12 @@ func (ctx *contextoJava) emmitirClase(c *jclas) ([]byte, error) {
 		conteAttrs++
 	}
 	if len(c.anotaciones) > 0 {
-		b, err := e.anotacionesAttr(c.anotaciones)
+		b, nAnot, err := e.anotacionesAttr(c.anotaciones, destinoAnotacionClase(c))
 		if err != nil {
 			return nil, err
 		}
 		attrs = append(attrs, b...)
-		conteAttrs++
+		conteAttrs += nAnot
 	}
 
 	out := []byte{0xca, 0xfe, 0xba, 0xbe}
@@ -9575,7 +9895,20 @@ func (e *emisor) initCaptura() ([]byte, error) {
 		e.baja(2)
 	}
 	e.cargaDe(0, "L")
-	e.invoca(opInvokespec, "java/lang/Object", "<init>", "()V", 1)
+	padre, err := e.superDe()
+	if err != nil {
+		return nil, err
+	}
+	e.invoca(opInvokespec, padre, "<init>", "()V", 1)
+	// The newly supported class-supertype path must initialize its own fields
+	// after the parent constructor, never before it.
+	if e.c.super != "" {
+		for _, f := range e.c.inicializadoresDeInstancia() {
+			if err := e.inicializador(f); err != nil {
+				return nil, err
+			}
+		}
+	}
 	e.emite(retorno('V'))
 	codigo, err := e.codeAttr()
 	if err != nil {
@@ -9607,6 +9940,7 @@ func (e *emisor) initCaptura() ([]byte, error) {
 func (e *emisor) initInner() ([]byte, error) {
 	externo := "L" + e.encierreInterno() + ";"
 	desc := "(" + externo + ")V"
+
 	e.preparaMetodo(desc, false)
 	e.esCtor = true
 	e.reserva("", "L")
@@ -9622,7 +9956,9 @@ func (e *emisor) initInner() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	e.invoca(opInvokespec, padre, "<init>", "()V", 1)
+	if err := e.invocaSuperImplicito(padre); err != nil {
+		return nil, err
+	}
 	e.emite(retorno('V'))
 	codigo, err := e.codeAttr()
 	if err != nil {
@@ -9714,21 +10050,28 @@ func (e *emisor) campoDeClassFile(f jcampo) ([]byte, error) {
 				indice, constante = e.pool.cadena(lit.texto), true
 			}
 		}
-		if esFinal && !constante {
-			return nil, fmt.Errorf("el ConstantValue de un campo `final` cuyo inicializador no es un literal del tipo del campo no esta medido")
-		}
 		if esFinal {
+			cv, err := e.ctx.evaluarConstanteCampo(e.c, f, desc)
+			if err != nil {
+				return nil, err
+			}
+			if !constante {
+				indice, err = cv.indiceConstante(e.pool)
+				if err != nil {
+					return nil, err
+				}
+			}
 			attrs = append(attrs, attrInfo(e.pool, "ConstantValue", u2be(uint16(indice)))...)
 			conte = 1
 		}
 	}
 	if len(f.anotaciones) > 0 {
-		b, err := e.anotacionesAttr(f.anotaciones)
+		b, nAnot, err := e.anotacionesAttr(f.anotaciones, "FIELD")
 		if err != nil {
 			return nil, err
 		}
 		attrs = append(attrs, b...)
-		conte++
+		conte += nAnot
 	}
 	if f.generico != nil {
 		// la Signature genérica del campo, que es lo que javac pone en el field_info: el descriptor sigue
@@ -9784,6 +10127,7 @@ func (e *emisor) preparaMetodo(desc string, estatico bool) {
 	e.esCtor = false
 	e.desc = desc
 	e.vuelta = vueltaDe(desc)
+	e.vueltaGenericaDeclarada = nil
 	e.locales = map[string]localVar{}
 	e.siguiente = 0
 	e.ambitos = nil
@@ -9797,6 +10141,7 @@ func (e *emisor) preparaMetodo(desc string, estatico bool) {
 	e.quiebres = nil
 	e.continuar = nil
 	e.excepciones = nil
+	e.checked = excepcionesFuente{}
 	e.finalmente = nil
 	e.prof = 0
 	e.maxProf = 0
@@ -9924,29 +10269,76 @@ func (e *emisor) excepcionesAttr(lanza []string) ([]byte, error) {
 	return attrInfo(e.pool, "Exceptions", body), nil
 }
 
-// anotacionesAttr escribe el atributo RuntimeVisibleAnnotations (JVMS 4.7.16): cuenta, descriptor del
-// tipo y pares nombre/element_value en el orden del fuente. Los tres que no dejan huella (@Override,
-// @SuppressWarnings y @Deprecated) se descartan en el parser, así que aquí solo llegan anotaciones con
-// elementos simples.
-func (e *emisor) anotacionesAttr(lista []anotacionJ) ([]byte, error) {
-	body := u2be(uint16(len(lista)))
+// Validate source annotations before applying retention. SOURCE does not emit
+// a class-file attribute; CLASS and RUNTIME are separate attribute tables.
+// Deprecated is a separate marker plus one ordinary visible annotation, never
+// a second RuntimeVisibleAnnotations attribute on the same member.
+func (e *emisor) anotacionesAttr(lista []anotacionJ, target string) ([]byte, int, error) {
+	var visible, invisible []byte
+	nVisible, nInvisible := 0, 0
+	deprecated := false
+	seenRetention := false
 	for _, an := range lista {
 		desc, err := e.ctx.descriptorDe(an.nombre)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		body = append(body, u2be(uint16(e.pool.utf8(desc)))...)
-		body = append(body, u2be(uint16(len(an.elementos)))...)
-		for _, par := range an.elementos {
+		s, err := e.ctx.esquemaAnotacion(desc)
+		if err != nil {
+			return nil, 0, err
+		}
+		pares, err := e.compruebaAnotacionConEsquema(an, target, s)
+		if err != nil {
+			return nil, 0, fmt.Errorf("linea %d: %w", an.donde.linea, err)
+		}
+		if desc == descriptorRetention {
+			if seenRetention {
+				return nil, 0, fmt.Errorf("linea %d: @Retention duplicada", an.donde.linea)
+			}
+			seenRetention = true
+		}
+		if desc == "Ljava/lang/Deprecated;" {
+			if deprecated {
+				return nil, 0, fmt.Errorf("linea %d: @Deprecated duplicada", an.donde.linea)
+			}
+			deprecated = true
+		}
+		if s.retencion == retencionSource {
+			continue
+		}
+		body := u2be(uint16(e.pool.utf8(desc)))
+		body = append(body, u2be(uint16(len(pares)))...)
+		for _, par := range pares {
 			body = append(body, u2be(uint16(e.pool.utf8(par.nombre)))...)
 			v, err := e.valorDeAnotacion(par.valor)
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			body = append(body, v...)
 		}
+		if s.retencion == retencionRuntime {
+			visible = append(visible, body...)
+			nVisible++
+		} else {
+			invisible = append(invisible, body...)
+			nInvisible++
+		}
 	}
-	return attrInfo(e.pool, "RuntimeVisibleAnnotations", body), nil
+	var attrs []byte
+	conte := 0
+	if deprecated {
+		attrs = append(attrs, attrInfo(e.pool, "Deprecated", nil)...)
+		conte++
+	}
+	if nVisible > 0 {
+		attrs = append(attrs, attrInfo(e.pool, "RuntimeVisibleAnnotations", append(u2be(uint16(nVisible)), visible...))...)
+		conte++
+	}
+	if nInvisible > 0 {
+		attrs = append(attrs, attrInfo(e.pool, "RuntimeInvisibleAnnotations", append(u2be(uint16(nInvisible)), invisible...))...)
+		conte++
+	}
+	return attrs, conte, nil
 }
 
 // valorDeAnotacion codifica un element_value. `b` (booleano) usa la misma entrada Integer que `i` pero
@@ -9960,6 +10352,14 @@ func (e *emisor) valorDeAnotacion(v anotValorJ) ([]byte, error) {
 			tag = 'Z'
 		}
 		return append([]byte{tag}, u2be(uint16(e.pool.entero(int32(v.entero))))...), nil
+	case 'B', 'S', 'C':
+		return append([]byte{v.kind}, u2be(uint16(e.pool.entero(int32(v.entero))))...), nil
+	case 'J':
+		return append([]byte{'J'}, u2be(uint16(e.pool.largo8(v.entero)))...), nil
+	case 'F':
+		return append([]byte{'F'}, u2be(uint16(e.pool.flotante4(float64(v.entero))))...), nil
+	case 'D':
+		return append([]byte{'D'}, u2be(uint16(e.pool.doble8(float64(v.entero))))...), nil
 	case 's':
 		return append([]byte{'s'}, u2be(uint16(e.pool.utf8(v.texto)))...), nil
 	case 'c':
@@ -10034,7 +10434,11 @@ func (e *emisor) metodoDeClassFile(m jmetodo) ([]byte, error) {
 			conte = 1
 		}
 		if m.defecto != nil {
-			valor, err := e.valorDeAnotacion(*m.defecto)
+			v, err := e.ctx.valorAnotacionTipado(*m.defecto, strings.TrimPrefix(desc, "()"))
+			if err != nil {
+				return nil, fmt.Errorf("linea %d: valor por defecto del elemento de anotación: %w", m.linea, err)
+			}
+			valor, err := e.valorDeAnotacion(v)
 			if err != nil {
 				return nil, fmt.Errorf("linea %d: valor por defecto del elemento de anotación: %w", m.linea, err)
 			}
@@ -10042,12 +10446,12 @@ func (e *emisor) metodoDeClassFile(m jmetodo) ([]byte, error) {
 			conte++
 		}
 		if len(m.anotaciones) > 0 {
-			b, err := e.anotacionesAttr(m.anotaciones)
+			b, nAnot, err := e.anotacionesAttr(m.anotaciones, destinoAnotacionMetodo(m))
 			if err != nil {
 				return nil, err
 			}
 			attrs = append(attrs, b...)
-			conte++
+			conte += nAnot
 		}
 		if b, err := e.firmaDeMetodoAttr(m); err != nil {
 			return nil, err
@@ -10059,6 +10463,13 @@ func (e *emisor) metodoDeClassFile(m jmetodo) ([]byte, error) {
 	}
 	// Un cuerpo vacio `{ }` no es abstracto: emite el `return` implicito con la linea de la llave.
 	e.preparaMetodo(desc, m.esEstatico)
+	if err := e.iniciaExcepcionesFuente(&m); err != nil {
+		return nil, err
+	}
+	e.vueltaGenericaDeclarada = m.retornoGenerico
+	if e.vueltaGenericaDeclarada == nil && m.nombre != "<init>" {
+		e.vueltaGenericaDeclarada = destinoCrudoDeclarado(e.vuelta)
+	}
 	e.metodo = m.nombre
 	e.esCtor = m.nombre == "<init>"
 	if !m.esEstatico {
@@ -10077,7 +10488,7 @@ func (e *emisor) metodoDeClassFile(m jmetodo) ([]byte, error) {
 		if generico == nil {
 			generico = &tipoArgumento{nombre: p.tipo}
 		}
-		e.reservaConGenerico(p.nombre, d, generico)
+		e.reservaGenericoDeclarado(p.nombre, d, generico)
 	}
 	cuerpo := m.cuerpo
 	if m.nombre == "<init>" {
@@ -10103,9 +10514,12 @@ func (e *emisor) metodoDeClassFile(m jmetodo) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
+
 			e.marcaLinea(m.linea)
 			e.cargaDe(0, "L")
-			e.invoca(opInvokespec, dueño, "<init>", "()V", 1)
+			if err := e.invocaSuperImplicito(dueño); err != nil {
+				return nil, err
+			}
 			for _, f := range e.c.inicializadoresDeInstancia() {
 				if err := e.inicializador(f); err != nil {
 					return nil, err
@@ -10150,23 +10564,14 @@ func (e *emisor) metodoDeClassFile(m jmetodo) ([]byte, error) {
 		attrs = append(attrs, b...)
 		conte++
 	}
-	if m.deprecado {
-		// javac escribe primero `Deprecated` (longitud 0) y después RuntimeVisibleAnnotations con
-		// una sola entrada sin pares, medido en §170.
-		attrs = append(attrs, attrInfo(e.pool, "Deprecated", nil)...)
-		anot := u2be(1)
-		anot = append(anot, u2be(uint16(e.pool.utf8("Ljava/lang/Deprecated;")))...)
-		anot = append(anot, u2be(0)...)
-		attrs = append(attrs, attrInfo(e.pool, "RuntimeVisibleAnnotations", anot)...)
-		conte += 2
-	}
+
 	if len(m.anotaciones) > 0 {
-		b, err := e.anotacionesAttr(m.anotaciones)
+		b, nAnot, err := e.anotacionesAttr(m.anotaciones, destinoAnotacionMetodo(m))
 		if err != nil {
 			return nil, err
 		}
 		attrs = append(attrs, b...)
-		conte++
+		conte += nAnot
 	}
 	if b, err := e.firmaDeMetodoAttr(m); err != nil {
 		return nil, err
@@ -10184,12 +10589,18 @@ func (e *emisor) initSintetico() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	e.preparaMetodo("()V", false)
+	if err := e.iniciaExcepcionesFuente(nil); err != nil {
+		return nil, err
+	}
 	e.esCtor = true
 	e.reserva("", "L")
 	e.marcaLinea(e.c.linea)
 	e.cargaDe(0, "L")
-	e.invoca(opInvokespec, dueño, "<init>", "()V", 1)
+	if err := e.invocaSuperImplicito(dueño); err != nil {
+		return nil, err
+	}
 	for _, f := range e.c.inicializadoresDeInstancia() {
 		if err := e.inicializador(f); err != nil {
 			return nil, err
@@ -10237,6 +10648,9 @@ func (e *emisor) initMarcador(marcador string) ([]byte, error) {
 // `locals=0` (no hay `this`) y una fila por campo en su LineNumberTable.
 func (e *emisor) clinitSintetico() ([]byte, error) {
 	e.preparaMetodo("()V", true)
+	if err := e.iniciaExcepcionesFuente(nil); err != nil {
+		return nil, err
+	}
 	for _, f := range e.c.inicializadoresEstaticos() {
 		if err := e.inicializador(f); err != nil {
 			return nil, err
@@ -10373,11 +10787,12 @@ var sintetizaPuentesCovariantes = true
 // `invokevirtual` contra la propia clase, `areturn`, sin StackMapTable y con una sola fila de
 // LineNumberTable en 0 apuntando a la línea de la declaración de la clase (la 21 de
 // `AppAdapter.java`).
-func (e *emisor) puentesCovariantes() ([][]byte, error) {
+func (e *emisor) puentesCovariantes(obligaciones []puenteObligacion) ([][]byte, error) {
 	salida := [][]byte{}
 	if e.c.esInterface || !sintetizaPuentesCovariantes {
 		return salida, nil
 	}
+	emitidos := map[string]string{}
 	for i := range e.c.metodos {
 		m := &e.c.metodos[i]
 		if m.nombre == "<init>" || m.nombre == "<clinit>" || m.abstracto || m.esEstatico || m.esPrivado {
@@ -10401,11 +10816,27 @@ func (e *emisor) puentesCovariantes() ([][]byte, error) {
 			continue
 		}
 		params := desc[1 : strings.Index(desc, ")")+1]
-		b, err := e.puenteCovariante(m.nombre, "("+params+heredada, desc, e.flagsDeMetodo(*m))
+		puenteDesc := "(" + params + heredada
+		b, err := e.puenteCovariante(m.nombre, puenteDesc, desc, e.flagsDeMetodo(*m))
 		if err != nil {
 			return nil, fmt.Errorf("linea %d: el puente de %s: %w", m.linea, m.nombre, err)
 		}
 		salida = append(salida, b)
+		emitidos[m.nombre+puenteDesc] = desc
+	}
+	for _, p := range obligaciones {
+		if anterior, ok := emitidos[p.nombre+p.desc]; ok {
+			if anterior != p.delegado {
+				return nil, fmt.Errorf("puentes incompatibles para %s%s", p.nombre, p.desc)
+			}
+			continue
+		}
+		b, err := e.puenteCovariante(p.nombre, p.desc, p.delegado, p.acceso)
+		if err != nil {
+			return nil, fmt.Errorf("el puente de %s: %w", p.nombre, err)
+		}
+		salida = append(salida, b)
+		emitidos[p.nombre+p.desc] = p.delegado
 	}
 	return salida, nil
 }
@@ -10449,21 +10880,31 @@ func (e *emisor) puenteCovariante(nombre, desc, delegado string, acc int) ([]byt
 	// El puente sí tiene bytecode aunque delegue en un método native. ACC_NATIVE prohíbe el
 	// atributo Code, así que solo el método estrecho conserva ese flag.
 	acc &^= accNative
+	if err := e.ctx.validaFormaPuente(desc, delegado); err != nil {
+		return nil, err
+	}
 	e.preparaMetodo(desc, false)
 	e.reserva("", "L")
 	_, _, params := splitDescriptor(desc)
-	for _, p := range params {
-		e.reserva("", p)
+	_, _, estrechos := splitDescriptor(delegado)
+	indices := make([]int, len(params))
+	for i, p := range params {
+		indices[i] = e.reserva("", p)
 	}
 	e.marcaLinea(e.c.linea)
 	e.cargaDe(0, "L")
 	for i, p := range params {
-		e.cargaDe(1+i, p)
+		e.cargaDe(indices[i], p)
+		if p != estrechos[i] {
+			e.checkcastDe(estrechos[i])
+		}
 	}
 	e.invoca(opInvokevirt, e.interno, nombre, delegado, 1+len(params))
 	vuelta := vueltaDe(desc)
 	e.emite(retorno(vuelta[0]))
-	e.bajaPor(vuelta)
+	if vuelta != "V" {
+		e.bajaPor(vuelta)
+	}
 	if e.prof != 0 {
 		return nil, fmt.Errorf("el puente de %s deja %d valores en la pila al cerrar", nombre, e.prof)
 	}

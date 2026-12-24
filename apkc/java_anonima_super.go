@@ -1,0 +1,111 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+// The parser cannot decide whether a named anonymous supertype is a class or
+// interface until all compilation units and the classpath are registered.
+// Resolve once before obligations, signatures and bytecode inspect the tree.
+func (ctx *contextoJava) preparaSupertipoAnonimo(c *jclas) error {
+	if !c.anonima {
+		return nil
+	}
+	if len(c.implementa) != 1 {
+		return fmt.Errorf("clase anonima sin supertipo inequívoco")
+	}
+	var interno string
+	err := ctx.enAlcanceDe(c, func() error { var e error; interno, e = ctx.tipoAInterno(c.implementa[0]); return e })
+	if err != nil {
+		return err
+	}
+	flags, err := ctx.accesosDe(interno)
+	if err != nil {
+		return err
+	}
+	if flags&accInterface != 0 {
+		return nil
+	}
+	if flags&accFinal != 0 || flags&accEnum != 0 {
+		return fmt.Errorf("una clase anonima no puede extender tipo final %s", interno)
+	}
+	// Only the no-explicit-argument form is measured. The anonymous constructor
+	// must invoke a constructor on this direct parent, not one inherited from
+	// Object; constructors are never inherited in Java.
+	acceso, ok, err := ctx.constructorAnonimoSinArgumentos(interno)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("constructor sin argumentos de clase anonima no existe en %s", interno)
+	}
+	pkg := strings.ReplaceAll(c.paquete, ".", "/")
+	padrePkg := ""
+	if i := strings.LastIndex(interno, "/"); i >= 0 {
+		padrePkg = interno[:i]
+	}
+	if acceso&accPrivate != 0 || (acceso&(accPublic|accProtected) == 0 && pkg != padrePkg) {
+		return fmt.Errorf("constructor de clase anonima no accesible en %s", interno)
+	}
+	if flags&accPublic == 0 && pkg != padrePkg {
+		return fmt.Errorf("supertipo de clase anonima no accesible: %s", interno)
+	}
+	c.super = c.implementa[0]
+	if len(c.implementaArgs) > 0 {
+		c.superArgs = c.implementaArgs[0]
+	}
+	c.implementa = nil
+	c.implementaArgs = nil
+	return nil
+}
+
+func (ctx *contextoJava) constructorAnonimoSinArgumentos(interno string) (int, bool, error) {
+	if c, ok := ctx.clasePropia(interno); ok {
+		if c.encierre != nil && !c.esEstatica {
+			return 0, false, fmt.Errorf("superclase anonima interna no estática no medida")
+		}
+		tieneCtor := false
+		for _, m := range c.metodos {
+			if m.nombre != "<init>" {
+				continue
+			}
+			tieneCtor = true
+			if len(m.params) > 0 {
+				continue
+			}
+			a := 0
+			if m.esPublico {
+				a |= accPublic
+			}
+			if m.esProtegido {
+				a |= accProtected
+			}
+			if m.esPrivado {
+				a |= accPrivate
+			}
+			return a, true, nil
+		}
+		if !tieneCtor {
+			a := 0
+			if c.esPublica {
+				a = accPublic
+			}
+			if c.esPrivada {
+				a = accPrivate
+			}
+			return a, true, nil
+		}
+		return 0, false, nil
+	}
+	cf, err := ctx.busc.claseDelJar(interno)
+	if err != nil {
+		return 0, false, err
+	}
+	for _, m := range cf.Methods {
+		if m.Name == "<init>" && m.Desc == "()V" {
+			return m.Access, true, nil
+		}
+	}
+	return 0, false, nil
+}

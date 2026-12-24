@@ -57,6 +57,8 @@ type registroARSC struct {
 type entradaARSC struct {
 	clave     int
 	compleja  bool
+	flags     uint16
+	padre     uint32
 	registros []registroARSC
 }
 
@@ -78,6 +80,10 @@ type tablaARSC struct {
 }
 
 func escribeARSC(r []recurso, attrs map[string]*defAtributo) ([]byte, error) {
+	return escribeARSCConTemas(r, attrs, nil)
+}
+
+func escribeARSCConTemas(r []recurso, attrs map[string]*defAtributo, temas map[uint32]temaARSC) ([]byte, error) {
 	// claves: una por entrada, en orden estable
 	claves := []string{}
 	indiceClave := map[string]int{}
@@ -108,6 +114,9 @@ func escribeARSC(r []recurso, attrs map[string]*defAtributo) ([]byte, error) {
 		for _, e := range es {
 			k := int(e.id & 0xffff)
 			entrada := entradaARSC{clave: indiceClave[e.nombre]}
+			if tema, ok := temas[e.id]; nombre == "style" && ok {
+				entrada.compleja, entrada.flags, entrada.padre, entrada.registros = true, 1, tema.padre, tema.items
+			}
 			if nombre == "attr" {
 				if d := attrs[e.nombre]; d != nil && (d.formato != 0 || len(d.items) > 0) {
 					entrada.compleja = true
@@ -243,9 +252,9 @@ func apilaEntrada(b []byte, e entradaARSC) []byte {
 		return append(b, 8, 0, 0, 0, 0, 0, 0, 0)
 	}
 	b = putU16(b, 16)
-	b = putU16(b, 0)
+	b = putU16(b, e.flags)
 	b = putU32(b, uint32(e.clave))
-	b = putU32(b, 0)
+	b = putU32(b, e.padre)
 	b = putU32(b, uint32(len(e.registros)))
 	for _, r := range e.registros {
 		b = putU32(b, r.nombre)

@@ -2,7 +2,12 @@
 
 package main
 
-import "testing"
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
 
 // La paridad con javac 17 de javaemisor_llamada_argumento_test.go: javac se lanza como proceso y el hospedador de la capa wasm
 // no crea procesos, así que el fichero lleva `//go:build !js` y sus pruebas no se saltan en
@@ -202,4 +207,73 @@ func TestLlamadaEncadenadaDeLocalGenericoFalsificacion(t *testing.T) {
 		t.Fatalf("con la propagación apagada salen %d instrucciones y javac %d: se esperaba una menos (el `check-cast`)", nInstr, suyas)
 	}
 	t.Logf("sin la propagación, dame(Ljava/util/List;)V: %#x (javac %#x)", nuestro.Code, suCodigo)
+}
+
+// var se prueba con release 10: el oráculo antiguo release 8 ni siquiera
+// admite esta sintaxis. La fuente cruda conserva el control contrario.
+func TestLlamadaEncadenadaDeVarContraJavac17(t *testing.T) {
+	jar := jarDelSDK(t)
+	javac := javac17Exigido(t)
+	for _, c := range []struct {
+		nombre, fuente, desc string
+		cast, acepta         bool
+	}{
+		{"generica", fuenteLlamadaDeVarGenerico, "(Lp/Apk;)V", true, true},
+		{"cruda", fuenteLlamadaDeVarCrudo(true), "(Ljava/lang/Object;)V", false, true},
+		{"cruda_incompatible", fuenteLlamadaDeVarCrudo(false), "", false, false},
+	} {
+		t.Run(c.nombre, func(t *testing.T) {
+			raiz := t.TempDir()
+			pon(t, raiz, "p/Sonda.java", c.fuente)
+			salida := filepath.Join(raiz, "javac-out")
+			if err := os.MkdirAll(salida, 0755); err != nil {
+				t.Fatal(err)
+			}
+			b, jerr := exec.Command(javac, "--release", "10", "-g:lines,source", "-classpath", jar, "-d", salida, filepath.Join(raiz, "p", "Sonda.java")).CombinedOutput()
+			if (jerr == nil) != c.acepta {
+				t.Fatalf("oráculo javac: %v %s", jerr, b)
+			}
+			nuestras, err := compilarProyectoJava([]fuenteJava{{nombre: "src/p/Sonda.java", contenido: c.fuente}}, jar)
+			if (err == nil) != c.acepta {
+				t.Fatalf("emisor: %v", err)
+			}
+			if !c.acepta {
+				if len(nuestras) != 0 {
+					t.Fatal("clases tras rechazo")
+				}
+				return
+			}
+			rb, err := os.ReadFile(filepath.Join(salida, "p", "Sonda.class"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref, err := readClassFull(rb)
+			if err != nil {
+				t.Fatal(err)
+			}
+			verificaDespachoVar(t, ref, c.desc, c.cast)
+			for _, cl := range nuestras {
+				if cl.interno == "p/Sonda" {
+					cf, err := readClassFull(cl.datos)
+					if err != nil {
+						t.Fatal(err)
+					}
+					verificaDespachoVar(t, cf, c.desc, c.cast)
+					for _, m := range cf.Methods {
+						if m.Name == "dame" {
+							for _, r := range ref.Methods {
+								if r.Name == "dame" {
+									if err := comparaInstrucciones(m.Code, r.Code); err != nil {
+										t.Fatal(err)
+									}
+									return
+								}
+							}
+						}
+					}
+				}
+			}
+			t.Fatal("falta método dame")
+		})
+	}
 }

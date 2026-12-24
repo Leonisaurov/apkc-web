@@ -15,6 +15,8 @@ import (
 func TestAABGoSeConvierteEnAPKConElMismoModelo(t *testing.T) {
 	build := preparaEnlaceGo(t)
 	dir := filepath.Dir(build)
+	// packageWithGoTo consumes build/ relative to the test directory.
+	t.Chdir(dir)
 	key := debugKeystore(t)
 	original := filepath.Join(dir, "original.apk")
 	if _, _, _, err := packageWithGoTo(original, packagePlan(false, nil, nil, nativeLibs{}), nil, nil,

@@ -21,18 +21,22 @@ type api struct {
 }
 
 type apiClase struct {
-	nombre      string
-	interno     string
-	access      uint16
-	super       string
-	interfaces  []string
-	campos      []*apiCampo
-	metodos     []*apiMetodo
-	esInterfaz  bool
-	esEnum      bool
-	esAnotacion bool
-	innerAccess uint16
-	vars        map[string]string
+	nombre         string
+	interno        string
+	access         uint16
+	super          string
+	interfaces     []string
+	campos         []*apiCampo
+	metodos        []*apiMetodo
+	esInterfaz     bool
+	esEnum         bool
+	esAnotacion    bool
+	innerAccess    uint16
+	vars           map[string]string
+	classSignature string
+
+	soloConstructoresDeclarados bool
+	metaAnotacion               *metaAnotacionAndroid
 }
 
 type apiCampo struct {
@@ -44,10 +48,18 @@ type apiCampo struct {
 }
 
 type apiMetodo struct {
-	signature string
-	nombre    string
-	desc      string
-	access    uint16
+	stubThrowBody        bool
+	annotationDefault    string
+	defaultInterfaceBody bool
+
+	exceptions          []string
+	throwsText          string // exact textual suffix, resolved only after all source declarations
+	throwsVars          map[string]string
+	sourceThrowsApplied bool
+	signature           string
+	nombre              string
+	desc                string
+	access              uint16
 }
 
 type apiValor struct {
@@ -59,8 +71,7 @@ type apiValor struct {
 }
 
 var (
-	reAnotacion  = regexp.MustCompile(`@[A-Za-z0-9_.$]+(?:\([^)]*\))?`)
-	reCabecera   = regexp.MustCompile(`^(?:(?:public|protected|private|static|final|abstract|sealed|non-sealed|strictfp)\s+)*(class|interface|enum|__ANOTACION__)\s+([A-Za-z0-9_.$]+)(.*)\{$`)
+	reCabecera   = regexp.MustCompile(`^(?:(?:public|protected|private|static|final|abstract|sealed|non-sealed|strictfp|deprecated)\s+)*(class|interface|enum|__ANOTACION__)\s+([A-Za-z0-9_.$]+)(.*)\{$`)
 	reExtends    = regexp.MustCompile(`\bextends\s+(.+?)(?:\s+implements\s+(.+))?$`)
 	reImplements = regexp.MustCompile(`\bimplements\s+(.+)$`)
 	reThrows     = regexp.MustCompile(`\bthrows\s+(.+)$`)
@@ -204,10 +215,68 @@ func arreglaDescriptor(desc string, clases map[string]*apiClase) string {
 	return b.String()
 }
 
+// finLiteral devuelve el índice posterior al literal Java. Las secuencias
+// escapadas son opacas para comentarios, delimitadores y anotaciones.
+func finLiteral(s string, inicio int) int {
+	comilla := s[inicio]
+	for i := inicio + 1; i < len(s); i++ {
+		if s[i] == '\\' {
+			i++
+			continue
+		}
+		if s[i] == comilla {
+			return i + 1
+		}
+	}
+	return len(s)
+}
+
+func nombreAnotacion(c byte) bool {
+	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '$'
+}
+
 func limpiarAnotaciones(s string) string {
-	s = strings.ReplaceAll(s, "@interface", "__ANOTACION__")
-	s = reAnotacion.ReplaceAllString(s, " ")
-	return strings.ReplaceAll(s, "__ANOTACION__", "@interface")
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		// @ en una constante String/char no inicia una anotación.
+		if s[i] == '"' || s[i] == '\'' {
+			fin := finLiteral(s, i)
+			b.WriteString(s[i:fin])
+			i = fin
+			continue
+		}
+		if s[i] != '@' || i+1 >= len(s) || !nombreAnotacion(s[i+1]) {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		fin := i + 1
+		for fin < len(s) && nombreAnotacion(s[fin]) {
+			fin++
+		}
+		// @interface es una declaración de tipo, no una anotación a quitar.
+		if s[i:fin] == "@interface" {
+			b.WriteString(s[i:fin])
+			i = fin
+			continue
+		}
+		abre := fin
+		for abre < len(s) && (s[abre] == ' ' || s[abre] == '\t' || s[abre] == '\r' || s[abre] == '\n') {
+			abre++
+		}
+		if abre < len(s) && s[abre] == '(' {
+			cierra := cierreParentesis(s, abre)
+			if cierra < 0 {
+				// Entrada incompleta: no borrar el resto de la declaración.
+				b.WriteString(s[i:])
+				break
+			}
+			fin = cierra + 1
+		}
+		b.WriteByte(' ')
+		i = fin
+	}
+	return b.String()
 }
 
 func interpretaCabecera(texto, paquete string, indent int) *apiClase {
@@ -285,6 +354,12 @@ func interpretaCabecera(texto, paquete string, indent int) *apiClase {
 			c.interfaces = append(c.interfaces, p)
 		}
 	}
+	// Doclava representa los enums como clases cuyo padre directo es java.lang.Enum.
+	if m[1] == "class" && c.super == "java.lang.Enum" {
+		c.esEnum = true
+		c.access |= 0x4000
+		c.innerAccess |= 0x4000 | 8
+	}
 	return c
 }
 
@@ -292,6 +367,15 @@ func interpretaMiembro(c *apiClase, texto string, clases map[string]*apiClase) e
 	t := limpiarAnotaciones(texto)
 	t = strings.TrimSpace(t)
 	switch {
+	case strings.HasPrefix(t, "enum_constant "):
+		if !c.esEnum {
+			return fmt.Errorf("constante fuera de enum: %q", t)
+		}
+		if err := interpretaCampo(c, strings.TrimPrefix(t, "enum_constant "), clases); err != nil {
+			return err
+		}
+		c.campos[len(c.campos)-1].access |= 0x4000 // ACC_ENUM
+		return nil
 	case strings.HasPrefix(t, "field "):
 		return interpretaCampo(c, strings.TrimPrefix(t, "field "), clases)
 	case strings.HasPrefix(t, "method "):
@@ -352,7 +436,7 @@ func interpretaMetodo(c *apiClase, cuerpo string, clases map[string]*apiClase) e
 	if esVarargsD18(resto[abre+1 : cierra]) {
 		mods |= 0x0080
 	}
-	m := &apiMetodo{nombre: nombre, desc: desc, access: mods, signature: methodSignatureD18(devuelve, resto[abre+1:cierra], clases, methodVars)}
+	m := &apiMetodo{nombre: nombre, desc: desc, access: mods, defaultInterfaceBody: c.esInterfaz && strings.Contains(" "+cuerpo+" ", " default "), signature: methodSignatureD18(devuelve, resto[abre+1:cierra], clases, methodVars), throwsText: sufijoThrows(resto[cierra+1:]), throwsVars: vars}
 	c.metodos = append(c.metodos, m)
 	return nil
 }
@@ -370,7 +454,7 @@ func interpretaConstructor(c *apiClase, cuerpo string, clases map[string]*apiCla
 	if esVarargsD18(resto[abre+1 : cierra]) {
 		mods |= 0x0080
 	}
-	c.metodos = append(c.metodos, &apiMetodo{nombre: "<init>", desc: desc, access: mods})
+	c.metodos = append(c.metodos, &apiMetodo{nombre: "<init>", desc: desc, access: mods, throwsText: sufijoThrows(resto[cierra+1:]), throwsVars: varsThrowsConstructor(resto, c.vars)})
 	return nil
 }
 
@@ -402,6 +486,8 @@ func separaMods(s string) (uint16, string) {
 			access |= 0x0040
 		case "strictfp":
 			access |= 0x0800
+		case "deprecated":
+			// Doclava lo emite como modificador, no como parte del tipo JVM.
 		case "default":
 			// un metodo default de interface no se emite como abstract; el
 			// stub no ejecuta, pero `apkc` solo lee el descriptor.
@@ -575,12 +661,14 @@ func cierraAngulo(s string, abre int) int {
 }
 
 func cierreParentesis(s string, abre int) int {
-	if abre < 0 {
+	if abre < 0 || abre >= len(s) || s[abre] != '(' {
 		return -1
 	}
 	n := 0
 	for i := abre; i < len(s); i++ {
 		switch s[i] {
+		case '"', '\'':
+			i = finLiteral(s, i) - 1
 		case '(':
 			n++
 		case ')':
@@ -637,8 +725,14 @@ func camposDeLista(s string) []string {
 }
 
 func cortaComentario(s string) string {
-	if i := strings.Index(s, "//"); i >= 0 {
-		return s[:i]
+	for i := 0; i < len(s); i++ {
+		if s[i] == '"' || s[i] == '\'' {
+			i = finLiteral(s, i) - 1
+			continue
+		}
+		if s[i] == '/' && i+1 < len(s) && s[i+1] == '/' {
+			return s[:i]
+		}
 	}
 	return s
 }

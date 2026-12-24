@@ -118,7 +118,7 @@ func attr(pool *poolBuilder, nombre string, cuerpo []byte) []byte {
 	return append(append(u2be(uint16(pool.utf8(nombre))), u4be(uint32(len(cuerpo)))...), cuerpo...)
 }
 
-func claseDeStub(c *apiClase, todas map[string]*apiClase) ([]byte, error) {
+func claseDeStub(c *apiClase, todas map[string]*apiClase, interfazConCode ...bool) ([]byte, error) {
 	if c == nil {
 		return nil, fmt.Errorf("clase vacia")
 	}
@@ -144,9 +144,6 @@ func claseDeStub(c *apiClase, todas map[string]*apiClase) ([]byte, error) {
 		acc := int(f.access)
 		if acc == 0 {
 			acc = 0x0001
-		}
-		if c.esEnum && f.tieneVal == false && f.desc == "L"+c.interno+";" {
-			acc |= 0x4000 // ACC_ENUM
 		}
 		campos = append(campos, u2be(uint16(acc))...)
 		campos = append(campos, u2be(uint16(p.utf8(f.nombre)))...)
@@ -175,7 +172,7 @@ func claseDeStub(c *apiClase, todas map[string]*apiClase) ([]byte, error) {
 			tieneVacio = true
 		}
 	}
-	if !c.esInterfaz && !tieneVacio {
+	if !c.esInterfaz && !tieneVacio && !c.soloConstructoresDeclarados {
 		metodos = append(metodos, &apiMetodo{nombre: "<init>", desc: "()V", access: 0x0001})
 	}
 	metodos = append(metodos, c.metodos...)
@@ -199,7 +196,11 @@ func claseDeStub(c *apiClase, todas map[string]*apiClase) ([]byte, error) {
 			nMetodos++
 			continue
 		}
-		if c.esInterfaz {
+		interfaceCode := len(interfazConCode) > 0 && interfazConCode[0] && c.esInterfaz && !c.esAnotacion &&
+			(m.defaultInterfaceBody || acc&0x0008 != 0) && acc&0x0400 == 0
+		if interfaceCode || m.stubThrowBody {
+			acc &^= 0x0100 | 0x0400
+		} else if c.esInterfaz {
 			acc |= 0x0400
 		} else if acc&0x0400 == 0 {
 			acc |= 0x0100 // ACC_NATIVE: sin Code, pero valido
@@ -207,12 +208,45 @@ func claseDeStub(c *apiClase, todas map[string]*apiClase) ([]byte, error) {
 		cuerpos = append(cuerpos, u2be(uint16(acc))...)
 		cuerpos = append(cuerpos, u2be(uint16(p.utf8(m.nombre)))...)
 		cuerpos = append(cuerpos, u2be(uint16(p.utf8(m.desc)))...)
-		if m.signature != "" {
-			cuerpos = append(cuerpos, u2be(1)...)
-			cuerpos = append(cuerpos, attr(p, "Signature", u2be(uint16(p.utf8(m.signature))))...)
-		} else {
-			cuerpos = append(cuerpos, u2be(0)...)
+		var attrs []byte
+		count := uint16(0)
+		if interfaceCode || m.stubThrowBody {
+			// Compile-only stub: no implementation or side effects, fail
+			// immediately if someone mistakenly attempts runtime execution.
+			locals := cuentaSlots(m.desc)
+			if acc&0x0008 == 0 {
+				locals++
+			}
+			body := append(u2be(1), u2be(uint16(locals))...)
+			body = append(body, u4be(2)...)
+			body = append(body, 0x01, 0xbf) // aconst_null; athrow
+			body = append(body, u2be(0)...)
+			body = append(body, u2be(0)...)
+			attrs = append(attrs, attr(p, "Code", body)...)
+			count++
 		}
+		if m.annotationDefault != "" {
+			def := attrAnnotationDefault(p, m.annotationDefault)
+			if def == nil {
+				return nil, fmt.Errorf("predeterminado de anotación no soportado")
+			}
+			attrs = append(attrs, def...)
+			count++
+		}
+		if m.signature != "" {
+			attrs = append(attrs, attr(p, "Signature", u2be(uint16(p.utf8(m.signature))))...)
+			count++
+		}
+		if len(m.exceptions) > 0 {
+			body := u2be(uint16(len(m.exceptions)))
+			for _, name := range m.exceptions {
+				body = append(body, u2be(uint16(p.clase(name)))...)
+			}
+			attrs = append(attrs, attr(p, "Exceptions", body)...)
+			count++
+		}
+		cuerpos = append(cuerpos, u2be(count)...)
+		cuerpos = append(cuerpos, attrs...)
 		nMetodos++
 	}
 
@@ -237,6 +271,18 @@ func claseDeStub(c *apiClase, todas map[string]*apiClase) ([]byte, error) {
 		}
 		attrs = attr(p, "InnerClasses", body)
 		numAttrs = 1
+	}
+	if c.classSignature != "" {
+		attrs = append(attrs, attr(p, "Signature", u2be(uint16(p.utf8(c.classSignature))))...)
+		numAttrs++
+	}
+	if c.metaAnotacion != nil {
+		attrs = append(attrs, atributosMetaAnotacion(p, c.metaAnotacion)...)
+		if c.metaAnotacion.deprecated {
+			attrs = append(attrs, attr(p, "Deprecated", nil)...)
+			numAttrs++
+		}
+		numAttrs++
 	}
 	out := []byte{0xca, 0xfe, 0xba, 0xbe}
 	out = append(out, u2be(0)...)
@@ -263,9 +309,15 @@ func metodoConInit(p *poolBuilder, c *apiClase, m *apiMetodo, acc int) []byte {
 	if super == "" {
 		super = "java/lang/Object"
 	}
-	ref := p.metodoRef(super, "<init>", "()V")
-	// aload_0; invokespecial super.<init>()V; return
-	code := []byte{0x2a, 0xb7, byte(ref >> 8), byte(ref), 0xb1}
+	var code []byte
+	if m.stubThrowBody {
+		// The proof profile intentionally has no executable enum implementation.
+		code = []byte{0x01, 0xbf}
+	} else {
+		ref := p.metodoRef(super, "<init>", "()V")
+		// aload_0; invokespecial super.<init>()V; return
+		code = []byte{0x2a, 0xb7, byte(ref >> 8), byte(ref), 0xb1}
+	}
 	cuerpo := u2be(2) // max_stack
 	cuerpo = append(cuerpo, u2be(uint16(maxLocales(m.desc)))...)
 	cuerpo = append(cuerpo, u4be(uint32(len(code)))...)
@@ -275,8 +327,25 @@ func metodoConInit(p *poolBuilder, c *apiClase, m *apiMetodo, acc int) []byte {
 	b := u2be(uint16(acc))
 	b = append(b, u2be(uint16(p.utf8(m.nombre)))...)
 	b = append(b, u2be(uint16(p.utf8(m.desc)))...)
-	b = append(b, u2be(1)...)
-	return append(b, attr(p, "Code", cuerpo)...)
+	count := uint16(1)
+	// Keep original pool insertion ordering exactly when opt-in is not used.
+	codeAttr := attr(p, "Code", cuerpo)
+	var extra []byte
+	if m.signature != "" && (m.stubThrowBody || m.sourceThrowsApplied) {
+		extra = append(extra, attr(p, "Signature", u2be(uint16(p.utf8(m.signature))))...)
+		count++
+	}
+	if m.sourceThrowsApplied && len(m.exceptions) > 0 {
+		body := u2be(uint16(len(m.exceptions)))
+		for _, name := range m.exceptions {
+			body = append(body, u2be(uint16(p.clase(name)))...)
+		}
+		extra = append(extra, attr(p, "Exceptions", body)...)
+		count++
+	}
+	b = append(b, u2be(count)...)
+	b = append(b, codeAttr...)
+	return append(b, extra...)
 }
 
 func maxLocales(desc string) int {

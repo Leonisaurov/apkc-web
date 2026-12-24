@@ -127,3 +127,26 @@ func TestFalsificacionDeLaSubidaEnElInicializador(t *testing.T) {
 		t.Fatalf("encendida la subida el emisor sigue rechazando: %v", err)
 	}
 }
+
+// El diagnóstico nominal histórico no desactiva el control de argumentos al
+// compartir (o poder ensanchar) el descriptor borrado.
+func TestInicializadorDeCampoInvarianciaGenerica(t *testing.T) {
+	jar := jarDelSDK(t)
+	for _, c := range []struct {
+		nombre, tipo string
+		acepta       bool
+	}{{"compatible", "String", true}, {"incompatible", "Integer", false}} {
+		t.Run(c.nombre, func(t *testing.T) {
+			fuente := "import java.util.List; import java.util.ArrayList; class S {private List<String> lista=new ArrayList<" + c.tipo + ">();}"
+			clases, err := compilarProyectoJava([]fuenteJava{{nombre: "S.java", contenido: fuente}}, jar)
+			if (err == nil) != c.acepta {
+				t.Fatalf("acepta=%v err=%v", c.acepta, err)
+			}
+			if err != nil {
+				if len(clases) != 0 || !strings.Contains(err.Error(), "tipo genérico incompatible en inicializador de lista") {
+					t.Fatalf("rechazo inesperado: %v", err)
+				}
+			}
+		})
+	}
+}

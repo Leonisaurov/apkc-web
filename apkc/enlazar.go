@@ -222,6 +222,18 @@ func nodoAXMLDe(n *nodoFuente, m *marcoRecursos, ids map[string]uint32, prefijoR
 // (parrafo 30, medidos sobre el fichero fijado). compileSdkVersion y platformBuildVersionCode salen
 // enteros, compileSdkVersionCodename cadena, y platformBuildVersionName ENTERO aunque el texto sea "14".
 func atributosQueElEnlaceAnade(opts opcionesDeEnlace, m *marcoRecursos) ([]atributoEscribir, error) {
+	// Oreo no publica ninguno de los dos ids de metadatos de compilación.
+	// Su aapt2 no los generaba y aapt2 moderno permite omitir los cuatro
+	// con la opción no_compile_sdk_metadata de ManifestFixer. No inventamos ids, ni aceptamos una
+	// pareja incompleta ni un SDK más reciente con los atributos ausentes.
+	if opts.compileSdkVersion == 27 {
+		_, tieneVersion := m.ids["attr/compileSdkVersion"]
+		_, tieneNombre := m.ids["attr/compileSdkVersionCodename"]
+		if !tieneVersion && !tieneNombre {
+			return nil, nil
+		}
+	}
+
 	idDe := func(nombre string) (uint32, error) {
 		if nombre == "platformBuildVersionCode" || nombre == "platformBuildVersionName" {
 			return 0, nil // sin namespace: no van al mapa de recursos

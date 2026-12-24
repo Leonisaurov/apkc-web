@@ -46,18 +46,20 @@ func esMetodoDeObject(nombre, desc string) bool {
 
 // samSitio: la interface funcional de un parametro formal y su metodo abstracto único.
 type samSitio struct {
-	interfaz string // interno de la interface, `java/util/function/Consumer`
-	nombre   string // el metodo abstracto, `accept`
-	borrado  string // su descriptor borrado, `(Ljava/lang/Object;)V`
-	inst     string // el descriptor con los argumentos de tipo del sitio, `(Lshare/apps/util/Apk;)V`
+	interfaz string   // interno de la interface, `java/util/function/Consumer`
+	nombre   string   // el metodo abstracto, `accept`
+	borrado  string   // su descriptor borrado, `(Ljava/lang/Object;)V`
+	inst     string   // el descriptor con los argumentos de tipo del sitio, `(Lshare/apps/util/Apk;)V`
+	lanzadas []string // excepciones nominales declaradas por el SAM, nunca por el sitio exterior
 }
 
 // buscarCtorConLambdas elige el constructor cuando algun argumento es una lambda. La diferencia con
 // `buscarMetodo` es que el hueco de la lambda no se compara por descriptor —no lo tiene—: se comprueba
 // que el parametro formal sea una interface funcional. Si queda mas de una candidata, la llamada es
 // ambigua y se rechaza con sus descriptores en vez de elegir por orden.
-func (ctx *contextoJava) buscarCtorConLambdas(interno string, tipos []string) (candidato, error) {
-	cands, err := ctx.candidatosDe(interno, "<init>", len(tipos), false)
+func (e *emisor) buscarCtorConLambdas(interno string, tipos []string) (candidato, error) {
+	ctx := e.ctx
+	cands, err := e.candidatosCtorAccesibles(interno, tipos, false, false)
 	if err != nil {
 		return candidato{}, err
 	}
@@ -158,7 +160,10 @@ func (ctx *contextoJava) samDe(borrado string, args []string) (samSitio, error) 
 		return samSitio{}, fmt.Errorf("%s no es una referencia y por tanto no es una interface funcional", borrado)
 	}
 	interno := borrado[1 : len(borrado)-1]
-	type abstracto struct{ nombre, desc, firma string }
+	type abstracto struct {
+		nombre, desc, firma string
+		decl                *jmetodo
+	}
 	metodos := []abstracto{}
 	firmaClase := ""
 	if propia, ok := ctx.clasePropia(interno); ok {
@@ -180,7 +185,8 @@ func (ctx *contextoJava) samDe(borrado string, args []string) (samSitio, error) 
 			if err != nil {
 				firma = ""
 			}
-			metodos = append(metodos, abstracto{nombre: m.nombre, desc: d, firma: firma})
+			decl := m
+			metodos = append(metodos, abstracto{nombre: m.nombre, desc: d, firma: firma, decl: &decl})
 		}
 		if f, err := ctx.firmaDeClase(propia); err == nil {
 			firmaClase = f
@@ -221,6 +227,22 @@ func (ctx *contextoJava) samDe(borrado string, args []string) (samSitio, error) 
 			interno, len(metodos), strings.Join(nombres, " "))
 	}
 	m := metodos[0]
+	// JLS 11.2.3 checks the lambda body against the target SAM's throws,
+	// not against the enclosing invocation or method. Resolve the exact
+	// selected declaration and refuse unresolved variable throws rather
+	// than granting the erased upper bound as a permission.
+	lanzadas, firmaThrows, err := ctx.metadataExcepciones(candidato{dueño: interno, desc: m.desc, decl: m.decl}, m.nombre)
+	if err != nil {
+		return samSitio{}, fmt.Errorf("%s.%s: %w", interno, m.nombre, err)
+	}
+	if strings.Contains(firmaThrows, "^T") {
+		return samSitio{}, fmt.Errorf("%s.%s: throws variable del SAM no medido", interno, m.nombre)
+	}
+	for _, d := range lanzadas {
+		if !ctx.asignableEstricto(d, "Ljava/lang/Throwable;") {
+			return samSitio{}, fmt.Errorf("%s.%s: excepción del SAM %s no acredita Throwable", interno, m.nombre, d)
+		}
+	}
 	inst := m.desc
 	descBorrado := m.desc
 	parametros := parametrosDeFirma(firmaClase)
@@ -263,7 +285,7 @@ func (ctx *contextoJava) samDe(borrado string, args []string) (samSitio, error) 
 				interno, m.nombre, firmaClase, m.firma)
 		}
 	}
-	return samSitio{interfaz: interno, nombre: m.nombre, borrado: descBorrado, inst: inst}, nil
+	return samSitio{interfaz: interno, nombre: m.nombre, borrado: descBorrado, inst: inst, lanzadas: lanzadas}, nil
 }
 
 // esStubSinFirma reconoce el jar de stubs publicado en la página: sus interfaces no tienen ni
@@ -618,6 +640,7 @@ func (e *emisor) lamda(l jlambda, sam samSitio) (string, error) {
 	e.lambdaPendientes = append(e.lambdaPendientes, implementadorPendiente{
 		l: l, nombre: implNombre, desc: implDesc, conReceptor: len(capturas) > 0,
 		param: paramsInst[0], vuelta: retInst, metodo: e.metodo,
+		lanzadas: append([]string(nil), sam.lanzadas...),
 	})
 	if implementadorEnElSitio {
 		p := e.lambdaPendientes[len(e.lambdaPendientes)-1]
@@ -687,6 +710,7 @@ type implementadorPendiente struct {
 	param        string
 	vuelta       string
 	metodo       string
+	lanzadas     []string
 }
 
 // escribeImplementador: el metodo `lambda$metodo$N` con el cuerpo de la lambda. Se emite en un emisor
@@ -697,6 +721,9 @@ func (e *emisor) escribeImplementador(p implementadorPendiente) error {
 	l, nombre, desc, conReceptor, param, vuelta := p.l, p.nombre, p.desc, p.conReceptor, p.param, p.vuelta
 	sub := &emisor{ctx: e.ctx, pool: e.pool, c: e.c, interno: e.interno, vistas: e.vistas}
 	sub.preparaMetodo(desc, !conReceptor)
+	// The deferred synthetic body has a fresh lexical scope. In particular
+	// neither a surrounding catch nor the enclosing method's throws applies.
+	sub.checked = excepcionesFuente{contextoMedido: true, declaradas: p.lanzadas}
 	sub.metodo = p.metodo
 	if conReceptor {
 		// el `this` capturado es el hueco 0 del implementador de instancia, que no viaja en el
@@ -721,7 +748,21 @@ func (e *emisor) escribeImplementador(p implementadorPendiente) error {
 	if err != nil {
 		return fmt.Errorf("linea %d: %w", l.donde.linea, err)
 	}
-	metodo := sub.methodInfo(nombre, desc, accPrivate|accSynthetic, attrInfo(e.pool, "Code", codigo), 1)
+	attrs := attrInfo(e.pool, "Code", codigo)
+	conte := 1
+	if len(p.lanzadas) > 0 {
+		// javac emits the instantiated SAM's declared exceptions even when
+		// the body throws none or only a narrower checked subtype.
+		body := u2be(uint16(len(p.lanzadas)))
+		for _, d := range p.lanzadas {
+			interno := internoDeDescriptor(d)
+			sub.usar(interno)
+			body = append(body, u2be(uint16(e.pool.clase(interno)))...)
+		}
+		attrs = append(attrs, attrInfo(e.pool, "Exceptions", body)...)
+		conte++
+	}
+	metodo := sub.methodInfo(nombre, desc, accPrivate|accSynthetic, attrs, conte)
 	e.lambdaMetodos = append(e.lambdaMetodos, metodo)
 	e.menciona = append(e.menciona, sub.menciona...)
 	return nil

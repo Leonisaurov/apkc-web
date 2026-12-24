@@ -1,0 +1,7 @@
+app-license.txt build/soong 3fe78dc9b32f1ac3f7eb279ae9376d7037b18452 licenses/LICENSE
+app-public-oracle.txt prebuilts/sdk 1f359de81be0287e8be26dfb0af2a694423e728c 35/public/api/android.txt
+app-role-current.txt packages/modules/Permission d7374497d3ac1a1257af7df777e7fdf5a4a46501 framework-s/api/current.txt
+app-role-license.bp packages/modules/Permission d7374497d3ac1a1257af7df777e7fdf5a4a46501 framework-s/Android.bp
+app-sandbox-current.txt packages/modules/AdServices 563c714668050f1f628f74ac14e8655dbd391cbe sdksandbox/framework/api/current.txt
+app-sandbox-license.bp packages/modules/AdServices 563c714668050f1f628f74ac14e8655dbd391cbe sdksandbox/framework/Android.bp
+app-soong-license.bp build/soong 3fe78dc9b32f1ac3f7eb279ae9376d7037b18452 licenses/Android.bp

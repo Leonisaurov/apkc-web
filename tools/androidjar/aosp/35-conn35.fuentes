@@ -1,0 +1,7 @@
+conn35-current.txt packages/modules/Connectivity 355670c19612b43b73d496fee4b4fc7d4c13bf01 framework/api/current.txt
+conn35-framework-license.bp packages/modules/Connectivity 355670c19612b43b73d496fee4b4fc7d4c13bf01 framework/Android.bp
+conn35-framework-t-license.bp packages/modules/Connectivity 355670c19612b43b73d496fee4b4fc7d4c13bf01 framework-t/Android.bp
+conn35-license.txt build/soong 3fe78dc9b32f1ac3f7eb279ae9376d7037b18452 licenses/LICENSE
+conn35-public-oracle.txt prebuilts/sdk 1f359de81be0287e8be26dfb0af2a694423e728c 35/public/api/android.txt
+conn35-soong-license.bp build/soong 3fe78dc9b32f1ac3f7eb279ae9376d7037b18452 licenses/Android.bp
+conn35-t-current.txt packages/modules/Connectivity 355670c19612b43b73d496fee4b4fc7d4c13bf01 framework-t/api/current.txt

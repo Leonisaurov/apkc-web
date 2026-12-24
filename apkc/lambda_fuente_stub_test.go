@@ -11,6 +11,10 @@ package main
 // así que el dex de referencia es el mismo tanto con el stub como con el android.jar del SDK.
 
 import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,8 +22,8 @@ import (
 	"testing"
 )
 
-// fuenteCuatroCandidatas: la forma mínima del bloqueo de la página. `ApkAdapter` hereda de
-// `ArrayAdapter` los tres constructores `(Context,int,int)`, `(Context,int,Object[])` y
+// fuenteCuatroCandidatas: la forma mínima del bloqueo de la página. Los constructores
+// no se heredan; `ApkAdapter` declara explícitamente tres sobrecargas `(Context,int,int)`, `(Context,int,Object[])` y
 // `(Context,int,List)`, y declara el suyo `(Context,List<Apk>,Consumer<Apk>)`. Son cuatro
 // candidatas de tres argumentos y solo la última puede recibir la lambda.
 const fuenteCuatroCandidatas = `package p;
@@ -38,6 +42,9 @@ class ArrayAdapter {
 class Apk {}
 
 class ApkAdapter extends ArrayAdapter {
+    ApkAdapter(Context c, int resource, int id) { super(c, resource, id); }
+    ApkAdapter(Context c, int resource, Object[] objects) { super(c, resource, objects); }
+    ApkAdapter(Context c, int resource, List objects) { super(c, resource, objects); }
     ApkAdapter(Context c, List<Apk> apks, Consumer<Apk> fn) {
         super(c, 0, apks);
     }
@@ -74,8 +81,11 @@ class X {
 }
 `
 
-// stubJarDelCache: el android.jar de stubs publicado, con el defecto todavía presente. Se puede
-// apuntar a otra copia con `APKC_STUB_JAR`. No se salta: sin el jar no se puede medir nada.
+// stubJarDelCache usa el artefacto histórico si está disponible. Si no existe,
+// fabrica un fixture de prueba aislado: copia el SDK exigido, sustituyendo
+// únicamente Consumer por los dos miembros con los metadatos defectuosos
+// documentados arriba. No es el jar histórico, no se distribuye ni ejecuta.
+// Si se proporciona APKC_STUB_JAR de forma explícita se valida sin fallback.
 func stubJarDelCache(t *testing.T) string {
 	t.Helper()
 	ruta := os.Getenv("APKC_STUB_JAR")
@@ -85,12 +95,67 @@ func stubJarDelCache(t *testing.T) string {
 			t.Fatalf("sin HOME para buscar el jar de stubs: %v", err)
 		}
 		ruta = filepath.Join(home, ".cache", "apkc-web", "androidjar", "android-stub-34-full.jar")
+		if _, err := os.Stat(ruta); os.IsNotExist(err) {
+			return stubConsumerSintetico(t, jarDelSDKExigido(t))
+		} else if err != nil {
+			t.Fatalf("consultando stub histórico: %v", err)
+		}
 	}
 	b, err := abrirBuscador(ruta)
 	if err != nil {
 		t.Fatalf("sin android.jar de stubs en %s: %v", ruta, err)
 	}
 	b.cerrar()
+	t.Log("artefacto histórico del stub disponible")
+	return ruta
+}
+
+// El SDK original es el oráculo independiente; sólo el fixture de metadata
+// rota se sintetiza. Todos los demás bytes comprimidos se mantienen con Copy.
+func stubConsumerSintetico(t *testing.T, sdk string) string {
+	t.Helper()
+	original, err := zip.OpenReader(sdk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer original.Close()
+	ruta := filepath.Join(t.TempDir(), "stub-consumer-sintetico.jar")
+	f, err := os.Create(ruta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	z := zip.NewWriter(f)
+	consumer := classFixture{name: "java/util/function/Consumer", super: "java/lang/Object", access: 0x0601,
+		methods: []memberFixture{
+			{name: "accept", descriptor: "(LT;)V", access: 0x0401},
+			{name: "andThen", descriptor: "(Ljava/util/function/Consumer;)Ljava/util/function/Consumer;", access: 0x0401},
+		}}.bytes()
+	sustituida := 0
+	for _, entrada := range original.File {
+		if entrada.Name == "java/util/function/Consumer.class" {
+			sustituida++
+			w, e := z.Create(entrada.Name)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, e = w.Write(consumer); e != nil {
+				t.Fatal(e)
+			}
+		} else if e := z.Copy(entrada); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if sustituida != 1 {
+		t.Fatalf("se esperaba una Consumer en el SDK, hay %d", sustituida)
+	}
+	if e := z.Close(); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.Close(); e != nil {
+		t.Fatal(e)
+	}
+	t.Log("fixture sintético explícito: Consumer sin Signature y dos abstractos; demás entradas del SDK intactas")
 	return ruta
 }
 
@@ -110,17 +175,74 @@ func compruebaElDefectoDelStub(t *testing.T, ruta string) {
 	if cf.Signature != "" {
 		t.Fatalf("el stub ya trae Signature de clase (%q): el defecto desaparecio", cf.Signature)
 	}
+	accept, andThen := false, false
 	for _, m := range cf.Methods {
 		if m.Name == "accept" {
-			if m.Desc != "(LT;)V" || m.Signature != "" {
+			accept = true
+			if m.Desc != "(LT;)V" || m.Signature != "" || m.Access&accAbstract == 0 || m.HasCode {
 				t.Fatalf("accept del stub: descriptor %q, Signature %q", m.Desc, m.Signature)
 			}
 		}
 		if m.Name == "andThen" {
+			andThen = true
 			if m.Access&accAbstract == 0 || m.HasCode {
 				t.Fatalf("andThen del stub ya no es abstracto sin Code: flags %#x, Code %v", m.Access, m.HasCode)
 			}
 		}
+	}
+	if !accept || !andThen {
+		t.Fatal("faltan miembros del defecto documentado")
+	}
+}
+
+// La reconstrucción conserva incluso los bytes comprimidos de cada otra
+// entrada: el oráculo no se modifica y el fallo se aísla a una clase.
+func TestStubConsumerSinteticoSoloCambiaConsumer(t *testing.T) {
+	sdk := jarDelSDKExigido(t)
+	fixture := stubConsumerSintetico(t, sdk)
+	compruebaElDefectoDelStub(t, fixture)
+	a, err := zip.OpenReader(sdk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b, err := zip.OpenReader(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if len(a.File) != len(b.File) {
+		t.Fatal("inventario ZIP distinto")
+	}
+	huella := func(f *zip.File) []byte {
+		r, e := f.OpenRaw()
+		if e != nil {
+			t.Fatal(e)
+		}
+		h := sha256.New()
+		if _, e = io.Copy(h, r); e != nil {
+			t.Fatal(e)
+		}
+		return h.Sum(nil)
+	}
+	cambios := 0
+	for i, entrada := range a.File {
+		otra := b.File[i]
+		if entrada.Name != otra.Name {
+			t.Fatalf("nombre ZIP distinto en %d", i)
+		}
+		igual := bytes.Equal(huella(entrada), huella(otra))
+		if entrada.Name == "java/util/function/Consumer.class" {
+			if igual {
+				t.Fatal("el fixture no reprodujo el defecto")
+			}
+			cambios++
+		} else if !igual || entrada.CRC32 != otra.CRC32 || entrada.Method != otra.Method || entrada.UncompressedSize64 != otra.UncompressedSize64 {
+			t.Fatalf("otra entrada cambió: %s", entrada.Name)
+		}
+	}
+	if cambios != 1 {
+		t.Fatalf("%d entradas objetivo", cambios)
 	}
 }
 

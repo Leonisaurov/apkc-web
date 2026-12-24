@@ -232,24 +232,26 @@ type traduce struct {
 	x             poolIndex
 	clase         classFull
 	m             classMethod
-	base          int          // primer registro de los locales: cuántos temporales se usan
-	locales       int          // m.LocalCount, medido sobre el .class
-	enPila        []int        // registro de cada entrada de la pila JVM
-	pilaTipo      []byte       // tipo de arreglo primitivo de cada entrada (0 si no lo es o no se sabe)
-	pilaAncho     []bool       // la entrada ocupa dos palabras (`long`/`double`), para las permutaciones
-	pilaMove      []byte       // move con el que se copia la entrada si hay que desalojarla (0 si no se sabe)
-	tipoLocal     map[int]byte // por ranura de local JVM: tipo de arreglo primitivo (0 si no)
-	ultimaLectura map[int]int  // por ranura de local JVM: último pc en que se lee, para no pisarlo con /2addr
+	base          int           // primer registro de los locales: cuántos temporales se usan
+	locales       int           // m.LocalCount, medido sobre el .class
+	enPila        []int         // registro de cada entrada de la pila JVM
+	pilaTipo      []byte        // tipo de arreglo primitivo de cada entrada (0 si no lo es o no se sabe)
+	pilaAncho     []bool        // la entrada ocupa dos palabras (`long`/`double`), para las permutaciones
+	pilaMove      []byte        // move con el que se copia la entrada si hay que desalojarla (0 si no se sabe)
+	tipoLocal     map[int]byte  // por ranura de local JVM: tipo de arreglo primitivo (0 si no)
+	ultimaLectura map[int]int   // por ranura de local JVM: último pc en que se lee, para no pisarlo con /2addr
 	lecturas      map[int][]int // por ranura de local JVM: TODOS los pc de carga, no solo el último
 	retrocesos    []saltoAtras  // pares destino/origen de las branquias que vuelven hacia atrás
-	libres        []int        // temporales ya muertos
-	renom         map[int]int  // local JVM -> registro que lo guarda, cuando d8 lo fundió con otro
-	fijos         map[int]bool // temporal que quedó atado a un local: ya no es reusable
-	kindFijo      map[int]byte // move (opMueve/Objeto/Wide) con el que se copió un registro atado, para desalojarlo
-	altos         map[int]bool // registro ALTO de un par vivo: no se libera hasta que muera el par
-	pcs           map[int]int  // pc JVM -> unidad dalvik donde cae su instrucción, para resolver saltos
-	promover      map[int]byte // pc JVM -> escalón de la branquia: 16, 32 o condicional con 32
-	saltos        []parcheDEX  // branquias abiertas: dónde va el desplazamiento y a qué pc apunta
+	libres        []int         // temporales ya muertos
+	renom         map[int]int   // local JVM -> registro que lo guarda, cuando d8 lo fundió con otro
+	fijos         map[int]bool  // temporal que quedó atado a un local: ya no es reusable
+	kindFijo      map[int]byte  // move (opMueve/Objeto/Wide) con el que se copió un registro atado, para desalojarlo
+	altos         map[int]bool  // registro ALTO de un par vivo: no se libera hasta que muera el par
+	pcs           map[int]int   // pc JVM -> unidad dalvik donde cae su instrucción, para resolver saltos
+	promover      map[int]byte  // pc JVM -> escalón de la branquia: 16, 32 o condicional con 32
+	saltos        []parcheDEX   // branquias abiertas: dónde va el desplazamiento y a qué pc apunta
+
+	localesCanonicos bool // segundo reparto: cada local conserva su ranura en todo el método
 
 	// la reconciliación del reparto en los puntos de unión (dexunion.go): los pc donde empieza un
 	// bloque, los que se alcanzan cayendo, el reparto canónico de cada comienzo, los saltos que llegan
@@ -297,6 +299,13 @@ func esPresupuesto(err error) bool {
 	return strings.HasPrefix(te.motivo, "it needs more temporaries") ||
 		strings.HasPrefix(te.motivo, "it needs more wide temporaries") ||
 		strings.HasPrefix(te.motivo, "the /range block needs more temporaries")
+}
+
+// esPresionParBajo distingue la fragmentación de la banda baja de un opcode
+// desconocido. Ampliar solo el marco no crea más pares de cuatro bits.
+func esPresionParBajo(err error) bool {
+	e, ok := err.(*traduceError)
+	return ok && e.motivo == "no low register pair is free to carry a high wide slot down"
 }
 
 // ocupado: el registro no se puede repartir. Está ocupado si es un local (`fijos`), si es la mitad
@@ -1189,6 +1198,19 @@ func (p *traduce) guardaLocalEn(in jvmInstr, n int, ancho bool) {
 	case in.name == "astore" || (len(in.name) == 8 && in.name[:6] == "astore"):
 		op = opMueveObjeto
 	}
+	if p.localesCanonicos {
+		// No atar un local al temporal que lo produjo: cada predecesor,
+		// incluyendo catch y bucles, escribe en la misma ranura.
+		if !p.mueveRegistro(destino, r, ancho, op == opMueveObjeto, in) {
+			return
+		}
+		if ancho {
+			p.sueltaPar(r)
+		} else {
+			p.suelta(r)
+		}
+		return
+	}
 	_, yaAtado := p.renom[n]
 	// Dentro de un tramo protegido no se funde: el `catch` del mismo `try` entra con otro marco y el
 	// registro de casa de un local fusionado solo existe en la rama que lo escribió. El caso medido
@@ -1249,7 +1271,22 @@ func (p *traduce) guardaLocalEn(in jvmInstr, n int, ancho bool) {
 // (medido en `D16.junta`, parrafo 86: `0202 1200` = `move/from16 v2, v18`, y de ahí `int-to-double v2,
 // v2`). `op` es el move de cuatro bits que habría que emitir, y su pareja en 22v sale sola.
 func (p *traduce) cargaLocal(in jvmInstr, n int, op byte) {
-	r := p.bajaAlto(in, n, op)
+	var r int
+	if p.localesCanonicos {
+		// Una carga es una instantánea: JVM puede reasignar el local antes
+		// de consumir el valor que quedó en la pila.
+		ancho := op == opMueveWide
+		if ancho {
+			r = p.tomaParBajo(in, 14)
+		} else {
+			r = p.tomaBajo(in, 15)
+		}
+		if p.err != nil || !p.mueveRegistro(r, p.local(n), ancho, op == opMueveObjeto, in) {
+			return
+		}
+	} else {
+		r = p.bajaAlto(in, n, op)
+	}
 	if p.err != nil {
 		return
 	}
@@ -1339,14 +1376,25 @@ func (p *traduce) estaEnPila(r int) bool {
 	return false
 }
 
-// localDeFijo: el hueco JVM cuyo registro actual es `t` (por fusión o renombrado).
-func (p *traduce) localDeFijo(t int) (int, bool) {
+// destinoDeFijo elige el menor hueco canónico utilizable de todos los
+// locales que comparten un registro fijo. El orden de iteración de renom
+// no debe alterar el registro escrito en un DEX ni descartar un hueco
+// válido porque se examinó antes otro que estaba ocupado.
+func (p *traduce) destinoDeFijo(t int) int {
+	mejor := -1
 	for n, r := range p.renom {
-		if r == t {
-			return n, true
+		if r != t {
+			continue
+		}
+		d := p.canonico(n)
+		if d < 0 || d > 0xff || d == t || p.ocupado(d) {
+			continue
+		}
+		if mejor < 0 || d < mejor {
+			mejor = d
 		}
 	}
-	return 0, false
+	return mejor
 }
 
 // canonico: el registro de un hueco sin contar `renom`, que es su sitio natural en la frame. Es
@@ -1379,12 +1427,8 @@ func (p *traduce) liberaRegistro(in jvmInstr, r int) bool {
 		if !ok || kind == opMueveWide {
 			return false
 		}
-		n, ok := p.localDeFijo(r)
-		if !ok {
-			return false
-		}
-		destino := p.canonico(n)
-		if destino < 0 || destino > 0xff || destino == r || p.ocupado(destino) {
+		destino := p.destinoDeFijo(r)
+		if destino < 0 {
 			return false
 		}
 		p.palabra(unidad22v(mueveFrom16(kind), destino))
@@ -3665,11 +3709,16 @@ func (t *dexTables) codeItemConPc(clase classFull, m classMethod) (codeItem, map
 	// bucle termina.
 	var promover map[int]byte
 	var final *traduce
+	localesCanonicos := false
 medir:
 	for {
 		prueba := &traduce{t: t, x: x, clase: clase, m: m, locales: m.LocalCount,
-			base: m.MaxStack + m.LocalCount + 1, promover: promover}
+			base: m.MaxStack + m.LocalCount + 1, promover: promover, localesCanonicos: localesCanonicos}
 		if err := prueba.recorre(); err != nil {
+			if !localesCanonicos && esPresionParBajo(err) {
+				localesCanonicos = true
+				continue
+			}
 			if pc, forma, ok := esPromocion(err); ok {
 				if promover[pc] >= forma {
 					return codeItem{}, nil, err
@@ -3685,7 +3734,7 @@ medir:
 		base := prueba.pico
 		for {
 			final = &traduce{t: t, x: x, clase: clase, m: m, locales: m.LocalCount,
-				base: base, techo: true, promover: promover}
+				base: base, techo: true, promover: promover, localesCanonicos: localesCanonicos}
 			err := final.recorre()
 			if err == nil {
 				break
@@ -3699,6 +3748,10 @@ medir:
 				}
 				promover[pc] = forma
 				// la instrucción crece: hay que volver a medir con la nueva forma
+				continue medir
+			}
+			if !localesCanonicos && esPresionParBajo(err) {
+				localesCanonicos = true
 				continue medir
 			}
 			if !esPresupuesto(err) {

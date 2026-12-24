@@ -1,0 +1,14 @@
+current.txt frameworks/base core/api/current.txt
+public-final.xml frameworks/base core/res/res/values/public-final.xml
+attrs.xml frameworks/base core/res/res/values/attrs.xml
+attrs_manifest.xml frameworks/base core/res/res/values/attrs_manifest.xml
+NOTICE-frameworks-base frameworks/base NOTICE
+NOTICE-libcore libcore NOTICE
+NOTICE-core-res frameworks/base core/res/NOTICE
+libcore-current.txt libcore api/current.txt
+bluetooth-current.txt packages/modules/Bluetooth framework/api/current.txt
+NOTICE-bluetooth packages/modules/Bluetooth NOTICE
+appsearch-current.txt packages/modules/AppSearch framework/api/current.txt
+NOTICE-appsearch packages/modules/AppSearch NOTICE
+appsearch-license.bp packages/modules/AppSearch Android.bp
+appsearch-framework-license.bp packages/modules/AppSearch framework/Android.bp

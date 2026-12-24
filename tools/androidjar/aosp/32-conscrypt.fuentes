@@ -1,0 +1,6 @@
+conscrypt-current.txt external/conscrypt a84934d98c03b9a2bd114deaac61ff49cedbb83a api/public/current.txt
+conscrypt-Android.bp external/conscrypt a84934d98c03b9a2bd114deaac61ff49cedbb83a Android.bp
+conscrypt-LICENSE.txt external/conscrypt a84934d98c03b9a2bd114deaac61ff49cedbb83a LICENSE
+conscrypt-NOTICE.txt external/conscrypt a84934d98c03b9a2bd114deaac61ff49cedbb83a NOTICE
+conscrypt-LICENSE.harmony.txt external/conscrypt a84934d98c03b9a2bd114deaac61ff49cedbb83a licenses/LICENSE.harmony.txt
+conscrypt-LICENSE.netty.txt external/conscrypt a84934d98c03b9a2bd114deaac61ff49cedbb83a licenses/LICENSE.netty.txt

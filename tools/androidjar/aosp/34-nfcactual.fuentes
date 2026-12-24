@@ -1,0 +1,5 @@
+nfcactual-NOTICE frameworks/base e0bc3c7701a52f8c9bdf67adb7353312c48e5aff NOTICE
+nfcactual-base-license.bp frameworks/base e0bc3c7701a52f8c9bdf67adb7353312c48e5aff Android.bp
+nfcactual-current.txt frameworks/base e0bc3c7701a52f8c9bdf67adb7353312c48e5aff nfc/api/current.txt
+nfcactual-framework-license.bp frameworks/base e0bc3c7701a52f8c9bdf67adb7353312c48e5aff nfc/Android.bp
+nfcactual-public-oracle.txt prebuilts/sdk 7a8acb7d37bfc84892f53931f667f3aa08932455 34/public/api/android.txt

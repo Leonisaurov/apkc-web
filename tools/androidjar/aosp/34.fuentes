@@ -1,0 +1,16 @@
+NOTICE-appsearch packages/modules/AppSearch NOTICE
+NOTICE-bluetooth packages/modules/Bluetooth NOTICE
+NOTICE-core-res frameworks/base core/res/NOTICE
+NOTICE-frameworks-base frameworks/base NOTICE
+NOTICE-libcore libcore NOTICE
+appsearch-current.txt packages/modules/AppSearch framework/api/current.txt
+attrs.xml frameworks/base core/res/res/values/attrs.xml
+attrs_manifest.xml frameworks/base core/res/res/values/attrs_manifest.xml
+bluetooth-current.txt packages/modules/Bluetooth framework/api/current.txt
+current.txt frameworks/base core/api/current.txt
+libcore-current.txt libcore api/current.txt
+public-final.xml frameworks/base core/res/res/values/public-final.xml
+wifi-current.txt packages/modules/Wifi framework/api/current.txt
+wifi-framework-license.bp packages/modules/Wifi framework/Android.bp
+wifi-license.txt build/soong licenses/LICENSE
+wifi-soong-license.bp build/soong licenses/Android.bp

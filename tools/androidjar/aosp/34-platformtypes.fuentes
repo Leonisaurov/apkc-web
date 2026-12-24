@@ -1,0 +1,5 @@
+platformtypes-devicelock-current.txt packages/modules/DeviceLock 8fbc0790d40bcd884e9f3eb62db3942bf3b18c6f framework/api/current.txt
+platformtypes-devicelock-license.bp packages/modules/DeviceLock 8fbc0790d40bcd884e9f3eb62db3942bf3b18c6f framework/Android.bp
+platformtypes-license.txt build/soong 8bf89894cce3b5387e548a325febf7029828875c licenses/LICENSE
+platformtypes-public-oracle.txt prebuilts/sdk 7a8acb7d37bfc84892f53931f667f3aa08932455 34/public/api/android.txt
+platformtypes-soong-license.bp build/soong 8bf89894cce3b5387e548a325febf7029828875c licenses/Android.bp

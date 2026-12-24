@@ -52,7 +52,7 @@ type jlit struct {
 
 func (jlit) jexprPuede() {}
 
-// jclase: el literal `X.class` del párrafo 89. `nombre` es el nombre simple del fuente (o el
+// jclase: el literal `X.class` del párrafo 89. `nombre` es el nombre simple o calificado del fuente (o el
 // primitivo) y `dimensiones` cuenta los `[]`; el emisor resuelve el nombre interno contra el fuente y
 // el jar. Un primitivo sin dimensiones no es `ldc`: javac escribe el `getstatic Wrapper.TYPE`.
 type jclase struct {
@@ -92,6 +92,7 @@ type jllamada struct {
 	constructorPropio bool
 	nombre            string
 	args              []jexpr
+	tiposExplicitos   []tipoArgumento
 	donde             pos
 }
 
@@ -132,10 +133,11 @@ type jlambda struct {
 func (jlambda) jexprPuede() {}
 
 type jnuevo struct {
-	tipo   string
-	args   []jexpr
-	cuerpo *jclas
-	donde  pos
+	tipo     string
+	generico *tipoArgumento
+	args     []jexpr
+	cuerpo   *jclas
+	donde    pos
 }
 
 func (jnuevo) jexprPuede() {}
@@ -191,11 +193,12 @@ func (jretorno) jstmtPuede() {}
 
 // jdecl: declaracion de variable local, con inicializador opcional.
 type jdecl struct {
-	tipo   string
-	nombre string
-	valor  jexpr
-	donde  pos
-	final  bool
+	tipo     string
+	generico *tipoArgumento
+	nombre   string
+	valor    jexpr
+	donde    pos
+	final    bool
 }
 
 func (jdecl) jstmtPuede() {}
@@ -421,8 +424,11 @@ type jcampo struct {
 }
 
 type jmetodo struct {
-	nombre  string
-	retorno string // "" si constructor
+	formales      []formalTipoFuente
+	firmaFormales string
+	firmaThrows   []string
+	nombre        string
+	retorno       string // "" si constructor
 	// retornoGenerico es el tipo de vuelta con sus argumentos (`List<Apk> f()`); va a la Signature
 	// genérica del method_info y no cambia el descriptor, que sigue siendo el del borrado.
 	retornoGenerico *tipoArgumento
@@ -440,8 +446,6 @@ type jmetodo struct {
 	abstracto bool
 	// nativo: `native` se emite con ACC_NATIVE y sin atributo Code; el cuerpo lo resuelve JNI en ART.
 	nativo bool
-	// deprecado: @Deprecated deja un atributo Deprecated y un RuntimeVisibleAnnotations (§170).
-	deprecado bool
 	// lanza: las clases del atributo Exceptions de un `throws A, B` (parrafo 92).
 	lanza []string
 	// varargs: el ultimo parametro venia con `...` (`int... xs`). El tipo guardado ya es el arreglo
@@ -459,8 +463,10 @@ type jmetodo struct {
 // jclas es una clase, anidada o no. interior guarda las anidadas en el orden del fuente, y nombreExterno
 // el prefijo con el que javac las nombra en el binario (R y R$layout).
 type jclas struct {
-	nombre string
-	super  string
+	formales      []formalTipoFuente
+	firmaFormales string
+	nombre        string
+	super         string
 	// superArgs e implementaArgs son los argumentos de tipo escritos en la cláusula `extends` o
 	// `implements` (`ArrayAdapter<Apk>` deja el crudo en super y el `Apk` aquí). El descriptor de la
 	// superclase no cambia con ellos —el borrado los tira—, pero javac los escribe en la `Signature`
@@ -521,9 +527,12 @@ type captura struct {
 // aunque el descriptor siga siendo el del borrado. Un comodín (`?`, `? extends X`, `? super X`) llega
 // con `comodin` puesto y su cota —si la trae— en `cota` (§241).
 type tipoArgumento struct {
-	nombre   string
-	arreglos int
-	args     []tipoArgumento
+	// A source type variable keeps its declared name in Signature and its
+	// separately proved erased type in descriptors.
+	formalBorrado string
+	nombre        string
+	arreglos      int
+	args          []tipoArgumento
 	// comodin es el signo con el que la `Signature` escribe el comodín: `*` para `?`, `+` para
 	// `? extends T` y `-` para `? super T`. Cero quiere decir que el tipo no es un comodín.
 	comodin byte
@@ -547,7 +556,11 @@ func (t tipoArgumento) crudo() string {
 		}
 		return "java.lang.Object"
 	}
-	return t.nombre + strings.Repeat("[]", t.arreglos)
+	nombre := t.nombre
+	if t.formalBorrado != "" {
+		nombre = t.formalBorrado
+	}
+	return nombre + strings.Repeat("[]", t.arreglos)
 }
 
 // archivoJava es un fuente entero: el paquete, los imports y la clase principal con sus anidadas.
@@ -1043,12 +1056,11 @@ func esNombreDeTipo(v string) bool {
 	return false
 }
 
-// esAnotacionSinHuella: las tres que no escriben RuntimeVisibleAnnotations. @Deprecated la decide
-// miembroDeClase aparte, porque escribe el atributo Deprecated y una anotación sin pares (§170).
+// Legacy compiler directives omitted by the earlier source profile. Other
+// annotations (including Deprecated) are resolved against actual metadata.
 func esAnotacionSinHuella(n string) bool {
 	return n == "Override" || n == "java.lang.Override" ||
-		n == "SuppressWarnings" || n == "java.lang.SuppressWarnings" ||
-		n == "Deprecated" || n == "java.lang.Deprecated"
+		n == "SuppressWarnings" || n == "java.lang.SuppressWarnings"
 }
 
 // clase lee una declaracion de clase, con sus anidadas.
@@ -1126,6 +1138,11 @@ nombre:
 		}
 		a.avanzar()
 	}
+	formales, err := a.formalesTipoFuente()
+	if err != nil {
+		return nil, err
+	}
+	c.formales = formales
 	if c.esInterface && exteriores != nil {
 		// una interface anidada cambia los flags del InnerClasses y el acceso; queda fuera del
 		// subconjunto hasta que una sonda los mida (parrafo 92)
@@ -1227,7 +1244,6 @@ nombre:
 func (a *analizadorJava) miembroDeClase(c *jclas, linea int) (interface{}, error) {
 	esEstatico, esFinal, esPublico, esAbstracta, esNativo := false, false, false, false, false
 	esPrivado, esProtegido := false, false
-	esDeprecado := false
 	anots := []anotacionJ{}
 	for {
 		switch {
@@ -1250,9 +1266,7 @@ func (a *analizadorJava) miembroDeClase(c *jclas, linea int) (interface{}, error
 			if err != nil {
 				return nil, err
 			}
-			if an.nombre == "Deprecated" || an.nombre == "java.lang.Deprecated" {
-				esDeprecado = true
-			} else if !esAnotacionSinHuella(an.nombre) {
+			if !esAnotacionSinHuella(an.nombre) {
 				anots = append(anots, an)
 			}
 			continue
@@ -1287,12 +1301,16 @@ cuerpo:
 	// medidos en el parrafo 72 con `javap -v`; en un campo ya venian del parrafo 49. Un miembro privado
 	// del exterior que usa una anonima pasa por los metodos sinteticos `access$NNN`, que mide ese mismo
 	// parrafo.
+	formales, err := a.formalesTipoFuente()
+	if err != nil {
+		return nil, err
+	}
 	leerMetodo := func(retorno string, retornoGenerico *tipoArgumento) (interface{}, error) {
 		m, err := a.metodo(c, retorno, retornoGenerico, esEstatico, esFinal, esPublico, esPrivado, esProtegido, linea)
 		if err != nil {
 			return m, err
 		}
-		m.deprecado = esDeprecado
+		m.formales = formales
 		m.anotaciones = anots
 		if esAbstracta || c.esInterface {
 			m.abstracto = true
@@ -1342,6 +1360,9 @@ cuerpo:
 	if esNativo {
 		return nil, fmt.Errorf("linea %d: el modificador `native` solo se permite en métodos", linea)
 	}
+	if len(formales) > 0 {
+		return nil, fmt.Errorf("linea %d: sólo clases y métodos admiten parámetros de tipo propios", linea)
+	}
 	nombre := a.avanzar().valor
 	campo := jcampo{nombre: nombre, tipo: tipo, esEstatico: esEstatico, esFinal: esFinal, esPublico: esPublico,
 		esPrivado: esPrivado, esProtegido: esProtegido, anotaciones: anots, donde: pos{linea: linea}}
@@ -1384,6 +1405,9 @@ func (a *analizadorJava) metodo(c *jclas, retorno string, retornoGenerico *tipoA
 	}
 	if !a.es('p', ")") {
 		for {
+			if a.es('p', "@") {
+				return m, fmt.Errorf("linea %d: anotaciones de parámetro aún no medidas", a.actual().donde.linea)
+			}
 			decl, err := a.tipoConArgumentos()
 			if err != nil {
 				return m, err
@@ -1572,6 +1596,14 @@ func (a *analizadorJava) anotValor() (anotValorJ, error) {
 		}
 		return v, a.comerSimbolo("}")
 	}
+	// A qualified class literal also starts with a dotted name. Recognize
+	// that complete suffix before the older enum-constant shortcut.
+	if c, ok, err := a.literalDeClase(); err != nil {
+		return v, err
+	} else if ok {
+		x := c.(jclase)
+		return anotValorJ{kind: 'c', texto: x.nombre + strings.Repeat("[]", x.dimensiones)}, nil
+	}
 	// `ElementType.TYPE`: un nombre con puntos no es una expresión de este parser (sería un acceso
 	// a campo), así que se reconoce antes. Es el element_value de tipo `e` (constante de enum).
 	if a.actual().kind == 'i' && a.mira(1).kind == 'p' && a.mira(1).valor == "." && a.mira(2).kind == 'i' {
@@ -1604,7 +1636,7 @@ func (a *analizadorJava) anotValor() (anotValorJ, error) {
 			return v, fmt.Errorf("linea %d: un elemento de anotación `long` no está medido", a.actual().donde.linea)
 		}
 	case jclase:
-		return anotValorJ{kind: 'c', texto: x.nombre}, nil
+		return anotValorJ{kind: 'c', texto: x.nombre + strings.Repeat("[]", x.dimensiones)}, nil
 	case jnegacion:
 		if lit, ok := x.dentro.(jlit); ok && lit.tipoJ == 'b' {
 			n := int64(1)
@@ -1687,18 +1719,17 @@ var leeArgumentosDeTipoDelNuevo = true
 // `new ArrayList<Apk>()`. En los dos casos el `.class` de javac no lleva `Signature` para el `new`
 // —el argumento es del tipo de la variable, no de la expresión— y el descriptor es el del borrado,
 // así que lo único que hace falta es consumirlos y dejar el nombre crudo en `tipo`.
-func (a *analizadorJava) argumentosDeTipoDelNuevo() error {
+func (a *analizadorJava) argumentosDeTipoDelNuevo() ([]tipoArgumento, error) {
 	if !leeArgumentosDeTipoDelNuevo || !a.es('p', "<") {
-		return nil
+		return nil, nil
 	}
 	// el diamante `<>`: los dos signos van seguidos y no hay tipo que leer
 	if a.i+1 < len(a.toks) && a.toks[a.i+1].kind == 'p' && a.toks[a.i+1].valor == ">" {
 		a.avanzar()
 		a.avanzar()
-		return nil
+		return nil, nil
 	}
-	_, err := a.argumentosDeTipo()
-	return err
+	return a.argumentosDeTipo()
 }
 
 // argumentoDeTipo lee un tipo con sus corchetes y, si los tiene, sus propios argumentos, o un comodín.
@@ -2358,7 +2389,7 @@ func (a *analizadorJava) sentencia() (jstmt, bool, error) {
 				}
 				a.metodoActual.locales[nombre] = tipo
 			}
-			d := jdecl{tipo: tipo, nombre: nombre, donde: pos{linea: linea}, final: decl.esFinal}
+			d := jdecl{tipo: tipo, generico: &decl, nombre: nombre, donde: pos{linea: linea}, final: decl.esFinal}
 			if a.es('p', "=") {
 				a.avanzar()
 				e, err := a.expresion()
@@ -2700,6 +2731,14 @@ func (a *analizadorJava) expresionUnaria() (jexpr, error) {
 		switch {
 		case a.es('p', "."):
 			a.avanzar()
+			if a.es('p', "<") {
+				ll, err := a.llamadaConTiposExplicitos(e, a.actual().donde)
+				if err != nil {
+					return nil, err
+				}
+				e = ll
+				continue
+			}
 			t := a.actual()
 			if t.kind != 'i' {
 				return nil, fmt.Errorf("linea %d: tras el punto se esperaba un nombre y hay %q", t.donde.linea, t.valor)
@@ -2778,15 +2817,23 @@ func (a *analizadorJava) argumentos() ([]jexpr, error) {
 	return out, nil
 }
 
-// literalDeClase reconoce `X.class`, `int.class` y `String[].class` antes de que el nombre se lea como
-// un acceso. Medido en el párrafo 89: el de un tipo de referencia (o un arreglo) es `ldc` de una
-// CONSTANT_Class; el de un primitivo suelto es el `getstatic` del `TYPE` de su envoltorio.
+// literalDeClase recognizes a complete type name, optional empty array
+// dimensions and the class keyword. Lookahead is non-consuming unless the
+// entire suffix matches: ordinary dotted field/method names and indexed
+// expressions stay on the existing postfix path.
 func (a *analizadorJava) literalDeClase() (jexpr, bool, error) {
 	t := a.actual()
 	if t.kind != 'i' && !(t.kind == 'k' && esNombreDeTipo(t.valor)) {
 		return nil, false, nil
 	}
 	n := 1
+	// Primitive keywords are complete names (never a dotted prefix).
+	if t.kind == 'i' {
+		for a.mira(n).kind == 'p' && a.mira(n).valor == "." && a.mira(n+1).kind == 'i' {
+			n += 2
+		}
+	}
+	finNombre := n
 	for a.mira(n).kind == 'p' && a.mira(n).valor == "[" &&
 		a.mira(n+1).kind == 'p' && a.mira(n+1).valor == "]" {
 		n += 2
@@ -2795,18 +2842,23 @@ func (a *analizadorJava) literalDeClase() (jexpr, bool, error) {
 		a.mira(n+1).kind == 'k' && a.mira(n+1).valor == "class") {
 		return nil, false, nil
 	}
-	a.avanzar() // el nombre
-	dimensiones := 0
-	for a.es('p', "[") {
-		a.avanzar()
-		if err := a.comerSimbolo("]"); err != nil {
-			return nil, false, err
-		}
-		dimensiones++
+	dimensiones := (n - finNombre) / 2
+	if dimensiones > 255 || t.valor == "void" && dimensiones > 0 || t.valor == "var" {
+		return nil, false, fmt.Errorf("linea %d: tipo inválido en literal de clase", t.donde.linea)
 	}
-	a.avanzar() // el punto
-	a.avanzar() // `class`
-	return jclase{nombre: t.valor, dimensiones: dimensiones, primitivo: t.kind == 'k', donde: t.donde}, true, nil
+	nombre := t.valor
+	a.avanzar()
+	for i := 1; i < finNombre; i += 2 {
+		a.avanzar()
+		nombre += "." + a.avanzar().valor
+	}
+	for i := 0; i < dimensiones; i++ {
+		a.avanzar()
+		a.avanzar()
+	}
+	a.avanzar() // .
+	a.avanzar() // class
+	return jclase{nombre: nombre, dimensiones: dimensiones, primitivo: t.kind == 'k', donde: t.donde}, true, nil
 }
 
 // atomo lee un literal, this, super, un nombre o un `new`.
@@ -2905,7 +2957,8 @@ func (a *analizadorJava) atomo() (jexpr, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := a.argumentosDeTipoDelNuevo(); err != nil {
+		tipoArgs, err := a.argumentosDeTipoDelNuevo()
+		if err != nil {
 			return nil, err
 		}
 		if a.es('p', "[") {
@@ -2972,12 +3025,16 @@ func (a *analizadorJava) atomo() (jexpr, error) {
 			// toca en el orden de creación (párrafo 41). El número lo asigna `claseAnonima`, que es
 			// quien sabe si la clase que la crea ya es anónima: entonces el número no sale del contador
 			// de la clase exterior, sino del de esa anónima (Tipo$1$1).
-			cuerpo, err = a.claseAnonima(tipo)
+			cuerpo, err = a.claseAnonima(tipo, tipoArgs, len(args))
 			if err != nil {
 				return nil, err
 			}
 		}
-		return jnuevo{tipo: tipo, args: args, cuerpo: cuerpo, donde: t.donde}, nil
+		var generico *tipoArgumento
+		if len(tipoArgs) > 0 {
+			generico = &tipoArgumento{nombre: tipo, args: tipoArgs}
+		}
+		return jnuevo{tipo: tipo, generico: generico, args: args, cuerpo: cuerpo, donde: t.donde}, nil
 	}
 	if t.kind == 'i' {
 		a.avanzar()
@@ -3035,6 +3092,9 @@ func (a *analizadorJava) atomo() (jexpr, error) {
 func (a *analizadorJava) cadenaDeMiembros(base jexpr, inicio pos) (jexpr, error) {
 	for a.es('p', ".") {
 		a.avanzar()
+		if a.es('p', "<") {
+			return a.llamadaConTiposExplicitos(base, inicio)
+		}
 		if a.es('k', "this") {
 			a.avanzar()
 			if acc, esAcceso := base.(jacceso); esAcceso && acc.base == nil {
@@ -3050,6 +3110,36 @@ func (a *analizadorJava) cadenaDeMiembros(base jexpr, inicio pos) (jexpr, error)
 		base = jacceso{base: base, nombre: siguiente.valor, donde: inicio}
 	}
 	return base, nil
+}
+
+// Qualified Java invocation syntax: receiver.<T,...>method(args).
+// Explicit top-level wildcard and diamond are not method type arguments.
+func (a *analizadorJava) llamadaConTiposExplicitos(base jexpr, inicio pos) (jexpr, error) {
+	tipos, err := a.argumentosDeTipo()
+	if err != nil {
+		return nil, err
+	}
+	if len(tipos) == 0 {
+		return nil, fmt.Errorf("%s: argumentos de tipo de método vacíos", inicio.sitio())
+	}
+	for _, t := range tipos {
+		if t.comodin != 0 {
+			return nil, fmt.Errorf("%s: comodín como argumento explícito de método", inicio.sitio())
+		}
+	}
+	n := a.actual()
+	if n.kind != 'i' {
+		return nil, fmt.Errorf("%s: falta nombre del método tras argumentos de tipo", n.donde.sitio())
+	}
+	a.avanzar()
+	if !a.es('p', "(") {
+		return nil, fmt.Errorf("%s: argumentos explícitos sin llamada", n.donde.sitio())
+	}
+	args, err := a.argumentos()
+	if err != nil {
+		return nil, err
+	}
+	return jllamada{base: base, nombre: n.valor, args: args, tiposExplicitos: tipos, donde: inicio}, nil
 }
 
 // capturaDeLocalComoReceptor es el interruptor de la sonda de `apps.getAdapter()` dentro de una anónima:
@@ -3101,7 +3191,18 @@ var anonimaAnidadaGastaNumeroDelExterior = false
 
 // claseAnonima lee el cuerpo de un `new Interface() { ... }`. Lo que no sea implementar metodos no esta
 // medido: javac le pone el campo this$0 y el constructor con la captura, y eso se comprueba aparte.
-func (a *analizadorJava) claseAnonima(nombre string) (*jclas, error) {
+func (a *analizadorJava) claseAnonima(nombre string, argsTipo []tipoArgumento, numArgumentos int) (*jclas, error) {
+	// La declaración de la clase anónima conserva los argumentos del tipo
+	// que instancia. Los usa tanto la comprobación de métodos heredados
+	// como su Signature, no solamente el descriptor de la expresión new.
+	for _, arg := range argsTipo {
+		if arg.comodin != 0 {
+			return nil, fmt.Errorf("linea %d: una clase anonima no se puede instanciar con comodín", a.actual().donde.linea)
+		}
+	}
+	if numArgumentos != 0 {
+		return nil, fmt.Errorf("linea %d: constructor con argumentos de clase anonima no está medido", a.actual().donde.linea)
+	}
 	if a.claseActual == nil {
 		return nil, fmt.Errorf("linea %d: una clase anonima fuera de una declaracion de clase no es Java", a.actual().donde.linea)
 	}
@@ -3126,6 +3227,7 @@ func (a *analizadorJava) claseAnonima(nombre string) (*jclas, error) {
 	c := &jclas{
 		nombre:         nombreAnonima,
 		implementa:     []string{nombre},
+		implementaArgs: [][]tipoArgumento{argsTipo},
 		paquete:        a.paquete,
 		linea:          a.actual().donde.linea,
 		anonima:        true,

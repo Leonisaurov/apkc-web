@@ -1,0 +1,7 @@
+conn34-current.txt packages/modules/Connectivity c27109a87499b827426ea3d92adb5a1d3fb3afee framework/api/current.txt
+conn34-framework-license.bp packages/modules/Connectivity c27109a87499b827426ea3d92adb5a1d3fb3afee framework/Android.bp
+conn34-framework-t-license.bp packages/modules/Connectivity c27109a87499b827426ea3d92adb5a1d3fb3afee framework-t/Android.bp
+conn34-license.txt build/soong 8bf89894cce3b5387e548a325febf7029828875c licenses/LICENSE
+conn34-public-oracle.txt prebuilts/sdk 7a8acb7d37bfc84892f53931f667f3aa08932455 34/public/api/android.txt
+conn34-soong-license.bp build/soong 8bf89894cce3b5387e548a325febf7029828875c licenses/Android.bp
+conn34-t-current.txt packages/modules/Connectivity c27109a87499b827426ea3d92adb5a1d3fb3afee framework-t/api/current.txt

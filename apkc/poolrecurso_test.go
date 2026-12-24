@@ -58,18 +58,21 @@ func TestPoolIdayVuelta(t *testing.T) {
 		}
 	}
 	astral := "\U0001F600fin"
-	b := escribePool([]string{astral}, false)
+	for _, utf8 := range []bool{true, false} {
+		b := escribePool([]string{astral}, utf8)
+		p, err := leePool(b, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.cadenas) != 1 || p.cadenas[0] != astral {
+			t.Fatalf("utf8=%v: se esperaba %q, volvió %q", utf8, astral, p.cadenas)
+		}
+	}
+	// 32768 unidades UTF-16: prefijo de dos unidades, incluido un par.
+	astralLarga := strings.Repeat("k", 32766) + "\U0001F600"
+	b := escribePool([]string{astralLarga, "siguiente"}, false)
 	p, err := leePool(b, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(p.cadenas) != 1 {
-		t.Fatalf("%d strings", len(p.cadenas))
-	}
-	// el lector devuelve las unidades sueltas (el par sustituto no es un rune de Go): lo que se
-	// comprueba es que la longitud son DOS unidades por el caracter astral, no una
-	if utf16Len(p.cadenas[0]) != utf16Len(astral) {
-		t.Errorf("the astral string came back with %d units, written %d",
-			utf16Len(p.cadenas[0]), utf16Len(astral))
+	if err != nil || len(p.cadenas) != 2 || p.cadenas[0] != astralLarga || p.cadenas[1] != "siguiente" {
+		t.Fatalf("la cadena con prefijo largo no vuelve exacta (error %v)", err)
 	}
 }

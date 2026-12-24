@@ -181,15 +181,21 @@ func (m *marcoRecursos) leePaquete(arsc []byte, off, hs, size int) error {
 		t := u16re(arsc, p)
 		phs := int(u16re(arsc, p+2))
 		psize := int(u32re(arsc, p+4))
-		if psize <= 0 || p+psize > off+size {
+		if psize < 8 || psize > off+size-p || phs < 8 || phs > psize {
 			return fmt.Errorf("el trozo %#04x del paquete en %d dice medir %d", t, p, psize)
 		}
 		switch t {
 		case trozoSpec:
+			if phs < 16 {
+				return fmt.Errorf("cabecera de spec incompleta en %d", p)
+			}
 			cuentaDelSpec[arsc[p+8]] = u32re(arsc, p+12)
 		case trozoTipo:
+			if phs < 24 {
+				return fmt.Errorf("cabecera de tipo incompleta en %d", p)
+			}
 			idTipo := arsc[p+8]
-			if leido[idTipo] || u32re(arsc, p+12) != cuentaDelSpec[idTipo] {
+			if leido[idTipo] || cuentaDelSpec[idTipo] == 0 || u32re(arsc, p+12) != cuentaDelSpec[idTipo] {
 				break
 			}
 			leido[idTipo] = true
@@ -224,42 +230,68 @@ func (m *marcoRecursos) nombreDelPaquete(arsc []byte, off int) error {
 	return nil
 }
 
-// leeBloque anda un RES_TABLE_TYPE denso y apunta cada entrada con nombre. El bit de tabla rala
-// (flags 0x02) esta medido en el android.jar de este telefono como 0 en el bloque de attr: si algun
-// dia aparece, se dice en vez de adivinar.
+// leeBloque lee posiciones densas. Según ResTable_type de AOSP Android 15,
+// FLAG_OFFSET16 no cambia los IDs: solo comprime sus offsets en unidades de cuatro.
+// FLAG_SPARSE (0x01) contiene pares índice-offset y no es este formato.
 func (m *marcoRecursos) leeBloque(arsc []byte, off, hs, size int, claves []string) error {
+	if off < 0 || off > len(arsc) || size > len(arsc)-off || hs < 24 || size < hs {
+		return fmt.Errorf("cabecera o tamaño inválido del bloque de tipo en %d", off)
+	}
 	idTipo := arsc[off+8]
 	flags := arsc[off+9]
-	cuenta := int(u32re(arsc, off+12))
-	entriesStart := int(u32re(arsc, off+16))
-	if flags&0x02 != 0 {
-		return fmt.Errorf("el tipo %d viene en tabla rala (flags %#02x): esa forma no esta medida; usa un android.jar de API 34, cuya tabla es densa", idTipo, flags)
+	cuenta := u32re(arsc, off+12)
+	entriesStart := u32re(arsc, off+16)
+	paso := uint32(4)
+	switch flags {
+	case 0:
+	case 0x02:
+		paso = 2
+	default:
+		return fmt.Errorf("el tipo %d usa flags de offsets no soportados (%#02x)", idTipo, flags)
 	}
 	if idTipo == 0 || int(idTipo) > len(m.tipos) {
 		return fmt.Errorf("el bloque de tipo %d no tiene nombre entre %d", idTipo, len(m.tipos))
 	}
-	if hs+4*cuenta > entriesStart || entriesStart+8 > off+size {
+	if cuenta > 65536 || entriesStart < uint32(hs) || entriesStart > uint32(size) ||
+		entriesStart%4 != 0 || cuenta > (entriesStart-uint32(hs))/paso {
 		return fmt.Errorf("el bloque del tipo %d: cabecera %d, %d offsets y entriesStart %d no caben en %d bytes",
 			idTipo, hs, cuenta, entriesStart, size)
 	}
 	nombre := m.tipos[int(idTipo)-1]
-	for i := 0; i < cuenta; i++ {
-		o := int(u32re(arsc, off+hs+4*i))
-		if uint32(o) == entradaAusente {
-			// medido en el bloque de attr del framework: el offset de la entrada 616 vale
-			// 0xFFFFFFFF, que dice que ese indice no tiene recurso en esta configuracion. El id
-			// sigue siendo el indice, asi que se salta la entrada y no la numeracion
-			continue
+	for i := uint32(0); i < cuenta; i++ {
+		p := off + hs + int(i*paso)
+		var o uint32
+		if paso == 2 {
+			v := u16re(arsc, p)
+			if v == 0xffff {
+				continue
+			}
+			o = uint32(v) * 4
+		} else {
+			o = u32re(arsc, p)
+			if o == entradaAusente {
+				continue
+			}
 		}
-		e := off + entriesStart + o
-		if e+8 > off+size {
-			return fmt.Errorf("la entrada %d del tipo %s cae fuera del bloque", i, nombre)
+		if o%4 != 0 || uint32(size)-entriesStart < 8 || o > uint32(size)-entriesStart-8 {
+			return fmt.Errorf("la entrada %d del tipo %s cae fuera del bloque o no está alineada", i, nombre)
 		}
+		e := off + int(entriesStart+o)
+		// En una entrada compacta de AOSP el índice de clave vive en la
+		// primera media palabra; +4 es el dato, no parte del pool de nombres.
+		flagsEntrada := u16re(arsc, e+2)
+		compacta := flagsEntrada&0x0008 != 0
 		clave := u32re(arsc, e+4)
+		if compacta {
+			if flagsEntrada&0x0001 != 0 {
+				return fmt.Errorf("la entrada %d del tipo %s es compacta y compleja", i, nombre)
+			}
+			clave = uint32(u16re(arsc, e))
+		}
 		if clave == claveSinEntrada {
 			continue
 		}
-		if int(clave) >= len(claves) {
+		if uint64(clave) >= uint64(len(claves)) {
 			return fmt.Errorf("la entrada %d del tipo %s nombra la clave %d y hay %d", i, nombre, clave, len(claves))
 		}
 		k := nombre + "/" + claves[int(clave)]
@@ -275,13 +307,17 @@ func (m *marcoRecursos) leeBloque(arsc []byte, off, hs, size int, claves []strin
 		// android.jar de API 34: layout_width trae cuatro registros, y el de wrap_content es
 		// nombre 0x010205af con datos 0xfffffffe). El primer registro no es un valor: es la mascara de
 		// formato del atributo, y su nombre vale 0x01000000, que no es un id de tipo `id`.
-		if u16re(arsc, e) != 16 {
+		if compacta || u16re(arsc, e) != 16 {
 			continue
 		}
-		recuentos := int(u32re(arsc, e+12))
-		if recuentos <= 0 || e+16+12*recuentos > off+size {
-			continue
+		if off+size-e < 16 {
+			return fmt.Errorf("cabecera incompleta del atributo %d", i)
 		}
+		n := u32re(arsc, e+12)
+		if n > uint32((off+size-e-16)/12) {
+			return fmt.Errorf("mapa del atributo %d excede el bloque", i)
+		}
+		recuentos := int(n)
 		for r := 0; r < recuentos; r++ {
 			k := e + 16 + 12*r
 			nombreItem := u32re(arsc, k)

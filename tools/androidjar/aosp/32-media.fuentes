@@ -1,0 +1,5 @@
+media-current.txt frameworks/base cf4b54771d1781281377ef64bb6f609842f376ba apex/media/framework/api/current.txt
+media-framework-license.bp frameworks/base cf4b54771d1781281377ef64bb6f609842f376ba apex/media/framework/Android.bp
+media-apex-license.bp frameworks/base cf4b54771d1781281377ef64bb6f609842f376ba apex/media/Android.bp
+media-base-license.bp frameworks/base cf4b54771d1781281377ef64bb6f609842f376ba Android.bp
+NOTICE-media12 frameworks/base cf4b54771d1781281377ef64bb6f609842f376ba NOTICE

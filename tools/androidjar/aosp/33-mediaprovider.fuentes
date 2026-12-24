@@ -1,0 +1,4 @@
+mediaprovider-current.txt packages/providers/MediaProvider apex/framework/api/current.txt
+mediaprovider-framework-license.bp packages/providers/MediaProvider apex/framework/Android.bp
+mediaprovider-soong-license.bp build/soong licenses/Android.bp
+mediaprovider-license.txt build/soong licenses/LICENSE

@@ -1,0 +1,5 @@
+adservices-current.txt packages/modules/AdServices 50c6b795de14812a67eca6a83cb50ac7e74a0a2e adservices/framework/api/current.txt
+adservices-framework-license.bp packages/modules/AdServices 50c6b795de14812a67eca6a83cb50ac7e74a0a2e adservices/framework/Android.bp
+adservices-license.txt build/soong 8bf89894cce3b5387e548a325febf7029828875c licenses/LICENSE
+adservices-public-oracle.txt prebuilts/sdk 7a8acb7d37bfc84892f53931f667f3aa08932455 34/public/api/android.txt
+adservices-soong-license.bp build/soong 8bf89894cce3b5387e548a325febf7029828875c licenses/Android.bp

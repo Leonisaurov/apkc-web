@@ -729,9 +729,9 @@ func configDe(calificador string) []byte {
 			b[12] = 2
 		}
 	}
-	if d := anchoMinimoDe(calificador); d != 0 {
-		// smallestScreenWidthDp en +30 (§159)
-		binary.LittleEndian.PutUint16(b[30:], d)
+	if d := camposDeConfig(calificador).smallestWidth; d != 0 {
+		// smallestScreenWidthDp en +30 (§159), aun combinado con otros calificadores.
+		binary.LittleEndian.PutUint16(b[30:], uint16(d))
 	}
 	// como en camposDeConfig, la densidad se busca parte a parte: `hdpi-v21` lleva el `-v21`
 	// detrás y la coincidencia exacta de densidadDe no lo reconocería (auditoría R-1, frente 8)

@@ -385,7 +385,7 @@ func TestEmisorRechazaLoQueNoEmitio(t *testing.T) {
 		{"una clase anonima", `package p;
 import android.app.*;
 public class MainActivity extends Activity {
-    void f() { Object o = new Object() { }; }
+    void f() { Object o = new String() { }; }
 }
 `, "anonima"},
 		{"un if", `package p;

@@ -11,7 +11,7 @@ import (
 
 // La sonda de anotaciones con elementos simples, compilada con javac 17 y
 // `javac --release 8 -g:lines,source Mark.java Annotated.java` (el tipo Mark es @interface en el
-// fixture; aquí se declara como interface para que el emisor resuelva el descriptor LMark;).
+// fixture; aquí se declara con sus elementos reales para validar el descriptor LMark;).
 // El dex no distingue las anotaciones de fuente —el dexer las sintetiza de los hechos estructurales—,
 // así que el oráculo es el atributo RuntimeVisibleAnnotations del propio .class, comparado por su
 // contenido semántico (nombre y pares nombre/valor), no por índices del pool.
@@ -24,7 +24,8 @@ public class Annotated {
   @Mark(num = 2, name = "m", on = true)
   int f(int n) { return n; }
 }
-interface Mark {}
+@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+@interface Mark { int num(); String name(); boolean on(); }
 `
 
 // decValorAnot decodifica un element_value (JVMS 4.7.16.1) del cuerpo de RuntimeVisibleAnnotations,

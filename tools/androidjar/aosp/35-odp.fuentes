@@ -1,0 +1,5 @@
+odp-current.txt packages/modules/OnDevicePersonalization 3195f6b6babad2ab7c63bc7b28f9876c58e245ef framework/api/current.txt
+odp-framework-license.bp packages/modules/OnDevicePersonalization 3195f6b6babad2ab7c63bc7b28f9876c58e245ef framework/Android.bp
+odp-license.txt build/soong 3fe78dc9b32f1ac3f7eb279ae9376d7037b18452 licenses/LICENSE
+odp-public-oracle.txt prebuilts/sdk 1f359de81be0287e8be26dfb0af2a694423e728c 35/public/api/android.txt
+odp-soong-license.bp build/soong 3fe78dc9b32f1ac3f7eb279ae9376d7037b18452 licenses/Android.bp

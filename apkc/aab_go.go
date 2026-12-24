@@ -111,15 +111,34 @@ func protoXmlDeAXML(datos []byte, nombres map[uint32]string) ([]byte, error) {
 				}
 				e.attrs = append(e.attrs, pbUnir(piezas...))
 			}
-			if len(pila) > 0 {
-				pila[len(pila)-1].hijos = append(pila[len(pila)-1].hijos, e.construir())
-			} else {
-				raiz = e.construir()
+			if e.nombre == "" {
+				return nil, fmt.Errorf("el AXML contiene un elemento sin nombre")
+			}
+			if len(pila) == 0 && len(raiz) != 0 {
+				return nil, fmt.Errorf("el AXML contiene más de un elemento raíz")
 			}
 			pila = append(pila, e)
 		case trozoFinEtik:
+			if len(pila) == 0 {
+				return nil, fmt.Errorf("el AXML cierra un elemento sin apertura")
+			}
+			e := pila[len(pila)-1]
+			uri := ""
+			if n.ns >= 0 {
+				uri = a.nombreDe(n.ns)
+			}
+			if e.nombre != a.nombreDe(n.nombre) || e.uri != uri {
+				return nil, fmt.Errorf("el AXML no cierra el elemento %q", e.nombre)
+			}
+			pila = pila[:len(pila)-1]
+			// Un XmlElement.child es un XmlNode, no otro XmlElement:
+			// https://android.googlesource.com/platform/frameworks/base/+/master/tools/aapt2/Resources.proto
+			// Serializar al cierre conserva todos los descendientes y su orden.
+			nodo := pbUnir(pbMensaje(1, e.construir()), fuentePB(e.linea))
 			if len(pila) > 0 {
-				pila = pila[:len(pila)-1]
+				pila[len(pila)-1].hijos = append(pila[len(pila)-1].hijos, nodo)
+			} else {
+				raiz = nodo
 			}
 		}
 	}
@@ -129,7 +148,7 @@ func protoXmlDeAXML(datos []byte, nombres map[uint32]string) ([]byte, error) {
 	if len(raiz) == 0 {
 		return nil, fmt.Errorf("el AXML no tiene elemento raíz")
 	}
-	return pbUnir(pbMensaje(1, raiz), fuentePB(1)), nil
+	return raiz, nil
 }
 
 // tablaPBDeARSC convive el resources.arsc del enlazador Go en el ResourceTable del .aab.

@@ -144,7 +144,7 @@ func TestD18GeneratedJarJavac(t *testing.T) {
 	for _, name := range a.orden {
 		classes = append(classes, a.clases[name])
 	}
-	if e = escribeJar(jar, classes, a.clases, nil, "", ""); e != nil {
+	if e = escribeJar(jar, classes, a.clases, nil, "", "", false); e != nil {
 		t.Fatal(e)
 	}
 	java := `import demo.*; class Probe { Outer.Inner f(First x,Outer y) { Outer.spread(1f,2f); Outer.Inner n=x.nested(); return y.find(1); } }`

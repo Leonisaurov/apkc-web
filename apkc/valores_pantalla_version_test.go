@@ -114,3 +114,22 @@ func TestConfigDePantallaYVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestSmallestWidthConCalificadoresCombinados(t *testing.T) {
+	casos := []struct {
+		cfg           string
+		sw, w, h, sdk uint16
+		orient        byte
+	}{
+		{"sw600dp-land", 600, 0, 0, 13, 2},
+		{"es-sw600dp-port", 600, 0, 0, 13, 1},
+		{"sw600dp-w800dp-h480dp-land-v21", 600, 800, 480, 21, 2},
+		{"w600dp-land", 0, 600, 0, 13, 2},
+	}
+	for _, c := range casos {
+		b := configDe(c.cfg)
+		if binary.LittleEndian.Uint16(b[30:]) != c.sw || binary.LittleEndian.Uint16(b[32:]) != c.w || binary.LittleEndian.Uint16(b[34:]) != c.h || binary.LittleEndian.Uint16(b[24:]) != c.sdk || b[12] != c.orient {
+			t.Errorf("%s: sw=%d w=%d h=%d sdk=%d orient=%d", c.cfg, binary.LittleEndian.Uint16(b[30:]), binary.LittleEndian.Uint16(b[32:]), binary.LittleEndian.Uint16(b[34:]), binary.LittleEndian.Uint16(b[24:]), b[12])
+		}
+	}
+}

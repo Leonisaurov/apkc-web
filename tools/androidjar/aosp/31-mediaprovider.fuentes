@@ -1,0 +1,4 @@
+mediaprovider-current.txt packages/providers/MediaProvider 91ebf4ac61664dec477c42a611206c656569d500 apex/framework/api/current.txt
+mediaprovider-framework-license.bp packages/providers/MediaProvider 91ebf4ac61664dec477c42a611206c656569d500 apex/framework/Android.bp
+mediaprovider-root-Android.bp packages/providers/MediaProvider 91ebf4ac61664dec477c42a611206c656569d500 Android.bp
+NOTICE-mediaprovider12 packages/providers/MediaProvider 91ebf4ac61664dec477c42a611206c656569d500 NOTICE

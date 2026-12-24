@@ -20,6 +20,7 @@ package main
 // elegiría `comparte(Object)` y el dex dejaría de coincidir con el de javac.
 
 import (
+	"encoding/binary"
 	"strings"
 	"testing"
 )
@@ -217,11 +218,9 @@ public class Sonda {
 }
 `
 
-// fuenteLlamadaDeLocalSinArgumentos: el control del fail-safe. Con `var` la local no guarda su tipo
-// declarado (el emisor la reserva con el descriptor que deja el valor, `List` y nada más), así que los
-// argumentos de `List<Apk>` no se conocen: la ruta no estima y devuelve el rechazo explícito en vez
-// del `Object` en silencio.
-const fuenteLlamadaDeLocalSinArgumentos = `package p;
+// fuenteLlamadaDeVarGenerico conserva el tipo estático List<Apk> del
+// inicializador de var; no debe escoger usa(Object) por perder la Signature.
+const fuenteLlamadaDeVarGenerico = `package p;
 
 import java.util.List;
 
@@ -273,22 +272,98 @@ func TestLlamadaEncadenadaFalsificacion(t *testing.T) {
 	t.Logf("sin la ruta: %v", err)
 }
 
-// TestLlamadaEncadenadaDeLocalSinArgumentosSeRechaza: el fail-safe. Si el tipo declarado del local con
-// sus argumentos no se conoce, la ruta **no** devuelve el borrado: se rechaza con el mensaje de
-// siempre. Sin esto, `copia.get(0)` elegiría `usa(Object)` y se comería el `check-cast` en silencio.
-func TestLlamadaEncadenadaDeLocalSinArgumentosSeRechaza(t *testing.T) {
-	const literal = "no se puede estimar el tipo de get() sin emitir el receptor de la llamada"
-	jar := jarDelSDK(t)
-	fuentes := []fuenteJava{{nombre: "src/p/Sonda.java", contenido: fuenteLlamadaDeLocalSinArgumentos}}
+// Con un List crudo no hay argumentos de tipo recuperables. El var
+// debe conservar ese hecho, no inventar el tipo Apk para la llamada.
+func fuenteLlamadaDeVarCrudo(conSobrecarga bool) string {
+	fuente := strings.Replace(fuenteLlamadaDeVarGenerico, "List<Apk> m", "List m", 1)
+	if !conSobrecarga {
+		fuente = strings.Replace(fuente, "    void usa(Object objeto) {\n        objeto.hashCode();\n    }\n", "", 1)
+	}
+	return fuente
+}
 
-	_, err := compilarProyectoJava(fuentes, jar)
-	if err == nil {
-		t.Fatal("una local sin tipo declarado conocido se aceptó: la ruta adivina el borrado")
+// TestLlamadaEncadenadaDeLocalSinArgumentosSeRechaza mantiene el control
+// negativo con una local realmente cruda. Una local var inicializada con
+// List<Apk> ya no carece de argumentos: el caso válido se mide abajo.
+func TestLlamadaEncadenadaDeLocalSinArgumentosSeRechaza(t *testing.T) {
+	jar := jarDelSDK(t)
+	fuentes := []fuenteJava{{nombre: "src/p/Sonda.java", contenido: fuenteLlamadaDeVarCrudo(false)}}
+	clases, err := compilarProyectoJava(fuentes, jar)
+	if err == nil || len(clases) != 0 {
+		t.Fatal("una local cruda se convirtió en Apk sin cast explícito")
 	}
-	if !strings.Contains(err.Error(), literal) {
-		t.Fatalf("el rechazo de la local sin argumentos es %q, y se esperaba el de siempre %q", err, literal)
+	if !strings.Contains(err.Error(), "Lp/Apk;") || !strings.Contains(err.Error(), "Ljava/lang/Object;") {
+		t.Fatalf("rechazo sin tipos concretos: %v", err)
 	}
-	t.Logf("local sin argumentos declarados: %v", err)
+	t.Logf("local cruda sin argumento declarado: %v", err)
+}
+
+// No basta con comparar opcodes: comprueba también los destinos de pool del
+// cast y de la sobrecarga. Un invokevirtual usa(Object) no es equivalente.
+func verificaDespachoVar(t *testing.T, cf classFull, esperado string, cast bool) {
+	t.Helper()
+	for _, m := range cf.Methods {
+		if m.Name != "dame" {
+			continue
+		}
+		ins, err := walkJvmCode(m.Code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool := poolIndex{cf.p}
+		calls, casts := 0, 0
+		for _, in := range ins {
+			if in.op == opCheckcast {
+				casts++
+				if !cast || pool.classDescriptor(int(binary.BigEndian.Uint16(in.ops))) != "Lp/Apk;" {
+					t.Fatal("cast incorrecto")
+				}
+			}
+			if in.op == opInvokevirt {
+				owner, name, desc, _ := pool.refOf(int(binary.BigEndian.Uint16(in.ops)))
+				if name == "usa" {
+					calls++
+					if owner != "Lp/Sonda;" || desc != esperado {
+						t.Fatalf("sobrecarga incorrecta: %s.%s%s", owner, name, desc)
+					}
+				}
+			}
+		}
+		if calls != 1 || (casts == 1) != cast || casts > 1 {
+			t.Fatalf("invocaciones=%d casts=%d", calls, casts)
+		}
+		return
+	}
+	t.Fatal("falta método dame")
+}
+
+func TestLlamadaEncadenadaDeVarConservaTipoSinJavac(t *testing.T) {
+	jar := jarDelSDK(t)
+	for _, caso := range []struct {
+		nombre, fuente, desc string
+		cast                 bool
+	}{
+		{"generica", fuenteLlamadaDeVarGenerico, "(Lp/Apk;)V", true},
+		{"cruda", fuenteLlamadaDeVarCrudo(true), "(Ljava/lang/Object;)V", false},
+	} {
+		t.Run(caso.nombre, func(t *testing.T) {
+			clases, err := compilarProyectoJava([]fuenteJava{{nombre: "src/p/Sonda.java", contenido: caso.fuente}}, jar)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range clases {
+				if c.interno == "p/Sonda" {
+					cf, err := readClassFull(c.datos)
+					if err != nil {
+						t.Fatal(err)
+					}
+					verificaDespachoVar(t, cf, caso.desc, caso.cast)
+					return
+				}
+			}
+			t.Fatal("falta Sonda")
+		})
+	}
 }
 
 // llevaCheckcast y cuentaInstrucciones: las dos vistas del código desarmado que usan las

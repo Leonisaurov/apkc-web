@@ -1,0 +1,5 @@
+location-NOTICE frameworks/base e0bc3c7701a52f8c9bdf67adb7353312c48e5aff NOTICE
+location-base-license.bp frameworks/base e0bc3c7701a52f8c9bdf67adb7353312c48e5aff Android.bp
+location-current.txt frameworks/base e0bc3c7701a52f8c9bdf67adb7353312c48e5aff location/api/current.txt
+location-framework-license.bp frameworks/base e0bc3c7701a52f8c9bdf67adb7353312c48e5aff location/Android.bp
+location-public-oracle.txt prebuilts/sdk 7a8acb7d37bfc84892f53931f667f3aa08932455 34/public/api/android.txt

@@ -87,7 +87,7 @@ func leePool(b []byte, off int) (tablaCadenas, error) {
 }
 
 // leeCadena: la forma del formato, con sus dos prefijos de longitud. En UTF-8 van primero la
-// cuenta de unidades utf-16 y después la de bytes; en UTF-16 solo la cuenta de caracteres. El
+// cuenta de unidades utf-16 y después la de bytes; en UTF-16 solo la cuenta de unidades. El
 // terminador es un cero, y por eso el modo UTF-8 no puede contener un 00 suelto.
 //
 // El orden es el de ResStringPool::string8At de Android (u16len primero, byte length después) y
@@ -99,7 +99,7 @@ func leePool(b []byte, off int) (tablaCadenas, error) {
 // plano base como tres bytes, así que «😀» son 2 unidades y 6 bytes (el par sustituto), no 4. Por
 // eso se decodifican a unidades utf-16 antes de validar la cuenta y de armar la cadena de Go.
 func leeCadena(b []byte, desde, hasta int, esUTF8 bool) (string, int, error) {
-	if desde >= hasta || desde >= len(b) {
+	if desde < 0 || desde >= hasta || hasta > len(b) {
 		return "", desde, fmt.Errorf("string offset %d is outside [%d,%d)", desde, 0, hasta)
 	}
 	if esUTF8 {
@@ -134,17 +134,30 @@ func leeCadena(b []byte, desde, hasta int, esUTF8 bool) (string, int, error) {
 	if err != nil {
 		return "", p, err
 	}
-	if p+2*n+2 > hasta {
+	// Validar en unidades antes de multiplicar: el prefijo largo puede
+	// declarar 31 bits, también cuando int tiene solo 32.
+	if quedan := hasta - p; quedan < 2 || n > (quedan-2)/2 {
 		return "", p, fmt.Errorf("%d utf-16 units at %d run past the pool", n, desde)
 	}
-	var sb strings.Builder
-	for i := 0; i < n; i++ {
-		sb.WriteRune(rune(u16re(b, p+2*i)))
-	}
-	if u16re(b, p+2*n) != 0 {
+	fin := p + 2*n
+	if u16re(b, fin) != 0 {
 		return "", p, fmt.Errorf("the utf-16 string at %d has no zero terminator", desde)
 	}
-	return sb.String(), p + 2*n + 2, nil
+	var sb strings.Builder
+	for i := p; i < fin; i += 2 {
+		r := rune(u16re(b, i))
+		if r >= 0xd800 && r <= 0xdbff && i+2 < fin {
+			if sig := rune(u16re(b, i+2)); sig >= 0xdc00 && sig <= 0xdfff {
+				sb.WriteRune(utf16.DecodeRune(r, sig))
+				i += 2
+				continue
+			}
+		}
+		// Una unidad sustituta sin pareja conserva la sustitución U+FFFD
+		// que ya hacía WriteRune, igual que utf16.Decode en el modo CESU-8.
+		sb.WriteRune(r)
+	}
+	return sb.String(), fin + 2, nil
 }
 
 // decodificaCESU8 pasa los bytes del pool a unidades utf-16. Acepta la forma de aapt2 —cada

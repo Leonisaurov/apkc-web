@@ -1,0 +1,5 @@
+appsearch-current.txt frameworks/base cf4b54771d1781281377ef64bb6f609842f376ba apex/appsearch/framework/api/current.txt
+appsearch-framework-license.bp frameworks/base cf4b54771d1781281377ef64bb6f609842f376ba apex/appsearch/framework/Android.bp
+appsearch-apex-license.bp frameworks/base cf4b54771d1781281377ef64bb6f609842f376ba apex/appsearch/Android.bp
+appsearch-base-license.bp frameworks/base cf4b54771d1781281377ef64bb6f609842f376ba Android.bp
+NOTICE-appsearch12 frameworks/base cf4b54771d1781281377ef64bb6f609842f376ba NOTICE

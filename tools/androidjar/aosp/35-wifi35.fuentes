@@ -1,0 +1,5 @@
+wifi35-current.txt packages/modules/Wifi a88d7fbb026bada1345124fc1afbbaa0a6b5498f framework/api/current.txt
+wifi35-framework-license.bp packages/modules/Wifi a88d7fbb026bada1345124fc1afbbaa0a6b5498f framework/Android.bp
+wifi35-license.txt build/soong 3fe78dc9b32f1ac3f7eb279ae9376d7037b18452 licenses/LICENSE
+wifi35-public-oracle.txt prebuilts/sdk 1f359de81be0287e8be26dfb0af2a694423e728c 35/public/api/android.txt
+wifi35-soong-license.bp build/soong 3fe78dc9b32f1ac3f7eb279ae9376d7037b18452 licenses/Android.bp

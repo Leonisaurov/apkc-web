@@ -1,0 +1,4 @@
+icu-current.txt external/icu android_icu4j/api/public/current.txt
+NOTICE-icu external/icu NOTICE
+icu-license.bp external/icu Android.bp
+icu-framework-license.bp external/icu android_icu4j/Android.bp
