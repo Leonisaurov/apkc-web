@@ -88,3 +88,36 @@ pendiente de esa medición web y no se marca cerrada. El 100 → 45 ms sigue sie
 histórica sobre 244 clases, no un resultado del navegador.
 
 El log literal de esta corrida está en `/tmp/apkc-i4/chromium-i4-final2.log` en este entorno.
+
+**Gate focal reproducible de rendimiento I4.** `APKC_I4_PERF=1` ejecuta únicamente Chromium/OPFS
+desde `studio/prueba-pestana.js`, sin recorrer la suite general. Genera 100 clases deterministas
+alcanzables desde `MainActivity`; usa el WASM `7421f95ec44d2bc8afc2b8d1a522d84c5958e3dd53288852f2a7e174a4161f6b`
+y el stub AOSP con el hash anterior. El comando usado fue:
+
+```sh
+APKC_I4_PERF=1 APKC_GOROOT=/tmp/go1.24.0/go GOROOT=/tmp/go1.24.0/go \
+PREFIX=/tmp/apkc-i4/browser-perf2 CHROME_BIN=/usr/bin/chromium \
+STUDIO_SERVIDOR_PORT=18797 STUDIO_PORT=19351 APKC_WASM=/tmp/apkc-i4/apkc.wasm \
+APK_EJEMPLO=/tmp/apkc-i4/project/build/app.apk KS_EJEMPLO=/tmp/apkc-i4/debug.keystore \
+ANDROID_JAR=/tmp/apkc-i4/android-stub-min/android-stub-34.jar node studio/prueba-pestana.js
+```
+
+Cada repetición restablece el mismo método editado/no editado, genera caché incremental, mide
+`performance.now()` y extrae exclusivamente la línea `[timing] dex go`; luego compara todos los
+hashes de entradas del APK incremental con el build limpio del mismo árbol. Resultado del log
+`/tmp/apkc-i4/chromium-i4-perf2.log`:
+
+| Repetición | Reuso `code_item` | Dex incremental | Dex limpio | Total incremental | Total limpio | Entradas APK iguales |
+|---|---:|---:|---:|---:|---:|---|
+| 1 | 203/205 | 720 ms | 741 ms | 5383.3 ms | 4000.2 ms | sí |
+| 2 | 203/205 | 1036 ms | 760 ms | 5851.9 ms | 3748.1 ms | sí |
+| 3 | 203/205 | 1021 ms | 874 ms | 5572.4 ms | 3614.1 ms | sí |
+| Mediana | — | **1021 ms** | **760 ms** | **5572.4 ms** | **3748.1 ms** | — |
+
+La prueba negativa altera un byte de `build/dexcache.bin`: informa caché inconsistente, reutiliza
+0/205 y el APK coincide entrada por entrada con el build limpio. El gate focal terminó con código
+0. La reutilización y equivalencia quedan reproducidas, pero la compilación incremental fue más
+lenta en mediana tanto en `dex go` como de extremo a extremo. I4 no cumple el objetivo de mejora
+de tiempo para esta fixture/navegador. El runner normal conserva una aserción estricta de órdenes
+que ahora informa conteos reales y lista completa; no se volvió a ejecutar la suite completa solo
+para recopilar esa salida.
