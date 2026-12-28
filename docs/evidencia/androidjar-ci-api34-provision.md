@@ -19,7 +19,7 @@ AppSearch y Wi-Fi. La ausencia se deriva del propio código del generador y de
 
 ## Corrección
 
-`.github/workflows/android-jar.yml` obtiene las seis firmas y ficheros de
+`.github/workflows/android-jar.yml` obtiene las firmas y ficheros de
 atribución faltantes desde Gitiles oficial bajo `refs/tags/android-14.0.0_r75`
 y copia `NOTICE-bluetooth` y `NOTICE-appsearch` al artifact con los tres avisos
 ya provisionados. No se quitan módulos, avisos ni comprobaciones. No se usan
@@ -70,9 +70,28 @@ Se comprobó que el directorio de salida contiene los cinco `NOTICE-*` y
 `LICENSE`; los hashes de cada aviso coinciden con el manifiesto de entrada.
 `git diff --check` pasó.
 
-## Límite
+## Workflow oficial y límite pendiente
 
-No se ejecutó ni se disparó un run de GitHub Actions para esta rama. Por eso
-§642 acredita la fuente fijada, los tests del generador y la generación local
-completa, pero no declara verde el workflow oficial ni el job `verificar` con
-la SDK usada solo como oráculo.
+Se publicó únicamente `fix/androidjar-sdk-graph6-notice`. El workflow se
+disparó por el cambio de `.github/workflows/android-jar.yml`; no requiere
+secretos de producción ni publica un release o despliegue. El run
+`52222808049`, sobre el commit de código `34a02ac6dc451d22d410c0f387270018559824fc`,
+terminó `generar` con éxito. Los hashes reportados por el job coinciden con el
+replay local:
+
+- `android-stub-34-full.jar`: `747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674`
+- `android-stub-34-min.jar`: `5718408e5f2908831ef2d19acb5eb82aa28d7e32dea4456f655fd7ee187f8841`
+- Artifact `android-stub-34`, 5.968.590 bytes: SHA-256
+  `e6f44708246c925cf4d7157d76561ec8d61e2f7de99fba01c4a308a583107880`
+
+En `verificar`, la SDK de Google se instaló solo como oráculo. Compilar `apkc`,
+crear y construir el proyecto de prueba, comparar `.class`, DEX y
+`resources.arsc` usando el SDK, el JAR mínimo y el completo pasaron. El job
+falló en `TestMarco` porque Go no pudo compilar tests ajenos a esta reparación:
+`n5_virtualfs_test.go` requiere `filesystemVirtualDalvik.Readlink`,
+`n8_classloader_test.go` requiere `maquinaDalvik.InvokeJNIClassLoaderMethod` y
+`n9_assets_test.go` requiere `maquinaDalvik.ReadJNIAsset`; esos métodos no
+existen en el checkout WIP fijado por el run. El paso de auditoría y firma
+posterior quedó `skipped`. Este bloqueo de composición del compilador no se
+corrigió dentro del arreglo acotado del workflow SDK, y no se declara verde el
+job `verificar` completo.
