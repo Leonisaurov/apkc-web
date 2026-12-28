@@ -1,7 +1,8 @@
 # Plan de incremental para el modo web (`build --linker go --compiler go`)
 
-**Estado: I1 e I2 hechas; I3 cerrada en `d3803bb` tras el APROBAR del crítico; I4 hecha en el
-camino nativo (dex idéntico y `dex go` 100 → 45 ms), con el gate pendiente; I5 medida (ahorra
+**Estado: I1 e I2 hechas; I3 cerrada en `d3803bb` tras el APROBAR del crítico; I4 pasa nativo,
+WASM y Chromium/OPFS para reutilización, igualdad del dex e invalidación/fallback; falta medir el
+tiempo de la edición por clase en el navegador; I5 medida (ahorra
 80-92 ms por build en wasm, por debajo del criterio de ≥100 ms) y no cerrada.** La huella del jar es
 ruta + tamaño + CRC-32 del directorio central, nunca la fecha. `--inc` está activo
 en la pestaña y el ahorro se midió en chromium/OPFS; el cuello que queda está en compilar y dexar.
@@ -20,7 +21,7 @@ propio. Las mediciones se hicieron en el worktree `incremental-web` de la rama `
 | I2, medir en chromium y OPFS | **hecha** | el mismo gate; las cifras salen del test `12c` de `studio/prueba-pestana.js` | con `--inc` solo: 1831 ms en frío → 1034 ms en caliente (−44 %); con I3: 1458 → 152 ms (−90 %; otras tandas 1539 → 166, 1357 → 201 y 1877 → 138). El criterio era ≥15 % |
 | I3, reutilizar las clases emitidas por hash | **cerrada en `d3803bb` (APROBAR del crítico)** | gate + `go test -count=1 ./...` con `APKC_ANDROID_JAR=…` | `compile go` 390 ms → 0 y `dex go` 106 → 0 en wasm (criterio: ≥30 %), dex idéntico; en nativo el atajo se paga en parte por el estado más grande (véase I3) |
 | I3, caché de AST por fuente dentro del proceso | **descartada por estructura** | `studio/hospedador.js:240` | cada comando de la página arranca una instancia nueva de Go: ninguna caché en memoria cruza dos builds |
-| I4, dexado por clase | **hecha en nativo, gate pendiente** | `sh banco/incremental.sh` (bloque «dex por clase») y `go test -count=1 -run TestDexadoPorClaseReutilizaYNoCambiaUnByte .` | `cmp` mudo entre la vuelta caliente y el dexado completo del mismo árbol; `dex go` 100 → 45 ms con 244 clases y 1875 `code_item` (1866 reutilizados tras editar un fuente); el dex no cambia ni un byte |
+| I4, dexado por clase | **nativo/WASM/Chromium-OPFS verificados; timing web pendiente** | `TestDexadoPorClaseReutilizaYNoCambiaUnByte`, `TestCacheDexCorruptaCaeAlDexadoCompleto` y la aserción I4/OPFS añadida a `studio/prueba-pestana.js` | nativo: 6/9 `code_item`, dex idéntico y 100 → 45 ms históricos; Chromium/OPFS: 5/8 reutilizados al editar solo el cuerpo, recursos iguales y APK igual a build limpio, 0/10 tras cambio de tabla y fallback por caché corrupta idéntico. El tiempo comparable de la edición por clase en navegador no se capturó; §643 |
 | I5, índice del `android.jar` entre pasadas | **medida, por debajo del criterio** | `TestIndiceDelJarMideElAhorro` en el shim con el jar montado, tres procesos nuevos | 80-92 ms menos por build (criterio ≥100 ms, abandono <50 ms): el zip cuesta 88-102 ms la primera pasada y 51-71 en régimen, y con la caché puesta son 4,4-10,2 ms. La huella es ruta + tamaño + CRC-32 del directorio central, no la fecha |
 
 
@@ -488,7 +489,7 @@ analogía.
   es emitir solo fuentes cambiados. El crítico `ses_df9baefaeffemtyU4YC0gXywOR` dio **APROBAR** sin
   hallazgos `CONFIRMADO`; la pregunta abierta del classpath la resolvió I5 (la huella del jar entra en
   `clasesAlDia()`).
-- **I4, dexado por clase (H2). HECHA EN NATIVO, GATE PENDIENTE.** `cmp build/classes.dex` entre el
+- **I4, dexado por clase (H2). VERIFICADA EN NATIVO, WASM Y CHROMIUM/OPFS; MEDICIÓN WEB PENDIENTE.** `cmp build/classes.dex` entre el
   dexado completo y el de la vuelta que reutiliza: **idéntico** (§214 de `docs/evidencia.md`). El
   ensamblado tiene offsets absolutos, así que no se parchea el fichero anterior: se guarda por método
   lo que no nombra ningún offset —el `code_item` y el `debug_info_item`— en `build/dexcache.bin`, y

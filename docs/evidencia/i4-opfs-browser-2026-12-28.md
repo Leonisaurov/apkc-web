@@ -1,0 +1,83 @@
+# Evidencia I4 en Chromium y OPFS
+
+## §643. Reutilización DEX por clase en la pestaña; medida de tiempo web pendiente
+
+Medido el 2026-12-28 desde la raíz `d13e087b97b912c28921eebcf7fbd1942e6e6bfb`. El gitlink
+declarado `studio` es `7333393a6403f2f892d7e98b2c530a37aef1ddbe`; su pin declarado de
+`apkc-emulador` es `b3456a93d93017c60fc581d5456fe18ab90e57a6`. No compila el paquete: los tests
+materializados `n5_virtualfs_test.go`, `n8_classloader_test.go` y `n9_assets_test.go` piden
+`Readlink`, `InvokeJNIClassLoaderMethod` y `ReadJNIAsset`, ausentes de ese pin.
+
+La cualificación que sigue usa una **composición aparte**, sin mover esos gitlinks: commit integrado
+`6d7b6269b1b624a46d89f383ce590436468b9619`, extraído en un worktree detached y copiado byte a byte
+con `cmp`, 51 ficheros `preview*.go`. El jar de prueba se generó localmente desde las fuentes
+públicas AOSP `android-14.0.0_r75`, con el generador versionado `tools/androidjar`, y conserva
+`NOTICE-frameworks-base` y la licencia Apache-2.0. SHA-256 de `android-stub-34.jar`:
+`5718408e5f2908831ef2d19acb5eb82aa28d7e32dea4456f655fd7ee187f8841`.
+
+Reproducción de la selección y materialización del override:
+
+```sh
+git -C studio/apkc-emulador fetch --no-tags origin 6d7b6269b1b624a46d89f383ce590436468b9619
+git -C studio/apkc-emulador worktree add --detach /tmp/apkc-i4/emulador-6d7b \
+  6d7b6269b1b624a46d89f383ce590436468b9619
+set -- /tmp/apkc-i4/emulador-6d7b/preview*.go
+test "$#" -eq 51
+for f do cp "$f" "apkc/${f##*/}"; cmp "$f" "apkc/${f##*/}"; done
+```
+
+El jar se genera con los pasos de fuente fijada y el comando `go run` del trabajo `generar` en
+`.github/workflows/android-jar.yml` (`AOSP_TAG=android-14.0.0_r75`, `-api 34`, `-tag` igual al
+tag y `-only` de ese job); se guardan y se hashean todos los NOTICE y la licencia.
+
+**Pruebas focales nativas y WASM.** Con Go 1.24.0 y
+`APKC_ANDROID_JAR=/tmp/apkc-i4/android-stub-min/android-stub-34.jar`:
+
+```sh
+go -C apkc test -count=1 \
+  -run 'TestDexadoPorClaseReutilizaYNoCambiaUnByte|TestCacheDexCorruptaCaeAlDexadoCompleto' -v .
+GOOS=js GOARCH=wasm CGO_ENABLED=0 go -C apkc test -c -o /tmp/apkc-i4/i4.wasm .
+```
+
+Las dos pruebas pasan en nativo: con 3 clases, 6/9 `code_item` se reutilizan en la edición y el
+cuerpo crecido; las tablas nuevas invalidan la caché (0/11); cada DEX coincide con el dexado limpio.
+Los cinco casos de caché corrupta caen al dexado completo y también coinciden. El test WASM compiló
+(SHA-256 `c13eceb20ac26c81e71c37dad3e7a025d32cefbc2948929b19b39bcbc5fe09a0`) y pasó los mismos
+casos bajo Node con `shim/navegador-sim.js`; eso no es Chromium ni OPFS.
+
+**Chromium/OPFS real.** Se añadió una aserción I4 a `studio/prueba-pestana.js` en el branch local
+`test/i4-opfs-dexcache`. Con la fixture de Studio creada por `apkc create`, APK firmada por `apkc`
+y jar local anterior, el gate real de Chromium reportó:
+
+```sh
+APKC_GOROOT=/tmp/go1.24.0/go GOROOT=/tmp/go1.24.0/go PREFIX=/tmp/apkc-i4/browser \
+CHROME_BIN=/usr/bin/chromium STUDIO_SERVIDOR_PORT=18794 STUDIO_PORT=19348 \
+APKC_WASM=/tmp/apkc-i4/apkc.wasm APK_EJEMPLO=/tmp/apkc-i4/project/build/app.apk \
+KS_EJEMPLO=/tmp/apkc-i4/debug.keystore \
+ANDROID_JAR=/tmp/apkc-i4/android-stub-min/android-stub-34.jar \
+node studio/prueba-pestana.js
+```
+
+- Edición de un método de `MainActivity`, sin añadir símbolos: **5/8 `code_item` reutilizados**.
+- El hash de `resources.arsc` no cambió y las entradas completas de la APK editada coinciden con
+  las de un build limpio del mismo árbol: 0 diferencias.
+- Una clase nueva cambia las tablas: **0/10 reutilizados**.
+- Tras corromper un byte de `build/dexcache.bin` en OPFS, el build muestra el aviso de fallback,
+  acaba con código 0 y sus entradas coinciden con el build limpio: 0 diferencias.
+- WASM de producción: SHA-256 `7421f95ec44d2bc8afc2b8d1a522d84c5958e3dd53288852f2a7e174a4161f6b`.
+  APK fixture local: `368139952fd3b386b8b28e02422e73148132e0b4a2687e02801ac619f39ab3f8`.
+
+El runner completo con la instrumentación nueva terminó **256 comprobaciones bien y 16 mal** en la
+corrida capturada. Las dos aserciones I4 anteriores pasaron. El resto incluye expectativas de jar,
+estado del emulador, locale y una cuenta rígida de órdenes que ya no contempla las compilaciones
+adicionales I4; esa última aserción se relajó después a mínimos, sin repetir el gate. Las pruebas
+I4 sí corresponden al mismo código de lógica de build y pasaron en esa corrida.
+
+La corrida existente de 12c midió `apkc` frío 1413 ms y caliente 346 ms; el build completo fue
+1204 ms (el caliente quedó un 71% por debajo del completo).
+Esos tiempos son del incremental general y **no** son el tiempo de la edición por clase I4. El
+tiempo comparable de esa edición y del build limpio no se imprimió ni se conserva; por eso I4 queda
+pendiente de esa medición web y no se marca cerrada. El 100 → 45 ms sigue siendo la medición nativa
+histórica sobre 244 clases, no un resultado del navegador.
+
+El log literal de la corrida está en `/tmp/apkc-i4/chromium-i4-final.log` en este entorno.
