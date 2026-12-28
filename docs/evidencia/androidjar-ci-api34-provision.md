@@ -126,5 +126,25 @@ que requiere un JAR con `FLAG_OFFSET16`.
 
 La rama de seguimiento `fix/androidjar-verifier-emulator-source` conserva el
 gitlink principal y hace que su job, como el de integración, obtenga el
-emulador separado desde `6d7b6269…` y use el inventario autoritativo. El
-resultado del run oficial de esta nueva combinación queda pendiente.
+emulador separado desde `6d7b6269…` y use el inventario autoritativo. Tras
+publicar `d07fb8af6d6dd1c4f34b7340faa8d261c50171fc`, el run oficial
+`52224055219` terminó con los dos jobs `generar` y `verificar` en `success`.
+
+En CI, `laboratorio/materializar-preview.sh` validó la lista fijada de 51
+archivos; `tools/materializar-emulador.sh` quedó `skipped`. `TestMarco` pasó.
+La compilación de referencia con la SDK y las comparaciones de `.class`, DEX
+y `resources.arsc` contra ambos JAR generados pasaron. La auditoría contó
+5.124 clases, encontró los JAR íntegros y no encontró `res/` ni `NOTICES/` de
+la SDK dentro del JAR. `apksigner` verificó v1 y v2 del APK de prueba.
+
+Los JAR de este run conservan los mismos hashes del replay local:
+
+- Completo: `747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674`
+- Mínimo: `5718408e5f2908831ef2d19acb5eb82aa28d7e32dea4456f655fd7ee187f8841`
+- Artifact `android-stub-34`, 5.968.590 bytes, SHA-256
+  `bfd95d4c44e967f603d433fa139caeea731bd3184cd8ab07a556ece3e722ba80`
+
+La corrección quedó limitada a la fuente de materialización del job de
+verificación en esta rama y a este ledger. No cambió el gitlink de Studio, no
+se modificaron las implementaciones JNI/N5/N8/N9, y no hubo release ni
+despliegue.
