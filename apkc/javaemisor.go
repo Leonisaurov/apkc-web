@@ -2542,6 +2542,7 @@ func (ctx *contextoJava) accesorPara(duenio, miembro, miembroDesc string, campo,
 type claseEmitida struct {
 	interno string
 	datos   []byte
+	fuente  string // owner unit that was registered by the project emitter
 }
 
 // fuenteJava es un fichero del proyecto: su nombre, que va en el SourceFile, y su contenido.
@@ -2595,6 +2596,7 @@ func compilarProyectoJavaConClasspath(fuentes []fuenteJava, rutas []string) ([]c
 	type parseado struct {
 		a      *archivoJava
 		nomb   string
+		fuente string
 		unidad int
 	}
 	var todos []parseado
@@ -2610,7 +2612,7 @@ func compilarProyectoJavaConClasspath(fuentes []fuenteJava, rutas []string) ([]c
 		for _, c := range a.clases {
 			ctx.registrar(c)
 		}
-		todos = append(todos, parseado{a, baseDeNombre(f.nombre), i})
+		todos = append(todos, parseado{a: a, nomb: baseDeNombre(f.nombre), fuente: f.nombre, unidad: i})
 	}
 	// Dos fuentes que declaren la misma clase no llegan a emitirse: el mapa de clases propias se
 	// quedaba con la última, y el diagnóstico del fuente pedido resolvía sus nombres contra la clase
@@ -2647,6 +2649,7 @@ func compilarProyectoJavaConClasspath(fuentes []fuenteJava, rutas []string) ([]c
 		ctx.paquete = p.a.paquete
 		ctx.imports = p.a.imports
 		ctx.archivo = p.nomb
+		ctx.fuente = p.fuente
 		ctx.unidad = p.unidad
 		for _, c := range p.a.clases {
 			hechas, err := ctx.emmitirArbol(c)
@@ -2698,7 +2701,7 @@ func (ctx *contextoJava) emmitirArbol(c *jclas) ([]claseEmitida, error) {
 		return nil, fmt.Errorf("linea %d: %w", c.linea, err)
 	}
 	interno := internoDe(c.paquete, c.nombre)
-	salida = append(salida, claseEmitida{interno: interno, datos: datos})
+	salida = append(salida, claseEmitida{interno: interno, datos: datos, fuente: ctx.fuente})
 	// la marcador la escribe la clase exterior, despues de que sus metodos hayan pedido el
 	// constructor sintetico; el orden final lo fija el sort de compilarProyectoJava
 	for _, hija := range c.interior {
@@ -2707,7 +2710,7 @@ func (ctx *contextoJava) emmitirArbol(c *jclas) ([]claseEmitida, error) {
 			if err != nil {
 				return nil, err
 			}
-			salida = append(salida, claseEmitida{interno: marcador, datos: datosM})
+			salida = append(salida, claseEmitida{interno: marcador, datos: datosM, fuente: ctx.fuente})
 			break
 		}
 	}

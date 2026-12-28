@@ -244,6 +244,20 @@ func TestEtapasDeBuildEnGo(t *testing.T) {
 	if len(fuente) != 2 {
 		t.Errorf("%d fuentes paso la etapa, medidos dos", len(fuente))
 	}
+	manifest, err := readGoJavaManifest(goJavaManifestPath)
+	if err != nil {
+		t.Fatalf("la compilacion Go completa no guardo un manifiesto legible: %v", err)
+	}
+	if len(manifest.Sources) != 2 || len(manifest.Classes) != 6 {
+		t.Fatalf("manifiesto de compilacion real incompleto: %d fuentes y %d clases", len(manifest.Sources), len(manifest.Classes))
+	}
+	entradas, err := entradasDelClasspath(androidJar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := huellaDelClasspath(entradas); manifest.Classpath != want {
+		t.Fatalf("huella de classpath del manifiesto %q, esperada %q", manifest.Classpath, want)
+	}
 	dexarClasesEnGo()
 	dato, err := os.ReadFile(filepath.Join("build", "classes.dex"))
 	if err != nil {
