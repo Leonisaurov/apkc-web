@@ -51,6 +51,24 @@ jobs:
             | base64 -d > "$RUNNER_TEMP/aosp/NOTICE-libcore"
           curl -fsSL "$base/frameworks/base/+/refs/tags/$AOSP_TAG/core/res/NOTICE?format=TEXT" \
             | base64 -d > "$RUNNER_TEMP/aosp/NOTICE-core-res"
+          # La entrada fijada de API 34 también consume APIs públicas de
+          # Bluetooth, AppSearch y Wi-Fi, junto con sus atribuciones de licencia.
+          curl -fsSL "$base/packages/modules/Bluetooth/+/refs/tags/$AOSP_TAG/framework/api/current.txt?format=TEXT" \
+            | base64 -d > "$RUNNER_TEMP/aosp/bluetooth-current.txt"
+          curl -fsSL "$base/packages/modules/Bluetooth/+/refs/tags/$AOSP_TAG/NOTICE?format=TEXT" \
+            | base64 -d > "$RUNNER_TEMP/aosp/NOTICE-bluetooth"
+          curl -fsSL "$base/packages/modules/AppSearch/+/refs/tags/$AOSP_TAG/framework/api/current.txt?format=TEXT" \
+            | base64 -d > "$RUNNER_TEMP/aosp/appsearch-current.txt"
+          curl -fsSL "$base/packages/modules/AppSearch/+/refs/tags/$AOSP_TAG/NOTICE?format=TEXT" \
+            | base64 -d > "$RUNNER_TEMP/aosp/NOTICE-appsearch"
+          curl -fsSL "$base/packages/modules/Wifi/+/refs/tags/$AOSP_TAG/framework/api/current.txt?format=TEXT" \
+            | base64 -d > "$RUNNER_TEMP/aosp/wifi-current.txt"
+          curl -fsSL "$base/packages/modules/Wifi/+/refs/tags/$AOSP_TAG/framework/Android.bp?format=TEXT" \
+            | base64 -d > "$RUNNER_TEMP/aosp/wifi-framework-license.bp"
+          curl -fsSL "$base/build/soong/+/refs/tags/$AOSP_TAG/licenses/LICENSE?format=TEXT" \
+            | base64 -d > "$RUNNER_TEMP/aosp/wifi-license.txt"
+          curl -fsSL "$base/build/soong/+/refs/tags/$AOSP_TAG/licenses/Android.bp?format=TEXT" \
+            | base64 -d > "$RUNNER_TEMP/aosp/wifi-soong-license.bp"
           curl -fsSL 'https://www.apache.org/licenses/LICENSE-2.0.txt' \
             -o "$RUNNER_TEMP/aosp/LICENSE"
           sha256sum "$RUNNER_TEMP"/aosp/* | tee "$RUNNER_TEMP/aosp/SHA256SUMS"
@@ -91,11 +109,13 @@ jobs:
             -only "$ONLY"
           cp "$OUT/full/android-stub-34.jar" "$OUT/android-stub-34-full.jar"
           cp "$OUT/min/android-stub-34.jar" "$OUT/android-stub-34-min.jar"
-          # Los tres avisos viajan en el artifact junto a los PROCEDENCIA.md
+          # Los cinco avisos viajan en el artifact junto a los PROCEDENCIA.md
           # que escribe el generador en full/ y min/ (main.go:104-106).
           cp "$RUNNER_TEMP/aosp/NOTICE-frameworks-base" \
             "$RUNNER_TEMP/aosp/NOTICE-libcore" \
             "$RUNNER_TEMP/aosp/NOTICE-core-res" \
+            "$RUNNER_TEMP/aosp/NOTICE-bluetooth" \
+            "$RUNNER_TEMP/aosp/NOTICE-appsearch" \
             "$RUNNER_TEMP/aosp/LICENSE" "$OUT/"
           sha256sum "$OUT"/*.jar | tee "$OUT/SHA256SUMS"
 

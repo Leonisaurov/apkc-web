@@ -656,6 +656,7 @@ TMPDIR=… GOTMPDIR=… tcr -- sh tools/entorno.sh wasm
 | §639 | DEX/JNI ejecuta también el wrapper Bionic `dlsym`, compara su `JUMP_SLOT` con la exportación real y resuelve `plugin_answer` desde el plugin cargado | [240-jni-real-bionic-dlsym-wrapper.md](evidencia/240-jni-real-bionic-dlsym-wrapper.md) |
 | §640 | La DEX fixture ejecuta los wrappers Bionic reales `dlerror` y `dlclose`; consume una vez el error del plugin ausente y recibe retorno 0 al cerrar el handle | [241-jni-real-bionic-dlerror-dlclose-wrappers.md](evidencia/241-jni-real-bionic-dlerror-dlclose-wrappers.md) |
 | §641 | dlclose reduce referencias del grafo, ejecuta DT_FINI_ARRAY/DT_FINI y descarga DSO dinámicas al último cierre; JNI y RTLD_NODELETE permanecen fijados | [242-dlclose-dso-fini-unload.md](evidencia/242-dlclose-dso-fini-unload.md) |
+| §642 | La generación API 34 descarga y verifica las fuentes de Bluetooth, AppSearch y Wi-Fi que exige el grafo fijado | [androidjar-ci-api34-provision.md](evidencia/androidjar-ci-api34-provision.md) |
 
 **Excepciones.** Las dos únicas excepciones de la comprobación cruzada de `§` son `§0.x` y `§78`: los
 `§0.x` son secciones internas de `docs/plan-android-jar-propio.md:94,97,757,775,810` y no se numeran
