@@ -29,12 +29,12 @@ if [ ! -d "$SUBMODULO" ]; then
 fi
 mkdir -p "$DESTINO"
 
-# El número está fijado a propósito: 15 ficheros de producción y 35 tests, incluidos los fixtures
-# de Compose, URI, regex, propietarios de vista y el parser XML del runtime. Si falta uno o aparece
-# otro, esto falla en vez de compilar a ciegas.
+# El número está fijado a propósito para el pin recursivo cualificado de este candidato: 52
+# ficheros preview*.go, incluida la prueba DEX de String.split. Si falta uno o aparece otro, esto
+# falla en vez de compilar a ciegas.
 set -- "$SUBMODULO"/preview*.go
-if [ "$#" -ne 50 ]; then
-	printf 'emulador: esperados 50 ficheros preview*.go en %s, encontrados %s\n' "$SUBMODULO" "$#" >&2
+if [ "$#" -ne 52 ]; then
+	printf 'emulador: esperados 52 ficheros preview*.go en %s, encontrados %s\n' "$SUBMODULO" "$#" >&2
   exit 2
 fi
 
