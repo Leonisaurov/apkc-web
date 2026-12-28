@@ -24,6 +24,21 @@ const (
 	goJavaManifestPath    = "build/java-incremental-manifest.json"
 )
 
+func goJavaTraceStage(stage string) func() {
+	if os.Getenv("APKC_EXPERIMENTAL_JAVA_TRACE") != "1" {
+		return func() {}
+	}
+	return timeItDetail("gojava " + stage)
+}
+
+func goJavaTraceIO(stage string, readFiles int, readBytes int64, writtenFiles int, writtenBytes int64) {
+	if os.Getenv("APKC_EXPERIMENTAL_JAVA_TRACE") != "1" {
+		return
+	}
+	LogI("gojava-trace", stage, "read_files", readFiles, "read_bytes", readBytes,
+		"written_files", writtenFiles, "written_bytes", writtenBytes)
+}
+
 type goJavaManifest struct {
 	Version      int                            `json:"version"`
 	Schema       string                         `json:"schema"`
@@ -68,6 +83,7 @@ func digestBytes(b []byte) string {
 // the emitter emits the currently registered source unit. It rejects guessed or ambiguous owners,
 // duplicates, missing output, and stale extra classes in build/classes.
 func buildGoJavaManifest(fuentes []fuenteJava, classpath, classDir string, emitted []claseEmitida) (*goJavaManifest, error) {
+	defer goJavaTraceStage("manifest rebuild")()
 	m := &goJavaManifest{
 		Version: goJavaManifestVersion, Schema: goJavaManifestSchema, Emitter: goJavaEmitterSchema,
 		Classpath: classpath, Sources: make(map[string]string, len(fuentes)),
@@ -82,6 +98,8 @@ func buildGoJavaManifest(fuentes []fuenteJava, classpath, classDir string, emitt
 		}
 		m.Sources[f.nombre] = digestBytes([]byte(f.contenido))
 	}
+	outputReads := 0
+	outputReadBytes := int64(0)
 	for _, c := range emitted {
 		if c.fuente == "" {
 			return nil, fmt.Errorf("manifest: class %s has no emitter owner", c.interno)
@@ -97,6 +115,8 @@ func buildGoJavaManifest(fuentes []fuenteJava, classpath, classDir string, emitt
 		if err != nil {
 			return nil, fmt.Errorf("manifest: emitted class %s is missing: %w", name, err)
 		}
+		outputReads++
+		outputReadBytes += int64(len(actual))
 		if !bytes.Equal(actual, c.datos) {
 			return nil, fmt.Errorf("manifest: emitted class %s differs from bytes on disk", name)
 		}
@@ -112,6 +132,7 @@ func buildGoJavaManifest(fuentes []fuenteJava, classpath, classDir string, emitt
 			Constants: info.Fields, Refs: sortedUnique(info.Refs),
 		}
 	}
+	goJavaTraceIO("manifest output proof", outputReads, outputReadBytes, 0, 0)
 	if len(m.Sources) == 0 {
 		return nil, fmt.Errorf("manifest: no source inputs")
 	}
@@ -152,11 +173,13 @@ func verifyManifestOutputSet(classDir string, classes map[string]goJavaManifestC
 }
 
 func writeGoJavaManifest(path string, m *goJavaManifest) error {
+	defer goJavaTraceStage("manifest atomic write")()
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}
 	b = append(b, '\n')
+	goJavaTraceIO("manifest atomic write", 0, 0, 1, int64(len(b)))
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -184,10 +207,12 @@ func writeGoJavaManifest(path string, m *goJavaManifest) error {
 }
 
 func readGoJavaManifest(path string) (*goJavaManifest, error) {
+	defer goJavaTraceStage("manifest decode")()
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
+	goJavaTraceIO("manifest file read", 1, int64(len(b)), 0, 0)
 	var m goJavaManifest
 	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.DisallowUnknownFields()
@@ -287,18 +312,34 @@ func validateGoJavaManifest(path, classDir, classpath string, current []fuenteJa
 	if err != nil {
 		return goJavaManifestDiff{Reason: "manifest unavailable: " + err.Error()}
 	}
+	diff := validateGoJavaManifestState(m, classDir, classpath, current)
+	return diff
+}
+
+func validateGoJavaManifestState(m *goJavaManifest, classDir, classpath string, current []fuenteJava) goJavaManifestDiff {
+	defer goJavaTraceStage("manifest validate")()
+	if m == nil {
+		return goJavaManifestDiff{Reason: "manifest unavailable"}
+	}
 	if m.Classpath != classpath {
 		return goJavaManifestDiff{Reason: "classpath changed"}
 	}
 	if err := verifyManifestOutputSet(classDir, m.Classes); err != nil {
 		return goJavaManifestDiff{Reason: err.Error()}
 	}
+	classReads := 0
+	classReadBytes := int64(0)
 	for name, class := range m.Classes {
 		b, err := os.ReadFile(filepath.Join(classDir, filepath.FromSlash(name)))
+		if err == nil {
+			classReads++
+			classReadBytes += int64(len(b))
+		}
 		if err != nil || digestBytes(b) != class.SHA256 {
 			return goJavaManifestDiff{Reason: "class output missing/corrupt: " + name}
 		}
 	}
+	goJavaTraceIO("manifest validation outputs", classReads, classReadBytes, 0, 0)
 	currentSources := make(map[string]string, len(current))
 	for _, f := range current {
 		if f.nombre == "" {

@@ -92,6 +92,10 @@ classes.jar inside an .aar), reading only the entries the sources mention.
 // mira. Lo que se escribe es siempre el resultado de un compile que no rechazo nada: el rechazo llega antes,
 // asi que nunca quedan mezcladas clases nuevas con las que dej un fuente anterior.
 func escribirClases(out string, clases []claseEmitida) error {
+	defer goJavaTraceStage("class writes")()
+	writtenFiles := 0
+	writtenBytes := int64(0)
+	defer func() { goJavaTraceIO("class output writes", 0, 0, writtenFiles, writtenBytes) }()
 	for _, c := range clases {
 		ruta := filepath.Join(out, filepath.FromSlash(c.interno)+".class")
 		if err := os.MkdirAll(filepath.Dir(ruta), 0o755); err != nil {
@@ -100,6 +104,50 @@ func escribirClases(out string, clases []claseEmitida) error {
 		if err := os.WriteFile(ruta, c.datos, 0o644); err != nil {
 			return err
 		}
+		writtenFiles++
+		writtenBytes += int64(len(c.datos))
+	}
+	return nil
+}
+
+// escribirClasesSelectivasAtomico cambia solo el conjunto de salidas ya demostrado. La prueba
+// actual admite una clase de nivel superior; un temporal en el mismo directorio y rename dan
+// visibilidad atómica al reemplazo. Después, writeGoJavaManifest confirma el manifiesto atómicamente.
+func escribirClasesSelectivasAtomico(out string, clases []claseEmitida) error {
+	defer goJavaTraceStage("selective class writes")()
+	writtenFiles := 0
+	writtenBytes := int64(0)
+	defer func() { goJavaTraceIO("selective class output writes", 0, 0, writtenFiles, writtenBytes) }()
+	for _, c := range clases {
+		destino := filepath.Join(out, filepath.FromSlash(c.interno)+".class")
+		directorio := filepath.Dir(destino)
+		if err := os.MkdirAll(directorio, 0o755); err != nil {
+			return err
+		}
+		temporal, err := os.CreateTemp(directorio, ".apkc-class-*.tmp")
+		if err != nil {
+			return err
+		}
+		tempName := temporal.Name()
+		if _, err = temporal.Write(c.datos); err == nil {
+			err = temporal.Chmod(0o644)
+		}
+		if err == nil {
+			err = temporal.Sync()
+		}
+		closeErr := temporal.Close()
+		if err == nil {
+			err = closeErr
+		}
+		if err == nil {
+			err = os.Rename(tempName, destino)
+		}
+		if err != nil {
+			_ = os.Remove(tempName)
+			return err
+		}
+		writtenFiles++
+		writtenBytes += int64(len(c.datos))
 	}
 	return nil
 }
@@ -191,6 +239,10 @@ func compilarFuentesEnGo(incremental bool) ([]string, bool) {
 	rutasClasspath := rutasDelClasspath(entradas)
 	var clases []claseEmitida
 	selective := false
+	classCount := 0
+	manifestWritten := false
+	var selectiveManifest *goJavaManifest
+	manifestEnabled := os.Getenv("APKC_EXPERIMENTAL_JAVA_MANIFEST") == "1" || os.Getenv("APKC_EXPERIMENTAL_JAVA_SELECTIVE") == "1"
 	if os.Getenv("APKC_EXPERIMENTAL_JAVA_SELECTIVE") == "1" {
 		result, selectErr := compilarGoJavaSelectivamenteExperimental(fuentes, rutasClasspath, huellaClasspath,
 			classDir, goJavaManifestPath)
@@ -198,9 +250,12 @@ func compilarFuentesEnGo(incremental bool) ([]string, bool) {
 			LogF("build", selectErr.Error())
 		}
 		clases, selective = result.Classes, result.Selective
+		selectiveManifest = result.Manifest
+		classCount = result.TotalClasses
 		if selective {
-			LogI("build", "emisión Java selectiva experimental:", result.EmittedClasses, "de", len(clases), "salidas de clase emitidas")
+			LogI("build", "emisión Java selectiva experimental:", result.EmittedClasses, "de", classCount, "salidas de clase emitidas")
 		} else {
+			classCount = len(clases)
 			LogI("build", "emisión Java selectiva experimental: se usó el build completo:", result.FallbackReason)
 		}
 	} else {
@@ -208,8 +263,41 @@ func compilarFuentesEnGo(incremental bool) ([]string, bool) {
 		if err != nil {
 			LogF("build", err.Error())
 		}
+		classCount = len(clases)
 	}
-	if err := escribirClases(classDir, clases); err != nil {
+	if selective {
+		writeErr := escribirClasesSelectivasAtomico(classDir, clases)
+		if writeErr == nil {
+			if selectiveManifest == nil {
+				writeErr = fmt.Errorf("selective compiler returned no updated manifest")
+			} else {
+				writeErr = writeGoJavaManifest(goJavaManifestPath, selectiveManifest)
+			}
+		}
+		if writeErr != nil {
+			LogW("build", "selective output transaction failed; rewriting all Java classes before DEX:", writeErr.Error())
+			clases, err = compilarProyectoJavaConClasspath(fuentes, rutasClasspath)
+			if err != nil {
+				LogF("build", err.Error())
+			}
+			classCount = len(clases)
+			if err := escribirClases(classDir, clases); err != nil {
+				LogF("build", err.Error())
+			}
+			if manifestEnabled {
+				manifest, manifestErr := buildGoJavaManifest(fuentes, huellaClasspath, classDir, clases)
+				if manifestErr == nil {
+					manifestErr = writeGoJavaManifest(goJavaManifestPath, manifest)
+				}
+				if manifestErr != nil {
+					LogF("build", "selective recovery full rewrite could not persist a trusted manifest:", manifestErr.Error())
+				}
+				manifestWritten = true
+			}
+		} else {
+			manifestWritten = true
+		}
+	} else if err := escribirClases(classDir, clases); err != nil {
 		LogF("build", err.Error())
 	}
 	nombres := []string{}
@@ -225,7 +313,8 @@ func compilarFuentesEnGo(incremental bool) ([]string, bool) {
 	}
 	// The proof walk reparses every output class; keep it opt-in until the experimental
 	// dependency workflow has browser measurements. It never controls today's full compile.
-	if os.Getenv("APKC_EXPERIMENTAL_JAVA_MANIFEST") == "1" || os.Getenv("APKC_EXPERIMENTAL_JAVA_SELECTIVE") == "1" {
+	if manifestEnabled && !manifestWritten {
+		defer goJavaTraceStage("manifest persistence")()
 		manifest, manifestErr := buildGoJavaManifest(fuentes, huellaClasspath,
 			filepath.Join("build", "classes"), clases)
 		if manifestErr == nil {
@@ -233,11 +322,14 @@ func compilarFuentesEnGo(incremental bool) ([]string, bool) {
 		}
 		if manifestErr != nil {
 			LogW("build", "Go Java manifest not trusted; future builds will use full compile:", manifestErr.Error())
+			if os.Getenv("APKC_EXPERIMENTAL_JAVA_SELECTIVE") == "1" {
+				LogF("build", "selective mode cannot proceed to DEX without a trusted output manifest")
+			}
 		} else {
 			LogD("build", "saved Go Java output manifest:", manifestSummary(manifest))
 		}
 	}
-	LogI("build", len(nombres), "fuentes de Java en Go ->", len(clases), "clases")
+	LogI("build", len(nombres), "fuentes de Java en Go ->", classCount, "clases")
 	return nombres, true
 }
 

@@ -1,0 +1,447 @@
+{
+  "mode": "selective-on",
+  "fixture": 100,
+  "editedClassesEmitted": [
+    "\u001b[34m[build] emisión Java selectiva experimental: 1 de 104 salidas de clase emitidas \u001b[0m",
+    "\u001b[34m[build] emisión Java selectiva experimental: 1 de 104 salidas de clase emitidas \u001b[0m",
+    "\u001b[34m[build] emisión Java selectiva experimental: 1 de 104 salidas de clase emitidas \u001b[0m"
+  ],
+  "manifestClassCount": [
+    104,
+    104,
+    104
+  ],
+  "classAndAPKEquality": [
+    true,
+    true,
+    true
+  ],
+  "editCleanWallMs": [
+    [
+      4082.6150000002235,
+      3485.0499999998137
+    ],
+    [
+      4505.319999999832,
+      4150.26500000013
+    ],
+    [
+      5037.284999999683,
+      3456.6200000001118
+    ]
+  ],
+  "editCleanDexStageMs": [
+    [
+      711,
+      538
+    ],
+    [
+      778,
+      653
+    ],
+    [
+      733,
+      680
+    ]
+  ],
+  "medianEditCleanWallMs": [
+    4505.319999999832,
+    3485.0499999998137
+  ],
+  "corruptCacheFallbackEqual": true,
+  "firstBuildFallbackReason": "\u001b[34m[build] emisión Java selectiva experimental: se usó el build completo: manifest unavailable or invalid: open build/java-incremental-manifest.json: No such file or directory \u001b[0m",
+  "stagesAndIO": [
+    {
+      "seed": {
+        "wallMs": 4885.270000000019,
+        "otherStages": {
+          "aapt2 link": 325,
+          "gojava selective decision": 217.375232,
+          "gojava class writes": 567.675136,
+          "gojava manifest rebuild": 405.874944,
+          "gojava manifest atomic write": 31.395072,
+          "gojava manifest persistence": 438.700032,
+          "compile go": 2743,
+          "dex class enumerate": 17.945088,
+          "dex class bytes read": 441.764864,
+          "dex class decode hash": 1.830144,
+          "dex cache load": 13.559808,
+          "dex assembly": 63.600128,
+          "dex cache save": 32.349952,
+          "dex go": 613,
+          "package and sign go": 159,
+          "total": 4034
+        },
+        "dexDetail": {
+          "dex class enumerate": 17.945088,
+          "dex class bytes read": 441.764864,
+          "dex class decode hash": 1.830144,
+          "dex cache load": 13.559808,
+          "dex assembly": 63.600128,
+          "dex cache save": 32.349952
+        },
+        "classInput": {
+          "files": 104,
+          "bytes": 30739
+        },
+        "trace": [
+          "\u001b[34m[gojava-trace] class output writes read_files 0 read_bytes 0 written_files 104 written_bytes 30739 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest output proof read_files 104 read_bytes 30739 written_files 0 written_bytes 0 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest atomic write read_files 0 read_bytes 0 written_files 1 written_bytes 57769 \u001b[0m"
+        ],
+        "classManifestCount": 104,
+        "classManifestDigest": "334f7ef929b1fe502ab8d8f5b2f378246d9439f87946064fad9cd0c4b4516a98",
+        "apkEntryDigest": "18951a7deb5660072cb28a3a4be29cd5d92c9a9daaae0febf64b763511f867cf"
+      },
+      "edit": {
+        "wallMs": 4082.6150000002235,
+        "otherStages": {
+          "gojava manifest decode": 22.264832,
+          "gojava manifest validate": 453.645056,
+          "gojava selective emit": 67.160064,
+          "gojava selective decision": 595.474944,
+          "gojava selective class writes": 56.934912,
+          "gojava manifest atomic write": 41.270016,
+          "compile go": 2302,
+          "dex class enumerate": 21.3568,
+          "dex class bytes read": 510.05312,
+          "dex class decode hash": 4.745728,
+          "dex cache load": 15.699968,
+          "dex assembly": 48.85504,
+          "dex cache save": 39.759872,
+          "dex go": 711,
+          "package and sign go": 182,
+          "total": 3443
+        },
+        "dexDetail": {
+          "dex class enumerate": 21.3568,
+          "dex class bytes read": 510.05312,
+          "dex class decode hash": 4.745728,
+          "dex cache load": 15.699968,
+          "dex assembly": 48.85504,
+          "dex cache save": 39.759872
+        },
+        "classInput": {
+          "files": 104,
+          "bytes": 30739
+        },
+        "trace": [
+          "\u001b[34m[gojava-trace] manifest file read read_files 1 read_bytes 57769 written_files 0 written_bytes 0 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest validation outputs read_files 104 read_bytes 30739 written_files 0 written_bytes 0 \u001b[0m",
+          "\u001b[34m[gojava-trace] selective class output writes read_files 0 read_bytes 0 written_files 1 written_bytes 247 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest atomic write read_files 0 read_bytes 0 written_files 1 written_bytes 57769 \u001b[0m"
+        ],
+        "classManifestCount": 104,
+        "classManifestDigest": "526a827e06e40ce46187cf990e57d007e8f2bd5c4c3539be1064a67ee2727dec",
+        "apkEntryDigest": "44bd4e79e58d505306e76ac542a907a459f969a10314771ef7544527c334e109"
+      },
+      "clean": {
+        "wallMs": 3485.0499999998137,
+        "otherStages": {
+          "aapt2 link": 155,
+          "gojava selective decision": 188.869888,
+          "gojava class writes": 758.82496,
+          "gojava manifest rebuild": 435.115008,
+          "gojava manifest atomic write": 44.919808,
+          "gojava manifest persistence": 481.315072,
+          "compile go": 1807,
+          "dex class enumerate": 17.2672,
+          "dex class bytes read": 367.492608,
+          "dex class decode hash": 2.350336,
+          "dex cache load": 7.799808,
+          "dex assembly": 65.774848,
+          "dex cache save": 41.480192,
+          "dex go": 538,
+          "package and sign go": 175,
+          "total": 2798
+        },
+        "dexDetail": {
+          "dex class enumerate": 17.2672,
+          "dex class bytes read": 367.492608,
+          "dex class decode hash": 2.350336,
+          "dex cache load": 7.799808,
+          "dex assembly": 65.774848,
+          "dex cache save": 41.480192
+        },
+        "classInput": {
+          "files": 104,
+          "bytes": 30739
+        },
+        "trace": [
+          "\u001b[34m[gojava-trace] class output writes read_files 0 read_bytes 0 written_files 104 written_bytes 30739 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest output proof read_files 104 read_bytes 30739 written_files 0 written_bytes 0 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest atomic write read_files 0 read_bytes 0 written_files 1 written_bytes 57769 \u001b[0m"
+        ],
+        "classManifestCount": 104,
+        "classManifestDigest": "526a827e06e40ce46187cf990e57d007e8f2bd5c4c3539be1064a67ee2727dec",
+        "apkEntryDigest": "44bd4e79e58d505306e76ac542a907a459f969a10314771ef7544527c334e109"
+      }
+    },
+    {
+      "seed": {
+        "wallMs": 4533.254999999888,
+        "otherStages": {
+          "aapt2 link": 154,
+          "gojava selective decision": 78.34496,
+          "gojava class writes": 482.044928,
+          "gojava manifest rebuild": 574.45504,
+          "gojava manifest atomic write": 27.20512,
+          "gojava manifest persistence": 602.319872,
+          "compile go": 2675,
+          "dex class enumerate": 68.653056,
+          "dex class bytes read": 495.746816,
+          "dex class decode hash": 2.785024,
+          "dex cache load": 7.990016,
+          "dex assembly": 24.795136,
+          "dex cache save": 20.184832,
+          "dex go": 642,
+          "package and sign go": 166,
+          "total": 3812
+        },
+        "dexDetail": {
+          "dex class enumerate": 68.653056,
+          "dex class bytes read": 495.746816,
+          "dex class decode hash": 2.785024,
+          "dex cache load": 7.990016,
+          "dex assembly": 24.795136,
+          "dex cache save": 20.184832
+        },
+        "classInput": {
+          "files": 104,
+          "bytes": 30739
+        },
+        "trace": [
+          "\u001b[34m[gojava-trace] class output writes read_files 0 read_bytes 0 written_files 104 written_bytes 30739 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest output proof read_files 104 read_bytes 30739 written_files 0 written_bytes 0 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest atomic write read_files 0 read_bytes 0 written_files 1 written_bytes 57769 \u001b[0m"
+        ],
+        "classManifestCount": 104,
+        "classManifestDigest": "334f7ef929b1fe502ab8d8f5b2f378246d9439f87946064fad9cd0c4b4516a98",
+        "apkEntryDigest": "18951a7deb5660072cb28a3a4be29cd5d92c9a9daaae0febf64b763511f867cf"
+      },
+      "edit": {
+        "wallMs": 4505.319999999832,
+        "otherStages": {
+          "gojava manifest decode": 15.124992,
+          "gojava manifest validate": 580.904704,
+          "gojava selective emit": 91.680256,
+          "gojava selective decision": 720.489984,
+          "gojava selective class writes": 25.874944,
+          "gojava manifest atomic write": 33.040128,
+          "compile go": 2456,
+          "dex class enumerate": 23.553792,
+          "dex class bytes read": 470.481408,
+          "dex class decode hash": 9.27104,
+          "dex cache load": 36.884992,
+          "dex assembly": 97.225216,
+          "dex cache save": 72.389888,
+          "dex go": 778,
+          "package and sign go": 209,
+          "total": 3686
+        },
+        "dexDetail": {
+          "dex class enumerate": 23.553792,
+          "dex class bytes read": 470.481408,
+          "dex class decode hash": 9.27104,
+          "dex cache load": 36.884992,
+          "dex assembly": 97.225216,
+          "dex cache save": 72.389888
+        },
+        "classInput": {
+          "files": 104,
+          "bytes": 30739
+        },
+        "trace": [
+          "\u001b[34m[gojava-trace] manifest file read read_files 1 read_bytes 57769 written_files 0 written_bytes 0 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest validation outputs read_files 104 read_bytes 30739 written_files 0 written_bytes 0 \u001b[0m",
+          "\u001b[34m[gojava-trace] selective class output writes read_files 0 read_bytes 0 written_files 1 written_bytes 247 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest atomic write read_files 0 read_bytes 0 written_files 1 written_bytes 57769 \u001b[0m"
+        ],
+        "classManifestCount": 104,
+        "classManifestDigest": "526a827e06e40ce46187cf990e57d007e8f2bd5c4c3539be1064a67ee2727dec",
+        "apkEntryDigest": "44bd4e79e58d505306e76ac542a907a459f969a10314771ef7544527c334e109"
+      },
+      "clean": {
+        "wallMs": 4150.26500000013,
+        "otherStages": {
+          "aapt2 link": 201,
+          "gojava manifest decode": 1.040128,
+          "gojava selective decision": 207.46496,
+          "gojava class writes": 806.584832,
+          "gojava manifest rebuild": 603.010048,
+          "gojava manifest atomic write": 55.654656,
+          "gojava manifest persistence": 661.345024,
+          "compile go": 2105,
+          "dex class enumerate": 19.441408,
+          "dex class bytes read": 428.128768,
+          "dex class decode hash": 2.900992,
+          "dex cache load": 7.730176,
+          "dex assembly": 72.73472,
+          "dex cache save": 66.034944,
+          "dex go": 653,
+          "package and sign go": 280,
+          "total": 3390
+        },
+        "dexDetail": {
+          "dex class enumerate": 19.441408,
+          "dex class bytes read": 428.128768,
+          "dex class decode hash": 2.900992,
+          "dex cache load": 7.730176,
+          "dex assembly": 72.73472,
+          "dex cache save": 66.034944
+        },
+        "classInput": {
+          "files": 104,
+          "bytes": 30739
+        },
+        "trace": [
+          "\u001b[34m[gojava-trace] class output writes read_files 0 read_bytes 0 written_files 104 written_bytes 30739 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest output proof read_files 104 read_bytes 30739 written_files 0 written_bytes 0 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest atomic write read_files 0 read_bytes 0 written_files 1 written_bytes 57769 \u001b[0m"
+        ],
+        "classManifestCount": 104,
+        "classManifestDigest": "526a827e06e40ce46187cf990e57d007e8f2bd5c4c3539be1064a67ee2727dec",
+        "apkEntryDigest": "44bd4e79e58d505306e76ac542a907a459f969a10314771ef7544527c334e109"
+      }
+    },
+    {
+      "seed": {
+        "wallMs": 5300.68499999959,
+        "otherStages": {
+          "aapt2 link": 180,
+          "gojava manifest decode": 1.28512,
+          "gojava selective decision": 183.334912,
+          "gojava class writes": 802.579968,
+          "gojava manifest rebuild": 509.024768,
+          "gojava manifest atomic write": 36.465152,
+          "gojava manifest persistence": 552.445184,
+          "compile go": 3045,
+          "dex class enumerate": 26.364416,
+          "dex class bytes read": 712.760576,
+          "dex class decode hash": 2.190336,
+          "dex cache load": 17.345024,
+          "dex assembly": 54.76992,
+          "dex cache save": 34.630144,
+          "dex go": 887,
+          "package and sign go": 260,
+          "total": 4619
+        },
+        "dexDetail": {
+          "dex class enumerate": 26.364416,
+          "dex class bytes read": 712.760576,
+          "dex class decode hash": 2.190336,
+          "dex cache load": 17.345024,
+          "dex assembly": 54.76992,
+          "dex cache save": 34.630144
+        },
+        "classInput": {
+          "files": 104,
+          "bytes": 30739
+        },
+        "trace": [
+          "\u001b[34m[gojava-trace] class output writes read_files 0 read_bytes 0 written_files 104 written_bytes 30739 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest output proof read_files 104 read_bytes 30739 written_files 0 written_bytes 0 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest atomic write read_files 0 read_bytes 0 written_files 1 written_bytes 57769 \u001b[0m"
+        ],
+        "classManifestCount": 104,
+        "classManifestDigest": "334f7ef929b1fe502ab8d8f5b2f378246d9439f87946064fad9cd0c4b4516a98",
+        "apkEntryDigest": "18951a7deb5660072cb28a3a4be29cd5d92c9a9daaae0febf64b763511f867cf"
+      },
+      "edit": {
+        "wallMs": 5037.284999999683,
+        "otherStages": {
+          "gojava manifest decode": 30.255104,
+          "gojava manifest validate": 474.77504,
+          "gojava selective emit": 109.264896,
+          "gojava selective decision": 671.314944,
+          "gojava selective class writes": 77.750016,
+          "gojava manifest atomic write": 26.994944,
+          "compile go": 2802,
+          "dex class enumerate": 23.067136,
+          "dex class bytes read": 515.6928,
+          "dex class decode hash": 7.219456,
+          "dex cache load": 21.22496,
+          "dex assembly": 44.875008,
+          "dex cache save": 50.994944,
+          "dex go": 733,
+          "package and sign go": 298,
+          "total": 4086.0000000000005
+        },
+        "dexDetail": {
+          "dex class enumerate": 23.067136,
+          "dex class bytes read": 515.6928,
+          "dex class decode hash": 7.219456,
+          "dex cache load": 21.22496,
+          "dex assembly": 44.875008,
+          "dex cache save": 50.994944
+        },
+        "classInput": {
+          "files": 104,
+          "bytes": 30739
+        },
+        "trace": [
+          "\u001b[34m[gojava-trace] manifest file read read_files 1 read_bytes 57769 written_files 0 written_bytes 0 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest validation outputs read_files 104 read_bytes 30739 written_files 0 written_bytes 0 \u001b[0m",
+          "\u001b[34m[gojava-trace] selective class output writes read_files 0 read_bytes 0 written_files 1 written_bytes 247 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest atomic write read_files 0 read_bytes 0 written_files 1 written_bytes 57769 \u001b[0m"
+        ],
+        "classManifestCount": 104,
+        "classManifestDigest": "526a827e06e40ce46187cf990e57d007e8f2bd5c4c3539be1064a67ee2727dec",
+        "apkEntryDigest": "44bd4e79e58d505306e76ac542a907a459f969a10314771ef7544527c334e109"
+      },
+      "clean": {
+        "wallMs": 3456.6200000001118,
+        "otherStages": {
+          "aapt2 link": 139,
+          "gojava selective decision": 126.065152,
+          "gojava class writes": 782.279936,
+          "gojava manifest rebuild": 546.865152,
+          "gojava manifest atomic write": 24.770048,
+          "gojava manifest persistence": 573.264896,
+          "compile go": 1879,
+          "dex class enumerate": 24.479488,
+          "dex class bytes read": 549.04064,
+          "dex class decode hash": 1.93024,
+          "dex cache load": 3.344896,
+          "dex assembly": 21.7152,
+          "dex cache save": 37.935104,
+          "dex go": 680,
+          "package and sign go": 110,
+          "total": 2897
+        },
+        "dexDetail": {
+          "dex class enumerate": 24.479488,
+          "dex class bytes read": 549.04064,
+          "dex class decode hash": 1.93024,
+          "dex cache load": 3.344896,
+          "dex assembly": 21.7152,
+          "dex cache save": 37.935104
+        },
+        "classInput": {
+          "files": 104,
+          "bytes": 30739
+        },
+        "trace": [
+          "\u001b[34m[gojava-trace] class output writes read_files 0 read_bytes 0 written_files 104 written_bytes 30739 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest output proof read_files 104 read_bytes 30739 written_files 0 written_bytes 0 \u001b[0m",
+          "\u001b[34m[gojava-trace] manifest atomic write read_files 0 read_bytes 0 written_files 1 written_bytes 57769 \u001b[0m"
+        ],
+        "classManifestCount": 104,
+        "classManifestDigest": "526a827e06e40ce46187cf990e57d007e8f2bd5c4c3539be1064a67ee2727dec",
+        "apkEntryDigest": "44bd4e79e58d505306e76ac542a907a459f969a10314771ef7544527c334e109"
+      }
+    }
+  ],
+  "corruptCache": {
+    "trace": [
+      "\u001b[34m[gojava-trace] manifest file read read_files 1 read_bytes 57769 written_files 0 written_bytes 0 \u001b[0m",
+      "\u001b[34m[gojava-trace] manifest validation outputs read_files 104 read_bytes 30739 written_files 0 written_bytes 0 \u001b[0m",
+      "\u001b[34m[gojava-trace] selective class output writes read_files 0 read_bytes 0 written_files 1 written_bytes 247 \u001b[0m",
+      "\u001b[34m[gojava-trace] manifest atomic write read_files 0 read_bytes 0 written_files 1 written_bytes 57769 \u001b[0m"
+    ],
+    "classManifestCount": 104,
+    "classManifestDigest": "526a827e06e40ce46187cf990e57d007e8f2bd5c4c3539be1064a67ee2727dec",
+    "apkEntryDigest": "44bd4e79e58d505306e76ac542a907a459f969a10314771ef7544527c334e109"
+  },
+  "errors": []
+}

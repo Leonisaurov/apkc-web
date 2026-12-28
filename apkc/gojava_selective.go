@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -11,22 +10,25 @@ type goJavaSelectiveResult struct {
 	Classes        []claseEmitida
 	Selective      bool
 	EmittedClasses int
+	TotalClasses   int
+	Manifest       *goJavaManifest
 	FallbackReason string
 }
 
-// compilarGoJavaSelectivamenteExperimental keeps global registration and only skips unit
-// emission after the old proof is validated and the changed AST fits a deliberately tiny subset.
-// Every uncertainty returns output from the existing complete compiler.
+// compilarGoJavaSelectivamenteExperimental conserva el registro global y omite la emisión de una
+// unidad solo después de validar la prueba previa y confirmar que el AST editado pertenece a un
+// subconjunto deliberadamente pequeño. Ante cualquier duda devuelve la salida del compilador completo.
 func compilarGoJavaSelectivamenteExperimental(fuentes []fuenteJava, rutas []string, classpath, classDir, manifestPath string) (goJavaSelectiveResult, error) {
+	defer goJavaTraceStage("selective decision")()
 	fallback := func(reason string) (goJavaSelectiveResult, error) {
 		classes, err := compilarProyectoJavaConClasspath(fuentes, rutas)
-		return goJavaSelectiveResult{Classes: classes, EmittedClasses: len(classes), FallbackReason: reason}, err
+		return goJavaSelectiveResult{Classes: classes, EmittedClasses: len(classes), TotalClasses: len(classes), FallbackReason: reason}, err
 	}
 	manifest, err := readGoJavaManifest(manifestPath)
 	if err != nil {
 		return fallback("manifest unavailable or invalid: " + err.Error())
 	}
-	diff := validateGoJavaManifest(manifestPath, classDir, classpath, fuentes)
+	diff := validateGoJavaManifestState(manifest, classDir, classpath, fuentes)
 	if !diff.Valid {
 		return fallback("existing outputs or manifest failed validation")
 	}
@@ -45,7 +47,11 @@ func compilarGoJavaSelectivamenteExperimental(fuentes []fuenteJava, rutas []stri
 	if err != nil || !goJavaSelectiveASTEligible(parsed) {
 		return fallback("changed AST is outside the proven subset")
 	}
-	selected, err := compilarProyectoJavaConClasspathSeleccionado(fuentes, rutas, map[string]bool{changedSource: true})
+	var selected []claseEmitida
+	func() {
+		defer goJavaTraceStage("selective emit")()
+		selected, err = compilarProyectoJavaConClasspathSeleccionado(fuentes, rutas, map[string]bool{changedSource: true})
+	}()
 	if err != nil {
 		return fallback("selected emission failed")
 	}
@@ -75,6 +81,8 @@ func compilarGoJavaSelectivamenteExperimental(fuentes []fuenteJava, rutas []stri
 	if !equalManifestStrings(oldPaths, newPaths) {
 		return fallback("selected class roster differs from the prior source outputs")
 	}
+	newInfos := make(map[string]goJavaManifestClass, len(newPaths))
+	changedOutputs := make([]claseEmitida, 0, len(newPaths))
 	for _, path := range newPaths {
 		prior := manifest.Classes[path]
 		name, info, readErr := readClass(newByPath[path].datos)
@@ -85,21 +93,35 @@ func compilarGoJavaSelectivamenteExperimental(fuentes []fuenteJava, rutas []stri
 			!equalManifestStrings(prior.Refs, sortedUnique(info.Refs)) {
 			return fallback("selected output changed API, constants, references, or ownership")
 		}
-	}
-	merged := make([]claseEmitida, 0, len(manifest.Classes))
-	for path, prior := range manifest.Classes {
-		if prior.Source == changedSource {
-			merged = append(merged, newByPath[path])
-			continue
+		newInfos[path] = goJavaManifestClass{
+			Source: changedSource, SHA256: digestBytes(newByPath[path].datos), API: info.API,
+			Constants: info.Fields, Refs: sortedUnique(info.Refs),
 		}
-		data, readErr := os.ReadFile(filepath.Join(classDir, filepath.FromSlash(path)))
-		if readErr != nil || digestBytes(data) != prior.SHA256 {
-			return fallback("unchanged output changed during selective validation")
+		if prior.SHA256 != newInfos[path].SHA256 {
+			changedOutputs = append(changedOutputs, newByPath[path])
 		}
-		merged = append(merged, claseEmitida{interno: path[:len(path)-len(".class")], datos: data, fuente: prior.Source})
 	}
-	sort.Slice(merged, func(i, j int) bool { return merged[i].interno < merged[j].interno })
-	return goJavaSelectiveResult{Classes: merged, Selective: true, EmittedClasses: len(selected)}, nil
+	next := &goJavaManifest{
+		Version: manifest.Version, Schema: manifest.Schema, Emitter: manifest.Emitter, Classpath: manifest.Classpath,
+		Sources: make(map[string]string, len(manifest.Sources)), Classes: make(map[string]goJavaManifestClass, len(manifest.Classes)),
+	}
+	for source, hash := range manifest.Sources {
+		next.Sources[source] = hash
+	}
+	for path, class := range manifest.Classes {
+		next.Classes[path] = class
+	}
+	next.Sources[changedSource] = digestBytes([]byte(changed.contenido))
+	for _, path := range newPaths {
+		next.Classes[path] = newInfos[path]
+	}
+	next.Dependencies, next.ExternalRefs = deriveGoJavaDependencies(next.Sources, next.Classes)
+	if !validInMemoryManifestGraph(next) {
+		return fallback("updated manifest graph failed validation")
+	}
+	sort.Slice(changedOutputs, func(i, j int) bool { return changedOutputs[i].interno < changedOutputs[j].interno })
+	return goJavaSelectiveResult{Classes: changedOutputs, Selective: true, EmittedClasses: len(selected),
+		TotalClasses: len(manifest.Classes), Manifest: next}, nil
 }
 
 func goJavaSelectiveASTEligible(file *archivoJava) bool {

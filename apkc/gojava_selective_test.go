@@ -57,32 +57,43 @@ func TestGoJavaSelectiveBodyEditEmitsOneUnitAndMatchesCleanBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.Selective || result.EmittedClasses != 1 || len(result.Classes) != 2 {
-		t.Fatalf("simple body edit did not use selected emission: selective=%t emitted=%d merged=%d fallback=%q",
-			result.Selective, result.EmittedClasses, len(result.Classes), result.FallbackReason)
+	if !result.Selective || result.EmittedClasses != 1 || len(result.Classes) != 1 || result.TotalClasses != 2 || result.Manifest == nil {
+		t.Fatalf("simple body edit did not use selected emission: selective=%t emitted=%d writes=%d total=%d fallback=%q",
+			result.Selective, result.EmittedClasses, len(result.Classes), result.TotalClasses, result.FallbackReason)
 	}
 	clean, err := compilarProyectoJavaConClasspath(changed, routes)
 	if err != nil {
 		t.Fatalf("clean full compile: %v", err)
 	}
-	partialBytes, cleanBytes := classBytesByPath(result.Classes), classBytesByPath(clean)
-	if len(partialBytes) != len(cleanBytes) {
-		t.Fatalf("merged output roster differs: selective=%d clean=%d", len(partialBytes), len(cleanBytes))
-	}
-	for path, want := range cleanBytes {
-		got, ok := partialBytes[path]
-		if !ok || string(got) != string(want) {
-			t.Fatalf("selective class differs from clean full output: %s", path)
-		}
-	}
-	partialDir, cleanDir := filepath.Join(t.TempDir(), "partial"), filepath.Join(t.TempDir(), "clean")
-	if err := escribirClases(partialDir, result.Classes); err != nil {
+	if err := escribirClasesSelectivasAtomico(classDir, result.Classes); err != nil {
 		t.Fatal(err)
 	}
+	if err := writeGoJavaManifest(manifestPath, result.Manifest); err != nil {
+		t.Fatal(err)
+	}
+	cleanBytes := classBytesByPath(clean)
+	partialFiles, err := filepath.Glob(filepath.Join(classDir, "p", "*.class"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(partialFiles) != len(cleanBytes) {
+		t.Fatalf("selective transaction output roster differs: selective=%d clean=%d", len(partialFiles), len(cleanBytes))
+	}
+	for path, want := range cleanBytes {
+		got, readErr := os.ReadFile(filepath.Join(classDir, filepath.FromSlash(path)))
+		if readErr != nil || string(got) != string(want) {
+			t.Fatalf("selective class differs from clean full output: %s err=%v", path, readErr)
+		}
+	}
+	updated, err := readGoJavaManifest(manifestPath)
+	if err != nil || len(updated.Classes) != 2 || updated.Sources[changed[0].nombre] != digestBytes([]byte(changed[0].contenido)) {
+		t.Fatalf("selective manifest was not persisted from validated state: manifest=%+v err=%v", updated, err)
+	}
+	partialDir, cleanDir := classDir, filepath.Join(t.TempDir(), "clean")
 	if err := escribirClases(cleanDir, clean); err != nil {
 		t.Fatal(err)
 	}
-	partialClasses, err := leeClases([]string{partialDir})
+	partialDexClasses, err := leeClases([]string{partialDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +101,7 @@ func TestGoJavaSelectiveBodyEditEmitsOneUnitAndMatchesCleanBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	partialDex, err := dexDeClases(partialClasses)
+	partialDex, err := dexDeClases(partialDexClasses)
 	if err != nil {
 		t.Fatal(err)
 	}
