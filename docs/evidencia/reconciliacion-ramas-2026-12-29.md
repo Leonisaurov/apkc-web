@@ -1,9 +1,10 @@
 # Reconciliación de ramas APKC Web, Studio y Emulator
 
-Fecha: 2026-12-29. Candidato local Web: `integration/reconciled-apkc-2026-12-29`, creado desde
-`perf/go-incremental-source-proof` (`374e8de296233f3d2451e8895a41c1de61603501`). Este apunte
-mantiene intactas las ramas activas y los pins existentes; no afirma que el conjunto de tres
-repositorios ya esté integrado ni certificado como una sola composición.
+Fecha: 2026-12-29. Candidato Web: `integration/reconciled-apkc-2026-12-29`, base de código
+`374e8de296233f3d2451e8895a41c1de61603501`; Studio:
+`integration/apkc-reconciled-2026-12-29`; Emulator fijado por Studio:
+`42c99bfec9185483e413f22536c8c2c634b8a0a0`. El candidato conserva intactas las ramas activas y
+los pins en sus ramas originales. El árbol recursivo nuevo se probó como un candidato aislado.
 
 ## Refs vivos y relaciones verificadas
 
@@ -21,42 +22,52 @@ y gitlinks de los SHA exactos en clones de inventario temporales.
 | Web | `work/dots/final-20261224-compiler-sdk-wip` | `2cb67862aff4d4d1d37d18122dcd282c49d62f6f` | WIP divergente; se conserva separado. |
 | Studio | `main` | `16fc3031c376faacc3e8be26d897d4c8c8c20afa` | Base histórica. |
 | Studio | `test/i4-opfs-dexcache` | `300d2e60c72d9378474152b914ada526b4836a5b` | 135 commits sobre `main`; CI `test` run `52248761065` terminó correctamente. Gitlink declarado de Emulator: `b3456a93d93017c60fc581d5456fe18ab90e57a6`. |
+| Studio | `integration/apkc-reconciled-2026-12-29` | `26e26c4563a459e6b4e2d63700cfff5c027845e9` | Un commit hijo de `300d2e60`; su único delta es el gitlink de Emulator a `42c99bf`. |
 | Studio | `work/dots/final-20261224-studio-source` | `9a6bc513566670e226fe5729c23e89626d031685` | WIP divergente de `test/i4` (367 commits en su lado tras la base común); checks propios pasaron, pero no es equivalente ni descendiente del tip de I4. Gitlink Emulator: `2bb7f77d4a8157b11eebac29b93077af1dbbf3f6`. |
 | Studio | `work/dots/final-20261224-studio-sdk-completion` | `e9ec6c3168a5990458fd19c88dba76d163e04acf` | WIP separado y divergente; no se incorpora sin una conciliación de cientos de archivos y gates. |
 | Emulator | `integracion-apkc-emulador` | `6d7b6269b1b624a46d89f383ce590436468b9619` | Base integrada usada por el override de la cualificación Web I4. CI de integración `49918882543` pasó. |
-| Emulator | `work/dalvik-string-split-java` | `42c99bfec9185483e413f22536c8c2c634b8a0a0` | Descendiente de la base integrada por tres commits; gate focal de `String.split` run `52224430408` pasó. Cambio acotado, todavía no elegido para este candidato Studio/Web. |
-| Emulator | `work/compose-navigation-backstack` | `c236b306b8b652d5fa03abe16895d98103488e5d` | WIP de Compose descendiente de la integración por tres commits; sin corrida push exacta observada. |
-| Emulator | `work/compose-navigation-gate` | `d856a5c55d32cb0bebe81cd6a3f6b907104649d9` | Gate relacionado, no continuación de backstack; sin corrida push exacta observada. |
+| Emulator | `work/dalvik-string-split-java` | `42c99bfec9185483e413f22536c8c2c634b8a0a0` | Descendiente de la base integrada por tres commits; gate focal D8/String.split run `52224430408` pasó. Este SHA queda fijado en el candidato Studio. |
+| Emulator | `work/compose-navigation-gate` | `d856a5c55d32cb0bebe81cd6a3f6b907104649d9` | Ancestro directo de `work/compose-navigation-backstack`; no hay corrida push exacta observada. |
+| Emulator | `work/compose-navigation-backstack` | `c236b306b8b652d5fa03abe16895d98103488e5d` | Un commit descendiente de `d856a5c`; WIP de Compose fuera del candidato y sin corrida push exacta observada. |
 
 ## Decisión del candidato
 
-El candidato Web usa el tip `374e8de` tal cual. No necesita un merge de `a55dbaa`: la comprobación de
-ancestría muestra que `a55dbaa` es ancestro y que `374e8de` añade cinco commits. Tampoco hace falta
-volver a cherry-pickear SDK/API 34: `d13e087` ya es ancestro. Esto evita duplicar cambios y conserva
-la evidencia histórica.
+El branch Web candidato conserva el tip de código `374e8de`, ancestro directo de I4 `a55dbaa` y de
+la verificación API 34 `d13e087`; no se repiten esos cambios. Se creó un solo commit Studio hijo de
+`300d2e60` que cambia su gitlink anidado a `42c99bf`, descendiente ya cualificado de la integración
+`6d7b6269`. El root Web apunta a ese Studio candidato. Así, el reemplazo tiene una razón concreta:
+el checkout recursivo previo con Emulator `b3456a9` falla al compilar tests porque faltan
+`Readlink`, `InvokeJNIClassLoaderMethod` y `ReadJNIAsset`; el nuevo pin contiene esas tres APIs y
+la prueba DEX de String.split.
 
-El gitlink `studio` del árbol Web candidato es `300d2e60`. No se cambia. La prueba de Chromium/OPFS
-I4 documentada en `docs/evidencia/i4-opfs-browser-2026-12-28.md` materializó explícitamente los
-51 `preview*.go` del Emulator integrado `6d7b6269`, mientras que el Studio fijado en `300d2e60`
-declara `b3456a9`. Por tanto, esa prueba valida el override indicado, no el árbol recursivo de
-gitlinks tal cual. No hay prueba observada que permita reemplazar el pin de Studio, combinar el
-Studio WIP `9a6bc513` o poner `42c99bf` debajo de Studio como si ya estuvieran cualificados.
-
-No se integran cambios de Emulator en esta rama Web: hacerlo exigiría cambiar un pin de Studio y
-volver a calificar la composición recursiva. Se conservan `42c99bf` y `c236b306` como trabajo
-independiente. Los dos WIP de Studio quedan fuera por divergencia amplia; no se han demostrado
-patch-equivalent.
+No se incorpora el Studio WIP `9a6bc513` ni ninguno de sus 439 archivos cambiados frente al branch
+I4; tampoco el SDK-completion WIP divergente. `42c99bf` sí conserva los cambios de `6d7b6269` y
+añade solo el caso de `String.split` más su fixture/gate. El WIP Compose `c236b306` sí desciende de
+su gate `d856a5c`, pero queda fuera hasta ejecutar ese gate sobre una composición candidata.
 
 ## Evidencia de alcance
 
 - En este checkout del candidato, los tests dirigidos de manifiesto/emisión selectiva y caché DEX
   pasaron con Go 1.24.0 y el stub SDK 34 de SHA `5718408e5f2908831ef2d19acb5eb82aa28d7e32dea4456f655fd7ee187f8841`.
+- **Reproducción del bloqueo anterior:** el checkout recursivo Web `7e2a95a` → Studio `300d2e60` →
+  Emulator `b3456a9` materializó 50 archivos y `go test -run '^$'` falló en N5/N8/N9 por los tres
+  métodos ausentes. Con el candidato Web → Studio `26e26c4` → Emulator `42c99bf`, el materializador
+  Web fijado a 52 archivos pasó, y los tests Go dirigidos compilaron y pasaron; ya no se usa un
+  override externo de Emulator.
+- **String.split DEX:** se descargó build-tools 34 oficial y se comprobó su SHA-256 contra el valor
+  fijado en el workflow del Emulator. El fixture D8 usó el stub API 34 mínimo generado localmente,
+  no un `android.jar` externo; SHA DEX `9f6b163285dd5e9f5a57e332cadc387f655e27e4a63231e6673d0f1a1070aa49`. Los cuatro
+  casos sintéticos y los cuatro ejecutados desde DEX pasaron en la raíz Web con el Emulator 42.
+- **API 34:** `tools/androidjar test ./...` pasó. Las 16 fuentes/atribuciones AOSP fijadas pasaron
+  su SHA-256. El generador volvió a producir 5.124 clases (full) y 1.042 (min), con JAR hashes
+  idénticos a los registros verificados: full `747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674`,
+  min `5718408e5f2908831ef2d19acb5eb82aa28d7e32dea4456f655fd7ee187f8841`.
 - Se volvió a ejecutar el gate focal `node tools/prueba-java-selective-opfs.mjs` en Chromium/OPFS,
-  `APKC_I4_CLASSES=100`, WASM SHA `c4762b42cc8f2480e6d329d7780dc6b5d83bf69fc8ac1f79700177784e92512b`. Las tres ediciones
-  emitieron 1/104 clases y conservaron hashes de clases/APK iguales al build limpio. Pared edit/limpio
-  (ms): 6009.8/4202.9, 5368.6/4013.5, 5675.4/2941.5; mediana 5675.4/4013.5. El control de caché
-  corrupta cayó al fallback y coincidió con el build limpio. Esta ejecución confirma corrección, no
-  una mejora de latencia.
+  `APKC_I4_CLASSES=100`, WASM recién compilado desde el candidato recursivo, SHA
+  `0f8d41c119d2640099181e78cc7aa2f68a3930e81ec003158c298e9c6df2c90d`. Las tres ediciones emitieron
+  1/104 clases y conservaron hashes de clases/APK iguales al build limpio. Pared edit/limpio (ms):
+  8183.7/4159.4, 6045.8/4175.4, 6431.9/4203.3; mediana 6431.9/4175.4. La caché corrupta cayó al
+  fallback y coincidió al byte. Se confirma corrección, no mejora de latencia.
 - Web I4/OPFS: la evidencia existente registra equivalencia entrada por entrada con build limpio,
   491/493 `code_item` reutilizados y fallback tras corromper caché; también registra que las
   medianas web incremental y end-to-end fueron peores. I4 no satisface el objetivo de latencia.
@@ -65,14 +76,15 @@ patch-equivalent.
   desactivado por defecto y la corrida no mostró mejora de tiempo web.
 - SDK/API 34: el historial conserva la verificación del generador/fuente y la corrección graph6;
   no se presenta ese artefacto como un SDK runtime descargado o publicado.
-- Ninguna de estas observaciones equivale a ejecutar el suite general actual del candidato o a
-  certificar los gitlinks recursivos Web → Studio → Emulator sin override.
+- El suite general de 257 checks no se volvió a ejecutar; la cualificación del candidato cubre los
+  gates focales anteriores sobre el checkout recursivo exacto, no todos los subsistemas de Studio.
 
 ## Promoción futura
 
-Este branch Web es un punto de revisión reversible. Antes de promover una composición de los tres
-repositorios, el orden seguro es: (1) decidir si se mantiene el pin Emulator `b3456a9` de Studio
-`300d2e60` o se crea un commit Studio nuevo que fije `6d7b6269`; (2) materializar y probar ese
-árbol recursivo exacto en el gate de Chromium/OPFS y los gates focales correspondientes; (3) solo
-entonces actualizar un gitlink en un candidato separado. No promover el WIP Studio `9a6bc513` ni
-los cambios Compose sin sus propias pruebas exactas.
+Los dos branches de candidato están listos para revisión; no se creó PR ni se movieron refs
+activos/default. Tras promoción aprobada por el owner, podrían retirarse por ancestría/equivalencia
+los Web `test/i4-chromium-opfs` y los arreglos SDK/API 34 ya contenidos, Studio
+`test/i4-opfs-dexcache` (padre directo del candidato) y Emulator `integracion-apkc-emulador` y
+`work/dalvik-string-split-java` (el último es el SHA exacto fijado). No borrar ahora. El Studio WIP
+`9a6bc513`, el SDK-completion WIP, `work/compose-navigation-gate` y `work/compose-navigation-backstack`
+quedan fuera y requieren gates propios antes de cualquier promoción.
