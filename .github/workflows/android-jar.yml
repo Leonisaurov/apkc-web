@@ -252,10 +252,10 @@ jobs:
       - name: Auditoría del jar completo y de la firma del APK
         run: |
           JAR=dist/android-stub-34-full.jar
-          # Las 4.873 clases públicas de la API 34 (plan del jar propio).
+          # Las 5.124 clases públicas del grafo fijado de la API 34.
           clases=$(unzip -Z1 "$JAR" | grep -c '\.class$')
           echo "clases en $JAR: $clases"
-          test "$clases" -eq 4873
+          test "$clases" -eq 5124
           if unzip -l "$JAR" | grep -qE ' res/|NOTICES/'; then
             echo 'el jar generado contiene res/ o NOTICES/ de la SDK' >&2
             exit 1

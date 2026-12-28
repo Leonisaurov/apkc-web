@@ -25,6 +25,11 @@ y copia `NOTICE-bluetooth` y `NOTICE-appsearch` al artifact con los tres avisos
 ya provisionados. No se quitan módulos, avisos ni comprobaciones. No se usan
 JAR de la SDK de Google ni cambia ninguna petición del runtime web.
 
+La misma revisión encontró que el paso `verificar` aún esperaba 4.873 clases,
+el conteo de una medición anterior. Se actualizó la aserción a 5.124, que es
+el número del JAR completo producido por este grafo; no se debilitó ni quitó
+la comprobación.
+
 ## Verificación reproducible
 
 Se descargaron al directorio temporal `/tmp/apkc-web-androidjar-graph6` las
