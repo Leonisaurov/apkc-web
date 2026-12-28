@@ -18,19 +18,21 @@ import (
 )
 
 const (
-	goJavaManifestVersion = 1
-	goJavaManifestSchema  = "apkc-go-java-output/v1"
+	goJavaManifestVersion = 2
+	goJavaManifestSchema  = "apkc-go-java-output/v2"
 	goJavaEmitterSchema   = "apkc-java-emitter/v1"
 	goJavaManifestPath    = "build/java-incremental-manifest.json"
 )
 
 type goJavaManifest struct {
-	Version   int                            `json:"version"`
-	Schema    string                         `json:"schema"`
-	Emitter   string                         `json:"emitter"`
-	Classpath string                         `json:"classpath"`
-	Sources   map[string]string              `json:"sources"`
-	Classes   map[string]goJavaManifestClass `json:"classes"`
+	Version      int                            `json:"version"`
+	Schema       string                         `json:"schema"`
+	Emitter      string                         `json:"emitter"`
+	Classpath    string                         `json:"classpath"`
+	Sources      map[string]string              `json:"sources"`
+	Classes      map[string]goJavaManifestClass `json:"classes"`
+	Dependencies map[string][]string            `json:"dependencies"`
+	ExternalRefs map[string][]string            `json:"externalRefs"`
 }
 
 type goJavaManifestClass struct {
@@ -113,6 +115,7 @@ func buildGoJavaManifest(fuentes []fuenteJava, classpath, classDir string, emitt
 	if len(m.Sources) == 0 {
 		return nil, fmt.Errorf("manifest: no source inputs")
 	}
+	m.Dependencies, m.ExternalRefs = deriveGoJavaDependencies(m.Sources, m.Classes)
 	if err := verifyManifestOutputSet(classDir, m.Classes); err != nil {
 		return nil, err
 	}
@@ -198,8 +201,8 @@ func readGoJavaManifest(path string) (*goJavaManifest, error) {
 	if m.Version != goJavaManifestVersion || m.Schema != goJavaManifestSchema || m.Emitter != goJavaEmitterSchema {
 		return nil, fmt.Errorf("unsupported Go Java manifest schema/version")
 	}
-	if m.Sources == nil || m.Classes == nil {
-		return nil, fmt.Errorf("manifest is missing source or class ownership")
+	if m.Sources == nil || m.Classes == nil || m.Dependencies == nil || m.ExternalRefs == nil {
+		return nil, fmt.Errorf("manifest is missing source, ownership, or dependency proof")
 	}
 	for source, hash := range m.Sources {
 		if source == "" || !validManifestHash(hash) {
@@ -214,7 +217,58 @@ func readGoJavaManifest(path string) (*goJavaManifest, error) {
 			return nil, fmt.Errorf("manifest class %s has incomplete proof data", name)
 		}
 	}
+	if len(m.Dependencies) != len(m.Sources) || len(m.ExternalRefs) != len(m.Sources) {
+		return nil, fmt.Errorf("manifest dependency graph does not match source roster")
+	}
+	for source := range m.Sources {
+		if _, ok := m.Dependencies[source]; !ok {
+			return nil, fmt.Errorf("manifest has no dependency node for %s", source)
+		}
+		if _, ok := m.ExternalRefs[source]; !ok {
+			return nil, fmt.Errorf("manifest has no external-reference node for %s", source)
+		}
+		for _, dependency := range m.Dependencies[source] {
+			if dependency == source || m.Sources[dependency] == "" {
+				return nil, fmt.Errorf("manifest has invalid dependency %s -> %s", source, dependency)
+			}
+		}
+	}
+	expectedDependencies, expectedExternal := deriveGoJavaDependencies(m.Sources, m.Classes)
+	if !equalManifestStringMap(m.Dependencies, expectedDependencies) ||
+		!equalManifestStringMap(m.ExternalRefs, expectedExternal) {
+		return nil, fmt.Errorf("manifest dependency graph does not match emitted class references")
+	}
 	return &m, nil
+}
+
+func deriveGoJavaDependencies(sources map[string]string, classes map[string]goJavaManifestClass) (map[string][]string, map[string][]string) {
+	dependencies := make(map[string][]string, len(sources))
+	external := make(map[string][]string, len(sources))
+	owners := make(map[string]string, len(classes))
+	for source := range sources {
+		dependencies[source] = nil
+		external[source] = nil
+	}
+	for path, class := range classes {
+		internal := strings.TrimSuffix(path, ".class")
+		owners[strings.ReplaceAll(internal, "/", ".")] = class.Source
+	}
+	for _, class := range classes {
+		for _, ref := range class.Refs {
+			if owner, local := owners[ref]; local {
+				if owner != class.Source {
+					dependencies[class.Source] = append(dependencies[class.Source], owner)
+				}
+			} else {
+				external[class.Source] = append(external[class.Source], ref)
+			}
+		}
+	}
+	for source := range sources {
+		dependencies[source] = sortedUnique(dependencies[source])
+		external[source] = sortedUnique(external[source])
+	}
+	return dependencies, external
 }
 
 func validManifestHash(hash string) bool {
@@ -329,6 +383,97 @@ func compareGoJavaManifests(old, next *goJavaManifest) goJavaManifestDiff {
 	return d
 }
 
+// invalidatedGoJavaSources computes the reverse transitive dependency closure over the union of
+// both full-build graphs. It deliberately reports a full compile if identities or rosters differ;
+// this graph is evidence for a future selective path, not permission to skip validation/emission.
+func invalidatedGoJavaSources(old, next *goJavaManifest, changed []string) ([]string, bool) {
+	if old == nil || next == nil || old.Version != next.Version || old.Schema != next.Schema ||
+		old.Emitter != next.Emitter || old.Classpath != next.Classpath ||
+		!equalManifestSourceRoster(old.Sources, next.Sources) {
+		return nil, true
+	}
+	if !validInMemoryManifestGraph(old) || !validInMemoryManifestGraph(next) {
+		return nil, true
+	}
+	expectedChanged := []string{}
+	for source, oldHash := range old.Sources {
+		if next.Sources[source] != oldHash {
+			expectedChanged = append(expectedChanged, source)
+		}
+	}
+	sort.Strings(expectedChanged)
+	actualChanged := append([]string(nil), changed...)
+	sort.Strings(actualChanged)
+	if !equalManifestStrings(expectedChanged, actualChanged) {
+		return nil, true
+	}
+	reverse := make(map[string]map[string]bool, len(old.Sources))
+	for _, manifest := range []*goJavaManifest{old, next} {
+		for dependent, providers := range manifest.Dependencies {
+			if manifest.Sources[dependent] == "" {
+				return nil, true
+			}
+			for _, provider := range providers {
+				if manifest.Sources[provider] == "" {
+					return nil, true
+				}
+				if reverse[provider] == nil {
+					reverse[provider] = map[string]bool{}
+				}
+				reverse[provider][dependent] = true
+			}
+		}
+	}
+	seen := make(map[string]bool, len(changed))
+	queue := append([]string(nil), changed...)
+	for _, source := range queue {
+		if old.Sources[source] == "" {
+			return nil, true
+		}
+		seen[source] = true
+	}
+	for i := 0; i < len(queue); i++ {
+		for dependent := range reverse[queue[i]] {
+			if !seen[dependent] {
+				seen[dependent] = true
+				queue = append(queue, dependent)
+			}
+		}
+	}
+	sort.Strings(queue)
+	return queue, false
+}
+
+func validInMemoryManifestGraph(manifest *goJavaManifest) bool {
+	if manifest.Sources == nil || manifest.Classes == nil || manifest.Dependencies == nil || manifest.ExternalRefs == nil ||
+		len(manifest.Dependencies) != len(manifest.Sources) || len(manifest.ExternalRefs) != len(manifest.Sources) {
+		return false
+	}
+	for source := range manifest.Sources {
+		if _, ok := manifest.Dependencies[source]; !ok {
+			return false
+		}
+		if _, ok := manifest.ExternalRefs[source]; !ok {
+			return false
+		}
+	}
+	wantDependencies, wantExternal := deriveGoJavaDependencies(manifest.Sources, manifest.Classes)
+	return equalManifestStringMap(manifest.Dependencies, wantDependencies) &&
+		equalManifestStringMap(manifest.ExternalRefs, wantExternal)
+}
+
+func equalManifestSourceRoster(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for source := range a {
+		if _, ok := b[source]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func equalManifestStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -347,6 +492,18 @@ func equalStringMap(a, b map[string]string) bool {
 	}
 	for k, v := range a {
 		if b[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+func equalManifestStringMap(a, b map[string][]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for key, values := range a {
+		if !equalManifestStrings(values, b[key]) {
 			return false
 		}
 	}

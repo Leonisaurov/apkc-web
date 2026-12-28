@@ -164,6 +164,52 @@ class SideTop { int side() { return 3; } }
 	}
 }
 
+func TestGoJavaManifestDependencyGraphInvalidatesTransitiveUsers(t *testing.T) {
+	base := []fuenteJava{
+		{nombre: "src/p/A.java", contenido: `package p; public class A { public int value() { return 1; } }`},
+		{nombre: "src/p/B.java", contenido: `package p; public class B { public int call(A a) { return a.value(); } }`},
+		{nombre: "src/p/C.java", contenido: `package p; public class C { public int call(B b, A a) { return b.call(a); } }`},
+	}
+	old := compileManifestFixture(t, t.TempDir(), base, "cp1")
+	if got := old.Dependencies["src/p/B.java"]; !equalManifestStrings(got, []string{"src/p/A.java"}) {
+		t.Fatalf("B dependency edges = %v, want A", got)
+	}
+	if got := old.Dependencies["src/p/C.java"]; !equalManifestStrings(got, []string{"src/p/B.java"}) {
+		t.Fatalf("C dependency edges = %v, want B", got)
+	}
+	corrupt := *old
+	corrupt.Dependencies = make(map[string][]string, len(old.Dependencies))
+	for source, providers := range old.Dependencies {
+		corrupt.Dependencies[source] = append([]string(nil), providers...)
+	}
+	corrupt.Dependencies["src/p/B.java"] = nil
+	corruptPath := filepath.Join(t.TempDir(), "manifest.json")
+	if err := writeGoJavaManifest(corruptPath, &corrupt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readGoJavaManifest(corruptPath); err == nil {
+		t.Fatal("dependency graph inconsistent with emitted class references was accepted")
+	}
+	changed := append([]fuenteJava(nil), base...)
+	changed[0].contenido = `package p; public class A { public int value() { return 2; } }`
+	next := compileManifestFixture(t, t.TempDir(), changed, "cp1")
+	if affected, full := invalidatedGoJavaSources(old, next, []string{"src/p/A.java"}); full ||
+		!equalManifestStrings(affected, []string{"src/p/A.java", "src/p/B.java", "src/p/C.java"}) {
+		t.Fatalf("A edit must invalidate its transitive dependents: affected=%v full=%t", affected, full)
+	}
+	if _, full := invalidatedGoJavaSources(old, next, []string{"src/p/Missing.java"}); !full {
+		t.Fatal("unknown changed source must require a full compile")
+	}
+	if _, full := invalidatedGoJavaSources(old, next, []string{"src/p/B.java"}); !full {
+		t.Fatal("changed-source list that disagrees with source hashes must require a full compile")
+	}
+	added := append(append([]fuenteJava(nil), changed...), fuenteJava{nombre: "src/p/D.java", contenido: `package p; class D {}`})
+	withAddedSource := compileManifestFixture(t, t.TempDir(), added, "cp1")
+	if _, full := invalidatedGoJavaSources(old, withAddedSource, []string{"src/p/A.java"}); !full {
+		t.Fatal("source roster change must require a full compile")
+	}
+}
+
 func TestGoJavaManifestFailsClosedOnStateOrOutputChanges(t *testing.T) {
 	sources := fixtureSources(
 		`package p; public class A { public int value() { return 1; } }
@@ -259,8 +305,8 @@ func TestGoJavaManifestRejectsAmbiguousOrMissingEmitterOwnership(t *testing.T) {
 func TestGoJavaManifestRejectsUnknownFieldsAndTrailingJSON(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "manifest.json")
 	for _, contents := range []string{
-		`{"version":1,"schema":"apkc-go-java-output/v1","emitter":"apkc-java-emitter/v1","classpath":"x","sources":{},"classes":{},"unexpected":true}`,
-		`{"version":1,"schema":"apkc-go-java-output/v1","emitter":"apkc-java-emitter/v1","classpath":"x","sources":{},"classes":{}} {}`,
+		`{"version":2,"schema":"apkc-go-java-output/v2","emitter":"apkc-java-emitter/v1","classpath":"x","sources":{},"classes":{},"dependencies":{},"externalRefs":{},"unexpected":true}`,
+		`{"version":2,"schema":"apkc-go-java-output/v2","emitter":"apkc-java-emitter/v1","classpath":"x","sources":{},"classes":{},"dependencies":{},"externalRefs":{}} {}`,
 	} {
 		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
 			t.Fatal(err)

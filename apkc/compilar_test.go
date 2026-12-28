@@ -231,6 +231,7 @@ func TestPorteroDelCompilerNombraLoQueNoMide(t *testing.T) {
 // herramienta: las dos etapas, una detras de otra, sobre un proyecto en disco. El oraculo vuelve a ser
 // el dex de las seis clases que javac dejo para estos mismos fuentes.
 func TestEtapasDeBuildEnGo(t *testing.T) {
+	t.Setenv("APKC_EXPERIMENTAL_JAVA_MANIFEST", "1")
 	androidJar = jarDelSDK(t)
 	raiz := t.TempDir()
 	pon(t, raiz, "src/com/hola/apkcstudio/MainActivity.java", fuenteMainActivityStudio)
@@ -274,6 +275,21 @@ func TestEtapasDeBuildEnGo(t *testing.T) {
 		if dato[i] != esperado[i] {
 			t.Fatalf("dex distinto en el byte %d: %#02x frente a %#02x", i, dato[i], esperado[i])
 		}
+	}
+}
+
+func TestGoJavaManifestRecordingIsOptIn(t *testing.T) {
+	t.Setenv("APKC_EXPERIMENTAL_JAVA_MANIFEST", "")
+	androidJar = jarDelSDK(t)
+	raiz := t.TempDir()
+	pon(t, raiz, "src/com/hola/apkcstudio/MainActivity.java", fuenteMainActivityStudio)
+	pon(t, raiz, "src/com/hola/apkcstudio/R.java", fuenteRStudio)
+	t.Chdir(raiz)
+	if _, ran := compilarFuentesEnGo(false); !ran {
+		t.Fatal("la etapa de compilacion no corrio")
+	}
+	if _, err := os.Stat(goJavaManifestPath); !os.IsNotExist(err) {
+		t.Fatalf("el build normal debe omitir el manifiesto experimental, stat error = %v", err)
 	}
 }
 

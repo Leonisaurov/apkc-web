@@ -205,18 +205,19 @@ func compilarFuentesEnGo(incremental bool) ([]string, bool) {
 		DataTable.ClassRoster = classRosterSHA()
 		DataTable.AndroidJar = huellaClasspath
 	}
-	// The manifest is emitted only after the complete project compile and all class writes succeeded.
-	// Any missing owner, stale extra class, classpath issue or failed atomic write leaves the normal
-	// full-compile path as the only usable path; manifest data never controls today's behavior.
-	manifest, manifestErr := buildGoJavaManifest(fuentes, huellaClasspath,
-		filepath.Join("build", "classes"), clases)
-	if manifestErr == nil {
-		manifestErr = writeGoJavaManifest(goJavaManifestPath, manifest)
-	}
-	if manifestErr != nil {
-		LogW("build", "Go Java manifest not trusted; future builds will use full compile:", manifestErr.Error())
-	} else {
-		LogD("build", "saved Go Java output manifest:", manifestSummary(manifest))
+	// The proof walk reparses every output class; keep it opt-in until the experimental
+	// dependency workflow has browser measurements. It never controls today's full compile.
+	if os.Getenv("APKC_EXPERIMENTAL_JAVA_MANIFEST") == "1" {
+		manifest, manifestErr := buildGoJavaManifest(fuentes, huellaClasspath,
+			filepath.Join("build", "classes"), clases)
+		if manifestErr == nil {
+			manifestErr = writeGoJavaManifest(goJavaManifestPath, manifest)
+		}
+		if manifestErr != nil {
+			LogW("build", "Go Java manifest not trusted; future builds will use full compile:", manifestErr.Error())
+		} else {
+			LogD("build", "saved Go Java output manifest:", manifestSummary(manifest))
+		}
 	}
 	LogI("build", len(nombres), "fuentes de Java en Go ->", len(clases), "clases")
 	return nombres, true
