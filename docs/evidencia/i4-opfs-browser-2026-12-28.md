@@ -68,7 +68,8 @@ node studio/prueba-pestana.js
   APK fixture local: `368139952fd3b386b8b28e02422e73148132e0b4a2687e02801ac619f39ab3f8`.
 
 El runner completo con la instrumentación nueva terminó **256 comprobaciones bien y 16 mal** en la
-corrida capturada. Las dos aserciones I4 anteriores pasaron. El resto incluye expectativas de jar,
+corrida capturada (603 peticiones observadas, todas al origen local; cero WebSocket externos). Las
+dos aserciones I4 anteriores pasaron. El resto incluye expectativas de jar,
 estado del emulador, locale y una cuenta rígida de órdenes que ya no contempla las compilaciones
 adicionales I4; esa última aserción se relajó después a mínimos, sin repetir el gate. Las pruebas
 I4 sí corresponden al mismo código de lógica de build y pasaron en esa corrida.
