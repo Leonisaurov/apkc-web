@@ -26,7 +26,7 @@ y gitlinks de los SHA exactos en clones de inventario temporales.
 | Studio | `work/dots/final-20261224-studio-source` | `9a6bc513566670e226fe5729c23e89626d031685` | WIP divergente de `test/i4` (367 commits en su lado tras la base común); checks propios pasaron, pero no es equivalente ni descendiente del tip de I4. Gitlink Emulator: `2bb7f77d4a8157b11eebac29b93077af1dbbf3f6`. |
 | Studio | `work/dots/final-20261224-studio-sdk-completion` | `e9ec6c3168a5990458fd19c88dba76d163e04acf` | WIP separado y divergente; no se incorpora sin una conciliación de cientos de archivos y gates. |
 | Emulator | `integracion-apkc-emulador` | `6d7b6269b1b624a46d89f383ce590436468b9619` | Base integrada usada por el override de la cualificación Web I4. CI de integración `49918882543` pasó. |
-| Emulator | `work/dalvik-string-split-java` | `42c99bfec9185483e413f22536c8c2c634b8a0a0` | Descendiente de la base integrada por tres commits; gate focal D8/String.split run `52224430408` pasó. Este SHA queda fijado en el candidato Studio. |
+| Emulator | `work/dalvik-string-split-java` | `42c99bfec9185483e413f22536c8c2c634b8a0a0` | Descendiente de la base integrada por cuatro commits; gate focal D8/String.split run `52224430408` pasó. Este SHA queda fijado en el candidato Studio. |
 | Emulator | `work/compose-navigation-gate` | `d856a5c55d32cb0bebe81cd6a3f6b907104649d9` | Ancestro directo de `work/compose-navigation-backstack`; no hay corrida push exacta observada. |
 | Emulator | `work/compose-navigation-backstack` | `c236b306b8b652d5fa03abe16895d98103488e5d` | Un commit descendiente de `d856a5c`; WIP de Compose fuera del candidato y sin corrida push exacta observada. |
 
