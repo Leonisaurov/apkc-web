@@ -279,12 +279,7 @@ func dexarClasesEnGo() {
 // main-dex en vez de empaquetar un dex que ese runtime no podría arrancar.
 func dexarClasesEnGoCon(jars []string, api int) {
 	defer timeIt("dex go")()
-	var clases []classFull
-	var err error
-	func() {
-		defer timeItDetail("dex class read")()
-		clases, err = leeClases([]string{filepath.Join("build", "classes")})
-	}()
+	clases, err := leeClases([]string{filepath.Join("build", "classes")})
 	if err != nil {
 		LogF("build", err.Error())
 	}
