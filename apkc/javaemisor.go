@@ -2540,9 +2540,10 @@ func (ctx *contextoJava) accesorPara(duenio, miembro, miembroDesc string, campo,
 
 // ----- la entrada: un fuente, sus clases -----
 type claseEmitida struct {
-	interno string
-	datos   []byte
-	fuente  string // owner unit that was registered by the project emitter
+	interno    string
+	datos      []byte
+	fuente     string // owner unit that was registered by the project emitter
+	sinteticos []string
 }
 
 // fuenteJava es un fichero del proyecto: su nombre, que va en el SourceFile, y su contenido.
@@ -2585,6 +2586,13 @@ func (e *errorDeFuente) Unwrap() error { return e.err }
 // después las dependencias, en el orden en que se le pasan. El proyecto se registra antes de resolver
 // nada, así que una clase del fuente gana a la del mismo nombre en una dependencia, como en javac.
 func compilarProyectoJavaConClasspath(fuentes []fuenteJava, rutas []string) ([]claseEmitida, error) {
+	return compilarProyectoJavaConClasspathSeleccionado(fuentes, rutas, nil)
+}
+
+// compilarProyectoJavaConClasspathSeleccionado registra y prepara todos los fuentes igual que
+// la ruta completa, pero emite solo las unidades nombradas. Es experimental: su llamador debe
+// probar previamente que las unidades omitidas no cambian su salida ni las obligaciones sintéticas.
+func compilarProyectoJavaConClasspathSeleccionado(fuentes []fuenteJava, rutas []string, seleccion map[string]bool) ([]claseEmitida, error) {
 	busc, err := abrirClasspath(rutas)
 	if err != nil {
 		return nil, err
@@ -2646,6 +2654,9 @@ func compilarProyectoJavaConClasspath(fuentes []fuenteJava, rutas []string) ([]c
 	}
 	var salida []claseEmitida
 	for i, p := range todos {
+		if seleccion != nil && !seleccion[p.fuente] {
+			continue
+		}
 		ctx.paquete = p.a.paquete
 		ctx.imports = p.a.imports
 		ctx.archivo = p.nomb
@@ -2701,7 +2712,11 @@ func (ctx *contextoJava) emmitirArbol(c *jclas) ([]claseEmitida, error) {
 		return nil, fmt.Errorf("linea %d: %w", c.linea, err)
 	}
 	interno := internoDe(c.paquete, c.nombre)
-	salida = append(salida, claseEmitida{interno: interno, datos: datos, fuente: ctx.fuente})
+	sinteticos := []string{}
+	for _, a := range ctx.accesores[interno] {
+		sinteticos = append(sinteticos, a.nombre+a.desc)
+	}
+	salida = append(salida, claseEmitida{interno: interno, datos: datos, fuente: ctx.fuente, sinteticos: sinteticos})
 	// la marcador la escribe la clase exterior, despues de que sus metodos hayan pedido el
 	// constructor sintetico; el orden final lo fija el sort de compilarProyectoJava
 	for _, hija := range c.interior {
@@ -2710,7 +2725,8 @@ func (ctx *contextoJava) emmitirArbol(c *jclas) ([]claseEmitida, error) {
 			if err != nil {
 				return nil, err
 			}
-			salida = append(salida, claseEmitida{interno: marcador, datos: datosM, fuente: ctx.fuente})
+			salida = append(salida, claseEmitida{interno: marcador, datos: datosM, fuente: ctx.fuente,
+				sinteticos: []string{"constructor-marker:" + marcador}})
 			break
 		}
 	}

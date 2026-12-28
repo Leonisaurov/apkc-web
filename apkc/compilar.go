@@ -187,11 +187,29 @@ func compilarFuentesEnGo(incremental bool) ([]string, bool) {
 	if len(fuentes) == 0 {
 		return nil, false
 	}
-	clases, err := compilarProyectoJavaConClasspath(fuentes, rutasDelClasspath(entradas))
-	if err != nil {
-		LogF("build", err.Error())
+	classDir := filepath.Join("build", "classes")
+	rutasClasspath := rutasDelClasspath(entradas)
+	var clases []claseEmitida
+	selective := false
+	if os.Getenv("APKC_EXPERIMENTAL_JAVA_SELECTIVE") == "1" {
+		result, selectErr := compilarGoJavaSelectivamenteExperimental(fuentes, rutasClasspath, huellaClasspath,
+			classDir, goJavaManifestPath)
+		if selectErr != nil {
+			LogF("build", selectErr.Error())
+		}
+		clases, selective = result.Classes, result.Selective
+		if selective {
+			LogI("build", "emisión Java selectiva experimental:", result.EmittedClasses, "de", len(clases), "salidas de clase emitidas")
+		} else {
+			LogI("build", "emisión Java selectiva experimental: se usó el build completo:", result.FallbackReason)
+		}
+	} else {
+		clases, err = compilarProyectoJavaConClasspath(fuentes, rutasClasspath)
+		if err != nil {
+			LogF("build", err.Error())
+		}
 	}
-	if err := escribirClases(filepath.Join("build", "classes"), clases); err != nil {
+	if err := escribirClases(classDir, clases); err != nil {
 		LogF("build", err.Error())
 	}
 	nombres := []string{}
@@ -207,7 +225,7 @@ func compilarFuentesEnGo(incremental bool) ([]string, bool) {
 	}
 	// The proof walk reparses every output class; keep it opt-in until the experimental
 	// dependency workflow has browser measurements. It never controls today's full compile.
-	if os.Getenv("APKC_EXPERIMENTAL_JAVA_MANIFEST") == "1" {
+	if os.Getenv("APKC_EXPERIMENTAL_JAVA_MANIFEST") == "1" || os.Getenv("APKC_EXPERIMENTAL_JAVA_SELECTIVE") == "1" {
 		manifest, manifestErr := buildGoJavaManifest(fuentes, huellaClasspath,
 			filepath.Join("build", "classes"), clases)
 		if manifestErr == nil {
