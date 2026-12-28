@@ -95,3 +95,36 @@ existen en el checkout WIP fijado por el run. El paso de auditoría y firma
 posterior quedó `skipped`. Este bloqueo de composición del compilador no se
 corrigió dentro del arreglo acotado del workflow SDK, y no se declara verde el
 job `verificar` completo.
+
+## Reconciliación de la fuente del emulador
+
+La causa del fallo anterior sí estaba en la provisión: tanto el commit nativo
+`c4bf75ac322aebd5e45c5da8fe8194d8c7c5e4a5` como el checkpoint WIP fijan
+`studio` en `7333393a6403f2f892d7e98b2c530a37aef1ddbe`; ese commit de Studio
+fija `apkc-emulador` en `b3456a93d93017c60fc581d5456fe18ab90e57a6`. El árbol
+WIP incluye tests N5/N8/N9 que usan APIs ausentes de ese pin. El materializador
+genérico del workflow solo exige 50 `preview*.go` y no valida una identidad
+de fuente más fuerte.
+
+El pin histórico usado por la rama de integración,
+`6d7b6269b1b624a46d89f383ce590436468b9619`, sí contiene las tres
+implementaciones: `filesystemVirtualDalvik.Readlink`,
+`maquinaDalvik.InvokeJNIClassLoaderMethod` y `maquinaDalvik.ReadJNIAsset`.
+Es descendiente de `b3456a9…` y contiene los avances de emulador N5
+(`173eea23c1f8fcd63cb7e4c029493189b108fe02`), N8
+(`f52af36ce9a2551ee788a6a49e57f8aaf731ccb6`) y N9
+(`016b6e807db6efea30e4848dd529ebc94d706b5d`). Su inventario versionado en
+`laboratorio/preview-inventory.txt` fija 51 nombres; su
+`laboratorio/materializar-preview.sh` compara nombres y copia byte a byte.
+
+En un worktree separado del commit `38a2a46f4e0dc6440def04d935a57839564bfd25`,
+se extrajo esa fuente exacta y se ejecutó su materializador. Confirmó los 51
+archivos y las tres APIs. Después, la invocación del job
+`HOME=/tmp/apkc-web-test-6d7-home GOCACHE=/tmp/apkc-web-test-6d7-gocache GOTOOLCHAIN=local /tmp/go1.24.0/go/bin/go -C /workspace/apkc-web-test-6d7/apkc test -count=1 -run TestMarco -v .`
+pasó (`ok github.com/ajinasokan/apkc 0.074s`); solo se omitió el caso opcional
+que requiere un JAR con `FLAG_OFFSET16`.
+
+La rama de seguimiento `fix/androidjar-verifier-emulator-source` conserva el
+gitlink principal y hace que su job, como el de integración, obtenga el
+emulador separado desde `6d7b6269…` y use el inventario autoritativo. El
+resultado del run oficial de esta nueva combinación queda pendiente.
