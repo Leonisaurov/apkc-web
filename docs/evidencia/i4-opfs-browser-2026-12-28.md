@@ -121,3 +121,29 @@ lenta en mediana tanto en `dex go` como de extremo a extremo. I4 no cumple el ob
 de tiempo para esta fixture/navegador. El runner normal conserva una aserción estricta de órdenes
 que ahora informa conteos reales y lista completa; no se volvió a ejecutar la suite completa solo
 para recopilar esa salida.
+
+**Investigación de coste y orden.** El detalle `timeItDetail` separa lectura/parsing de `.class`,
+carga/serialización de caché y ensamblado. Con el WASM instrumentado
+`d8a32d881bc364d8f164cd4641601a4514efcbff1813b3bc37c1fc1875245e24`, en la fixture de 100 clases
+la lectura/parsing dominó `dex go` (448–765 ms incremental y 550–669 ms limpio); carga y guardado
+de caché quedaron entre 7 y 63 ms y ensamblar con reuse tomó 41–68 ms. Alternar el orden de pareja
+(edit-first / clean-first / edit-first) dejó igual cada APK: los tres edits reutilizaron 203/205.
+Medianas de esa tanda: `dex go` 676 ms incremental y 752 ms limpio; end-to-end 5029.3 ms y 4119.9
+ms. El trabajo del dex mejora modestamente, pero no compensa el resto del build en esta fixture.
+
+Se amplió luego el mismo gate a 244 clases alcanzables, aún dentro del límite del generador. Las
+tres parejas con orden alternado conservaron igualdad entrada por entrada y reuse de 491/493.
+Medianas: `dex go` 2770 ms incremental y 2811 ms limpio; end-to-end 14796.5 ms y 9602.6 ms.
+La única pareja clean-first también quedó más lenta incremental (`dex go` 3511 vs 3229 ms).
+La clase leída/parsing siguió dominando, 2453–3296 ms incremental y 1884–2930 ms limpio; la
+carga/serialización de caché midió 19–45 ms y 27–71 ms en el edit. El overhead de integridad de
+caché no es el coste dominante. No se halló un umbral de mejora end-to-end hasta 244 clases y no
+se aplicó una optimización especulativa que saltara lectura o validación.
+
+Logs literales: `/tmp/apkc-i4/chromium-i4-profile-detail.log` (100 clases) y
+`/tmp/apkc-i4/chromium-i4-244b.log` (244 clases). Las pruebas nativas
+`TestDexadoPorClaseReutilizaYNoCambiaUnByte` y `TestCacheDexCorruptaCaeAlDexadoCompleto` pasaron
+con Go 1.24.0, API stub con SHA indicado arriba y la materialización exacta de los 51 `preview*.go`
+del emulador integrado `6d7b6269b1b624a46d89f383ce590436468b9619`. El build WASM perfilado usó la
+misma composición. El primer intento nativo con el gitlink declarado falló antes de testear por
+los tres grupos de métodos ausentes descritos al principio; no se tocó ese pin.

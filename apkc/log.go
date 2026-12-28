@@ -19,6 +19,13 @@ func timeIt(stage string) func() {
 	}
 }
 
+// timeItDetail reports the short dex sub-stages as well as long ones, so the cache cost remains
+// visible in build logs when investigating I4.
+func timeItDetail(stage string) func() {
+	start := time.Now()
+	return func() { LogD("timing", stage, time.Since(start)) }
+}
+
 func LogI(tag string, args ...interface{}) {
 	LogLevel("I", tag, args...)
 }

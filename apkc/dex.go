@@ -144,9 +144,11 @@ func armaGrupos(grupos []grupoDex, cacheDe func(grupo, total int) *cacheDex) ([]
 	for i, g := range grupos {
 		var c *cacheDex
 		if cacheDe != nil {
-			c = cacheDe(i, len(grupos))
+			func() { defer timeItDetail("dex cache load")(); c = cacheDe(i, len(grupos)) }()
 		}
-		b, err := armaGrupo(g, c)
+		var b []byte
+		var err error
+		func() { defer timeItDetail("dex assembly")(); b, err = armaGrupo(g, c) }()
 		if err != nil {
 			if len(grupos) > 1 {
 				// el fichero que no se pudo escribir, para que el rechazo no se lea como el del
@@ -156,7 +158,7 @@ func armaGrupos(grupos []grupoDex, cacheDe func(grupo, total int) *cacheDex) ([]
 			return nil, err
 		}
 		if c != nil {
-			c.guarda()
+			func() { defer timeItDetail("dex cache save")(); c.guarda() }()
 			if r := c.resumen(); r.total > 0 {
 				LogI("build", r.reutilizados, "de", r.total, "code_item reutilizados de", c.fichero)
 			}
