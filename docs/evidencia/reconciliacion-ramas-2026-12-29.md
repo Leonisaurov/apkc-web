@@ -62,6 +62,13 @@ su gate `d856a5c`, pero queda fuera hasta ejecutar ese gate sobre una composici�
   su SHA-256. El generador volvió a producir 5.124 clases (full) y 1.042 (min), con JAR hashes
   idénticos a los registros verificados: full `747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674`,
   min `5718408e5f2908831ef2d19acb5eb82aa28d7e32dea4456f655fd7ee187f8841`.
+- El `test` de Studio candidato ejecutó run `52385771518`: job `node` pasó y job `navegador` falló.
+  Su log muestra que `node prueba-navegador.js` corre sin `APKC_WASM`; una comprobación de apertura
+  de APK dice que no pudo bajar un `apkc.wasm` íntegro y el check posterior de recarga normal no
+  observó la marca esperada. El único delta de código entre `300d2e60` y este commit Studio es el
+  gitlink; el workflow no inicializa submódulos. Por eso este fallo no se atribuye al pin Emulator.
+  La cualificación focal de Chromium/OPFS de abajo sí inyecta y hashea un WASM construido desde la
+  composición candidata. El candidato no se declara suite Studio completa verde.
 - Se volvió a ejecutar el gate focal `node tools/prueba-java-selective-opfs.mjs` en Chromium/OPFS,
   `APKC_I4_CLASSES=100`, WASM recién compilado desde el candidato recursivo, SHA
   `0f8d41c119d2640099181e78cc7aa2f68a3930e81ec003158c298e9c6df2c90d`. Las tres ediciones emitieron
@@ -81,8 +88,9 @@ su gate `d856a5c`, pero queda fuera hasta ejecutar ese gate sobre una composici�
 
 ## Promoción futura
 
-Los dos branches de candidato están listos para revisión; no se creó PR ni se movieron refs
-activos/default. Tras promoción aprobada por el owner, podrían retirarse por ancestría/equivalencia
+Los dos branches de candidato están listos para revisión técnica, con el fallo de job Studio
+`navegador` pendiente; no se creó PR ni se movieron refs activos/default. Tras promoción aprobada
+por el owner, podrían retirarse por ancestría/equivalencia
 los Web `test/i4-chromium-opfs` y los arreglos SDK/API 34 ya contenidos, Studio
 `test/i4-opfs-dexcache` (padre directo del candidato) y Emulator `integracion-apkc-emulador` y
 `work/dalvik-string-split-java` (el último es el SHA exacto fijado). No borrar ahora. El Studio WIP
