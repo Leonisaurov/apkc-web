@@ -67,12 +67,18 @@ node studio/prueba-pestana.js
 - WASM de producción: SHA-256 `7421f95ec44d2bc8afc2b8d1a522d84c5958e3dd53288852f2a7e174a4161f6b`.
   APK fixture local: `368139952fd3b386b8b28e02422e73148132e0b4a2687e02801ac619f39ab3f8`.
 
-El runner completo con la instrumentación nueva terminó **256 comprobaciones bien y 16 mal** en la
-corrida capturada (603 peticiones observadas, todas al origen local; cero WebSocket externos). Las
-dos aserciones I4 anteriores pasaron. El resto incluye expectativas de jar,
-estado del emulador, locale y una cuenta rígida de órdenes que ya no contempla las compilaciones
-adicionales I4; esa última aserción se relajó después a mínimos, sin repetir el gate. Las pruebas
-I4 sí corresponden al mismo código de lógica de build y pasaron en esa corrida.
+El runner completo volvió a correr después del cambio del contador, en `/tmp/apkc-i4/chromium-i4-final2.log`.
+Terminó **257 comprobaciones bien y 15 mal** (611 peticiones vistas, todas locales; cero WebSocket
+externos). Las dos aserciones I4 pasaron: 5/8 reutilizados, recursos y entradas de APK iguales,
+0/10 tras cambiar la tabla, y fallback por caché corrupta igual al build limpio. También pasaron
+las pruebas nativas y WASM descritas arriba.
+
+La aserción de ordenes permanece estricta, pero la expectativa temporal 9/5 no pasó. El detalle que
+imprime el runner corta el arreglo de órdenes antes de mostrar los totales; por ello la salida no
+permite certificar los conteos reales. El resto de fallos visibles en esta corrida son los gates de
+jar/índice, estado e interacciones del emulador y cinco checks de locale; no los atribuyo a I4.
+Hace falta instrumentar el resultado de conteo directamente y volver a verificarlo antes de
+declarar el gate completo verde.
 
 La corrida existente de 12c midió `apkc` frío 1413 ms y caliente 346 ms; el build completo fue
 1204 ms (el caliente quedó un 71% por debajo del completo).
@@ -81,4 +87,4 @@ tiempo comparable de esa edición y del build limpio no se imprimió ni se conse
 pendiente de esa medición web y no se marca cerrada. El 100 → 45 ms sigue siendo la medición nativa
 histórica sobre 244 clases, no un resultado del navegador.
 
-El log literal de la corrida está en `/tmp/apkc-i4/chromium-i4-final.log` en este entorno.
+El log literal de esta corrida está en `/tmp/apkc-i4/chromium-i4-final2.log` en este entorno.
