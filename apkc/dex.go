@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 func dex() {
@@ -188,6 +189,8 @@ func leeClases(raices []string) ([]classFull, error) {
 		datos []byte
 	}
 	lista := []entrada{}
+	var readDuration time.Duration
+	enumerateStart := time.Now()
 	for _, raiz := range raices {
 		info, err := os.Stat(raiz)
 		if err != nil {
@@ -197,7 +200,9 @@ func leeClases(raices []string) ([]classFull, error) {
 			if !strings.HasSuffix(raiz, ".class") {
 				return nil, fmt.Errorf("%s is not a .class file and not a directory", raiz)
 			}
+			start := time.Now()
 			d, err := os.ReadFile(raiz)
+			readDuration += time.Since(start)
 			if err != nil {
 				return nil, err
 			}
@@ -211,7 +216,9 @@ func leeClases(raices []string) ([]classFull, error) {
 			if i.IsDir() || !strings.HasSuffix(p, ".class") {
 				return nil
 			}
+			start := time.Now()
 			d, err := os.ReadFile(p)
+			readDuration += time.Since(start)
 			if err != nil {
 				return err
 			}
@@ -222,21 +229,35 @@ func leeClases(raices []string) ([]classFull, error) {
 			return nil, err
 		}
 	}
+	enumerateDuration := time.Since(enumerateStart) - readDuration
+
 	sort.Slice(lista, func(i, j int) bool { return lista[i].ruta < lista[j].ruta })
 
-	out := []classFull{}
+	out := make([]classFull, 0, len(lista))
+	var bytesRead int64
+	var decodeDuration time.Duration
 	for _, e := range lista {
 		// un ClassFile de un jar de dependencia no es código nuestro: los `.class` de `META-INF`
 		// y el `module-info` se dejan pasar, porque d8 tampoco los dexa
 		if strings.Contains(e.ruta, "META-INF") || filepath.Base(e.ruta) == "module-info.class" {
 			continue
 		}
-		cf, err := readClassFull(e.datos)
+		bytesRead += int64(len(e.datos))
+		var cf classFull
+		var err error
+		start := time.Now()
+		cf, err = readClassFull(e.datos)
+		if err == nil {
+			cf.huella = sha1.Sum(e.datos)
+		}
+		decodeDuration += time.Since(start)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", e.ruta, err)
 		}
-		cf.huella = sha1.Sum(e.datos)
 		out = append(out, cf)
 	}
+	LogD("timing", "dex class enumerate", enumerateDuration)
+	LogD("timing", "dex class bytes read", readDuration, len(lista), bytesRead)
+	LogD("timing", "dex class decode hash", decodeDuration)
 	return out, nil
 }

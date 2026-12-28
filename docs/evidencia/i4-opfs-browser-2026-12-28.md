@@ -147,3 +147,30 @@ con Go 1.24.0, API stub con SHA indicado arriba y la materialización exacta de 
 del emulador integrado `6d7b6269b1b624a46d89f383ce590436468b9619`. El build WASM perfilado usó la
 misma composición. El primer intento nativo con el gitlink declarado falló antes de testear por
 los tres grupos de métodos ausentes descritos al principio; no se tocó ese pin.
+
+**Separación de enumeración, lectura y decode/hash; captura final.** La última tanda instrumentada
+se conserva en `/tmp/apkc-i4/chromium-i4-final-stage.log`, con WASM SHA-256
+`b2ef4f91ef26ea18c50fc45ca2ce01028051668cfe33a49cf5377725099022aa`. La fixture tiene 248 `.class`
+(244 sintéticas más la actividad y clases auxiliares), 73,192 bytes. En tres parejas alternadas,
+reuse fue 491/493 y todas las entradas de cada APK incremental coincidieron con el build limpio.
+Los tiempos por edit/clean fueron: pared 9164/7584 ms, 10654/6539 ms y 9508/7798 ms; `compile go`
+6065/4256 ms, 7355/3914 ms y 6507/4096 ms; `dex go` 1728/2006 ms, 1836/1418 ms y 1580/2088 ms.
+La caché corrupta advirtió el resumen inválido, cayó a 0/493 reuse y coincidió con el build limpio.
+
+Dentro del dexado, `filepath.Walk` enumera/obtiene metadatos una vez por entrada; cada classfile
+tiene una llamada `os.ReadFile`, sin una lectura extra explícita. La lectura y copia al buffer Go
+por el FS síncrono del WASM tomó 1352–1574 ms; el decode más la huella SHA-1 tomó 10–19 ms; la
+enumeración, 40–51 ms. La caché cargó en 17–32 ms y serializó/guardó en 33–49 ms. `fs-fragmento.js`
+mantiene una copia en memoria de cada archivo ya espejado en OPFS, así que esos `read()` no vuelven
+a abrir el handle OPFS por cada `os.ReadFile`: cruzan el syscall Go/WASM y copian de la memoria
+espejada. No se observó parse duplicado ni lectura doble del classfile. Batching seguro requeriría
+una API multiarchivo en el adaptador WASM y una ruta nativa equivalente; este slice no justifica
+esa complejidad frente a 10–19 ms de decode/hash.
+
+La demora grande fuera de I4 aparece en `compile go`: un cambio de un fuente invalida el atajo
+`clasesAlDia` y el emisor vuelve a compilar el conjunto completo porque resuelve nombres entre
+archivos. El full build no paga esa comparación y tiene menor compile-go. Evitar ese coste exige
+un grafo de dependencias y recompilación Java incremental real; no se cambió la semántica de
+compilación ni se atribuyó esa diferencia a I4. El código modificado aquí solo separa los timers
+de enumerate/read/decode y conserva el orden y los mismos bytes parseados; no se presenta como
+optimización de rendimiento.
