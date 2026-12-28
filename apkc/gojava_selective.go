@@ -24,7 +24,7 @@ func compilarGoJavaSelectivamenteExperimental(fuentes []fuenteJava, rutas []stri
 	}
 	manifest, err := readGoJavaManifest(manifestPath)
 	if err != nil {
-		return fallback("manifest unavailable or invalid")
+		return fallback("manifest unavailable or invalid: " + err.Error())
 	}
 	diff := validateGoJavaManifest(manifestPath, classDir, classpath, fuentes)
 	if !diff.Valid {

@@ -71,28 +71,43 @@ GOTMPDIR=/tmp/apkc-i4/gotmp \
 /tmp/go1.24.0/go/bin/go -C apkc build -o /tmp/apkc-i4/apkc-incremental-graph.wasm .
 ```
 
-WASM final compilado: SHA-256 `8679f15726cdfd8d4721c9541cf3394e08e478f03958c22a7e499d2b20f53183`.
-WASM usado para la prueba de navegador: SHA-256 `c7aa92e5d44bf2d008188057fe3f0e3155d4337049bf1f28f327f3997b6ca6ba`.
+WASM compilado antes de la corrección diagnóstica: SHA-256 `8679f15726cdfd8d4721c9541cf3394e08e478f03958c22a7e499d2b20f53183`.
 
 ## Chromium y OPFS
 
-Se ejecutó `studio/prueba-pestana.js` en Chromium con `APKC_I4_PERF=1` y una fixture
-determinista de 100 clases. El primer intento no pudo arrancar la página porque el
-servidor tomó un `go` incompatible; al fijar Go 1.24 el worker y OPFS arrancaron. En tres
-pares de edición/limpio, los hashes de entradas APK coincidieron y el dexer reutilizó
-203/205 `code_item` en los builds editados, con fallback de caché corrupta byte a byte
-igual al limpio. Sin embargo, los builds reportaron `manifest unavailable or invalid` y
-el campo de clases emitidas selectivamente quedó `null`, aun pasando las banderas de
-experimento en una copia temporal del worker. Por eso esa corrida Chromium **no
-verifica emisión selectiva ni sus tiempos**; la comparación selectiva verificada sigue
-siendo el test nativo focal anterior. La secuencia de harness y sus métricas no se usa
-como cierre de rendimiento de la ruta Java.
+El primer build completo se ejecuta sin manifiesto previo y cae al compilador completo por
+`open build/java-incremental-manifest.json: no such file or directory`; esa es la ruta de
+arranque esperada. Ese mismo build escribe el manifiesto validado en OPFS. Las ediciones
+siguientes lo leen y emiten selectivamente: no había un fallo de fsync, rename ni persistencia.
+El servidor local sí necesita `GOROOT` explícito en este entorno porque el `go` de PATH no
+acepta `go env`; sin él no sirve `wasm_exec.js` y la página no inicializa el hospedador.
 
-La ruta selectiva existe como experimento optativo y el fixture nativo prueba el
-subconjunto literal descrito arriba. La corrida Chromium/OPFS no llegó a activarla: el
-worker informó manifiesto ausente o inválido incluso al pasar ambas banderas en una
-copia temporal del hospedador. Por ello no se afirma una medición de rendimiento ni una
-cualificación del camino selectivo en navegador. La ruta predeterminada sigue con
-compilación completa; para ampliar el subconjunto aún faltan pruebas de resolución
-global y efectos sintéticos (`access$`, constructores, anónimas/anidadas, imports y
-sobrecargas).
+El runner focal `tools/prueba-java-selective-opfs.mjs` crea una copia temporal del worker de
+Studio, activa allí los dos flags experimentales y añade lectura de hashes al fixture ya
+existente de Chromium/OPFS. No toca el submódulo Studio. Con un `APKC_I4_CLASSES=100`, el
+fixture produce 104 clases poseídas. En tres ediciones de método literal, el emisor reportó
+`1 de 104 salidas de clase emitidas`; el manifiesto de 104 clases persistió. Para cada par,
+los hashes de todas las clases del manifiesto y todas las entradas APK (incluido DEX) fueron
+iguales al build limpio. Una caché DEX corrompida avisó, cayó al camino completo y quedó
+byte a byte igual al limpio.
+
+Comando reproducido con Go 1.24, Chromium y el stub SDK 34 local generado desde AOSP:
+
+```sh
+APKC_WASM=/tmp/apkc-i4/apkc-selective-browser.wasm \
+APK_EJEMPLO=/tmp/apkc-i4/project/build/app.apk \
+KS_EJEMPLO=/tmp/apkc-i4/debug.keystore \
+ANDROID_JAR=/tmp/apkc-i4/android-stub-min/android-stub-34.jar \
+GOROOT=/tmp/go1.24.0/go APKC_I4_CLASSES=100 \
+node tools/prueba-java-selective-opfs.mjs
+```
+
+WASM de la corrida: SHA-256 `c4762b42cc8f2480e6d329d7780dc6b5d83bf69fc8ac1f79700177784e92512b`.
+Pares `edición/limpio` (ms), pared total: `8209.5/5017.8`, `8638.1/4333.0`,
+`8315.7/7997.3`; mediana `8315.7/5017.8`. Etapa dex: `953/773`, `713/747`, `1003/1224`.
+La emisión selectiva redujo trabajo del emisor, pero el tiempo total de edición fue mayor en
+esta corrida; no se afirma una mejora de rendimiento web.
+
+La ruta continúa optativa y limitada al AST literal descrito. El primer fallback por ausencia
+de manifiesto y el fallback por caché DEX dañada están distinguidos en el log; cualquier
+estado ausente, corrupto o incompatible sigue llevando al build completo.
