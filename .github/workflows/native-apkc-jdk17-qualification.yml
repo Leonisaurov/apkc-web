@@ -43,8 +43,8 @@ jobs:
           echo "web=$(git rev-parse HEAD)"
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
-          test "$(git -C studio rev-parse HEAD)" = 2fb397ffe59f207163c067d02195fdda99e207a2
-          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 278f4c91398afff3f51e0bfd5e7348d827230359
+          test "$(git -C studio rev-parse HEAD)" = 7fff901bbbfa7a5bd6b4c50da27a78795f27e6fb
+          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 7d0e0585c6fe537aad9c7701b4d069c32e3059d8
           go version
           javac -version
           java -version
