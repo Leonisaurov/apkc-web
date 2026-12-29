@@ -71,7 +71,6 @@ jobs:
       - name: Run the full native Go test suite
         env:
           LC_ALL: C.UTF-8
-          JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF-8
         shell: bash
         run: |
           set -o pipefail
