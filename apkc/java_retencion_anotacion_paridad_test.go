@@ -15,10 +15,13 @@ import (
 const probeRetencion = `import java.lang.reflect.AnnotatedElement;
 public class Probe {
  static void verify(AnnotatedElement e, String label) {
-  if (e.getAnnotation(Live.class) == null || e.getAnnotation(Live.class).value()!=17 ||
-      !e.isAnnotationPresent(Deprecated.class) ||
-      e.isAnnotationPresent(Src.class) || e.isAnnotationPresent(Def.class) || e.isAnnotationPresent(Build.class))
-   throw new AssertionError("retention "+label);
+  Live live=e.getAnnotation(Live.class);
+  if(live==null)throw new AssertionError("missing RUNTIME Live "+label);
+  if(live.value()!=17)throw new AssertionError("Live default "+label+"="+live.value());
+  if(!e.isAnnotationPresent(Deprecated.class))throw new AssertionError("missing RUNTIME Deprecated "+label);
+  if(e.isAnnotationPresent(Src.class))throw new AssertionError("SOURCE leaked "+label);
+  if(e.isAnnotationPresent(Def.class))throw new AssertionError("default CLASS leaked "+label);
+  if(e.isAnnotationPresent(Build.class))throw new AssertionError("CLASS leaked "+label);
   if(e.getDeclaredAnnotations().length!=2)throw new AssertionError("count "+label);
  }
  public static void main(String[] args)throws Exception {
@@ -37,9 +40,13 @@ const probeRetencionExterna = `import p.Src; import p.Def; import p.Build; impor
 import java.lang.reflect.AnnotatedElement;
 public class Probe {
  static void verify(AnnotatedElement e, String label) {
-  if (e.getAnnotation(Live.class) == null || e.getAnnotation(Live.class).value()!=17 || e.getDeclaredAnnotations().length!=1 ||
-      e.isAnnotationPresent(Src.class) || e.isAnnotationPresent(Def.class) || e.isAnnotationPresent(Build.class))
-   throw new AssertionError("retention "+label);
+  Live live=e.getAnnotation(Live.class);
+  if(live==null)throw new AssertionError("missing external RUNTIME Live "+label);
+  if(live.value()!=17)throw new AssertionError("external Live default "+label+"="+live.value());
+  if(e.getDeclaredAnnotations().length!=1)throw new AssertionError("external annotation count "+label);
+  if(e.isAnnotationPresent(Src.class))throw new AssertionError("external SOURCE leaked "+label);
+  if(e.isAnnotationPresent(Def.class))throw new AssertionError("external default CLASS leaked "+label);
+  if(e.isAnnotationPresent(Build.class))throw new AssertionError("external CLASS leaked "+label);
  }
  public static void main(String[] args)throws Exception {
   verify(S.class,"type");verify(S.class.getField("field"),"field");

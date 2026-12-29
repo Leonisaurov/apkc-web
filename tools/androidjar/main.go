@@ -230,6 +230,13 @@ func main() {
 		}
 	}
 	if *apiNum == 34 {
+		libcore, err := os.ReadFile(filepath.Join(*entrada, "libcore-current.txt"))
+		if err != nil {
+			fatal(err.Error())
+		}
+		if err := applyAPI34CoreAnnotationMetadata(apiCompleta, string(libcore)); err != nil {
+			fatal(err.Error())
+		}
 		if err := loadDeprecatedAPI34Metadata(apiCompleta, *entrada, *apiNum); err != nil {
 			fatal(err.Error())
 		}

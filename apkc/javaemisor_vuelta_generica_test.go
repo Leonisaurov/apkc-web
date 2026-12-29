@@ -4,6 +4,8 @@ package main
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -138,44 +140,32 @@ func TestElDexDeLaVueltaGenericaSinBorradoEsElDeJavac17(t *testing.T) {
 	}
 }
 
-// TestElReceptorAdapterViewSigueUsandoLaGenerica: en el fixture legacy sin Signature, el descriptor
-// JVM de AdapterView.getAdapter sigue borrado como Adapter. Para AdapterView<BaseAdapter>, APKC y
-// javac 17 deben emitir ese invoke y un checkcast BaseAdapter; el siguiente test comprueba la ruta
-// con Signature API34.
-func TestElReceptorAdapterViewSigueUsandoLaGenerica(t *testing.T) {
+// TestElReceptorAdapterViewSinFirmaSeAbstiene: sin el atributo Signature de AdapterView<T>, ni
+// javac 17 ni APKC pueden inferir que getAdapter() retorna BaseAdapter. Conservamos el control
+// legacy como rechazo real; la aceptación y el checkcast se prueban contra el stub con Signature
+// API34 en TestElReceptorAdapterViewUsaLaFirmaAPI34.
+func TestElReceptorAdapterViewSinFirmaSeAbstiene(t *testing.T) {
 	jar := jarStubSinBorrado(t)
 	verificaFirmaAdapterView(t, jar, "", "")
-	jarJavac := jarDelSDK(t)
 	javac := javac17Exigido(t)
 	fuentes := []fuenteJava{{nombre: "src/p/Control.java", contenido: fuenteVueltaGenericaControl}}
-
-	nuestras, err := compilarProyectoJava(fuentes, jar)
-	if err != nil {
-		t.Fatalf("el emisor rechazó el receptor genérico: %v", err)
-	}
 	raiz := t.TempDir()
 	pon(t, raiz, "p/Control.java", fuenteVueltaGenericaControl)
-	deJavac := compilaConJavac(t, javac, jarJavac, raiz, fuentes)
-
-	desc := "(Landroid/widget/AdapterView;)Landroid/widget/BaseAdapter;"
-	suyo := metodoDeClaseLeida(t, deJavac, "Lp/Control;", "borrado", desc)
-	if n := cuentaCheckcast(t, suyo.Code); n != 1 {
-		t.Fatalf("javac escribe %d `checkcast` en `borrado` y la sonda ya no mide lo que dice", n)
+	javacOut := filepath.Join(raiz, "javac-out")
+	if err := os.MkdirAll(javacOut, 0755); err != nil {
+		t.Fatal(err)
 	}
-	nuestra := leeNuestra(t, claseEmitidaPorNombre(t, nuestras, "p/Control"))
-	if !internaEnMetodos(t, nuestra,
-		"Landroid/widget/AdapterView;", "getAdapter", "()Landroid/widget/Adapter;") {
-		t.Fatal("el fixture legacy no usó el descriptor borrado de AdapterView.getAdapter")
+	cmd := exec.Command(javac, "--release", "8", "-cp", jar, "-d", javacOut, filepath.Join(raiz, "p/Control.java"))
+	if out, err := cmd.CombinedOutput(); err == nil ||
+		!strings.Contains(string(out), "Adapter") || !strings.Contains(string(out), "BaseAdapter") {
+		t.Fatalf("javac debe rechazar la asignación sin Signature; err=%v salida=%s", err, out)
+	} else {
+		t.Logf("javac 17 rechaza el fixture legacy sin Signature: %s", strings.TrimSpace(string(out)))
 	}
-	if n := cuentaCheckcast(t, metodoDeClaseEmitida(t, nuestras, "p/Control", "borrado", desc).Code); n != 1 {
-		t.Fatalf("el camino legacy escribió %d checkcast; se esperaba el cast a BaseAdapter", n)
+	if _, err := compilarProyectoJava(fuentes, jar); err == nil ||
+		!strings.Contains(err.Error(), "no asignable a Landroid/widget/BaseAdapter;") {
+		t.Fatalf("APKC debe abstenerse sin metadata genérica; err=%v", err)
 	}
-	if !internaEnMetodos(t, claseLeidaPorNombre(t, deJavac, "Lp/Control;"),
-		"Landroid/widget/AdapterView;", "getAdapter", "()Landroid/widget/Adapter;") {
-		t.Fatalf("javac no usa la genérica borrada de `AdapterView.getAdapter`")
-	}
-	comparaDexByteAByte(t, dexDeUnaClase(t, claseEmitidaPorNombre(t, nuestras, "p/Control")),
-		dexDeUnaClaseLeida(t, claseLeidaPorNombre(t, deJavac, "Lp/Control;")), "AdapterView legacy")
 }
 
 // TestElReceptorAdapterViewUsaLaFirmaAPI34: contra el candidato exacto del SDK, la clase conserva

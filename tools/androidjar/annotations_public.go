@@ -45,7 +45,8 @@ func applyDeprecatedAPI34Metadata(a *api, public string) error {
 		return fmt.Errorf("targets públicos @Deprecated cambiaron: %v", targets)
 	}
 	c := a.clases["java.lang.Deprecated"]
-	if !c.esAnotacion || c.metaAnotacion != nil || len(c.campos) != 0 || len(c.metodos) != 2 {
+	if !c.esAnotacion || !c.esInterfaz || c.metaAnotacion != nil || len(c.campos) != 0 || len(c.metodos) != 2 ||
+		(len(c.interfaces) != 0 && !slices.Equal(c.interfaces, []string{"java/lang/annotation/Annotation"})) {
 		return fmt.Errorf("forma API de java.lang.Deprecated no reconocida")
 	}
 	defaults := map[string]string{}
@@ -54,6 +55,9 @@ func applyDeprecatedAPI34Metadata(a *api, public string) error {
 	}
 	if defaults["forRemoval"] != "false" || defaults["since"] != `""` || len(defaults) != 2 {
 		return fmt.Errorf("defaults API de java.lang.Deprecated no coinciden: %v", defaults)
+	}
+	if len(c.interfaces) == 0 {
+		c.interfaces = []string{"java/lang/annotation/Annotation"}
 	}
 	c.metaAnotacion = &metaAnotacionAndroid{retention: "RUNTIME", target: targets, documented: true}
 	return nil

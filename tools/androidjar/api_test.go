@@ -97,7 +97,7 @@ func TestLeeAnnotationDefaultsDeLaFirmaPublica(t *testing.T) {
 func TestDeprecatedAPI34RetencionYTargetDesdeFuentePublica(t *testing.T) {
 	a := &api{clases: map[string]*apiClase{
 		"java.lang.Deprecated": {
-			esAnotacion: true,
+			esInterfaz: true, esAnotacion: true,
 			metodos: []*apiMetodo{
 				{nombre: "forRemoval", desc: "()Z", annotationDefault: "false"},
 				{nombre: "since", desc: "()Ljava/lang/String;", annotationDefault: `""`},
@@ -115,6 +115,38 @@ func TestDeprecatedAPI34RetencionYTargetDesdeFuentePublica(t *testing.T) {
 	}
 	if err := applyDeprecatedAPI34Metadata(a, strings.Replace(source, "RetentionPolicy.RUNTIME", "RetentionPolicy.CLASS", 1)); err == nil {
 		t.Fatal("se aceptó una retención distinta de la fuente fijada")
+	}
+}
+
+func TestCoreAnnotationMetadataRequiresPinnedRuntimeShape(t *testing.T) {
+	public := `package java.lang.annotation {
+  @java.lang.annotation.Documented @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @java.lang.annotation.Target(java.lang.annotation.ElementType.ANNOTATION_TYPE) public @interface Documented {
+  }
+  @java.lang.annotation.Documented @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @java.lang.annotation.Target(java.lang.annotation.ElementType.ANNOTATION_TYPE) public @interface Inherited {
+  }
+  @java.lang.annotation.Documented @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @java.lang.annotation.Target(java.lang.annotation.ElementType.ANNOTATION_TYPE) public @interface Retention {
+    method public abstract java.lang.annotation.RetentionPolicy value();
+  }
+  @java.lang.annotation.Documented @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @java.lang.annotation.Target(java.lang.annotation.ElementType.ANNOTATION_TYPE) public @interface Target {
+    method public abstract java.lang.annotation.ElementType[] value();
+  }
+}`
+	a, err := leeAPI(strings.NewReader(public))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyAPI34CoreAnnotationMetadata(a, public); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Documented", "Inherited", "Retention", "Target"} {
+		meta := a.clases["java.lang.annotation."+name].metaAnotacion
+		if meta == nil || meta.retention != "RUNTIME" || !meta.documented || !slices.Equal(meta.target, []string{"ANNOTATION_TYPE"}) {
+			t.Fatalf("%s metadata = %#v", name, meta)
+		}
+	}
+	bad := strings.Replace(public, "RetentionPolicy.RUNTIME) @java.lang.annotation.Target", "RetentionPolicy.CLASS) @java.lang.annotation.Target", 1)
+	if err := applyAPI34CoreAnnotationMetadata(a, bad); err == nil {
+		t.Fatal("accepted non-runtime core annotation metadata")
 	}
 }
 

@@ -76,15 +76,15 @@ jobs:
             -api 34 -tag android-14.0.0_r75 \
             -notice "$source/NOTICE-frameworks-base" -license "$GITHUB_WORKSPACE/tools/androidjar/LICENSE" \
             -preserve-interface-code -enum-shape-aosp "$enum"
-          echo "feb0efd2898a7827d17e59339fc108522347d8900c701a72fc034457297dd868  $base" | sha256sum -c -
-          echo "a1056fd8e06dc84e9d664a0fc91d4a68308234e848a480967a28586b529eef41  $interface_code" | sha256sum -c -
-          echo "44c6a3e26390e21538e80bc2bd9c8a632b4796afdb1b169e932f3c7536edc7d6  $interface" | sha256sum -c -
+          echo "71d5312c28053c5449522daa39a9a4b2168089a8de31b85476105e3ab3ad086a  $base" | sha256sum -c -
+          echo "e7a142500a1fea8f111445e24d60e4cc36207dd2250016c1de8cc98af00a83bf  $interface_code" | sha256sum -c -
+          echo "65b5ee7abf2bd8ef7174b0b3539c3fdd003fb69350680b3690396e07069ecc98  $interface" | sha256sum -c -
           python3 tools/androidjar/verifica-interface-code.py "$base" "$interface_code"
           go -C tools/androidjar build -buildvcs=false -o "$RUNNER_TMP/signaturemeta-extractor" ./cmd/signaturemeta
           python3 tools/androidjar/signaturemeta/apply_api34_libcore_batch.py \
             "$source/current.txt" "$source/libcore-current.txt" \
             "$RUNNER_TMP/signaturemeta-extractor" "$interface" "$candidate"
-          echo "b94a27a128cd263c797bbbd2890f4f1ec011acc37c637dd2a68caf67ac5aed06  $candidate" | sha256sum -c -
+          echo "520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1  $candidate" | sha256sum -c -
           target="$RUNNER_TMP/android-sdk/platforms/android-34/android.jar"
           test -f "$candidate"
           mkdir -p "$(dirname "$target")"
@@ -105,7 +105,7 @@ jobs:
           LC_ALL: C.UTF-8
         run: |
           set -euo pipefail
-          (cd apkc && go test -run '^(TestServicioDeclaradoEjecutaCicloStartBindYCallback|TestFirmasAPI34AusentesEnElStub|TestLiteralClaseCalificadoContraJavac17|TestLiteralClaseCalificadoConSDK|TestResolucionPuentesEnumContraJavac17|TestRetencionAnotacionContraJavac17|TestRetencionAnotacionConSDK|TestAnotacionDeprecated|TestElReceptorAdapterViewSigueUsandoLaGenerica|TestElReceptorAdapterViewUsaLaFirmaAPI34|TestFalsificacionDeLaVueltaGenerica|TestElInterpreteConservaElMensajeDeUnaExcepcionPropia)$' .)
+          (cd apkc && go test -run '^(TestServicioDeclaradoEjecutaCicloStartBindYCallback|TestFirmasAPI34AusentesEnElStub|TestLiteralClaseCalificadoContraJavac17|TestLiteralClaseCalificadoConSDK|TestResolucionPuentesEnumContraJavac17|TestRetencionAnotacionContraJavac17|TestRetencionAnotacionConSDK|TestAnotacionDeprecated|TestElReceptorAdapterViewSinFirmaSeAbstiene|TestElReceptorAdapterViewUsaLaFirmaAPI34|TestFalsificacionDeLaVueltaGenerica|TestElInterpreteConservaElMensajeDeUnaExcepcionPropia)$' .)
           (cd apkc && go test -run '^(TestSAMDelStubCoincideConJavac17|TestFalsificacionDelStubRestauraElBloqueo)$' .)
       - name: Confirm javac 17 rejects the checked exception fixture
         run: |
