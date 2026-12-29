@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply only source-proven Consumer generic metadata to the API34 candidate."""
+"""Apply the bounded, audited libcore generic API34 batch to the candidate."""
 import argparse
 import json
 from pathlib import Path
@@ -11,13 +11,7 @@ import audit
 
 BASE_SHA256 = "5af0198b963498038b638be3487c0f62a3cc0b25e0a295312fd7a21315c05a95"
 SOURCE_SHA256 = "2aed15fc068781c2b153dbd8fa98b5a7de2f9a13eb6379f1c42dae7f3c9da171"
-OWNER = "java/util/function/Consumer"
-EXPECTED = {
-    None: "<T:Ljava/lang/Object;>Ljava/lang/Object;",
-    "accept(Ljava/lang/Object;)V": "(TT;)V",
-    "andThen(Ljava/util/function/Consumer;)Ljava/util/function/Consumer;":
-        "(Ljava/util/function/Consumer<-TT;>;)Ljava/util/function/Consumer<TT;>;",
-}
+OWNERS = apply_pilot.SECOND_OWNERS
 
 
 def main():
@@ -36,30 +30,42 @@ def main():
 
     report = json.loads(subprocess.check_output([str(a.extractor.resolve()), str(a.source)]))
     target = audit.read_jar(a.base)
-    changes, skipped = apply_pilot.select(report, target, frozenset({OWNER}))
-    if skipped or changes != {OWNER: EXPECTED}:
-        raise ValueError("Consumer metadata differs from the exact API34 source or fails audit")
+    changes, skipped = apply_pilot.select(report, target, OWNERS)
+    if skipped or not changes or set(changes) - OWNERS:
+        raise ValueError("bounded libcore metadata differs from the exact API34 source or fails audit")
     apply_pilot.write_candidate(a.base, a.out, changes)
 
     candidate = audit.read_jar(a.out)
     checked = audit.plan(report, candidate)
-    owner = next((c for c in checked["classes"] if c["name"] == OWNER), None)
-    methods = {m["name"] + m["descriptor"]: m for m in checked["methods"] if m["owner"] == OWNER}
-    if not owner or owner["status"] != "equal" or any(
-        methods.get(key, {}).get("status") != "equal" for key in EXPECTED if key is not None
+    class_status = {c["name"]: c["status"] for c in checked["classes"]}
+    method_status = {(m["owner"], m["name"] + m["descriptor"]): m["status"] for m in checked["methods"]}
+    if any(class_status.get(owner) != "equal" for owner in OWNERS) or any(
+        method_status.get((owner, method)) != "equal"
+        for owner, records in changes.items() for method in records if method is not None
     ):
         raise ValueError("post-write Signature audit did not return exact equality")
+    consumer = next((c for c in checked["classes"] if c["name"] == "java/util/function/Consumer"), None)
+    consumer_methods = {m["name"] + m["descriptor"]: m for m in checked["methods"] if m["owner"] == "java/util/function/Consumer"}
+    consumer_expected = {
+        "accept(Ljava/lang/Object;)V": "(TT;)V",
+        "andThen(Ljava/util/function/Consumer;)Ljava/util/function/Consumer;":
+            "(Ljava/util/function/Consumer<-TT;>;)Ljava/util/function/Consumer<TT;>;",
+    }
+    if not consumer or consumer.get("signature") != "<T:Ljava/lang/Object;>Ljava/lang/Object;" or any(
+        consumer_methods.get(key, {}).get("signature") != value for key, value in consumer_expected.items()
+    ):
+        raise ValueError("Consumer no conserva la firma oficial usada por el gate de lambda")
     provenance = {
         "api": 34,
         "sourceRelease": "android-14.0.0_r75",
-        "owner": OWNER,
         "baseSHA256": apply_pilot.digest(a.base),
         "sourceSHA256": apply_pilot.digest(a.source),
         "outputSHA256": apply_pilot.digest(a.out),
         "outputBytes": a.out.stat().st_size,
-        "classSignature": EXPECTED[None],
-        "methodSignatures": {k: v for k, v in EXPECTED.items() if k is not None},
-        "changedClasses": [OWNER],
+        "changedClasses": sorted(changes),
+        "addedClassSignatures": sum(None in records for records in changes.values()),
+        "addedMethodSignatures": sum(len(records) - (None in records) for records in changes.values()),
+        "policy": "apply_pilot.SECOND_OWNERS; source-derived records only; no conflicts or skipped records",
         "rejectedOrSkipped": skipped,
         "postWriteAudit": "equal",
     }

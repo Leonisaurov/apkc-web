@@ -73,8 +73,9 @@ jobs:
           echo "5af0198b963498038b638be3487c0f62a3cc0b25e0a295312fd7a21315c05a95  $interface" | sha256sum -c -
           python3 tools/androidjar/verifica-interface-code.py "$base" "$interface"
           go -C tools/androidjar build -buildvcs=false -o "$RUNNER_TMP/signaturemeta-extractor" ./cmd/signaturemeta
-          python3 tools/androidjar/signaturemeta/apply_consumer_regression.py \
+          python3 tools/androidjar/signaturemeta/apply_api34_libcore_batch.py \
             "$source/libcore-current.txt" "$RUNNER_TMP/signaturemeta-extractor" "$interface" "$candidate"
+          echo "58978a07c0902031baf89f5644ab0a2df4e50c98b0e819f495f470fa6794c7e4  $candidate" | sha256sum -c -
           target="$RUNNER_TMP/android-sdk/platforms/android-34/android.jar"
           test -f "$candidate"
           mkdir -p "$(dirname "$target")"
