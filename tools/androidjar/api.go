@@ -436,7 +436,15 @@ func interpretaMetodo(c *apiClase, cuerpo string, clases map[string]*apiClase) e
 	if esVarargsD18(resto[abre+1 : cierra]) {
 		mods |= 0x0080
 	}
-	m := &apiMetodo{nombre: nombre, desc: desc, access: mods, defaultInterfaceBody: c.esInterfaz && strings.Contains(" "+cuerpo+" ", " default "), signature: methodSignatureD18(devuelve, resto[abre+1:cierra], clases, methodVars), throwsText: sufijoThrows(resto[cierra+1:]), throwsVars: vars}
+	sufijo := strings.TrimSpace(resto[cierra+1:])
+	annotationDefault := ""
+	if c.esAnotacion {
+		if strings.HasPrefix(sufijo, "default ") {
+			annotationDefault = strings.TrimSpace(strings.TrimPrefix(sufijo, "default "))
+			sufijo = ""
+		}
+	}
+	m := &apiMetodo{nombre: nombre, desc: desc, access: mods, defaultInterfaceBody: c.esInterfaz && strings.Contains(" "+cuerpo+" ", " default "), annotationDefault: annotationDefault, signature: methodSignatureD18(devuelve, resto[abre+1:cierra], clases, methodVars), throwsText: sufijoThrows(sufijo), throwsVars: vars}
 	c.metodos = append(c.metodos, m)
 	return nil
 }

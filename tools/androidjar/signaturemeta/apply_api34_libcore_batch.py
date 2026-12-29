@@ -10,7 +10,7 @@ import tempfile
 import apply_pilot
 import audit
 
-BASE_SHA256 = "5af0198b963498038b638be3487c0f62a3cc0b25e0a295312fd7a21315c05a95"
+BASE_SHA256 = "44c6a3e26390e21538e80bc2bd9c8a632b4796afdb1b169e932f3c7536edc7d6"
 SOURCE_SHA256 = "2aed15fc068781c2b153dbd8fa98b5a7de2f9a13eb6379f1c42dae7f3c9da171"
 CURRENT_SHA256 = "534c650e768abf5f669376b6d4529ce12f5844343f3600d45f3072ed51eee961"
 OWNERS = apply_pilot.SECOND_OWNERS | frozenset({
@@ -56,6 +56,13 @@ def main():
     if not target.get(CLICK_OWNER) or not click or click["status"] != "add" or click["signature"] != CLICK_SIGNATURE:
         raise ValueError("AdapterView.OnItemClickListener signature differs from exact API34 source")
     changes.setdefault(CLICK_OWNER, {})[CLICK_METHOD] = CLICK_SIGNATURE
+    enum_value_key = "valueOf(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Enum;"
+    enum_value_row = next((m for m in checked["methods"] if m["owner"] == "java/lang/Enum" and
+                           m["name"] + m["descriptor"] == enum_value_key), None)
+    enum_value_signature = "<T:Ljava/lang/Enum<TT;>;>(Ljava/lang/Class<TT;>;Ljava/lang/String;)TT;"
+    if not enum_value_row or enum_value_row["status"] != "add" or enum_value_row.get("signature") != enum_value_signature:
+        raise ValueError("Enum.valueOf generic bound differs from exact API34 source")
+    changes.setdefault("java/lang/Enum", {})[enum_value_key] = enum_value_signature
     apply_pilot.write_candidate(a.base, a.out, changes)
 
     candidate = audit.read_jar(a.out)
@@ -79,6 +86,7 @@ def main():
     ):
         raise ValueError("Consumer no conserva la firma oficial usada por el gate de lambda")
     exact_signatures = {
+        "java/lang/Enum": "<E:Ljava/lang/Enum<TE;>;>Ljava/lang/Object;Ljava/lang/Comparable<TE;>;Ljava/io/Serializable;",
         "android/widget/AdapterView": "<T::Landroid/widget/Adapter;>Landroid/view/ViewGroup;",
         "android/widget/ArrayAdapter": "<T:Ljava/lang/Object;>Landroid/widget/BaseAdapter;Landroid/widget/Filterable;Landroid/widget/ThemedSpinnerAdapter;",
         "android/os/Parcelable$Creator": "<T:Ljava/lang/Object;>Ljava/lang/Object;",
@@ -89,6 +97,10 @@ def main():
         item = next((c for c in checked["classes"] if c["name"] == owner), None)
         if not item or item.get("signature") != signature or item["status"] != "equal":
             raise ValueError("post-write Signature audit mismatch: " + owner)
+    enum_value_of = next((m for m in checked["methods"] if m["owner"] == "java/lang/Enum" and
+                          m["name"] + m["descriptor"] == enum_value_key), None)
+    if not enum_value_of or enum_value_of.get("signature") != "<T:Ljava/lang/Enum<TT;>;>(Ljava/lang/Class<TT;>;Ljava/lang/String;)TT;" or enum_value_of["status"] != "equal":
+        raise ValueError("Enum.valueOf generic bound differs from exact API34 source")
     click = next((m for m in checked["methods"] if m["owner"] == CLICK_OWNER and
                   m["name"] + m["descriptor"] == CLICK_METHOD), None)
     if not click or click.get("signature") != CLICK_SIGNATURE or click["status"] != "equal":
@@ -104,7 +116,7 @@ def main():
         "changedClasses": sorted(changes),
         "addedClassSignatures": sum(None in records for records in changes.values()),
         "addedMethodSignatures": sum(len(records) - (None in records) for records in changes.values()),
-        "policy": "apply_pilot.SECOND_OWNERS plus exact current.txt owners; source-derived records only; no conflicts or skipped records",
+        "policy": "apply_pilot.SECOND_OWNERS plus exact current.txt owners and the single exact java/lang/Enum.valueOf signature; source-derived records only; no conflicts or skipped records",
         "rejectedOrSkipped": skipped,
         "postWriteAudit": "equal",
     }

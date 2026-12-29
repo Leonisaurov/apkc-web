@@ -8,13 +8,11 @@ import (
 	"testing"
 )
 
-// El frente de la vuelta genérica sin borrado. El `/sdk/android.jar` que sirve la pestaña se arma
-// desde fuentes AOSP y no sustituye la variable de tipo por su borrado: `AdapterView.getAdapter`
-// sale `()LT;` y compite con el `()Landroid/widget/ListAdapter;` concreto de `ListView`. javac 17
-// elige la declaración covariante de la subclase; sin este desempate el emisor rechazaba la línea 55
-// de ApkShare con «2 sobrecargas aplicables en la fase estricta a (()Landroid/widget/ListAdapter;
-// ()LT;)». Los oráculos de javac van por build tag (`!js`) porque el hospedador de wasm no crea
-// procesos; sin javac 17 las pruebas fallan, no se saltan (ver `dependencias_test.go`).
+// El control legacy de AdapterView fija el JAR anterior sin Signature: el descriptor JVM de
+// getAdapter es `()Landroid/widget/Adapter;`. La ruta API34 corregida se prueba aparte contra
+// javac 17 y conserva `()TT;` como Signature de metadata, con descriptor borrado en DEX.
+// Los oráculos javac van por build tag (`!js`) porque el hospedador wasm no crea procesos; sin
+// javac 17 las pruebas nativas fallan, no se saltan (ver `dependencias_test.go`).
 
 // fuenteVueltaGenerica: la expresión de `MainActivity.java:55` desnuda, sin la lambda de la línea
 // 156 ni nada que pertenezca a otro frente. `item` es la llamada encadenada sobre `ListAdapter` y
@@ -55,13 +53,13 @@ class Control {
 }
 `
 
-// jarStubSinBorrado: el jar AOSP servido en la pestaña, el único que trae `()LT;`. Se busca donde lo
-// deja `tools/entorno.sh jar` y se puede señalar con `APKC_ANDROID_JAR_STUB`. Sin él la prueba se
-// salta con el motivo, porque es un artefacto construido y no vive en el repo.
+// jarStubSinBorrado: fixture legacy separado del SDK corregido. La suite nativa configura su ruta
+// explícitamente como APKC_LEGACY_ANDROID_JAR_STUB para que estos controles no cambien de significado
+// cuando APKC_ANDROID_JAR_STUB apunta al candidato con metadata.
 func jarStubSinBorrado(t *testing.T) string {
 	t.Helper()
 	for _, r := range []string{
-		os.Getenv("APKC_ANDROID_JAR_STUB"),
+		os.Getenv("APKC_LEGACY_ANDROID_JAR_STUB"),
 		homeDir() + "/.cache/apkc-web/androidjar/android-stub-34-full.jar",
 	} {
 		if r == "" {
@@ -73,6 +71,31 @@ func jarStubSinBorrado(t *testing.T) string {
 	}
 	t.Skip("sin el jar stub sin borrado (android-stub-34-full.jar) bajo ~/.cache/apkc-web/androidjar")
 	return ""
+}
+
+func verificaFirmaAdapterView(t *testing.T, ruta, classSig, methodSig string) {
+	t.Helper()
+	b, err := abrirBuscador(ruta)
+	if err != nil {
+		t.Fatalf("abre fixture de SDK %s: %v", ruta, err)
+	}
+	defer b.cerrar()
+	c, err := b.claseDelJar("android/widget/AdapterView")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Signature != classSig {
+		t.Fatalf("AdapterView class Signature = %q, want %q", c.Signature, classSig)
+	}
+	for _, m := range c.Methods {
+		if m.Name == "getAdapter" && m.Desc == "()Landroid/widget/Adapter;" {
+			if m.Signature != methodSig {
+				t.Fatalf("AdapterView.getAdapter Signature = %q, want %q", m.Signature, methodSig)
+			}
+			return
+		}
+	}
+	t.Fatal("falta AdapterView.getAdapter()Landroid/widget/Adapter;")
 }
 
 // TestElDexDeLaVueltaGenericaSinBorradoEsElDeJavac17: compilamos la sonda contra el jar sin borrado
@@ -115,12 +138,13 @@ func TestElDexDeLaVueltaGenericaSinBorradoEsElDeJavac17(t *testing.T) {
 	}
 }
 
-// TestElReceptorAdapterViewSigueUsandoLaGenerica: con un `AdapterView<BaseAdapter>` como receptor no
-// hay declaración concreta que gane. javac 17 escribe la genérica del SDK (`()Landroid/widget/Adapter;`)
-// y un `checkcast BaseAdapter`; el emisor sobre el jar sin borrado escribe la genérica `()LT;` y el
-// mismo `checkcast`. Lo que se compara es la decisión, no el descriptor, que en cada jar es distinto.
+// TestElReceptorAdapterViewSigueUsandoLaGenerica: en el fixture legacy sin Signature, el descriptor
+// JVM de AdapterView.getAdapter sigue borrado como Adapter. Para AdapterView<BaseAdapter>, APKC y
+// javac 17 deben emitir ese invoke y un checkcast BaseAdapter; el siguiente test comprueba la ruta
+// con Signature API34.
 func TestElReceptorAdapterViewSigueUsandoLaGenerica(t *testing.T) {
 	jar := jarStubSinBorrado(t)
+	verificaFirmaAdapterView(t, jar, "", "")
 	jarJavac := jarDelSDK(t)
 	javac := javac17Exigido(t)
 	fuentes := []fuenteJava{{nombre: "src/p/Control.java", contenido: fuenteVueltaGenericaControl}}
@@ -138,38 +162,73 @@ func TestElReceptorAdapterViewSigueUsandoLaGenerica(t *testing.T) {
 	if n := cuentaCheckcast(t, suyo.Code); n != 1 {
 		t.Fatalf("javac escribe %d `checkcast` en `borrado` y la sonda ya no mide lo que dice", n)
 	}
-	// Lo que mide este control es la candidata elegida, no el `checkcast`: estrechar `LT;` al tipo
-	// instanciado del local es otro frente y con el jar sin borrado todavía no se escribe.
-	if !internaEnMetodos(t, leeNuestra(t, claseEmitidaPorNombre(t, nuestras, "p/Control")),
-		"Landroid/widget/AdapterView;", "getAdapter", "()LT;") {
-		t.Fatalf("nuestro dex no usa la genérica `AdapterView.getAdapter:()LT;`")
+	nuestra := leeNuestra(t, claseEmitidaPorNombre(t, nuestras, "p/Control"))
+	if !internaEnMetodos(t, nuestra,
+		"Landroid/widget/AdapterView;", "getAdapter", "()Landroid/widget/Adapter;") {
+		t.Fatal("el fixture legacy no usó el descriptor borrado de AdapterView.getAdapter")
 	}
-	if internaEnMetodos(t, leeNuestra(t, claseEmitidaPorNombre(t, nuestras, "p/Control")),
-		"Landroid/widget/ListView;", "getAdapter", "()Landroid/widget/ListAdapter;") {
-		t.Fatalf("el desempate se pasó de largo: eligió la concreta sobre un receptor `AdapterView`")
+	if n := cuentaCheckcast(t, metodoDeClaseEmitida(t, nuestras, "p/Control", "borrado", desc).Code); n != 1 {
+		t.Fatalf("el camino legacy escribió %d checkcast; se esperaba el cast a BaseAdapter", n)
 	}
 	if !internaEnMetodos(t, claseLeidaPorNombre(t, deJavac, "Lp/Control;"),
 		"Landroid/widget/AdapterView;", "getAdapter", "()Landroid/widget/Adapter;") {
 		t.Fatalf("javac no usa la genérica borrada de `AdapterView.getAdapter`")
 	}
+	comparaDexByteAByte(t, dexDeUnaClase(t, claseEmitidaPorNombre(t, nuestras, "p/Control")),
+		dexDeUnaClaseLeida(t, claseLeidaPorNombre(t, deJavac, "Lp/Control;")), "AdapterView legacy")
 }
 
-// TestFalsificacionDeLaVueltaGenerica: apagado el desempate vuelve el error literal del usuario,
-// con el descriptor sin borrar y todo; es la prueba de que lo que arregla la expresión es este paso.
+// TestElReceptorAdapterViewUsaLaFirmaAPI34: contra el candidato exacto del SDK, la clase conserva
+// `<T extends Adapter>` y getAdapter conserva `()TT;`. El emisor aplica BaseAdapter al receptor y
+// escribe el descriptor borrado y el checkcast que también deja javac 17.
+func TestElReceptorAdapterViewUsaLaFirmaAPI34(t *testing.T) {
+	jar := jarDelSDKExigido(t)
+	verificaFirmaAdapterView(t, jar, "<T::Landroid/widget/Adapter;>Landroid/view/ViewGroup;", "()TT;")
+	javac := javac17Exigido(t)
+	fuentes := []fuenteJava{{nombre: "src/p/Control.java", contenido: fuenteVueltaGenericaControl}}
+	nuestras, err := compilarProyectoJava(fuentes, jar)
+	if err != nil {
+		t.Fatalf("emisor sobre metadata API34: %v", err)
+	}
+	raiz := t.TempDir()
+	pon(t, raiz, "p/Control.java", fuenteVueltaGenericaControl)
+	deJavac := compilaConJavac(t, javac, jar, raiz, fuentes)
+	desc := "(Landroid/widget/AdapterView;)Landroid/widget/BaseAdapter;"
+	suyo := metodoDeClaseLeida(t, deJavac, "Lp/Control;", "borrado", desc)
+	nuestro := metodoDeClaseEmitida(t, nuestras, "p/Control", "borrado", desc)
+	if n := cuentaCheckcast(t, nuestro.Code); n != 1 || n != cuentaCheckcast(t, suyo.Code) {
+		t.Fatalf("checkcast metadata path nuestro=%d javac17=%d, expected 1", cuentaCheckcast(t, nuestro.Code), cuentaCheckcast(t, suyo.Code))
+	}
+	if !internaEnMetodos(t, leeNuestra(t, claseEmitidaPorNombre(t, nuestras, "p/Control")),
+		"Landroid/widget/AdapterView;", "getAdapter", "()Landroid/widget/Adapter;") {
+		t.Fatal("metadata path no emitió el descriptor borrado de AdapterView.getAdapter")
+	}
+	comparaDexByteAByte(t, dexDeUnaClase(t, claseEmitidaPorNombre(t, nuestras, "p/Control")),
+		dexDeUnaClaseLeida(t, claseLeidaPorNombre(t, deJavac, "Lp/Control;")), "AdapterView API34 metadata")
+}
+
+// TestFalsificacionDeLaVueltaGenerica: apagados los dos desempates heurísticos, el fixture legacy
+// ambiguo vuelve a rechazarse con su diagnóstico literal. Así el control no depende de que uno de
+// los pasos siga encendido por otra prueba.
 func TestFalsificacionDeLaVueltaGenerica(t *testing.T) {
 	jar := jarStubSinBorrado(t)
+	verificaFirmaAdapterView(t, jar, "", "")
 	fuentes := []fuenteJava{{nombre: "src/p/Sonda.java", contenido: fuenteVueltaGenerica}}
 
-	anterior := desempataGenerica
+	anteriorGenerica, anteriorVuelta := desempataGenerica, desempataPorVuelta
 	desempataGenerica = false
-	defer func() { desempataGenerica = anterior }()
+	desempataPorVuelta = false
+	defer func() {
+		desempataGenerica = anteriorGenerica
+		desempataPorVuelta = anteriorVuelta
+	}()
 	_, err := compilarProyectoJava(fuentes, jar)
 	if err == nil {
 		t.Fatal("con el desempate apagado se aceptó el `getAdapter` con vuelta sin borrar")
 	}
 	for _, pista := range []string{
 		"android/widget/ListView.getAdapter tiene 2 sobrecargas aplicables en la fase estricta a",
-		"(()Landroid/widget/ListAdapter; ()LT;)",
+		"(()Landroid/widget/ListAdapter; ()Landroid/widget/Adapter;)",
 		"ninguna es la mas especifica para este subconjunto",
 	} {
 		if !strings.Contains(err.Error(), pista) {

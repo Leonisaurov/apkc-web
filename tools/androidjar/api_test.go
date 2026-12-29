@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -71,6 +72,49 @@ func TestLeeAPIMinima(t *testing.T) {
 	}
 	if s := a.clases["java.lang.String"]; s == nil || s.interno != "java/lang/String" {
 		t.Errorf("String no quedó como java/lang/String: %+v", s)
+	}
+}
+
+func TestLeeAnnotationDefaultsDeLaFirmaPublica(t *testing.T) {
+	a := &apiClase{esAnotacion: true}
+	for _, method := range []string{
+		`public abstract boolean forRemoval() default false;`,
+		`public abstract String since() default "";`,
+	} {
+		if err := interpretaMetodo(a, method, map[string]*apiClase{}); err != nil {
+			t.Fatalf("interpreta %q: %v", method, err)
+		}
+	}
+	got := map[string]string{}
+	for _, m := range a.metodos {
+		got[m.nombre] = m.annotationDefault
+	}
+	if got["forRemoval"] != "false" || got["since"] != `""` || len(got) != 2 {
+		t.Fatalf("AnnotationDefault values = %#v", got)
+	}
+}
+
+func TestDeprecatedAPI34RetencionYTargetDesdeFuentePublica(t *testing.T) {
+	a := &api{clases: map[string]*apiClase{
+		"java.lang.Deprecated": {
+			esAnotacion: true,
+			metodos: []*apiMetodo{
+				{nombre: "forRemoval", desc: "()Z", annotationDefault: "false"},
+				{nombre: "since", desc: "()Ljava/lang/String;", annotationDefault: `""`},
+			},
+		},
+	}}
+	source := `  @java.lang.annotation.Documented @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @java.lang.annotation.Target({java.lang.annotation.ElementType.CONSTRUCTOR, java.lang.annotation.ElementType.FIELD, java.lang.annotation.ElementType.LOCAL_VARIABLE, java.lang.annotation.ElementType.METHOD, java.lang.annotation.ElementType.PACKAGE, java.lang.annotation.ElementType.MODULE, java.lang.annotation.ElementType.PARAMETER, java.lang.annotation.ElementType.TYPE}) public @interface Deprecated {`
+	if err := applyDeprecatedAPI34Metadata(a, source); err != nil {
+		t.Fatal(err)
+	}
+	meta := a.clases["java.lang.Deprecated"].metaAnotacion
+	if meta == nil || meta.retention != "RUNTIME" || !meta.documented ||
+		!slices.Equal(meta.target, []string{"CONSTRUCTOR", "FIELD", "LOCAL_VARIABLE", "METHOD", "PACKAGE", "MODULE", "PARAMETER", "TYPE"}) {
+		t.Fatalf("metadata @Deprecated = %+v", meta)
+	}
+	if err := applyDeprecatedAPI34Metadata(a, strings.Replace(source, "RetentionPolicy.RUNTIME", "RetentionPolicy.CLASS", 1)); err == nil {
+		t.Fatal("se aceptó una retención distinta de la fuente fijada")
 	}
 }
 

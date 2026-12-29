@@ -22,6 +22,54 @@ var (
 	anotacionOraculo  = regexp.MustCompile(`(?m)^  @java\.lang\.annotation\.Target\(\{([^}]+)\}\) @java\.lang\.annotation\.Retention\(java\.lang\.annotation\.RetentionPolicy\.([A-Z_]+)\) public @interface (\w+) \{$`)
 )
 
+var deprecatedAPI34Declaration = regexp.MustCompile(`(?m)^  @java\.lang\.annotation\.Documented @java\.lang\.annotation\.Retention\(java\.lang\.annotation\.RetentionPolicy\.([A-Z_]+)\) @java\.lang\.annotation\.Target\(\{([^}]+)\}\) public @interface Deprecated \{$`)
+
+func applyDeprecatedAPI34Metadata(a *api, public string) error {
+	if a == nil || a.clases["java.lang.Deprecated"] == nil {
+		return fmt.Errorf("falta java.lang.Deprecated en la API pública")
+	}
+	matches := deprecatedAPI34Declaration.FindAllStringSubmatch(public, -1)
+	if len(matches) != 1 || matches[0][1] != "RUNTIME" {
+		return fmt.Errorf("declaración pública @Deprecated ausente o no única")
+	}
+	var targets []string
+	for _, raw := range strings.Split(matches[0][2], ",") {
+		target, ok := strings.CutPrefix(strings.TrimSpace(raw), "java.lang.annotation.ElementType.")
+		if !ok || target == "" || slices.Contains(targets, target) {
+			return fmt.Errorf("target público @Deprecated inválido: %q", raw)
+		}
+		targets = append(targets, target)
+	}
+	wantTargets := []string{"CONSTRUCTOR", "FIELD", "LOCAL_VARIABLE", "METHOD", "PACKAGE", "MODULE", "PARAMETER", "TYPE"}
+	if !slices.Equal(targets, wantTargets) {
+		return fmt.Errorf("targets públicos @Deprecated cambiaron: %v", targets)
+	}
+	c := a.clases["java.lang.Deprecated"]
+	if !c.esAnotacion || c.metaAnotacion != nil || len(c.campos) != 0 || len(c.metodos) != 2 {
+		return fmt.Errorf("forma API de java.lang.Deprecated no reconocida")
+	}
+	defaults := map[string]string{}
+	for _, m := range c.metodos {
+		defaults[m.nombre] = m.annotationDefault
+	}
+	if defaults["forRemoval"] != "false" || defaults["since"] != `""` || len(defaults) != 2 {
+		return fmt.Errorf("defaults API de java.lang.Deprecated no coinciden: %v", defaults)
+	}
+	c.metaAnotacion = &metaAnotacionAndroid{retention: "RUNTIME", target: targets, documented: true}
+	return nil
+}
+
+func loadDeprecatedAPI34Metadata(a *api, dir string, level int) error {
+	if level != 34 {
+		return fmt.Errorf("metadatos de @Deprecated fijados solo para API34")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "libcore-current.txt"))
+	if err != nil {
+		return err
+	}
+	return applyDeprecatedAPI34Metadata(a, string(data))
+}
+
 func loadPublicAnnotations(a *api, dir string, level int) error {
 	if level != 27 && level != 28 {
 		return fmt.Errorf("el perfil de anotaciones Android solo se admite en API 27 y 28")

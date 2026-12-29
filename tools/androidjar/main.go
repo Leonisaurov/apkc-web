@@ -229,6 +229,11 @@ func main() {
 			fatal(n + ": " + err.Error())
 		}
 	}
+	if *apiNum == 34 {
+		if err := loadDeprecatedAPI34Metadata(apiCompleta, *entrada, *apiNum); err != nil {
+			fatal(err.Error())
+		}
+	}
 	if *icuDir != "" {
 		f, err := os.Open(filepath.Join(*icuDir, "icu-current.txt"))
 		if err != nil {

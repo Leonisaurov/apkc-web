@@ -61,28 +61,31 @@ jobs:
           base="$out/baseline/android-stub-34.jar"
           interface="$out/interface/android-stub-34.jar"
           candidate="$out/candidate/android-stub-34.jar"
+          enum="$RUNNER_TMP/android-34-enum-pilot"
           mkdir -p "$out/baseline" "$out/interface" "$out/candidate"
+          bash tools/androidjar/descarga-enum-pilot-aosp.sh 34 "$enum"
           go -C tools/androidjar run . -in "$source" -out "$out/baseline" \
             -api 34 -tag android-14.0.0_r75 \
             -notice "$source/NOTICE-frameworks-base" -license "$GITHUB_WORKSPACE/tools/androidjar/LICENSE"
           go -C tools/androidjar run . -in "$source" -out "$out/interface" \
             -api 34 -tag android-14.0.0_r75 \
             -notice "$source/NOTICE-frameworks-base" -license "$GITHUB_WORKSPACE/tools/androidjar/LICENSE" \
-            -preserve-interface-code
-          echo "747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674  $base" | sha256sum -c -
-          echo "5af0198b963498038b638be3487c0f62a3cc0b25e0a295312fd7a21315c05a95  $interface" | sha256sum -c -
+            -preserve-interface-code -enum-shape-aosp "$enum"
+          echo "feb0efd2898a7827d17e59339fc108522347d8900c701a72fc034457297dd868  $base" | sha256sum -c -
+          echo "44c6a3e26390e21538e80bc2bd9c8a632b4796afdb1b169e932f3c7536edc7d6  $interface" | sha256sum -c -
           python3 tools/androidjar/verifica-interface-code.py "$base" "$interface"
           go -C tools/androidjar build -buildvcs=false -o "$RUNNER_TMP/signaturemeta-extractor" ./cmd/signaturemeta
           python3 tools/androidjar/signaturemeta/apply_api34_libcore_batch.py \
             "$source/current.txt" "$source/libcore-current.txt" \
             "$RUNNER_TMP/signaturemeta-extractor" "$interface" "$candidate"
-          echo "401ed78d70cafbb03f9b5a0c115859e358a2a9e39a7879914026cd57b364815f  $candidate" | sha256sum -c -
+          echo "b94a27a128cd263c797bbbd2890f4f1ec011acc37c637dd2a68caf67ac5aed06  $candidate" | sha256sum -c -
           target="$RUNNER_TMP/android-sdk/platforms/android-34/android.jar"
           test -f "$candidate"
           mkdir -p "$(dirname "$target")"
           cp "$candidate" "$target"
           echo "APKC_ANDROID_JAR=$target" >> "$GITHUB_ENV"
           echo "APKC_ANDROID_JAR_STUB=$target" >> "$GITHUB_ENV"
+          echo "APKC_LEGACY_ANDROID_JAR_STUB=$base" >> "$GITHUB_ENV"
           echo "APKC_STUB_JAR=$candidate" >> "$GITHUB_ENV"
           echo "JAVAC17=$JAVA_HOME/bin/javac" >> "$GITHUB_ENV"
           echo "BASE_STUB=$base" >> "$GITHUB_ENV"
@@ -96,8 +99,25 @@ jobs:
           LC_ALL: C.UTF-8
         run: |
           set -euo pipefail
-          (cd apkc && go test -run '^(TestServicioDeclaradoEjecutaCicloStartBindYCallback|TestFirmasAPI34AusentesEnElStub)$' .)
+          (cd apkc && go test -run '^(TestServicioDeclaradoEjecutaCicloStartBindYCallback|TestFirmasAPI34AusentesEnElStub|TestLiteralClaseCalificadoContraJavac17|TestLiteralClaseCalificadoConSDK|TestResolucionPuentesEnumContraJavac17|TestRetencionAnotacionContraJavac17|TestRetencionAnotacionConSDK|TestAnotacionDeprecated|TestElReceptorAdapterViewSigueUsandoLaGenerica|TestElReceptorAdapterViewUsaLaFirmaAPI34|TestFalsificacionDeLaVueltaGenerica|TestElInterpreteConservaElMensajeDeUnaExcepcionPropia)$' .)
           (cd apkc && go test -run '^(TestSAMDelStubCoincideConJavac17|TestFalsificacionDelStubRestauraElBloqueo)$' .)
+      - name: Confirm javac 17 rejects the checked exception fixture
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/checked-exception-negative"
+          mkdir -p "$dir/classes"
+          cat > "$dir/FalloApp.java" <<'EOF'
+          class FalloApp extends Exception {}
+          class SueltaPropia extends android.app.Activity {
+            @Override public void onCreate(android.os.Bundle state) { throw new FalloApp(); }
+          }
+          EOF
+          if "$JAVA_HOME/bin/javac" --release 8 -cp "$APKC_ANDROID_JAR" -d "$dir/classes" "$dir/FalloApp.java" >"$dir/javac.log" 2>&1; then
+            echo 'javac accepted uncaught checked FalloApp' >&2
+            exit 1
+          fi
+          cat "$dir/javac.log"
+          grep -F 'unreported exception FalloApp' "$dir/javac.log"
       - name: Run the full native Go test suite
         env:
           LC_ALL: C.UTF-8
@@ -117,5 +137,6 @@ jobs:
             ${{ runner.temp }}/android-34-generated/interface/android-stub-34.jar
             ${{ runner.temp }}/android-34-generated/candidate/android-stub-34.jar
             ${{ runner.temp }}/android-34-generated/candidate/PROCEDENCIA.json
+            ${{ runner.temp }}/android-34-enum-pilot/*
             ${{ runner.temp }}/android-34-inputs/SHA256SUMS
           if-no-files-found: ignore
