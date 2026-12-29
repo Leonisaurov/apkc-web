@@ -74,8 +74,9 @@ jobs:
           python3 tools/androidjar/verifica-interface-code.py "$base" "$interface"
           go -C tools/androidjar build -buildvcs=false -o "$RUNNER_TMP/signaturemeta-extractor" ./cmd/signaturemeta
           python3 tools/androidjar/signaturemeta/apply_api34_libcore_batch.py \
-            "$source/libcore-current.txt" "$RUNNER_TMP/signaturemeta-extractor" "$interface" "$candidate"
-          echo "58978a07c0902031baf89f5644ab0a2df4e50c98b0e819f495f470fa6794c7e4  $candidate" | sha256sum -c -
+            "$source/current.txt" "$source/libcore-current.txt" \
+            "$RUNNER_TMP/signaturemeta-extractor" "$interface" "$candidate"
+          echo "401ed78d70cafbb03f9b5a0c115859e358a2a9e39a7879914026cd57b364815f  $candidate" | sha256sum -c -
           target="$RUNNER_TMP/android-sdk/platforms/android-34/android.jar"
           test -f "$candidate"
           mkdir -p "$(dirname "$target")"
@@ -95,7 +96,7 @@ jobs:
           LC_ALL: C.UTF-8
         run: |
           set -euo pipefail
-          (cd apkc && go test -run '^TestServicioDeclaradoEjecutaCicloStartBindYCallback$' .)
+          (cd apkc && go test -run '^(TestServicioDeclaradoEjecutaCicloStartBindYCallback|TestFirmasAPI34AusentesEnElStub)$' .)
           (cd apkc && go test -run '^(TestSAMDelStubCoincideConJavac17|TestFalsificacionDelStubRestauraElBloqueo)$' .)
       - name: Run the full native Go test suite
         env:

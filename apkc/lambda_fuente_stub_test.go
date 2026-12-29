@@ -247,6 +247,49 @@ func compruebaDefaultsCorregidos(t *testing.T, ruta string) {
 	}
 }
 
+// TestFirmasAPI34AusentesEnElStub comprueba solo metadata copiada de los dos
+// ficheros públicos exactos de firmas. Los descriptores siguen borrados; estos
+// Signatures classfile aportan la información genérica que necesita el
+// resolvedor para la misma superficie de SDK que ve javac.
+func TestFirmasAPI34AusentesEnElStub(t *testing.T) {
+	ruta := stubJarCorregidoExigido(t)
+	cp, err := abrirClasspath([]string{ruta})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cp.cerrar()
+	checks := []struct {
+		owner    string
+		classSig string
+		methods  map[string]string
+	}{
+		{"java/security/PrivilegedAction", "<T:Ljava/lang/Object;>Ljava/lang/Object;", map[string]string{"run()Ljava/lang/Object;": "()TT;"}},
+		{"android/widget/AdapterView", "<T::Landroid/widget/Adapter;>Landroid/view/ViewGroup;", map[string]string{"getAdapter()Landroid/widget/Adapter;": "()TT;", "setAdapter(Landroid/widget/Adapter;)V": "(TT;)V"}},
+		{"android/widget/ArrayAdapter", "<T:Ljava/lang/Object;>Landroid/widget/BaseAdapter;Landroid/widget/Filterable;Landroid/widget/ThemedSpinnerAdapter;", map[string]string{"getItem(I)Ljava/lang/Object;": "(I)TT;"}},
+		{"android/os/Parcelable$Creator", "<T:Ljava/lang/Object;>Ljava/lang/Object;", map[string]string{"createFromParcel(Landroid/os/Parcel;)Ljava/lang/Object;": "(Landroid/os/Parcel;)TT;", "newArray(I)[Ljava/lang/Object;": "(I)[TT;"}},
+		{"android/os/Parcelable$ClassLoaderCreator", "<T:Ljava/lang/Object;>Ljava/lang/Object;Landroid/os/Parcelable$Creator<TT;>;", map[string]string{"createFromParcel(Landroid/os/Parcel;Ljava/lang/ClassLoader;)Ljava/lang/Object;": "(Landroid/os/Parcel;Ljava/lang/ClassLoader;)TT;"}},
+		{"android/widget/AdapterView$OnItemClickListener", "", map[string]string{"onItemClick(Landroid/widget/AdapterView;Landroid/view/View;IJ)V": "(Landroid/widget/AdapterView<*>;Landroid/view/View;IJ)V"}},
+	}
+	for _, check := range checks {
+		cf, e := cp.claseDelJar(check.owner)
+		if e != nil {
+			t.Fatalf("leyendo %s del stub API 34: %v", check.owner, e)
+		}
+		if cf.Signature != check.classSig {
+			t.Errorf("%s class Signature = %q, want %q", check.owner, cf.Signature, check.classSig)
+		}
+		seen := map[string]string{}
+		for _, method := range cf.Methods {
+			seen[method.Name+method.Desc] = method.Signature
+		}
+		for key, signature := range check.methods {
+			if got := seen[key]; got != signature {
+				t.Errorf("%s.%s Signature = %q, want %q", check.owner, key, got, signature)
+			}
+		}
+	}
+}
+
 // La reconstrucción conserva incluso los bytes comprimidos de cada otra
 // entrada: el oráculo no se modifica y el fallo se aísla a una clase.
 func TestStubConsumerSinteticoSoloCambiaConsumer(t *testing.T) {
