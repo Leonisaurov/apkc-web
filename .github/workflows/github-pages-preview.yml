@@ -59,9 +59,9 @@ jobs:
           test -f "$PAGES_TMP/android-stub-34/full/PROCEDENCIA.md"
           mkdir -p "$PAGES_TMP/home/sdk" "$PAGES_TMP/go-cache"
           ln -s "$(go env GOROOT)" "$PAGES_TMP/home/sdk/go1.24.0"
-          GOOS=js GOARCH=wasm CGO_ENABLED=0 GOTOOLCHAIN=local \
+          (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 GOTOOLCHAIN=local \
             GOCACHE="$PAGES_TMP/go-cache" go build -buildvcs=false -trimpath \
-            -ldflags='-s -w' -o "$PAGES_TMP/apkc.wasm" ./apkc
+            -ldflags='-s -w' -o "$PAGES_TMP/apkc.wasm" .)
           echo "e5455d281836f9af042c5761219da1c5b5c4a72637328775e91bbd28b5af89c3  $PAGES_TMP/apkc.wasm" | sha256sum -c -
           HOME="$PAGES_TMP/home" APKC_WASM="$PAGES_TMP/apkc.wasm" \
             ANDROID_STUB_JAR="$jar" ANDROID_STUB_NOTICES_DIR="$PAGES_TMP/android-stub-34" \
