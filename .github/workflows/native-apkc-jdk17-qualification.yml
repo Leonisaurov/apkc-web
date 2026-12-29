@@ -82,7 +82,7 @@ jobs:
           mkdir -p "$(dirname "$target")"
           cp "$candidate" "$target"
           echo "APKC_ANDROID_JAR=$target" >> "$GITHUB_ENV"
-          echo "APKC_ANDROID_JAR_STUB=$interface" >> "$GITHUB_ENV"
+          echo "APKC_ANDROID_JAR_STUB=$target" >> "$GITHUB_ENV"
           echo "APKC_STUB_JAR=$candidate" >> "$GITHUB_ENV"
           echo "JAVAC17=$JAVA_HOME/bin/javac" >> "$GITHUB_ENV"
           echo "BASE_STUB=$base" >> "$GITHUB_ENV"
