@@ -1,0 +1,81 @@
+name: APKC Web development Pages preview
+
+on:
+  push:
+    branches:
+      - preview/github-pages-functional-2026-12-29
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish-preview:
+    if: github.ref == 'refs/heads/preview/github-pages-functional-2026-12-29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout exact recursive candidate
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Show recursive source pins
+        run: |
+          set -euo pipefail
+          echo "web=$(git rev-parse HEAD)"
+          echo "studio=$(git -C studio rev-parse HEAD)"
+          echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
+          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 278f4c91398afff3f51e0bfd5e7348d827230359
+      - name: Set up pinned Go toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          check-latest: false
+          cache-dependency-path: apkc/go.sum
+      - name: Download previously verified AOSP API 34 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: android-stub-34
+          path: ${{ runner.temp }}/android-stub-34
+          repository: Leonisaurov/apkc-web
+          run-id: 52224055219
+          github-token: ${{ github.token }}
+      - name: Verify SDK stub and build static package
+        env:
+          PAGES_TMP: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          jar="$PAGES_TMP/android-stub-34/full/android-stub-34.jar"
+          test -f "$jar"
+          echo "747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674  $jar" | sha256sum -c -
+          test -f "$PAGES_TMP/android-stub-34/full/PROCEDENCIA.md"
+          mkdir -p "$PAGES_TMP/home/sdk" "$PAGES_TMP/go-cache"
+          ln -s "$(go env GOROOT)" "$PAGES_TMP/home/sdk/go1.24.0"
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 GOTOOLCHAIN=local \
+            GOCACHE="$PAGES_TMP/go-cache" go build -buildvcs=false -trimpath \
+            -ldflags='-s -w' -o "$PAGES_TMP/apkc.wasm" ./apkc
+          echo "e5455d281836f9af042c5761219da1c5b5c4a72637328775e91bbd28b5af89c3  $PAGES_TMP/apkc.wasm" | sha256sum -c -
+          HOME="$PAGES_TMP/home" APKC_WASM="$PAGES_TMP/apkc.wasm" \
+            ANDROID_STUB_JAR="$jar" ANDROID_STUB_NOTICES_DIR="$PAGES_TMP/android-stub-34" \
+            sh tools/sitio.sh "$PAGES_TMP/site"
+          test -f "$PAGES_TMP/site/notices-aosp/NOTICE-frameworks-base"
+          test "$(cat "$PAGES_TMP/site/manifest.webmanifest" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["scope"]=="./" and d["start_url"]=="./"; print("manifest scope/start_url: ./")')" = 'manifest scope/start_url: ./'
+          if find "$PAGES_TMP/site" -type f \( -iname '*.apk' -o -iname '*.aab' -o -iname '*.idsig' -o -iname '*.jks' -o -iname '*.keystore' -o -iname '*.pem' -o -iname '*.p12' \) | grep -q .; then
+            echo 'unexpected fixture or signing material in Pages package' >&2
+            exit 1
+          fi
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+      - name: Deploy development preview
+        id: deployment
+        uses: actions/deploy-pages@v4

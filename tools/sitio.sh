@@ -180,6 +180,33 @@ Path(sys.argv[2]).write_text(json.dumps({
 PY
 fi
 
+# La licencia y los avisos del stub acompañan al binario en el mismo sitio. El directorio procede
+# del artifact de API 34; no se copia ni se publica ningún otro binario de ese artifact.
+if [ -n "${ANDROID_STUB_NOTICES_DIR:-}" ]; then
+  [ -f "$ANDROID_STUB_NOTICES_DIR/LICENSE" ] || { printf 'falta LICENSE en %s\n' "$ANDROID_STUB_NOTICES_DIR" >&2; exit 1; }
+  [ -f "$ANDROID_STUB_NOTICES_DIR/NOTICE-frameworks-base" ] ||
+    { printf 'falta NOTICE-frameworks-base en %s\n' "$ANDROID_STUB_NOTICES_DIR" >&2; exit 1; }
+  [ -f "$ANDROID_STUB_NOTICES_DIR/full/PROCEDENCIA.md" ] ||
+    { printf 'falta full/PROCEDENCIA.md en %s\n' "$ANDROID_STUB_NOTICES_DIR" >&2; exit 1; }
+  mkdir -p "$DESTINO/notices-aosp"
+  cp "$ANDROID_STUB_NOTICES_DIR/LICENSE" "$DESTINO/notices-aosp/LICENSE-AOSP"
+  for aviso in NOTICE-appsearch NOTICE-bluetooth NOTICE-core-res NOTICE-frameworks-base NOTICE-libcore; do
+    [ -f "$ANDROID_STUB_NOTICES_DIR/$aviso" ] ||
+      { printf 'falta %s en %s\n' "$aviso" "$ANDROID_STUB_NOTICES_DIR" >&2; exit 1; }
+    cp "$ANDROID_STUB_NOTICES_DIR/$aviso" "$DESTINO/notices-aosp/$aviso"
+  done
+  cp "$ANDROID_STUB_NOTICES_DIR/full/PROCEDENCIA.md" "$DESTINO/notices-aosp/PROCEDENCIA.md"
+  python3 - "$DESTINO/notices-aosp" <<'PYNOTICES'
+from pathlib import Path
+import hashlib
+import sys
+raiz = Path(sys.argv[1])
+archivos = sorted(p for p in raiz.iterdir() if p.is_file())
+(raiz / "SHA256SUMS").write_text("".join(
+    hashlib.sha256(p.read_bytes()).hexdigest() + "  " + p.name + "\n" for p in archivos))
+PYNOTICES
+fi
+
 # Los hosts sin cabeceras (Surge) necesitan el service worker: se registra con una versión en la
 # URL para que un cambio de binario no se quede servido por la caché del navegador. El hash se
 # inyecta en el SW, index.html y offline.js; en el árbol de desarrollo el marcador es literal y
