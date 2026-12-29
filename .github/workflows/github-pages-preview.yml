@@ -48,6 +48,8 @@ jobs:
           repository: Leonisaurov/apkc-web
           run-id: 52224055219
           github-token: ${{ github.token }}
+      - name: Materialize pinned emulator preview sources
+        run: sh tools/materializar-emulador.sh . studio/apkc-emulador
       - name: Verify SDK stub and build static package
         env:
           PAGES_TMP: ${{ runner.temp }}
