@@ -59,21 +59,27 @@ jobs:
           source="$RUNNER_TMP/android-34-inputs"
           out="$RUNNER_TMP/android-34-generated"
           base="$out/baseline/android-stub-34.jar"
+          interface_code="$out/interface-code/android-stub-34.jar"
           interface="$out/interface/android-stub-34.jar"
           candidate="$out/candidate/android-stub-34.jar"
           enum="$RUNNER_TMP/android-34-enum-pilot"
-          mkdir -p "$out/baseline" "$out/interface" "$out/candidate"
+          mkdir -p "$out/baseline" "$out/interface-code" "$out/interface" "$out/candidate"
           bash tools/androidjar/descarga-enum-pilot-aosp.sh 34 "$enum"
           go -C tools/androidjar run . -in "$source" -out "$out/baseline" \
             -api 34 -tag android-14.0.0_r75 \
             -notice "$source/NOTICE-frameworks-base" -license "$GITHUB_WORKSPACE/tools/androidjar/LICENSE"
+          go -C tools/androidjar run . -in "$source" -out "$out/interface-code" \
+            -api 34 -tag android-14.0.0_r75 \
+            -notice "$source/NOTICE-frameworks-base" -license "$GITHUB_WORKSPACE/tools/androidjar/LICENSE" \
+            -preserve-interface-code
           go -C tools/androidjar run . -in "$source" -out "$out/interface" \
             -api 34 -tag android-14.0.0_r75 \
             -notice "$source/NOTICE-frameworks-base" -license "$GITHUB_WORKSPACE/tools/androidjar/LICENSE" \
             -preserve-interface-code -enum-shape-aosp "$enum"
           echo "feb0efd2898a7827d17e59339fc108522347d8900c701a72fc034457297dd868  $base" | sha256sum -c -
+          echo "a1056fd8e06dc84e9d664a0fc91d4a68308234e848a480967a28586b529eef41  $interface_code" | sha256sum -c -
           echo "44c6a3e26390e21538e80bc2bd9c8a632b4796afdb1b169e932f3c7536edc7d6  $interface" | sha256sum -c -
-          python3 tools/androidjar/verifica-interface-code.py "$base" "$interface"
+          python3 tools/androidjar/verifica-interface-code.py "$base" "$interface_code"
           go -C tools/androidjar build -buildvcs=false -o "$RUNNER_TMP/signaturemeta-extractor" ./cmd/signaturemeta
           python3 tools/androidjar/signaturemeta/apply_api34_libcore_batch.py \
             "$source/current.txt" "$source/libcore-current.txt" \
@@ -134,6 +140,7 @@ jobs:
           path: |
             ${{ runner.temp }}/native-go-test.log
             ${{ runner.temp }}/android-34-generated/baseline/android-stub-34.jar
+            ${{ runner.temp }}/android-34-generated/interface-code/android-stub-34.jar
             ${{ runner.temp }}/android-34-generated/interface/android-stub-34.jar
             ${{ runner.temp }}/android-34-generated/candidate/android-stub-34.jar
             ${{ runner.temp }}/android-34-generated/candidate/PROCEDENCIA.json
