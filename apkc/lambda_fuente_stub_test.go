@@ -81,11 +81,9 @@ class X {
 }
 `
 
-// stubJarDelCache usa el artefacto histórico si está disponible. Si no existe,
-// fabrica un fixture de prueba aislado: copia el SDK exigido, sustituyendo
-// únicamente Consumer por los dos miembros con los metadatos defectuosos
-// documentados arriba. No es el jar histórico, no se distribuye ni ejecuta.
-// Si se proporciona APKC_STUB_JAR de forma explícita se valida sin fallback.
+// stubJarDelCache usa el artefacto histórico para el control negativo. Si no
+// existe, fabrica un fixture aislado con Consumer defectuoso; no se distribuye
+// ni se usa como candidato de release.
 func stubJarDelCache(t *testing.T) string {
 	t.Helper()
 	ruta := os.Getenv("APKC_STUB_JAR")
@@ -107,6 +105,23 @@ func stubJarDelCache(t *testing.T) string {
 	}
 	b.cerrar()
 	t.Log("artefacto histórico del stub disponible")
+	return ruta
+}
+
+// stubJarCorregidoExigido exige el JAR recién generado con
+// -preserve-interface-code. La prueba positiva nunca sustituye ese artefacto
+// por el fixture histórico defectuoso.
+func stubJarCorregidoExigido(t *testing.T) string {
+	t.Helper()
+	ruta := os.Getenv("APKC_STUB_JAR")
+	if ruta == "" {
+		t.Fatal("sin APKC_STUB_JAR: la prueba positiva requiere el android-stub-34.jar generado con -preserve-interface-code")
+	}
+	cp, err := abrirBuscador(ruta)
+	if err != nil {
+		t.Fatalf("abriendo el stub corregido %s: %v", ruta, err)
+	}
+	cp.cerrar()
 	return ruta
 }
 
@@ -195,6 +210,43 @@ func compruebaElDefectoDelStub(t *testing.T, ruta string) {
 	}
 }
 
+// compruebaDefaultsCorregidos comprueba la forma classfile del JAR de release:
+// accept sigue siendo abstracto y andThen es default con el cuerpo inert del
+// generador. No acepta una conversión indiscriminada de todos los métodos.
+func compruebaDefaultsCorregidos(t *testing.T, ruta string) {
+	t.Helper()
+	cp, err := abrirClasspath([]string{ruta})
+	if err != nil {
+		t.Fatalf("abriendo el classpath del stub corregido: %v", err)
+	}
+	defer cp.cerrar()
+	cf, err := cp.claseDelJar("java/util/function/Consumer")
+	if err != nil {
+		t.Fatalf("leyendo Consumer del stub corregido: %v", err)
+	}
+	if cf.Signature != "<T:Ljava/lang/Object;>Ljava/lang/Object;" {
+		t.Fatalf("Consumer no conserva el Signature oficial de API 34 (%q)", cf.Signature)
+	}
+	accept, andThen := false, false
+	for _, m := range cf.Methods {
+		switch m.Name {
+		case "accept":
+			accept = true
+			if m.Desc != "(Ljava/lang/Object;)V" || m.Signature != "(TT;)V" || m.Access&accAbstract == 0 || m.HasCode {
+				t.Fatalf("accept no conserva firma/abstracción oficial: descriptor %q Signature %q flags %#x Code %v", m.Desc, m.Signature, m.Access, m.HasCode)
+			}
+		case "andThen":
+			andThen = true
+			if m.Signature != "(Ljava/util/function/Consumer<-TT;>;)Ljava/util/function/Consumer<TT;>;" || m.Access&accAbstract != 0 || !m.HasCode {
+				t.Fatalf("andThen no conserva firma/default con Code inert: Signature %q flags %#x Code %v", m.Signature, m.Access, m.HasCode)
+			}
+		}
+	}
+	if !accept || !andThen {
+		t.Fatal("faltan los miembros de Consumer")
+	}
+}
+
 // La reconstrucción conserva incluso los bytes comprimidos de cada otra
 // entrada: el oráculo no se modifica y el fallo se aísla a una clase.
 func TestStubConsumerSinteticoSoloCambiaConsumer(t *testing.T) {
@@ -268,11 +320,11 @@ func javacConFuentes(t *testing.T, javac, jar string, fuentes []fuenteJava, raiz
 	return clases
 }
 
-// TestSAMDelStubSinSignatureCoincideConJavac17: el bloqueo de la página, con el jar de stubs de un
+// TestSAMDelStubCoincideConJavac17: el bloqueo de la página, con el jar de stubs de un
 // lado y javac del otro. El dex entero byte a byte exige el mismo SAM borrado e instanciado.
-func TestSAMDelStubSinSignatureCoincideConJavac17(t *testing.T) {
-	stub := stubJarDelCache(t)
-	compruebaElDefectoDelStub(t, stub)
+func TestSAMDelStubCoincideConJavac17(t *testing.T) {
+	stub := stubJarCorregidoExigido(t)
+	compruebaDefaultsCorregidos(t, stub)
 	javac := javac17Exigido(t)
 	raiz := t.TempDir()
 	deJavac := javacConFuentes(t, javac, stub, fuentesLambda, raiz)
@@ -314,7 +366,7 @@ func TestSAMDelStubSinSignatureCoincideConJavac17(t *testing.T) {
 // TestFalsificacionDelStubRestauraElBloqueo: con el interruptor encendido el lector se queda con
 // el defecto publicado y vuelve a salir el error literal de las cuatro candidatas.
 func TestFalsificacionDelStubRestauraElBloqueo(t *testing.T) {
-	stub := stubJarDelCache(t)
+	stub := stubConsumerSintetico(t, jarDelSDKExigido(t))
 	compruebaElDefectoDelStub(t, stub)
 	fuentes := []fuenteJava{{nombre: "X.java", contenido: fuenteCuatroCandidatas}}
 

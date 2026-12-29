@@ -1,9 +1,9 @@
-name: APKC native suite with JDK 17
+name: APKC native suite with generated API 34 stub and JDK 17
 
 on:
   push:
     branches:
-      - test/broad-studio-runner-2026-12-29
+      - fix/android34-sdk-metadata-parity
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   native-suite:
-    if: github.ref == 'refs/heads/test/broad-studio-runner-2026-12-29'
+    if: github.ref == 'refs/heads/fix/android34-sdk-metadata-parity'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -32,53 +32,88 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Download previously verified API 34 stub
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: android-stub-34
-          path: ${{ runner.temp }}/android-stub-34
-          repository: Leonisaurov/apkc-web
-          run-id: 52224055219
-          github-token: ${{ github.token }}
+      - name: Fetch and verify pinned API 34 public source inputs
+        env:
+          RUNNER_TMP: ${{ runner.temp }}
+        run: sh tools/androidjar/descarga-aosp-base.sh 34 "$RUNNER_TMP/android-34-inputs"
       - name: Verify toolchains and exact source pins
         run: |
           set -euo pipefail
           echo "web=$(git rev-parse HEAD)"
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
+          git merge-base --is-ancestor 1b9b9f0cdb8be99c9dd35af807bae23c89989403 HEAD
+          test "$(git -C studio rev-parse HEAD)" = 2fb397ffe59f207163c067d02195fdda99e207a2
           test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 278f4c91398afff3f51e0bfd5e7348d827230359
           go version
           javac -version
           java -version
           [[ "$(javac -version 2>&1)" == javac\ 17.* ]]
-      - name: Prepare exact API 34 stub path
+      - name: Test the Android stub generator
+        run: go -C tools/androidjar test ./...
+      - name: Generate baseline and default-method API 34 stubs
         env:
           RUNNER_TMP: ${{ runner.temp }}
         run: |
           set -euo pipefail
-          source="$RUNNER_TMP/android-stub-34/full/android-stub-34.jar"
+          source="$RUNNER_TMP/android-34-inputs"
+          out="$RUNNER_TMP/android-34-generated"
+          base="$out/baseline/android-stub-34.jar"
+          interface="$out/interface/android-stub-34.jar"
+          candidate="$out/candidate/android-stub-34.jar"
+          mkdir -p "$out/baseline" "$out/interface" "$out/candidate"
+          go -C tools/androidjar run . -in "$source" -out "$out/baseline" \
+            -api 34 -tag android-14.0.0_r75 \
+            -notice "$source/NOTICE-frameworks-base" -license tools/androidjar/LICENSE
+          go -C tools/androidjar run . -in "$source" -out "$out/interface" \
+            -api 34 -tag android-14.0.0_r75 \
+            -notice "$source/NOTICE-frameworks-base" -license tools/androidjar/LICENSE \
+            -preserve-interface-code
+          echo "747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674  $base" | sha256sum -c -
+          echo "5af0198b963498038b638be3487c0f62a3cc0b25e0a295312fd7a21315c05a95  $interface" | sha256sum -c -
+          python3 tools/androidjar/verifica-interface-code.py "$base" "$interface"
+          go -C tools/androidjar build -buildvcs=false -o "$RUNNER_TMP/signaturemeta-extractor" ./cmd/signaturemeta
+          python3 tools/androidjar/signaturemeta/apply_consumer_regression.py \
+            "$source/libcore-current.txt" "$RUNNER_TMP/signaturemeta-extractor" "$interface" "$candidate"
           target="$RUNNER_TMP/android-sdk/platforms/android-34/android.jar"
-          test -f "$source"
-          echo "747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674  $source" | sha256sum -c -
+          test -f "$candidate"
           mkdir -p "$(dirname "$target")"
-          cp "$source" "$target"
+          cp "$candidate" "$target"
           echo "APKC_ANDROID_JAR=$target" >> "$GITHUB_ENV"
           echo "APKC_ANDROID_JAR_STUB=$target" >> "$GITHUB_ENV"
-          echo "APKC_STUB_JAR=$target" >> "$GITHUB_ENV"
+          echo "APKC_STUB_JAR=$candidate" >> "$GITHUB_ENV"
           echo "JAVAC17=$JAVA_HOME/bin/javac" >> "$GITHUB_ENV"
+          echo "BASE_STUB=$base" >> "$GITHUB_ENV"
+          echo "CANDIDATE_STUB=$candidate" >> "$GITHUB_ENV"
+          echo "android-stub-34 baseline sha256=$(sha256sum "$base" | cut -d' ' -f1)"
+          echo "android-stub-34 candidate sha256=$(sha256sum "$candidate" | cut -d' ' -f1)"
       - name: Materialize the pinned emulator sources
         run: sh tools/materializar-emulador.sh . studio/apkc-emulador
+      - name: Run positive and negative API 34 compiler checks
+        env:
+          LC_ALL: C.UTF-8
+        run: |
+          set -euo pipefail
+          (cd apkc && go test -run '^TestServicioDeclaradoEjecutaCicloStartBindYCallback$' .)
+          (cd apkc && go test -run '^(TestSAMDelStubCoincideConJavac17|TestFalsificacionDelStubRestauraElBloqueo)$' .)
       - name: Run the full native Go test suite
         env:
           LC_ALL: C.UTF-8
+          RUNNER_TMP: ${{ runner.temp }}
         shell: bash
         run: |
           set -o pipefail
-          (cd apkc && go test ./...) 2>&1 | tee "$RUNNER_TEMP/native-go-test.log"
-      - name: Preserve native test log
+          (cd apkc && go test ./...) 2>&1 | tee "$RUNNER_TMP/native-go-test.log"
+      - name: Preserve raw log and generated stub evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: native-go-test-jdk17
-          path: ${{ runner.temp }}/native-go-test.log
+          name: native-go-test-api34-generated
+          path: |
+            ${{ runner.temp }}/native-go-test.log
+            ${{ runner.temp }}/android-34-generated/baseline/android-stub-34.jar
+            ${{ runner.temp }}/android-34-generated/interface/android-stub-34.jar
+            ${{ runner.temp }}/android-34-generated/candidate/android-stub-34.jar
+            ${{ runner.temp }}/android-34-generated/candidate/PROCEDENCIA.json
+            ${{ runner.temp }}/android-34-inputs/SHA256SUMS
           if-no-files-found: ignore
