@@ -33,8 +33,9 @@ jobs:
           echo "web=$(git rev-parse HEAD)"
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
-          test "$(git -C studio rev-parse HEAD)" = 532d7515743182450b14bd085dbc127227319982
-          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 76acb21b7839ad1dc692ac43181f8c351b6e51f9
+          test "$(git rev-parse HEAD^)" = 63569e1d282bca6a4f64958287f5369d0369bc23
+          test "$(git -C studio rev-parse HEAD)" = 92ce8327aff8e5dd44836906f9aa972c876caef5
+          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 9c8ddb79b743d34e126188f4f7244f9f50850829
       - name: Set up pinned Go toolchain
         uses: actions/setup-go@v5
         with:
@@ -47,7 +48,7 @@ jobs:
           name: android-stub-34
           path: ${{ runner.temp }}/android-stub-34
           repository: Leonisaurov/apkc-web
-          run-id: 52224055219
+          run-id: 52639926887
           github-token: ${{ github.token }}
       - name: Materialize pinned emulator preview sources
         run: sh tools/materializar-emulador.sh . studio/apkc-emulador
@@ -58,18 +59,32 @@ jobs:
           set -euo pipefail
           jar="$PAGES_TMP/android-stub-34/full/android-stub-34.jar"
           test -f "$jar"
-          echo "747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674  $jar" | sha256sum -c -
+          echo "520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1  $jar" | sha256sum -c -
           test -f "$PAGES_TMP/android-stub-34/full/PROCEDENCIA.md"
           mkdir -p "$PAGES_TMP/home/sdk" "$PAGES_TMP/go-cache"
           ln -s "$(go env GOROOT)" "$PAGES_TMP/home/sdk/go1.24.0"
           (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 GOTOOLCHAIN=local \
             GOCACHE="$PAGES_TMP/go-cache" go build -buildvcs=false -trimpath \
             -ldflags='-s -w' -o "$PAGES_TMP/apkc.wasm" .)
-          echo "2e5ea9e81519587fc0a0961e7a1630de965495f598378590bcad729d5c3182ff  $PAGES_TMP/apkc.wasm" | sha256sum -c -
+          echo "f4a666a6c1c21096145e6c66d8355dd5dcb9511d49012bc767725874361f5e2e  $PAGES_TMP/apkc.wasm" | sha256sum -c -
           HOME="$PAGES_TMP/home" APKC_WASM="$PAGES_TMP/apkc.wasm" \
             ANDROID_STUB_JAR="$jar" ANDROID_STUB_NOTICES_DIR="$PAGES_TMP/android-stub-34" \
             sh tools/sitio.sh "$PAGES_TMP/site"
           test -f "$PAGES_TMP/site/notices-aosp/NOTICE-frameworks-base"
+          python3 - "$PAGES_TMP/site/wasm-manifest.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              manifest = json.load(f)
+          expected = {
+              "bytes": 27570042,
+              "sha256": "f4a666a6c1c21096145e6c66d8355dd5dcb9511d49012bc767725874361f5e2e",
+              "gzBytes": 6760017,
+              "gzSha256": "5fbdd907ec01aa977390da81f854c58454f89a5b2a200dce7a4fd9613cf0bc3c",
+          }
+          if manifest != expected:
+              raise SystemExit(f"unexpected WASM integrity manifest: {manifest!r}")
+          print(f"WASM integrity manifest: {manifest}")
+          PY
           test "$(cat "$PAGES_TMP/site/manifest.webmanifest" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["scope"]=="./" and d["start_url"]=="./"; print("manifest scope/start_url: ./")')" = 'manifest scope/start_url: ./'
           if find "$PAGES_TMP/site" -type f \( -iname '*.apk' -o -iname '*.aab' -o -iname '*.idsig' -o -iname '*.jks' -o -iname '*.keystore' -o -iname '*.pem' -o -iname '*.p12' \) | grep -q .; then
             echo 'unexpected fixture or signing material in Pages package' >&2
