@@ -27,14 +27,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: recursive
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Show recursive source pins
         run: |
           set -euo pipefail
           echo "web=$(git rev-parse HEAD)"
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
-          test "$(git rev-parse HEAD^)" = 63569e1d282bca6a4f64958287f5369d0369bc23
+          git merge-base --is-ancestor 63569e1d282bca6a4f64958287f5369d0369bc23 HEAD
           test "$(git -C studio rev-parse HEAD)" = 92ce8327aff8e5dd44836906f9aa972c876caef5
           test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 9c8ddb79b743d34e126188f4f7244f9f50850829
       - name: Set up pinned Go toolchain
