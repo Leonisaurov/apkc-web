@@ -49,7 +49,7 @@ jobs:
           name: android-stub-34
           path: ${{ runner.temp }}/android-stub-34
           repository: Leonisaurov/apkc-web
-          run-id: 52639926887
+          run-id: 52224055219
           github-token: ${{ github.token }}
       - name: Materialize pinned emulator preview sources
         run: sh tools/materializar-emulador.sh . studio/apkc-emulador
