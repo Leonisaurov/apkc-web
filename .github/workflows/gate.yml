@@ -167,6 +167,13 @@ jobs:
           # tools/sitio.sh también verifica wasm_exec.js: fijar el GOROOT real de setup-go.
           export APKC_GOROOT="$(go env GOROOT)"
           sh tools/sitio.sh "$RUNNER_TEMP/sitio"
+      - name: inventario PackageManager y última APK con service worker de producción
+        env:
+          SITIO_DIR: ${{ runner.temp }}/sitio
+          APK_FIXTURE_INSTALLED_SELF: ${{ runner.temp }}/tmp/studio-e2e-inventory-self/com.ejemplo.notas/build/app.apk
+          APK_FIXTURE_DUPLICATE_LABEL: ${{ runner.temp }}/tmp/studio-e2e-inventory-twin/com.hola.apkcstudio/build/app.apk
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+        run: node studio/prueba-inventory-lifecycle.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: sitio
