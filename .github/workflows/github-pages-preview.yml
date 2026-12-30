@@ -60,7 +60,7 @@ jobs:
           set -euo pipefail
           jar="$PAGES_TMP/android-stub-34/full/android-stub-34.jar"
           test -f "$jar"
-          echo "520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1  $jar" | sha256sum -c -
+          echo "747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674  $jar" | sha256sum -c -
           test -f "$PAGES_TMP/android-stub-34/full/PROCEDENCIA.md"
           mkdir -p "$PAGES_TMP/home/sdk" "$PAGES_TMP/go-cache"
           ln -s "$(go env GOROOT)" "$PAGES_TMP/home/sdk/go1.24.0"
