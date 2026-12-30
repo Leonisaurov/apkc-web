@@ -27,6 +27,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 2
       - name: Show recursive source pins
         run: |
           set -euo pipefail
