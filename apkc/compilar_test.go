@@ -5,6 +5,7 @@ package main
 // mismos fuentes tiene que dar el mismo dex byte a byte.
 
 import (
+	"bytes"
 	"flag"
 	"os"
 	"path/filepath"
@@ -338,6 +339,63 @@ func TestCompilarEnGoReutilizaLasClasesSinFuentesCambiados(t *testing.T) {
 		fuenteMainActivityStudio+"\nclass ExtraDeLaPrueba { static int n() { return 7; } }\n")
 	if _, ran := compilarFuentesEnGo(true); !ran {
 		t.Fatal("un fuente editado tiene que compilar")
+	}
+
+	// Al retirar una declaración top-level, su salida anterior no puede quedarse en build/classes:
+	// si se conserva, el siguiente estado registra el roster obsoleto y el DEX incluye una clase que
+	// ya no emite el fuente actual.
+	extra := filepath.Join("build", "classes", "com", "hola", "apkcstudio", "ExtraDeLaPrueba.class")
+	if _, err := os.Stat(extra); err != nil {
+		t.Fatalf("la clase de control no se emitió: %v", err)
+	}
+	pon(t, raiz, "src/com/hola/apkcstudio/MainActivity.java", fuenteMainActivityStudio)
+	if _, ran := compilarFuentesEnGo(true); !ran {
+		t.Fatal("al revertir el fuente tiene que recompilar")
+	}
+	if _, err := os.Stat(extra); !os.IsNotExist(err) {
+		t.Fatalf("la clase de una declaración retirada sigue en build/classes: stat err = %v", err)
+	}
+	if classRosterSHA() != antes {
+		t.Fatal("el roster tras retirar la clase no volvió al del compile limpio inicial")
+	}
+	actualClasses, err := leeClases([]string{filepath.Join("build", "classes")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actualDex, err := dexDeClases(actualClasses)
+	if err != nil {
+		t.Fatalf("dex incremental tras retirar clase: %v", err)
+	}
+	fuentesActuales, err := fuentesJava([]string{"src"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	classpath, err := entradasDelClasspath(androidJar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clasesLimpias, err := compilarProyectoJavaConClasspath(fuentesActuales, rutasDelClasspath(classpath))
+	if err != nil {
+		t.Fatalf("compile limpio de oráculo: %v", err)
+	}
+	dirLimpio := filepath.Join(t.TempDir(), "classes")
+	if err := escribirClases(dirLimpio, clasesLimpias); err != nil {
+		t.Fatal(err)
+	}
+	clasesLimpiasLeidas, err := leeClases([]string{dirLimpio})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dexLimpio, err := dexDeClases(clasesLimpiasLeidas)
+	if err != nil {
+		t.Fatalf("dex del compile limpio: %v", err)
+	}
+	if !bytes.Equal(actualDex, dexLimpio) {
+		t.Fatal("classes.dex tras retirar clase no coincide byte a byte con compile limpio")
+	}
+	saveTable()
+	if _, ran := compilarFuentesEnGo(true); ran {
+		t.Fatal("el siguiente build sin cambios no debe recompilar ni registrar un roster obsoleto")
 	}
 }
 

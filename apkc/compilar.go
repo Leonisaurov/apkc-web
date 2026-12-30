@@ -82,7 +82,14 @@ classes.jar inside an .aar), reading only the entries the sources mention.
 	if err != nil {
 		LogF("compile", err.Error())
 	}
+	plan, err := planGoJavaOwnedOutputs(*out, fuentes, clases)
+	if err != nil {
+		LogF("compile", err.Error())
+	}
 	if err := escribirClases(*out, clases); err != nil {
+		LogF("compile", err.Error())
+	}
+	if err := applyGoJavaOutputPlan(*out, plan); err != nil {
 		LogF("compile", err.Error())
 	}
 	LogI("compile", len(fuentes), "fuentes ->", len(clases), "clases en", *out)
@@ -209,7 +216,14 @@ func compilarFuentesEnGo(incremental bool) ([]string, bool) {
 			LogF("build", err.Error())
 		}
 	}
+	plan, err := planGoJavaOwnedOutputs(classDir, fuentes, clases)
+	if err != nil {
+		LogF("build", err.Error())
+	}
 	if err := escribirClases(classDir, clases); err != nil {
+		LogF("build", err.Error())
+	}
+	if err := applyGoJavaOutputPlan(classDir, plan); err != nil {
 		LogF("build", err.Error())
 	}
 	nombres := []string{}
@@ -249,6 +263,12 @@ func compilarFuentesEnGo(incremental bool) ([]string, bool) {
 // llamador porque también la registra al compilar.
 func clasesAlDia(huellaJar string) bool {
 	loadTable()
+	// The roster hash below covers Go and any foreign class outputs. This owner proof lets a full
+	// Java rebuild prune only stale files actually emitted by this compiler; without it, recompile
+	// rather than trusting state from an older or incomplete build.
+	if !validGoJavaOwnedOutputs(filepath.Join("build", "classes")) {
+		return false
+	}
 	fuentes, _ := getFiles("src", ".java", false)
 	if len(fuentes) == 0 {
 		return false
