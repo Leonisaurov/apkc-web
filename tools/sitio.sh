@@ -19,6 +19,20 @@ AQUI=$(cd "$(dirname "$0")/.." && pwd)
 DESTINO=${1:-$AQUI/sitio}
 WASM=${APKC_WASM:?falta APKC_WASM con el binario wasm}
 [ -f "$WASM" ] || { printf 'no existe el wasm: %s\n' "$WASM" >&2; exit 1; }
+# `APKC_WASM` is supplied by the build step. A host Go build can still be a regular executable;
+# without this preflight it would be copied, gzipped and assigned valid-looking hashes, then fail
+# only when the browser's stricter WebAssembly header check tries to instantiate it. Reject the
+# wrong artifact before touching the output directory.
+python3 - "$WASM" <<'PY'
+from pathlib import Path
+import sys
+
+archivo = Path(sys.argv[1])
+cabecera = archivo.open("rb").read(8)
+if len(cabecera) < 8 or cabecera[:8] != b"\x00asm\x01\x00\x00\x00":
+    print("APKC_WASM no es un módulo WebAssembly 1.0 (se esperaba 00 61 73 6d 01 00 00 00)", file=sys.stderr)
+    raise SystemExit(1)
+PY
 [ -d "$AQUI/studio" ] || { printf 'falta studio/ (submódulo sin inicializar)\n' >&2; exit 1; }
 
 # `git -C studio archive HEAD` lee el HEAD local del submódulo, que puede estar desincronizado
