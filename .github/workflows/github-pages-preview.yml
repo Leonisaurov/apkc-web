@@ -33,7 +33,8 @@ jobs:
           echo "web=$(git rev-parse HEAD)"
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
-          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 278f4c91398afff3f51e0bfd5e7348d827230359
+          test "$(git -C studio rev-parse HEAD)" = 532d7515743182450b14bd085dbc127227319982
+          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 76acb21b7839ad1dc692ac43181f8c351b6e51f9
       - name: Set up pinned Go toolchain
         uses: actions/setup-go@v5
         with:
@@ -64,7 +65,7 @@ jobs:
           (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 GOTOOLCHAIN=local \
             GOCACHE="$PAGES_TMP/go-cache" go build -buildvcs=false -trimpath \
             -ldflags='-s -w' -o "$PAGES_TMP/apkc.wasm" .)
-          echo "e5455d281836f9af042c5761219da1c5b5c4a72637328775e91bbd28b5af89c3  $PAGES_TMP/apkc.wasm" | sha256sum -c -
+          echo "2e5ea9e81519587fc0a0961e7a1630de965495f598378590bcad729d5c3182ff  $PAGES_TMP/apkc.wasm" | sha256sum -c -
           HOME="$PAGES_TMP/home" APKC_WASM="$PAGES_TMP/apkc.wasm" \
             ANDROID_STUB_JAR="$jar" ANDROID_STUB_NOTICES_DIR="$PAGES_TMP/android-stub-34" \
             sh tools/sitio.sh "$PAGES_TMP/site"

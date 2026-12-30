@@ -22,14 +22,15 @@ $ test ! -e /tmp/apkc-wasm-elf-reject
 exit=0
 ```
 
-Positive package rebuilt with the correct WebAssembly artifact and the previously verified API34
-stub:
+Positive package rebuilt with the correct WebAssembly artifact and the previously verified full
+API34 deployment stub (3,201,318 bytes; SHA-256
+`747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674`), including its AOSP notices:
 
 ```bash
-$ ANDROID_STUB_JAR=/workspace/apkc-release-bundle-work/native-ci-evidence/APKC-API34-native-qualification-dba71ada/stubs/android-stub-34-candidate.jar APKC_GOROOT=/workspace/apkc-release-bundle-work/sdk/go APKC_WASM=/tmp/apkc-inventory-apkc-correct.wasm sh tools/sitio.sh /tmp/apkc-inventory-site-defensive
+$ ANDROID_STUB_JAR=/path/to/verified/android-stub-34.jar APKC_GOROOT=/path/to/go1.24.0 APKC_WASM=/path/to/apkc.wasm sh tools/sitio.sh /tmp/apkc-inventory-site
 wasm_exec: sha256 0c949f4996f9a89698e4b5c586de32249c3b69b7baadb64d220073cc04acba14 (go go1.24.0) OK
-sitio: /tmp/apkc-inventory-site-defensive (76 ficheros, version a7bbbd495479)
-zip: /tmp/apkc-inventory-site-defensive.zip (16635164 bytes)
+sitio: /tmp/apkc-inventory-site (84 ficheros, version 18c85d6ab921)
+zip: /tmp/apkc-inventory-site.zip (16732808 bytes)
 exit=0
 ```
 
@@ -47,7 +48,7 @@ with `SIN_CABECERAS=1`, including poisoned service-worker gzip recovery. The hea
 explicitly treats OPFS reads as unavailable while cross-origin isolation is absent; the normal
 run verifies the dependency bytes and descriptor across reload. Both runs used the same corrected
 WASM SHA above, API34 stub SHA
-`520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1`, Compose fixture SHA
+`747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674`, Compose fixture SHA
 `bb31c50b762aea3587a719abfd6aed28f4a7cb86951ce20712e04d9e51a00bb2`, and translated APK fixture
 SHA `869cee29d04eedf95d65bfda6d42bf1f88b81f20ec20ff00ad094c118b14cbca`.
 
@@ -57,7 +58,14 @@ OPFS reload persistence. The focused emulator Go suite passed from `studio/apkc-
 using Go 1.24.0. No physical-device equivalence is claimed. The owner's “Chat App Util” APK was
 not provided, so installed-package behavior was qualified with the two first-party APK fixtures.
 
-The exact review composition is Web review branch `fix/emulator-app-inventory-lifecycle`, Studio
-`fix/emulator-app-inventory-lifecycle`, Emulator `fix/installed-apps-package-manager`; their final
-SHAs and hosted status are recorded in the handoff after CI completes. No Pages or stable Surge
-deployment was performed in this qualification.
+The exact review composition under qualification is Web `18c85d6ab92130fb1a44b21eff9081295c17e990`,
+Studio `532d7515743182450b14bd085dbc127227319982`, and Emulator
+`76acb21b7839ad1dc692ac43181f8c351b6e51f9`. Studio's hosted run `52736792267` completed green for
+both Node and Chromium jobs. No Pages or stable Surge deployment was performed in this qualification.
+
+With the full Pages API34 artifact, the fresh standard browser run ended `102 comprobaciones bien,
+0 mal`. A separate fresh headerless run with a deliberately corrupt service-worker gzip ended
+`106 comprobaciones bien, 0 mal`; it still verified the valid decompressed module and OPFS resolver
+artifact/descriptor persistence. Both used the same WASM, Compose fixture, and translated APK hashes
+listed above. A fresh static package smoke also exercised the first-party APK inventory and app
+lifecycle paths; the owner's Chat App Util APK remains unavailable, so that exact APK was not tested.
