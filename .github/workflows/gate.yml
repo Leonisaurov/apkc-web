@@ -258,6 +258,7 @@ jobs:
   firefox:
     needs: pesado
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -272,13 +273,21 @@ jobs:
         uses: browser-actions/setup-firefox@0bc507ddf224827e3b1af68e014d5e42ab93e795  # v1.7.2
         with:
           firefox-version: latest
-      - name: preparar geckodriver
-        uses: browser-actions/setup-geckodriver@617ad6f7b2f162033adf38138d619be5101af52e
-        with:
-          geckodriver-version: "0.37.1"
-          token: ${{ secrets.GITHUB_TOKEN }}
-      - name: localizar geckodriver
-        run: echo "GECKODRIVER=$(command -v geckodriver)" >> "$GITHUB_ENV"
+      - name: descargar geckodriver 0.37.1 verificado
+        shell: bash
+        run: |
+          set -euo pipefail
+          archivo="$RUNNER_TEMP/geckodriver-v0.37.1-linux64.tar.gz"
+          destino="$RUNNER_TEMP/geckodriver-v0.37.1"
+          curl --fail --location --retry 2 \
+            https://github.com/mozilla/geckodriver/releases/download/v0.37.1/geckodriver-v0.37.1-linux64.tar.gz \
+            --output "$archivo"
+          echo "e815130ea95983e162ae91843b48d3a3ce991735635fce83a647afde21e09f7e  $archivo" | sha256sum -c -
+          mkdir -p "$destino"
+          tar -xzf "$archivo" -C "$destino" geckodriver
+          chmod +x "$destino/geckodriver"
+          echo "GECKODRIVER=$destino/geckodriver" >> "$GITHUB_ENV"
+          "$destino/geckodriver" --version
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
           name: sitio
