@@ -179,6 +179,11 @@ func packageWithGoTo(packed string, plan []bundleEntry, recorded, recordedDigest
 	if err != nil {
 		return 0, nil, nil, err
 	}
+	// Las copias del APK previo ya terminaron. OPFS no puede reemplazar un archivo
+	// cuyo descriptor de lectura siga vivo; cerrar antes del rename, no después por defer.
+	if err := previous.Close(); err != nil {
+		return 0, nil, nil, err
+	}
 	if err := finishSignedPackage(out, tmpPath, packed, records, plan, digests, f); err != nil {
 		return 0, nil, nil, err
 	}
@@ -191,8 +196,8 @@ func packageWithGoTo(packed string, plan []bundleEntry, recorded, recordedDigest
 // finishSignedPackage closes a package whose data entries are already written: the
 // three JAR files go in, then the block that signs everything before it, then the
 // directory and the end record. out is the temporary file and finalPath where it
-// lands, which is a rename rather than a write in place because the package this one
-// replaces may still be open as the source of the bytes copied out of it.
+// lands, which is a rename rather than a write in place. The caller must close
+// the previous package after copying its entries, before replacing it.
 //
 // It is the tail two packagers share: a build, which takes the entries from the
 // project tree, and `apkc sign`, which takes them from a package that already exists.

@@ -231,6 +231,9 @@ func resignBundleCon(inPath, finalPath string, f *firmante) (int, error) {
 	if err := out.Close(); err != nil {
 		return 0, err
 	}
+	if err := pkg.Close(); err != nil {
+		return 0, err
+	}
 	if err := os.Rename(tmpPath, finalPath); err != nil {
 		return 0, err
 	}
@@ -298,6 +301,9 @@ func resignWithFirmante(inPath, finalPath string, f *firmante) (int, error) {
 
 	records, carried, written, err := writePackageEntries(out, plan, reuse, pkg, digests, true)
 	if err != nil {
+		return 0, err
+	}
+	if err := pkg.Close(); err != nil {
 		return 0, err
 	}
 	if err := finishSignedPackage(out, tmpPath, finalPath, records, plan, written, f); err != nil {

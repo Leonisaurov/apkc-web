@@ -82,14 +82,25 @@ type previousPackage struct {
 	closers []io.Closer
 }
 
-func (p *previousPackage) Close() {
-	if p == nil || p.file == nil {
-		return
+func (p *previousPackage) Close() error {
+	if p == nil {
+		return nil
 	}
+	// Idempotente: el llamador cierra antes de publicar y conserva defer para fallos previos.
+	var primero error
 	for _, c := range p.closers {
-		_ = c.Close()
+		if err := c.Close(); err != nil && primero == nil {
+			primero = err
+		}
 	}
-	p.file.Close()
+	p.closers = nil
+	if p.file != nil {
+		if err := p.file.Close(); err != nil && primero == nil {
+			primero = err
+		}
+		p.file = nil
+	}
+	return primero
 }
 
 // prevEntry is the reuse information a previous package gives: where the stored bytes
