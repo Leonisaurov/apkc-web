@@ -161,10 +161,11 @@ type conexion struct {
 	ws   *websocket.Conn
 	done chan struct{}
 
-	mu      sync.Mutex
-	flujos  map[uint32]*flujo
-	escribe sync.Mutex
-	unaVez  sync.Once
+	mu         sync.Mutex
+	flujos     map[uint32]*flujo
+	escribe    sync.Mutex
+	unaVez     sync.Once
+	escritores sync.WaitGroup
 
 	// conectos cuenta los CONNECT admitidos en toda la vida de la conexión. El
 	// hueco de `flujos` se libera al cerrar cada flujo, pero la resolución DNS
@@ -179,7 +180,6 @@ type flujo struct {
 	conn   net.Conn
 	salida chan []byte
 	done   chan struct{}
-	unaVez sync.Once
 
 	// Credito en los dos sentidos, en paquetes. `creditoEntrada` lo anuncia este
 	// relay al cliente; `creditoSalida` lo anuncia el cliente al relay. Hasta que
@@ -189,7 +189,10 @@ type flujo struct {
 	cond           *sync.Cond
 	creditoEntrada uint32 // paquetes que el cliente aún puede enviar
 	creditoSalida  int64  // paquetes que el relay aún puede enviar al cliente
-	cerrado        bool
+	cerrado        bool   // aborto o cierre final; done se cierra una sola vez
+	finLectura     bool   // EOF TCP: no se admite más DATA del cliente
+	motivoCierre   byte
+	avisarCierre   bool
 }
 
 func nuevoFlujo(id uint32, tipo byte) *flujo {
@@ -204,17 +207,47 @@ func nuevoFlujo(id uint32, tipo byte) *flujo {
 	return f
 }
 
-func (f *flujo) cerrarRed() {
-	f.unaVez.Do(func() {
-		f.mu.Lock()
-		f.cerrado = true
+// cerrarRed es la vía de aborto; el escritor también la usa al finalizar
+// un EOF ya drenado. La primera causa gana. No consume la cola: el productor
+// puede estar en mitad de un envío y es el único que puede cerrar salida.
+func (f *flujo) cerrarRed(motivo byte, avisar bool) {
+	f.mu.Lock()
+	if f.cerrado {
 		f.mu.Unlock()
-		f.cond.Broadcast()
-		close(f.done)
-		if f.conn != nil {
-			_ = f.conn.Close()
-		}
-	})
+		return
+	}
+	f.cerrado = true
+	f.motivoCierre, f.avisarCierre = motivo, avisar
+	conn := f.conn
+	close(f.done)
+	f.cond.Broadcast()
+	f.mu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+}
+
+// El dial puede terminar mientras otro flujo ya cierra el WebSocket.
+func (f *flujo) asignarRed(conn net.Conn) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.cerrado {
+		return false
+	}
+	f.conn = conn
+	return true
+}
+
+func (f *flujo) admiteEntrada() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.cerrado && !f.finLectura
+}
+
+func (f *flujo) marcarEOF() {
+	f.mu.Lock()
+	f.finLectura = true
+	f.mu.Unlock()
 }
 
 // recargarSalida aplica el valor absoluto de un CONTINUE del cliente. Un valor
@@ -277,7 +310,10 @@ func (f *flujo) renovarEntrada(ventana uint32) {
 }
 
 func (c *conexion) atender() {
-	defer c.terminar()
+	defer func() {
+		c.terminar()
+		c.escritores.Wait()
+	}()
 
 	c.ws.SetReadLimit(tamMaxMensaje)
 	c.actualizarPlazo()
@@ -339,6 +375,11 @@ func (c *conexion) escribirPaquete(tipo byte, id uint32, carga []byte) error {
 	}
 	c.escribe.Lock()
 	defer c.escribe.Unlock()
+	select {
+	case <-c.done:
+		return errors.New("wispd: conexion cerrada")
+	default:
+	}
 	return c.ws.WriteMessage(websocket.BinaryMessage, codificarPaquete(tipo, id, carga))
 }
 
@@ -393,6 +434,12 @@ func (c *conexion) abrirFlujo(id uint32, carga []byte) {
 	// flujo que se cierra enseguida (dial fallido) libera su hueco, pero no debe
 	// devolver presupuesto para resolver de nuevo.
 	c.mu.Lock()
+	select {
+	case <-c.done:
+		c.mu.Unlock()
+		return
+	default:
+	}
 	if len(c.flujos) >= c.srv.maxFlujos || c.conectos >= uint32(c.srv.maxFlujos) {
 		c.mu.Unlock()
 		_ = c.escribirPaquete(tipoClose, id, []byte{motivoLimitado})
@@ -409,12 +456,27 @@ func (c *conexion) abrirFlujo(id uint32, carga []byte) {
 	c.flujos[id] = f
 	c.mu.Unlock()
 
+	// Cada flujo admitido tiene exactamente un consumidor. Mientras no se
+	// transfiera la producción a leerRed, abrirFlujo es dueño del cierre de
+	// salida (incluidos errores de DNS/dial y cancelación concurrente).
+	c.escritores.Add(1)
+	go func() {
+		defer c.escritores.Done()
+		c.escribirRed(f)
+	}()
+	productor := false
+	defer func() {
+		if !productor {
+			close(f.salida)
+		}
+	}()
+
 	// La allowlist de destinos se aplica antes de resolver y antes de dialear.
 	ctx, cancel := context.WithTimeout(context.Background(), plazoDial)
 	defer cancel()
 	dir, motivo := c.srv.resolverDestino(ctx, sol.host, sol.puerto, sol.tipoFlujo)
 	if motivo != 0 {
-		c.cerrarFlujo(id, motivo, true)
+		f.cerrarRed(motivo, true)
 		return
 	}
 
@@ -424,13 +486,15 @@ func (c *conexion) abrirFlujo(id uint32, carga []byte) {
 	}
 	conn, errDial := c.srv.dial(ctx, red, dir)
 	if errDial != nil {
-		c.cerrarFlujo(id, motivoDial(errDial), true)
+		f.cerrarRed(motivoDial(errDial), true)
 		return
 	}
-	f.conn = conn
-
+	if !f.asignarRed(conn) {
+		_ = conn.Close()
+		return
+	}
+	productor = true
 	go c.leerRed(f)
-	go c.escribirRed(f)
 }
 
 // motivoDial traduce el fallo del socket a la tabla de motivos de Wisp v1.2.
@@ -456,8 +520,11 @@ func (c *conexion) datosAlSocket(id uint32, datos []byte) {
 		_ = c.escribirPaquete(tipoClose, id, []byte{motivoCierreGenerico})
 		return
 	}
+	if !f.admiteEntrada() {
+		return
+	}
 	if f.tipo == tipoFlujoUDP && len(datos) > tamMaxDatagrama {
-		c.cerrarFlujo(id, motivoInfoInvalida, true)
+		f.cerrarRed(motivoInfoInvalida, true)
 		return
 	}
 	select {
@@ -470,8 +537,8 @@ func (c *conexion) datosAlSocket(id uint32, datos []byte) {
 		return
 	default:
 	}
-	if _, err := f.conn.Write(datos); err != nil {
-		c.cerrarFlujo(id, motivoErrorRed, true)
+	if n, err := f.conn.Write(datos); err != nil || n != len(datos) {
+		f.cerrarRed(motivoErrorRed, true)
 		return
 	}
 	// El cliente solo puede enviar lo que este CONTINUE le concedió. Antes de
@@ -480,13 +547,29 @@ func (c *conexion) datosAlSocket(id uint32, datos []byte) {
 		f.renovarEntrada(c.srv.credito)
 		credito := make([]byte, 4)
 		binary.LittleEndian.PutUint32(credito, c.srv.credito)
-		_ = c.escribirPaquete(tipoContinue, id, credito)
+		// No publicar CONTINUE después del CLOSE de este flujo.
+		c.escribe.Lock()
+		var err error
+		if f.admiteEntrada() {
+			select {
+			case <-c.done:
+			default:
+				err = c.ws.WriteMessage(websocket.BinaryMessage, codificarPaquete(tipoContinue, id, credito))
+			}
+		}
+		c.escribe.Unlock()
+		if err != nil {
+			c.terminar()
+		}
 	}
 }
 
 // leerRed bloquea la lectura del socket cuando la cola esta llena: es la
 // contrapresion que mantiene las cotas de memoria sin descartar datos.
 func (c *conexion) leerRed(f *flujo) {
+	// Único productor tras el dial. El cierre de la cola significa que no
+	// habrá más envíos, no que deban descartarse los DATA ya encolados.
+	defer close(f.salida)
 	tam := tamMaxDatos
 	if f.tipo == tipoFlujoUDP {
 		tam = tamMaxDatagrama
@@ -494,14 +577,22 @@ func (c *conexion) leerRed(f *flujo) {
 	buf := make([]byte, tam)
 	for {
 		n, err := f.conn.Read(buf)
+		eof := errors.Is(err, io.EOF) && f.tipo == tipoFlujoTCP
+		if eof {
+			// Incluso Read(n>0, EOF) deja los últimos bytes bajo control
+			// del productor. No cerrar done: queda crédito/drenaje pendiente.
+			f.marcarEOF()
+		} else if err != nil {
+			if !errors.Is(err, net.ErrClosed) {
+				log.Printf("wispd: flujo %d: %v", f.id, err)
+			}
+			f.cerrarRed(motivoErrorRed, true)
+			return
+		}
 		if n > 0 && !c.colaDatos(f, buf[:n]) {
 			return
 		}
-		if err != nil {
-			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-				log.Printf("wispd: flujo %d: %v", f.id, err)
-			}
-			c.cerrarFlujo(f.id, motivoCierreVoluntario, true)
+		if eof {
 			return
 		}
 	}
@@ -532,42 +623,68 @@ func (c *conexion) colaDatos(f *flujo, datos []byte) bool {
 	return true
 }
 
+// El consumidor es el único dueño de cada token después de encolar. En
+// aborto sigue leyendo hasta el final del productor, pero sin enviar DATA;
+// por ello no queda ningún token huérfano aunque un envío compita con done.
 func (c *conexion) escribirRed(f *flujo) {
-	for {
+	for pkt := range f.salida {
+		// Si ya se abortó, no ocupar el mutex de otro flujo para descartar.
 		select {
-		case pkt := <-f.salida:
-			c.escribe.Lock()
-			err := c.ws.WriteMessage(websocket.BinaryMessage, pkt)
-			c.escribe.Unlock()
-			c.liberar()
-			if err != nil {
-				c.terminar()
-				return
-			}
 		case <-f.done:
-			c.drenar(f)
-			return
+			c.liberar()
+			continue
 		case <-c.done:
-			c.drenar(f)
-			return
+			c.liberar()
+			continue
+		default:
 		}
+		c.escribe.Lock()
+		var err error
+		select {
+		case <-f.done:
+		case <-c.done:
+		default:
+			err = c.ws.WriteMessage(websocket.BinaryMessage, pkt)
+		}
+		c.escribe.Unlock()
+		c.liberar()
+		if err != nil {
+			c.terminar()
+		}
+	}
+
+	// La cola está cerrada y vacía. Si no hubo aborto, es un EOF normal.
+	// Serializar CLOSE con todos los DATA/CONTINUE, antes de liberar el ID.
+	c.escribe.Lock()
+	f.cerrarRed(motivoCierreVoluntario, true)
+	f.mu.Lock()
+	motivo, avisar := f.motivoCierre, f.avisarCierre
+	f.mu.Unlock()
+	var err error
+	if avisar {
+		select {
+		case <-c.done:
+		default:
+			err = c.ws.WriteMessage(websocket.BinaryMessage, codificarPaquete(tipoClose, f.id, []byte{motivo}))
+		}
+	}
+	c.mu.Lock()
+	if c.flujos[f.id] == f {
+		delete(c.flujos, f.id)
+	}
+	c.mu.Unlock()
+	c.escribe.Unlock()
+	if err != nil {
+		c.terminar()
 	}
 }
 
 func (c *conexion) cerrarFlujo(id uint32, motivo byte, avisar bool) {
 	c.mu.Lock()
-	f, existe := c.flujos[id]
-	if existe {
-		delete(c.flujos, id)
-	}
+	f := c.flujos[id]
 	c.mu.Unlock()
-	if !existe {
-		return
-	}
-	f.cerrarRed()
-	c.drenar(f)
-	if avisar {
-		_ = c.escribirPaquete(tipoClose, id, []byte{motivo})
+	if f != nil {
+		f.cerrarRed(motivo, avisar)
 	}
 }
 
@@ -582,8 +699,7 @@ func (c *conexion) terminar() {
 		}
 		c.mu.Unlock()
 		for _, f := range flujos {
-			f.cerrarRed()
-			c.drenar(f)
+			f.cerrarRed(motivoErrorRed, false)
 		}
 	})
 }
@@ -599,19 +715,7 @@ func (c *conexion) tomar(done <-chan struct{}) bool {
 }
 
 func (c *conexion) liberar() {
-	select {
-	case <-c.srv.tokens:
-	default:
-	}
-}
-
-func (c *conexion) drenar(f *flujo) {
-	for {
-		select {
-		case <-f.salida:
-			c.liberar()
-		default:
-			return
-		}
-	}
+	// La reserva se adquiere una sola vez: antes de entregar a salida
+	// pertenece al productor; después, al consumidor.
+	<-c.srv.tokens
 }
