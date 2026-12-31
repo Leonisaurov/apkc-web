@@ -44,4 +44,10 @@ for origen do
   cmp "$origen" "$copia"
 done
 
+# El fallback de PackageManager es un recurso versionado junto al emulador y va embebido por Go.
+# Mantener esta copia dentro del paquete permite que `go:embed` compile el mismo asset.
+mkdir -p "$DESTINO/assets"
+cp "$SUBMODULO/assets/android-default-app-icon-api34.png" "$DESTINO/assets/android-default-app-icon-api34.png"
+cmp "$SUBMODULO/assets/android-default-app-icon-api34.png" "$DESTINO/assets/android-default-app-icon-api34.png"
+
 printf 'materializados %s ficheros preview*.go de %s en %s\n' "$#" "$SUBMODULO" "$DESTINO"
