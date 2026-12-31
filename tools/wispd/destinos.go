@@ -58,7 +58,10 @@ var redesNoEnrutables = redesDeCIDR(
 	"198.51.100.0/24",
 	"203.0.113.0/24",
 	"240.0.0.0/4",
-	"2001:db8::/32",
+	"2001::/23",     // asignaciones especiales, incluidas Teredo y benchmarking
+	"2001:db8::/32", // documentación
+	"2002::/16",     // transición 6to4
+	"3fff::/20",     // documentación
 )
 
 func redesDeCIDR(cidrs ...string) []net.IPNet {
@@ -76,9 +79,16 @@ func redesDeCIDR(cidrs ...string) []net.IPNet {
 // direccionReservada cubre la dirección no especificada, loopback (127/8 y
 // ::1), privadas (10/8, 172.16/12, 192.168/16 y fc00::/7), link-local
 // (169.254/16 y fe80::/10), multicast y los bloques de redesNoEnrutables.
+var espacioUnicastIPv6 = redesDeCIDR("2000::/3")[0]
+
 func direccionReservada(ip net.IP) bool {
 	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsPrivate() ||
 		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+		return true
+	}
+	// Solo IPv6 unicast global; excluye traducción, site-local y prefijos
+	// especiales fuera de 2000::/3. IPv4 mapeada conserva la política IPv4.
+	if ip.To4() == nil && !espacioUnicastIPv6.Contains(ip) {
 		return true
 	}
 	for _, red := range redesNoEnrutables {

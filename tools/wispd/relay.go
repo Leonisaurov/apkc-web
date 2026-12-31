@@ -331,8 +331,8 @@ func (c *conexion) atender() {
 
 	go c.latidos()
 	for {
-		_, mensaje, err := c.ws.ReadMessage()
-		if err != nil {
+		tipoMensaje, mensaje, err := c.ws.ReadMessage()
+		if err != nil || tipoMensaje != websocket.BinaryMessage || len(mensaje) == 0 {
 			return
 		}
 		c.actualizarPlazo()
@@ -601,11 +601,9 @@ func (c *conexion) leerRed(f *flujo) {
 func (c *conexion) colaDatos(f *flujo, datos []byte) bool {
 	for len(datos) > 0 {
 		n := min(len(datos), tamMaxDatos)
-		if !c.tomar(f.done) {
-			return false
-		}
-		if !f.tomarSalida() {
-			c.liberar()
+		// Esperar crédito antes de reservar un paquete global. Un flujo
+		// sin crédito no debe monopolizar memoria de los demás.
+		if !f.tomarSalida() || !c.tomar(f.done) {
 			return false
 		}
 		pkt := codificarPaquete(tipoData, f.id, datos[:n])

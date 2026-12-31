@@ -88,11 +88,11 @@ func TestEOFFIFOYCredito(t *testing.T) {
 	f := flujoDirecto(t, c, r)
 	f.recargarSalida(1)
 	reader := lanzar(func() { c.leerRed(f) })
-	// Primera trama en cola; la segunda tiene token global pero no crédito.
-	esperarCondicion(t, func() bool { return len(f.salida) == 1 && len(c.srv.tokens) == 2 })
+	// Primera trama en cola; la segunda espera crédito sin token global.
+	esperarCondicion(t, func() bool { return len(f.salida) == 1 && r.leidas.Load() == 2 && len(c.srv.tokens) == 1 })
 	writer := lanzar(func() { c.escribirRed(f) })
 	comprobarDatos(t, cl, uno)
-	esperarCondicion(t, func() bool { return len(c.srv.tokens) == 1 })
+	esperarCondicion(t, func() bool { return len(c.srv.tokens) == 0 })
 	select {
 	case <-reader:
 		t.Fatal("reader advanced without credit")
@@ -147,7 +147,7 @@ func TestAbortoConContrapresion(t *testing.T) {
 			reader := lanzar(func() { c.leerRed(f) })
 			switch caso {
 			case "credito", "EOF-con-DATA":
-				esperarCondicion(t, func() bool { return len(f.salida) == 1 && len(c.srv.tokens) == 2 })
+				esperarCondicion(t, func() bool { return len(f.salida) == 1 && r.leidas.Load() == 2 && len(c.srv.tokens) == 1 })
 				if caso == "EOF-con-DATA" {
 					esperarCondicion(t, func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.finLectura })
 				}
@@ -378,7 +378,7 @@ func TestAbortoWSMientrasProductorEsperaCredito(t *testing.T) {
 	f := flujoDirecto(t, c, r)
 	f.recargarSalida(1)
 	reader := lanzar(func() { c.leerRed(f) })
-	esperarCondicion(t, func() bool { return len(f.salida) == 1 && len(c.srv.tokens) == 2 })
+	esperarCondicion(t, func() bool { return len(f.salida) == 1 && r.leidas.Load() == 2 && len(c.srv.tokens) == 1 })
 	_ = c.ws.UnderlyingConn().Close()
 	writer := lanzar(func() { c.escribirRed(f) })
 	esperarFin(t, reader)
