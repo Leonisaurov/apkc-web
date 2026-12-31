@@ -29,12 +29,12 @@ if [ ! -d "$SUBMODULO" ]; then
 fi
 mkdir -p "$DESTINO"
 
-# El número está fijado a propósito para el pin recursivo cualificado de este candidato: 52
-# ficheros preview*.go, incluida la prueba DEX de String.split. Si falta uno o aparece otro, esto
+# El número está fijado a propósito para este pin recursivo: 58
+# ficheros preview*.go, incluida la preparación local de archivos compartidos y su puente. Si falta uno o aparece otro, esto
 # falla en vez de compilar a ciegas.
 set -- "$SUBMODULO"/preview*.go
-if [ "$#" -ne 52 ]; then
-	printf 'emulador: esperados 52 ficheros preview*.go en %s, encontrados %s\n' "$SUBMODULO" "$#" >&2
+if [ "$#" -ne 58 ]; then
+	printf 'emulador: esperados 58 ficheros preview*.go en %s, encontrados %s\n' "$SUBMODULO" "$#" >&2
   exit 2
 fi
 
@@ -43,5 +43,11 @@ for origen do
   cp "$origen" "$copia"
   cmp "$origen" "$copia"
 done
+
+# El fallback de PackageManager es un recurso versionado junto al emulador y va embebido por Go.
+# Mantener esta copia dentro del paquete permite que `go:embed` compile el mismo asset.
+mkdir -p "$DESTINO/assets"
+cp "$SUBMODULO/assets/android-default-app-icon-api34.png" "$DESTINO/assets/android-default-app-icon-api34.png"
+cmp "$SUBMODULO/assets/android-default-app-icon-api34.png" "$DESTINO/assets/android-default-app-icon-api34.png"
 
 printf 'materializados %s ficheros preview*.go de %s en %s\n' "$#" "$SUBMODULO" "$DESTINO"

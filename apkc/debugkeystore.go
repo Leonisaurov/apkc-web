@@ -71,6 +71,7 @@ It starts no process and needs no SDK. Refuses to overwrite an existing file unl
 type datosKeystore struct {
 	ruta, password, alias, commonName, organization, country string
 	dias                                                     int
+	debug                                                    bool
 }
 
 func comandoCreateKeystore() {
@@ -116,7 +117,7 @@ replacing a release key makes previous installs unupdatable.
 func escribirDebugKeystore(ruta, password, alias string, dias int) error {
 	return escribirKeystore(datosKeystore{
 		ruta: ruta, password: password, alias: alias, dias: dias,
-		commonName: "Android Debug", organization: "Android", country: "US",
+		commonName: "Android Debug", organization: "Android", country: "US", debug: true,
 	})
 }
 
@@ -133,7 +134,14 @@ func escribirKeystore(d datosKeystore) error {
 	if d.commonName == "" {
 		d.commonName = d.alias
 	}
-	clave, err := rsa.GenerateKey(rand.Reader, 2048)
+	var clave *rsa.PrivateKey
+	var err error
+	if d.debug {
+		clave, err = generarClaveDebugRSA()
+	} else {
+		// Keep release-key generation on the existing backend.
+		clave, err = rsa.GenerateKey(rand.Reader, 2048)
+	}
 	if err != nil {
 		return fmt.Errorf("no se pudo generar la clave RSA: %w", err)
 	}

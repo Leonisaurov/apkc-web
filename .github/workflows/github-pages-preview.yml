@@ -34,22 +34,30 @@ jobs:
           echo "web=$(git rev-parse HEAD)"
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
-          git merge-base --is-ancestor 63569e1d282bca6a4f64958287f5369d0369bc23 HEAD
-          test "$(git -C studio rev-parse HEAD)" = 92ce8327aff8e5dd44836906f9aa972c876caef5
-          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 9c8ddb79b743d34e126188f4f7244f9f50850829
+          git merge-base --is-ancestor b9151057149138b9c6b18daee22fef84c79575f3 HEAD
+          test "$(git -C studio rev-parse HEAD)" = 5d5cb3d71582dca818f5ff84272029c0dd39994b
+          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 066c5298901c9b633f4cb772af4b371616aa2b4e
       - name: Set up pinned Go toolchain
         uses: actions/setup-go@v5
         with:
           go-version: '1.24.0'
           check-latest: false
           cache-dependency-path: apkc/go.sum
-      - name: Download previously verified AOSP API 34 artifact
+      - name: Download exact legacy AOSP API 34 notices and negative control
         uses: actions/download-artifact@v4
         with:
           name: android-stub-34
           path: ${{ runner.temp }}/android-stub-34
           repository: Leonisaurov/apkc-web
           run-id: 52224055219
+          github-token: ${{ github.token }}
+      - name: Download qualified generic API 34 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: native-go-test-api34-generated
+          path: ${{ runner.temp }}/api34-qualified
+          repository: Leonisaurov/apkc-web
+          run-id: 52639926821
           github-token: ${{ github.token }}
       - name: Materialize pinned emulator preview sources
         run: sh tools/materializar-emulador.sh . studio/apkc-emulador
@@ -58,29 +66,66 @@ jobs:
           PAGES_TMP: ${{ runner.temp }}
         run: |
           set -euo pipefail
-          jar="$PAGES_TMP/android-stub-34/full/android-stub-34.jar"
-          test -f "$jar"
-          echo "747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674  $jar" | sha256sum -c -
+          old="$PAGES_TMP/android-stub-34/full/android-stub-34.jar"
+          jar="$PAGES_TMP/api34-qualified/android-34-generated/candidate/android-stub-34.jar"
+          provenance="$PAGES_TMP/api34-qualified/android-34-generated/candidate/PROCEDENCIA.json"
+          test -f "$jar" && test -f "$provenance"
+          echo "747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674  $old" | sha256sum -c -
+          echo "520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1  $jar" | sha256sum -c -
+          python3 - "$provenance" <<'PYCODE'
+          import json,sys
+          p=json.load(open(sys.argv[1]))
+          assert p["outputSHA256"]=="520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1"
+          assert p["sourceRelease"]=="android-14.0.0_r75"
+          PYCODE
+          # El JAR de la página debe ser exactamente el que supera la prueba.
+          (cd apkc && APKC_STUB_JAR="$jar" APKC_PAGES_LEGACY_STUB="$old" go test -run '^(TestPagesSDKConservaRetornoLista|TestFirmasAPI34AusentesEnElStub)$' -count=1 -v .)
+          # Historical parity must pass on the same SDK and recursive pins.
+          (cd apkc && APKC_ANDROID_JAR="$jar" go test -run '^(TestPreviewPaintEstiloEnLienzoDeVista|TestPreviewDibujaElOnDrawDeLaVistaPropia|TestPreviewLienzo|TestPreviewMarcaLaFronteraDelOnDrawSinEjecucion|TestImagenConAjusteCentradoExplicito|TestBarraDeEstadoOpacaDeclarada|TestElModeloTraeElTemaYLasFilasDelAdaptador|TestPreviewFilaConPesoReservaBotonMaterial|TestDialogoFuera.*|TestElBuilderEncadenaComoEnElFramework|TestDialogoCustomPublicaArbolYConservaCallback|TestLaListaVaciaNoReviveCapturasNiPierdeElDialogoActivo|TestLeeSourceDirPropioVerificadoSinPermisoGlobal|TestExternalFilesDirRespetaPaqueteDelManifiesto|TestImagenExternaConservadaPorInstanciaDeFila|TestPuenteCompartir.*|TestExportacionLocalProviderYChooser|TestDebugKeystoreSeEscribeYFirma|TestDebugKeystoreRechazaOtraContrasena)$' -count=1 -v .)
+          (cd studio && node prueba.js && node prueba-archivo-compartido.mjs && node prueba-archivo-compartido-studio.mjs && node --test prueba-compile-sdk-proyecto.mjs prueba-catalogo-sdk.mjs prueba-sdk-instalado.mjs prueba-sesion-vista-editor.mjs)
           test -f "$PAGES_TMP/android-stub-34/full/PROCEDENCIA.md"
+          {
+            printf '\n# Metadata del JAR candidato recuperado\n\nLa procedencia anterior describe el JAR base. El servido proviene de native-go-test-api34-generated, ejecución 52639926821.\n\n```json\n'
+            cat "$provenance"
+            printf '\n```\n'
+          } >> "$PAGES_TMP/android-stub-34/full/PROCEDENCIA.md"
           mkdir -p "$PAGES_TMP/home/sdk" "$PAGES_TMP/go-cache"
           ln -s "$(go env GOROOT)" "$PAGES_TMP/home/sdk/go1.24.0"
           (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 GOTOOLCHAIN=local \
             GOCACHE="$PAGES_TMP/go-cache" go build -buildvcs=false -trimpath \
             -ldflags='-s -w' -o "$PAGES_TMP/apkc.wasm" .)
-          echo "f4a666a6c1c21096145e6c66d8355dd5dcb9511d49012bc767725874361f5e2e  $PAGES_TMP/apkc.wasm" | sha256sum -c -
+          echo "8e6c72cd293fe6464b503f2c5721d53935ffdae92b8ac16116eb4ce49b369796  $PAGES_TMP/apkc.wasm" | sha256sum -c -
           HOME="$PAGES_TMP/home" APKC_WASM="$PAGES_TMP/apkc.wasm" \
             ANDROID_STUB_JAR="$jar" ANDROID_STUB_NOTICES_DIR="$PAGES_TMP/android-stub-34" \
             sh tools/sitio.sh "$PAGES_TMP/site"
+          # No previous renderer may survive in the static package. Only the
+          # generated service worker and offline module may differ from source.
+          python3 - "$PAGES_TMP/site" <<'PYJS'
+          from pathlib import Path
+          import sys
+          site = Path(sys.argv[1])
+          source = Path("studio")
+          checked = []
+          for path in site.rglob("*"):
+              if not path.is_file() or path.suffix not in (".js", ".mjs") or path.name in ("sw.js", "offline.js", "wasm_exec.js"):
+                  continue
+              origin = source / path.relative_to(site)
+              if origin.is_file():
+                  assert path.read_bytes() == origin.read_bytes(), str(path)
+                  checked.append(path)
+          assert len(checked) >= 57
+          print(f"Studio source-byte checks: {len(checked)} exact")
+          PYJS
           test -f "$PAGES_TMP/site/notices-aosp/NOTICE-frameworks-base"
           python3 - "$PAGES_TMP/site/wasm-manifest.json" <<'PY'
           import json, sys
           with open(sys.argv[1], encoding="utf-8") as f:
               manifest = json.load(f)
           expected = {
-              "bytes": 27570042,
-              "sha256": "f4a666a6c1c21096145e6c66d8355dd5dcb9511d49012bc767725874361f5e2e",
-              "gzBytes": 6760017,
-              "gzSha256": "5fbdd907ec01aa977390da81f854c58454f89a5b2a200dce7a4fd9613cf0bc3c",
+              "bytes": 27777174,
+              "sha256": "8e6c72cd293fe6464b503f2c5721d53935ffdae92b8ac16116eb4ce49b369796",
+              "gzBytes": 6810669,
+              "gzSha256": "6452bc97383eb588524d8b08adb2d293650ad583f2560b25c7f3359bc5a3e225",
           }
           if manifest != expected:
               raise SystemExit(f"unexpected WASM integrity manifest: {manifest!r}")
