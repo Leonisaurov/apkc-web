@@ -2,7 +2,7 @@ import argparse,http.server,threading,pathlib,hashlib,time
 from playwright.sync_api import sync_playwright
 p=argparse.ArgumentParser(description="Real browser upgrade of the exact legacy SDK cache")
 p.add_argument("--site",required=True,type=pathlib.Path);p.add_argument("--legacy-jar",required=True,type=pathlib.Path)
-p.add_argument("--browser",choices=("firefox","chromium"),default="firefox"); args=p.parse_args()
+p.add_argument("--browser",choices=("firefox","chromium"),default="firefox"); p.add_argument("--require-webcrypto",action="store_true"); args=p.parse_args()
 SITE=args.site.resolve();OLD=args.legacy_jar.resolve()
 OLD_SHA="747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674"
 NEW_SHA="520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1"
@@ -36,7 +36,7 @@ with sync_playwright() as pw:
   errors=[];outside=[]
   page.on('pageerror',lambda e: errors.append(str(e)))
   page.on('request',lambda r:outside.append(r.url) if not r.url.startswith(url) and not r.url.startswith(('data:','blob:')) else None)
-  page.add_init_script("""(()=>{const original=Worker.prototype.postMessage;window.__builds=[];Worker.prototype.postMessage=function(m,...rest){if(m?.tipo==='ejecutar'&&m.argv?.[0]==='build')window.__builds.push('build');return original.call(this,m,...rest)}})()""")
+  page.add_init_script("""(()=>{const original=Worker.prototype.postMessage;window.__builds=[];window.__keygens=0;Worker.prototype.postMessage=function(m,...rest){if(m?.tipo==='ejecutar'&&m.argv?.[0]==='build')window.__builds.push('build');if(m?.tipo==='ejecutar'&&m.argv?.[0]==='debug-keystore')window.__keygens++;return original.call(this,m,...rest)}})()""")
   page.goto(url+'/index.html',wait_until='domcontentloaded',timeout=45000)
   wait_js(page,"()=>Boolean(window.hospedador && window.compilarDebug && window.crossOriginIsolated)",90000)
   page.locator('#crear-proyecto').click(timeout=15000)
@@ -52,6 +52,14 @@ with sync_playwright() as pw:
   count=actual_builds(page);assert count==1
   apk=page.evaluate("async()=>{const b=await hospedador.bytes('/proyecto/build/app.apk');return b?.length||0}")
   print('compiled generic APK',apk,'bytes',flush=True);assert apk>0
+  keylog=page.evaluate("()=>document.getElementById('consola-pestana')?.textContent.split('$ apkc build')[0]")
+  print('debug key generation log',keylog,flush=True)
+  if args.require_webcrypto: assert "RSA 2048 generated with browser Web Crypto" in keylog
+  first_key=page.evaluate("""async()=>{const b=await hospedador.bytes('/sdk/debug.keystore');return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),x=>x.toString(16).padStart(2,'0')).join('')}""")
+  assert page.evaluate("async()=>Boolean(await asegurarDebugKeystore())")
+  second_key=page.evaluate("""async()=>{const b=await hospedador.bytes('/sdk/debug.keystore');return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),x=>x.toString(16).padStart(2,'0')).join('')}""")
+  assert first_key==second_key and page.evaluate("()=>window.__keygens") == 1
+  print('existing debug key preserved; generation requests',page.evaluate("()=>window.__keygens"),flush=True)
   # Deliberately select an API inconsistent with verified installed bytes.
   val=page.evaluate("""async()=>{document.getElementById('api-version').value='33';sincronizarApi(false);const r=await compilarDebug();return {r,code:document.getElementById('ultimo-codigo')?.textContent}}""")
   print('mismatched API rejected',val,'build dispatches',actual_builds(page),flush=True)
