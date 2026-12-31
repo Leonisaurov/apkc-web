@@ -35,7 +35,7 @@ jobs:
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
           git merge-base --is-ancestor b9151057149138b9c6b18daee22fef84c79575f3 HEAD
-          test "$(git -C studio rev-parse HEAD)" = bbc80d4795dd0d3c7ed8f6252b4391c9ca2fe496
+          test "$(git -C studio rev-parse HEAD)" = 56c80f26360622abf65dced5c378d4748a111f81
           test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 7047a72ff7649b3e87f3c1b6b4c4a2fa3d2cd49f
       - name: Set up pinned Go toolchain
         uses: actions/setup-go@v5
@@ -82,7 +82,7 @@ jobs:
           (cd apkc && APKC_STUB_JAR="$jar" APKC_PAGES_LEGACY_STUB="$old" go test -run '^(TestPagesSDKConservaRetornoLista|TestFirmasAPI34AusentesEnElStub)$' -count=1 -v .)
           # Historical parity must pass on the same SDK and recursive pins.
           (cd apkc && APKC_ANDROID_JAR="$jar" go test -run '^(TestPreviewFilaConPesoReservaBotonMaterial|TestDialogoFuera.*|TestElBuilderEncadenaComoEnElFramework|TestDialogoCustomPublicaArbolYConservaCallback|TestLaListaVaciaNoReviveCapturasNiPierdeElDialogoActivo|TestLeeSourceDirPropioVerificadoSinPermisoGlobal|TestExternalFilesDirRespetaPaqueteDelManifiesto|TestImagenExternaConservadaPorInstanciaDeFila|TestPuenteCompartir.*|TestExportacionLocalProviderYChooser)$' -count=1 -v .)
-          (cd studio && node prueba.js && node prueba-archivo-compartido.mjs && node prueba-archivo-compartido-studio.mjs)
+          (cd studio && node prueba.js && node prueba-archivo-compartido.mjs && node prueba-archivo-compartido-studio.mjs && node --test prueba-compile-sdk-proyecto.mjs prueba-catalogo-sdk.mjs prueba-sdk-instalado.mjs)
           test -f "$PAGES_TMP/android-stub-34/full/PROCEDENCIA.md"
           {
             printf '\n# Metadata del JAR candidato recuperado\n\nLa procedencia anterior describe el JAR base. El servido proviene de native-go-test-api34-generated, ejecución 52639926821.\n\n```json\n'
@@ -113,7 +113,7 @@ jobs:
               if origin.is_file():
                   assert path.read_bytes() == origin.read_bytes(), str(path)
                   checked.append(path)
-          assert len(checked) >= 53
+          assert len(checked) >= 56
           print(f"Studio source-byte checks: {len(checked)} exact")
           PYJS
           test -f "$PAGES_TMP/site/notices-aosp/NOTICE-frameworks-base"
