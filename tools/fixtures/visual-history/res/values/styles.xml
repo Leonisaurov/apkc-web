@@ -1,0 +1,6 @@
+<resources>
+  <style name="VisualTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:statusBarColor">#d8e7f0</item>
+    <item name="android:windowBackground">#f0e5d4</item>
+  </style>
+</resources>
