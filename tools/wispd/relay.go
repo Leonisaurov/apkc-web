@@ -12,7 +12,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"log"
 	"math"
 	"net"
 	"net/http"
@@ -59,6 +58,7 @@ type servidor struct {
 	tokens       chan struct{}
 	conexiones   chan struct{}
 	bytesEntrada *atomic.Int64
+	metricas     *metricasRelay
 }
 
 func (s *servidor) lookupIP(ctx context.Context, host string) ([]net.IPAddr, error) {
@@ -97,6 +97,7 @@ func nuevoServidor(a *allowlist, credito uint32, maxFlujos int) *servidor {
 		tokens:            make(chan struct{}, cupoGlobal),
 		conexiones:        make(chan struct{}, maxConexiones),
 		bytesEntrada:      &atomic.Int64{},
+		metricas:          &metricasRelay{},
 	}
 }
 
@@ -105,15 +106,22 @@ func (s *servidor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// variante sin la barra final, no existe. El general ni se registra cuando
 	// el operador no lo activó.
 	general := false
-	switch r.URL.Path {
+	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+		s.metricas.rutaDenegada.Add(1)
+		http.NotFound(w, r)
+		return
+	}
+	switch r.URL.EscapedPath() {
 	case "/wisp/":
 	case "/wisp-general/":
 		if !s.generalHabilitado {
+			s.metricas.rutaDenegada.Add(1)
 			http.NotFound(w, r)
 			return
 		}
 		general = true
 	default:
+		s.metricas.rutaDenegada.Add(1)
 		http.NotFound(w, r)
 		return
 	}
@@ -127,6 +135,7 @@ func (s *servidor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	origenes := r.Header.Values("Origin")
 	if len(origenes) != 1 || !valido(origenes[0]) {
+		s.metricas.origenDenegado.Add(1)
 		http.Error(w, "origen no autorizado", http.StatusForbidden)
 		return
 	}
@@ -149,11 +158,14 @@ func (s *servidor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ws, err := up.Upgrade(w, r, nil)
 	if err != nil {
+		s.metricas.upgradeFallido.Add(1)
 		return
 	}
 	select {
 	case s.conexiones <- struct{}{}:
+		s.metricas.sesionesAdmitidas.Add(1)
 	default:
+		s.metricas.cupoSesionesDenegado.Add(1)
 		_ = ws.SetWriteDeadline(time.Now().Add(plazoEscritura))
 		_ = ws.WriteMessage(websocket.BinaryMessage,
 			codificarPaquete(tipoClose, 0, []byte{motivoLimitado}))
@@ -197,6 +209,7 @@ type flujo struct {
 	entrada    chan []byte
 	redLista   chan struct{}
 	cancelDial context.CancelFunc
+	metricas   *metricasRelay
 	done       chan struct{}
 
 	// Credito en los dos sentidos, en paquetes. `creditoEntrada` lo anuncia este
@@ -330,11 +343,22 @@ func (c *conexion) atender() {
 	buffer.Grow(tamMaxDatos + cabeceraPaquete)
 	for {
 		tipoMensaje, lector, err := c.ws.NextReader()
-		if err != nil || tipoMensaje != websocket.BinaryMessage {
+		if err != nil {
+			return
+		}
+		if tipoMensaje != websocket.BinaryMessage {
+			c.srv.metricas.mensajesInvalidos.Add(1)
 			return
 		}
 		buffer.Reset()
-		if _, err := buffer.ReadFrom(lector); err != nil || buffer.Len() == 0 {
+		if _, err := buffer.ReadFrom(lector); err != nil {
+			if errors.Is(err, websocket.ErrReadLimit) {
+				c.srv.metricas.mensajesInvalidos.Add(1)
+			}
+			return
+		}
+		if buffer.Len() == 0 {
+			c.srv.metricas.mensajesInvalidos.Add(1)
 			return
 		}
 		mensaje := buffer.Bytes()
@@ -342,6 +366,7 @@ func (c *conexion) atender() {
 		for len(mensaje) > 0 {
 			p, resto, err := decodificarPaquete(mensaje)
 			if err != nil {
+				c.srv.metricas.mensajesInvalidos.Add(1)
 				return
 			}
 			mensaje = resto
@@ -398,9 +423,17 @@ func (c *conexion) escribirPaquete(tipo byte, id uint32, carga []byte) error {
 // leer no puede retener indefinidamente el mutex ni los tokens de toda la sesión.
 func (c *conexion) escribirMensaje(pkt []byte) error {
 	if err := c.ws.SetWriteDeadline(time.Now().Add(plazoEscritura)); err != nil {
+		c.srv.metricas.erroresEscrituraWS.Add(1)
 		return err
 	}
-	return c.ws.WriteMessage(websocket.BinaryMessage, pkt)
+	if err := c.ws.WriteMessage(websocket.BinaryMessage, pkt); err != nil {
+		c.srv.metricas.erroresEscrituraWS.Add(1)
+		return err
+	}
+	if len(pkt) >= cabeceraPaquete && pkt[0] == tipoData {
+		c.srv.metricas.bytesAwebsocket.Add(uint64(len(pkt) - cabeceraPaquete))
+	}
+	return nil
 }
 
 // recibirContinuo aplica el credito que el cliente concede al relay para enviar
@@ -484,7 +517,9 @@ func (c *conexion) abrirFlujo(id uint32, carga []byte) {
 	f.redLista = make(chan struct{})
 	ctx, cancel := context.WithTimeout(context.Background(), plazoDial)
 	f.cancelDial = cancel
+	f.metricas = c.srv.metricas
 	c.flujos[id] = f
+	c.srv.metricas.flujosAdmitidos.Add(1)
 	c.mu.Unlock()
 
 	// Reservar el flujo antes de iniciar DNS: DATA puede llegar enseguida.
@@ -574,6 +609,7 @@ func (s *servidor) reservarEntrada(n int) bool {
 			return false
 		}
 		if s.bytesEntrada.CompareAndSwap(actual, actual+int64(n)) {
+			maxObservado(&s.metricas.picoEntradaBytes, uint64(actual+int64(n)))
 			return true
 		}
 	}
@@ -654,7 +690,9 @@ func (c *conexion) escribirEntrada(f *flujo, datos []byte) {
 			motivo = motivoTransferenciaAgotada
 		}
 		f.cerrarRed(motivo, true)
+		return
 	}
+	c.srv.metricas.bytesAred.Add(uint64(len(datos)))
 }
 
 // No renovar una ventana mientras queden DATA concedidos pero aún no
@@ -738,9 +776,6 @@ func (c *conexion) leerRed(f *flujo) {
 			// del productor. No cerrar done: queda crédito/drenaje pendiente.
 			f.marcarEOF()
 		} else if err != nil {
-			if !errors.Is(err, net.ErrClosed) {
-				log.Printf("wispd: flujo %d: %v", f.id, err)
-			}
 			f.cerrarRed(motivoErrorRed, true)
 			return
 		}
@@ -824,6 +859,9 @@ func (c *conexion) escribirRed(f *flujo) {
 	c.mu.Lock()
 	if c.flujos[f.id] == f {
 		delete(c.flujos, f.id)
+		if f.metricas != nil {
+			f.metricas.cierre(motivo)
+		}
 	}
 	c.mu.Unlock()
 	c.escribe.Unlock()
@@ -860,6 +898,7 @@ func (c *conexion) terminar() {
 func (c *conexion) tomar(done <-chan struct{}) bool {
 	select {
 	case c.srv.tokens <- struct{}{}:
+		maxObservado(&c.srv.metricas.picoSalidaPaquetes, uint64(len(c.srv.tokens)))
 		return true
 	case <-done:
 	case <-c.done:

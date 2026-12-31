@@ -157,3 +157,12 @@ antes y después, verificar `active`, el binario cargado y los handshakes/HTTPS.
 Ante cualquier fallo, restaurar atómicamente el binario de respaldo,
 reiniciar solo el mismo servicio y verificar la restauración. No modificar
 la configuración de Origin, TLS, systemd ni otros servicios.
+
+### Diagnóstico local sin datos de usuario
+
+`-metricas-intervalo=30s` habilita JSON periódico de totales de proceso,
+sin endpoint HTTP ni etiquetas de host, IP, Origin o ID de flujo. Por defecto
+0 (desactivado), valor positivo mínimo 1s. No se registran los errores crudos
+de destino o HTTP. Los totales de tramas escritas no son bytes garantizados
+recibidos por la aplicación final; el snapshot no es transaccional. Los
+picos de entrada y de paquetes de salida indican carga de cotas observada.

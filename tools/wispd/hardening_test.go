@@ -295,3 +295,16 @@ func TestDialPruebaSiguienteDireccionValidada(t *testing.T) {
 		t.Fatalf("no probó segundo destino: %+v diales=%d", p, diales.Load())
 	}
 }
+
+func TestRutaWISPCanonicaSinEscapeNiQuery(t *testing.T) {
+	s, url := servidorPruebaProduccion(t)
+	defer s.Close()
+	for _, ruta := range []string{"/%77isp/", "/wisp%2F", "/wisp/?x=1", "/wisp/?"} {
+		t.Run(ruta, func(t *testing.T) {
+			resp, e := intentarHandshakeRuta(t, url, origenProduccion, ruta)
+			if e == nil || resp == nil || resp.StatusCode != 404 {
+				t.Fatalf("ruta no canónica aceptada: %s resp=%v err=%v", ruta, resp, e)
+			}
+		})
+	}
+}

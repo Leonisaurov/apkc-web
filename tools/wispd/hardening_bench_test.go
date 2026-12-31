@@ -39,8 +39,17 @@ func BenchmarkRelayEcoTCP(b *testing.B) {
 				b.Fatal(err)
 			}
 			defer ws.Close()
-			if _, _, err = ws.ReadMessage(); err != nil {
+			_, inicial, err := ws.ReadMessage()
+			if err != nil {
 				b.Fatal(err)
+			}
+			control, _, err := decodificarPaquete(inicial)
+			if err != nil || control.tipo != tipoContinue || control.streamID != 0 {
+				b.Fatal("sin CONTINUE inicial")
+			}
+			credito := creditoDe(control)
+			if credito == 0 {
+				b.Fatal("crédito inicial cero")
 			}
 			p := make([]byte, 3+len("127.0.0.1"))
 			p[0] = tipoFlujoTCP
@@ -55,6 +64,18 @@ func BenchmarkRelayEcoTCP(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
+				for credito == 0 {
+					_, msg, e := ws.ReadMessage()
+					if e != nil {
+						b.Fatal(e)
+					}
+					q, _, e := decodificarPaquete(msg)
+					if e != nil || q.tipo != tipoContinue || q.streamID != 1 {
+						b.Fatalf("sin renovación válida: tipo=%x id=%d err=%v", q.tipo, q.streamID, e)
+					}
+					credito = creditoDe(q)
+				}
+				credito--
 				if err := ws.WriteMessage(websocket.BinaryMessage, trama); err != nil {
 					b.Fatal(err)
 				}
@@ -69,10 +90,14 @@ func BenchmarkRelayEcoTCP(b *testing.B) {
 						b.Fatal(err)
 					}
 					if q.tipo == tipoContinue {
+						if q.streamID != 1 {
+							b.Fatal("CONTINUE para otro flujo")
+						}
+						credito = creditoDe(q)
 						continue
 					}
 					if q.tipo != tipoData || q.streamID != 1 || recibidos+len(q.carga) > tam || !bytes.Equal(q.carga, datos[recibidos:recibidos+len(q.carga)]) {
-						b.Fatal("eco incorrecto")
+						b.Fatalf("eco incorrecto: tipo=%x id=%d bytes=%d anteriores=%d", q.tipo, q.streamID, len(q.carga), recibidos)
 					}
 					recibidos += len(q.carga)
 				}

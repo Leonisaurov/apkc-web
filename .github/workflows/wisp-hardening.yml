@@ -52,6 +52,8 @@ jobs:
           set -euo pipefail
           go test -race -count=3 ./... | tee "$EVIDENCIA/relay-race.log"
           go test -run '^$' -fuzz '^FuzzDecodificarTramaWISP$' -fuzztime=30s -parallel=2 . | tee "$EVIDENCIA/fuzz.log"
+          go test -run '^$' -fuzz '^FuzzEstadosRelay$' -fuzztime=20s -parallel=2 . | tee "$EVIDENCIA/fuzz-estados.log"
+          APKC_WISP_SESION_LARGA=1 go test -race -v -run '^TestSesionLargaLatidosYExpiracion$' -count=1 . | tee "$EVIDENCIA/sesion-larga.log"
           go build -o "$EVIDENCIA/wispd" .
           go build -o "$EVIDENCIA/wispcheck" ./cmd/wispcheck
       - name: Maven real por relay local, sin VPS ni proxy externo

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"log"
 	"net/http"
@@ -27,8 +28,12 @@ func main() {
 	key := flag.String("key", "", "clave privada TLS; vacia sirve ws://")
 	credito := flag.Uint("credito", 64, "credito inicial en paquetes del CONTINUE de streamID=0")
 	maxStreams := flag.Uint("maxstreams", 8, "flujos maximos por conexion")
+	intervaloMetricas := flag.Duration("metricas-intervalo", 0, "intervalo de registros agregados sin datos de usuario (0 desactivado)")
 	dev := flag.Bool("dev", false, "permite tambien los origenes locales de desarrollo")
 	flag.Parse()
+	if *intervaloMetricas < 0 || (*intervaloMetricas != 0 && *intervaloMetricas < time.Second) {
+		log.Fatal("-metricas-intervalo debe ser cero o al menos 1s")
+	}
 
 	if *destinos != "maven" && *destinos != "general" {
 		log.Fatal("-destinos debe ser maven o general")
@@ -64,10 +69,23 @@ func main() {
 	if *destinos == "general" {
 		relay.generalHabilitado = true
 	}
+	if *intervaloMetricas > 0 {
+		go func() {
+			ticker := time.NewTicker(*intervaloMetricas)
+			defer ticker.Stop()
+			for range ticker.C {
+				b, _ := json.Marshal(relay.resumen())
+				log.Printf("wispd metricas %s", b)
+			}
+		}()
+	}
 	srv := &http.Server{
 		Addr:              *addr,
 		Handler:           relay,
 		ReadHeaderTimeout: 10 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		IdleTimeout:       30 * time.Second,
+		ErrorLog:          log.New(erroresHTTPAgregados{m: relay.metricas}, "", 0),
 	}
 
 	log.Printf("wispd escuchando en %s (destinos %s)", *addr, *destinos)
