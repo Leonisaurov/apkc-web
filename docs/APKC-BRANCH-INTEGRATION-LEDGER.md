@@ -547,6 +547,18 @@ All current origin refs are listed below with full SHA. ahead is commits unique 
 | `origin/work/dots/preview-canonical-golden-ci` | `e38e65f5366098cb4e0b5e647caa10b7ea808aa9` | 15 | 149 | ci: verify strict canonical non-Compose golden and manifest metadata |
 | `origin/work/dots/preview-canonical-golden-ci-fixed` | `d5e9812654e0e9839a825f862a21c4947f026f76` | 15 | 149 | ci: fix workflow literal and verify canonical non-Compose golden |
 
+## Explicit share-feature retention map
+
+The two share commits remain reachable from these retained branches, which are the safest historical source refs for a selective port. They are not descendants of the current qualified lifecycle pins:
+
+| Repo | feature commit | retained branch tip(s) containing it | role |
+|---|---|---|---|
+| Studio | `4ca1bca6911ef3da9ce0840f242aa2b3bb5d177c` | `origin/github-pages-preview` `38c8903a59ef60a00858956e0a594d505005acff`; `origin/integration/studio-evolution` `d2ca17b34123b441d37ff9c295d560f6377de4f3`; `origin/work/dots/A61-menu-compartido` `614c69d2ead5815485cb21087cd28ffb1120732d`; `origin/work/dots/A61-dialogo-guardado` `bbe1fd2afcfa91b64c2e43ca6c54e5305bf689a7`; `origin/work/dots/A61-edittext-guardado` `e622200c33cdca0983f24097a72cc74cb6fccf96`; `origin/work/dots/A61-scroll-guardado` `9ed34d69f681bc2f24009d20661637415e76835d` | Studio host consent panel and adjacent Android dialog/input work |
+| Emulator | `e9daa2018607338ad777634c2dcb249b87396457` | `origin/github-pages-preview` `8d697f46c0206b9cafa30b46dc7da16f65096328`; `origin/work/dots/A61-dialogo-guardado` `a7a3e516498b21d56c89f6ab7ec042a98e49c401`; `origin/work/dots/A61-edittext-guardado` `1fcd9544126502f0a3c63c4dc4ede61a9a8c4241`; `origin/work/dots/A61-paridad-ci` `fbaa3770636066065170ded6253771c3661a5158`; `origin/work/dots/A61-paridad-standalone` `cf2290f55d454715c76bdeb7405b061d515554f8`; `origin/work/dots/A61-scroll-guardado` `e7b0af8c6a44808a2566d8d4c23a3f697bc86354`; `origin/work/dots/A62-shared-harness-ci` `0b8548234886f5be841ffd2c126bcabec734cf70`; `origin/work/dots/a6-shared-edittext-hint` `ab8b0595c7df7ddf28e484244625028cf181856f`; `origin/work/dots/a6-shared-edittext-hint-ci` `ea7800893e88939569f03bda29bc55e0dab8f390` | guest FileProvider/chooser model and shared harness |
+| Emulator | `2282ed76b4273c351986b9897f32829db4e90b0e` | same retained Emulator branches listed in the row above | capability-token worker transport and first-party share fixture |
+
+Other clusters remain visible in the exhaustive tip table by branch name/subject: Studio A1 shell/navigation/responsive, A2 SDK manager, A3 project/legacy/DocumentStore migration, A4 design/layout, A6/A61 dialog and input, A62 text/RTL/theme, A63 installed registry; Emulator A43/A44 view geometry, A61 interaction/share, A62 input/RTL/font and later native/Compose lines. This maps families for follow-up; it does not mark branch tips as tested or safe to merge.
+
 ## Qualification and promotion
 
 Old Studio/Emulator feature tests ran on their historical source lines only; they do not qualify a current pin. New review checks passed were targeted Emulator row tests, Studio npm tests, and JS syntax. The broad Chromium runner’s 98/0 does not cover dynamic APK UI because the guest build-tools path was missing; no Firefox execution was available. Keep all refs/PRs. Port coherent features selectively, verify on current recursive pins, and update the authorized dev preview only after the actual browser gate passes.
