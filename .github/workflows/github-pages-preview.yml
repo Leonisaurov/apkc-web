@@ -35,8 +35,8 @@ jobs:
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
           git merge-base --is-ancestor b9151057149138b9c6b18daee22fef84c79575f3 HEAD
-          test "$(git -C studio rev-parse HEAD)" = 3aa6c7459d3f645a3f878454da16bab6db9bbfce
-          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = f41658d265994dc686dce69959b5db66e7be6c94
+          test "$(git -C studio rev-parse HEAD)" = 860244e217a73607713b036f97206b203021cad3
+          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 0af0db8d951f70371f062a93fe7540e2639b3bb8
       - name: Set up pinned Go toolchain
         uses: actions/setup-go@v5
         with:
@@ -80,6 +80,9 @@ jobs:
           PYCODE
           # El JAR de la página debe ser exactamente el que supera la prueba.
           (cd apkc && APKC_STUB_JAR="$jar" APKC_PAGES_LEGACY_STUB="$old" go test -run '^(TestPagesSDKConservaRetornoLista|TestFirmasAPI34AusentesEnElStub)$' -count=1 -v .)
+          # Historical parity must pass on the same SDK and recursive pins.
+          (cd apkc && APKC_ANDROID_JAR="$jar" go test -run '^(TestPreviewFilaConPesoReservaBotonMaterial|TestDialogoFuera.*|TestElBuilderEncadenaComoEnElFramework|TestDialogoCustomPublicaArbolYConservaCallback|TestLaListaVaciaNoReviveCapturasNiPierdeElDialogoActivo|TestLeeSourceDirPropioVerificadoSinPermisoGlobal|TestExternalFilesDirRespetaPaqueteDelManifiesto|TestImagenExternaConservadaPorInstanciaDeFila|TestPuenteCompartirFronteras)$' -count=1 -v .)
+          (cd studio && node prueba.js)
           test -f "$PAGES_TMP/android-stub-34/full/PROCEDENCIA.md"
           {
             printf '\n# Metadata del JAR candidato recuperado\n\nLa procedencia anterior describe el JAR base. El servido proviene de native-go-test-api34-generated, ejecución 52639926821.\n\n```json\n'
@@ -91,20 +94,38 @@ jobs:
           (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 GOTOOLCHAIN=local \
             GOCACHE="$PAGES_TMP/go-cache" go build -buildvcs=false -trimpath \
             -ldflags='-s -w' -o "$PAGES_TMP/apkc.wasm" .)
-          echo "0a30d84c8ac84626853d53e5dfb22aeab2d46c993938266d946f05934c7e6ff7  $PAGES_TMP/apkc.wasm" | sha256sum -c -
+          echo "8784461ce8373adda9d2152551594622a8179c141265088728381a8aa745af74  $PAGES_TMP/apkc.wasm" | sha256sum -c -
           HOME="$PAGES_TMP/home" APKC_WASM="$PAGES_TMP/apkc.wasm" \
             ANDROID_STUB_JAR="$jar" ANDROID_STUB_NOTICES_DIR="$PAGES_TMP/android-stub-34" \
             sh tools/sitio.sh "$PAGES_TMP/site"
+          # No previous renderer may survive in the static package. Only the
+          # generated service worker and offline module may differ from source.
+          python3 - "$PAGES_TMP/site" <<'PYJS'
+          from pathlib import Path
+          import sys
+          site = Path(sys.argv[1])
+          source = Path("studio")
+          checked = []
+          for path in site.rglob("*"):
+              if not path.is_file() or path.suffix not in (".js", ".mjs") or path.name in ("sw.js", "offline.js", "wasm_exec.js"):
+                  continue
+              origin = source / path.relative_to(site)
+              if origin.is_file():
+                  assert path.read_bytes() == origin.read_bytes(), str(path)
+                  checked.append(path)
+          assert len(checked) >= 53
+          print(f"Studio source-byte checks: {len(checked)} exact")
+          PYJS
           test -f "$PAGES_TMP/site/notices-aosp/NOTICE-frameworks-base"
           python3 - "$PAGES_TMP/site/wasm-manifest.json" <<'PY'
           import json, sys
           with open(sys.argv[1], encoding="utf-8") as f:
               manifest = json.load(f)
           expected = {
-              "bytes": 27729506,
-              "sha256": "0a30d84c8ac84626853d53e5dfb22aeab2d46c993938266d946f05934c7e6ff7",
-              "gzBytes": 6800894,
-              "gzSha256": "36509e9b247c42d7f864a11f23e9847730c319f0b079ca22dc81fd2aa876cdc8",
+              "bytes": 27746721,
+              "sha256": "8784461ce8373adda9d2152551594622a8179c141265088728381a8aa745af74",
+              "gzBytes": 6805904,
+              "gzSha256": "34ab23b292f078a0396e8c9f5a01ff2e1e3186ffad4cb33acb40df5fa2cfd681",
           }
           if manifest != expected:
               raise SystemExit(f"unexpected WASM integrity manifest: {manifest!r}")
