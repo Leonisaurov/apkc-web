@@ -73,3 +73,38 @@ func TestNoRetieneTokenGlobalSinCredito(t *testing.T) {
 		t.Fatalf("tokens=%d; solo hay un paquete en cola", n)
 	}
 }
+
+type escrituraCorta struct {
+	net.Conn
+	datos []byte
+	plazo time.Time
+}
+
+func (r *escrituraCorta) SetWriteDeadline(t time.Time) error { r.plazo = t; return nil }
+func (r *escrituraCorta) Write(p []byte) (int, error) {
+	n := min(len(p), 3)
+	r.datos = append(r.datos, p[:n]...)
+	return n, nil
+}
+
+func TestEscrituraParcialTCPConPlazo(t *testing.T) {
+	c, _ := relayDirecto(t)
+	a, b := net.Pipe()
+	defer b.Close()
+	r := &escrituraCorta{Conn: a}
+	f := flujoDirecto(t, c, r)
+	f.creditoEntrada = c.srv.credito
+	datos := []byte("abcdefghijk")
+	c.datosAlSocket(f.id, datos)
+	if string(r.datos) != string(datos) {
+		t.Fatalf("escritura truncada: %q de %q", r.datos, datos)
+	}
+	if !r.plazo.After(time.Now()) {
+		t.Fatal("socket sin plazo de escritura")
+	}
+	select {
+	case <-f.done:
+		t.Fatal("flujo cerrado después de una escritura parcial recuperable")
+	default:
+	}
+}

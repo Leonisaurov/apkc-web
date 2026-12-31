@@ -33,6 +33,7 @@ const (
 	plazoPing        = 30 * time.Second
 	plazoPong        = 5 * time.Second
 	plazoDial        = 5 * time.Second
+	plazoEscritura   = 15 * time.Second
 )
 
 type servidor struct {
@@ -140,6 +141,7 @@ func (s *servidor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	select {
 	case s.conexiones <- struct{}{}:
 	default:
+		_ = ws.SetWriteDeadline(time.Now().Add(plazoEscritura))
 		_ = ws.WriteMessage(websocket.BinaryMessage,
 			codificarPaquete(tipoClose, 0, []byte{motivoLimitado}))
 		_ = ws.Close()
@@ -359,8 +361,11 @@ func (c *conexion) latidos() {
 	for {
 		select {
 		case <-ticker.C:
-			_ = c.ws.WriteControl(websocket.PingMessage, []byte("wispd"),
-				time.Now().Add(plazoPong))
+			if err := c.ws.WriteControl(websocket.PingMessage, []byte("wispd"),
+				time.Now().Add(plazoPong)); err != nil {
+				c.terminar()
+				return
+			}
 		case <-c.done:
 			return
 		}
@@ -380,7 +385,16 @@ func (c *conexion) escribirPaquete(tipo byte, id uint32, carga []byte) error {
 		return errors.New("wispd: conexion cerrada")
 	default:
 	}
-	return c.ws.WriteMessage(websocket.BinaryMessage, codificarPaquete(tipo, id, carga))
+	return c.escribirMensaje(codificarPaquete(tipo, id, carga))
+}
+
+// escribirMensaje solo se llama con escribe tomado. Un cliente que deja de
+// leer no puede retener indefinidamente el mutex ni los tokens de toda la sesión.
+func (c *conexion) escribirMensaje(pkt []byte) error {
+	if err := c.ws.SetWriteDeadline(time.Now().Add(plazoEscritura)); err != nil {
+		return err
+	}
+	return c.ws.WriteMessage(websocket.BinaryMessage, pkt)
 }
 
 // recibirContinuo aplica el credito que el cliente concede al relay para enviar
@@ -537,8 +551,12 @@ func (c *conexion) datosAlSocket(id uint32, datos []byte) {
 		return
 	default:
 	}
-	if n, err := f.conn.Write(datos); err != nil || n != len(datos) {
-		f.cerrarRed(motivoErrorRed, true)
+	if err := escribirSocket(f.conn, f.tipo, datos); err != nil {
+		motivo := motivoErrorRed
+		if e, ok := err.(net.Error); ok && e.Timeout() {
+			motivo = motivoTransferenciaAgotada
+		}
+		f.cerrarRed(motivo, true)
 		return
 	}
 	// El cliente solo puede enviar lo que este CONTINUE le concedió. Antes de
@@ -554,7 +572,7 @@ func (c *conexion) datosAlSocket(id uint32, datos []byte) {
 			select {
 			case <-c.done:
 			default:
-				err = c.ws.WriteMessage(websocket.BinaryMessage, codificarPaquete(tipoContinue, id, credito))
+				err = c.escribirMensaje(codificarPaquete(tipoContinue, id, credito))
 			}
 		}
 		c.escribe.Unlock()
@@ -562,6 +580,32 @@ func (c *conexion) datosAlSocket(id uint32, datos []byte) {
 			c.terminar()
 		}
 	}
+}
+
+// escribirSocket comparte un plazo para toda la trama. TCP conserva los bytes
+// de una escritura corta; UDP mantiene el límite del datagrama y no lo divide.
+func escribirSocket(conn net.Conn, tipo byte, datos []byte) error {
+	if err := conn.SetWriteDeadline(time.Now().Add(plazoEscritura)); err != nil {
+		return err
+	}
+	if tipo == tipoFlujoUDP {
+		n, err := conn.Write(datos)
+		if err == nil && n != len(datos) {
+			return io.ErrShortWrite
+		}
+		return err
+	}
+	for len(datos) > 0 {
+		n, err := conn.Write(datos)
+		if err != nil {
+			return err
+		}
+		if n <= 0 || n > len(datos) {
+			return io.ErrShortWrite
+		}
+		datos = datos[n:]
+	}
+	return nil
 }
 
 // leerRed bloquea la lectura del socket cuando la cola esta llena: es la
@@ -642,7 +686,7 @@ func (c *conexion) escribirRed(f *flujo) {
 		case <-f.done:
 		case <-c.done:
 		default:
-			err = c.ws.WriteMessage(websocket.BinaryMessage, pkt)
+			err = c.escribirMensaje(pkt)
 		}
 		c.escribe.Unlock()
 		c.liberar()
@@ -663,7 +707,7 @@ func (c *conexion) escribirRed(f *flujo) {
 		select {
 		case <-c.done:
 		default:
-			err = c.ws.WriteMessage(websocket.BinaryMessage, codificarPaquete(tipoClose, f.id, []byte{motivo}))
+			err = c.escribirMensaje(codificarPaquete(tipoClose, f.id, []byte{motivo}))
 		}
 	}
 	c.mu.Lock()
