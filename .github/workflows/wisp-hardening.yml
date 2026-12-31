@@ -1,0 +1,128 @@
+name: WISP hardening aislado
+on:
+  push:
+    branches: [feat/wisp-end-to-end-hardening]
+    paths:
+      - 'tools/wispd/**'
+      - 'apkc/*wisp*.go'
+      - 'studio'
+      - '.github/workflows/wisp-hardening.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wisp-hardening-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  relay-y-navegadores:
+    if: github.ref == 'refs/heads/feat/wisp-end-to-end-hardening'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache-dependency-path: |
+            apkc/go.sum
+            tools/wispd/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Fijar insumos y registrar versión
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/wisp-evidencia"
+          echo "EVIDENCIA=$RUNNER_TEMP/wisp-evidencia" >> "$GITHUB_ENV"
+          echo "APKC_GOROOT=$(go env GOROOT)" >> "$GITHUB_ENV"
+          git rev-parse HEAD
+          git submodule status --recursive
+          go version
+          node --version
+          APKC_GOROOT="$(go env GOROOT)" sh tools/wasm-exec-hash.sh
+          sh tools/materializar-emulador.sh
+      - name: Relay, carreras y fuzzing
+        working-directory: tools/wispd
+        run: |
+          set -euo pipefail
+          go test -race -count=3 ./... | tee "$EVIDENCIA/relay-race.log"
+          go test -run '^$' -fuzz '^FuzzDecodificarTramaWISP$' -fuzztime=30s -parallel=2 . | tee "$EVIDENCIA/fuzz.log"
+          go build -o "$EVIDENCIA/wispd" .
+          go build -o "$EVIDENCIA/wispcheck" ./cmd/wispcheck
+      - name: Maven real por relay local, sin VPS ni proxy externo
+        id: maven_live
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          "$EVIDENCIA/wispd" -addr 127.0.0.1:18791 > "$EVIDENCIA/maven-relay.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 40); do
+            if curl -s -o /dev/null http://127.0.0.1:18791/wisp/; then break; fi
+            sleep .1
+          done
+          "$EVIDENCIA/wispcheck" -relay ws://127.0.0.1:18791/wisp/ | tee "$EVIDENCIA/maven-real.log"
+      - name: Cliente nativo y WASM
+        working-directory: apkc
+        run: |
+          set -euo pipefail
+          go test -race -count=2 -run 'WISP|Wisp|wisp|PuenteWisp' . | tee "$EVIDENCIA/cliente-race.log"
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -c -o "$EVIDENCIA/wisp-browser.test.wasm" .
+          node --liftoff-only --stack-size=8192 "$(go env GOROOT)/lib/wasm/wasm_exec_node.js" "$EVIDENCIA/wisp-browser.test.wasm" -test.run 'WISP|Wisp|wisp|PuenteWisp' -test.v -test.count=1 | tee "$EVIDENCIA/cliente-wasm.log"
+          GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o "$EVIDENCIA/apkc.wasm" .
+          sha256sum "$EVIDENCIA/apkc.wasm" "$EVIDENCIA/wisp-browser.test.wasm" > "$EVIDENCIA/wasm.sha256"
+      - name: Preparar navegador y artefacto Maven inmutable
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/wisp-playwright" --no-save --ignore-scripts playwright@1.66.1
+          node "$RUNNER_TEMP/wisp-playwright/node_modules/playwright/cli.js" install --with-deps chromium firefox webkit
+          curl --fail --silent --show-error --location --max-time 60 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.0/kotlin-stdlib-1.9.0.jar' -o "$EVIDENCIA/kotlin-stdlib.jar"
+          printf '35aeffbe2db5aa446072cee50fcee48b7fa9e2fc51ca37c0cc7d7d0bc39d952e  %s\n' "$EVIDENCIA/kotlin-stdlib.jar" | sha256sum -c
+      - name: Relay real y WASM con Chromium, Firefox y WebKit
+        id: navegadores
+        continue-on-error: true
+        working-directory: tools/wispd
+        run: |
+          set -euo pipefail
+          export APKC_WISP_BROWSER_WASM="$EVIDENCIA/wisp-browser.test.wasm"
+          export APKC_WISP_BROWSER_EXEC_JS="$(go env GOROOT)/lib/wasm/wasm_exec.js"
+          export APKC_WISP_MAVEN_FIXTURE="$EVIDENCIA/kotlin-stdlib.jar"
+          export APKC_WISP_BROWSER_DRIVER="$PWD/browser-fixture-driver.cjs"
+          export APKC_WISP_PLAYWRIGHT_MODULE="$RUNNER_TEMP/wisp-playwright/node_modules/playwright/index.mjs"
+          fallos=0
+          for motor in chromium firefox webkit; do
+            if ! APKC_WISP_BROWSER_ENGINE="$motor" go test -v -count=2 -run '^TestNavegadorWISPReal$' . | tee "$EVIDENCIA/navegador-$motor.log"; then
+              fallos=$((fallos+1))
+            fi
+          done
+          test "$fallos" -eq 0
+      - name: Sonda Studio, consentimiento y red exterior cero
+        id: studio
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          node studio/prueba-wisp-gates.mjs | tee "$EVIDENCIA/studio-gates.log"
+          export CHROME_BIN="$(node -e 'console.log(require(process.argv[1]).chromium.executablePath())' "$RUNNER_TEMP/wisp-playwright/node_modules/playwright")"
+          APKC_WASM="$EVIDENCIA/apkc.wasm" node studio/sonda-wisp-reposo.mjs | tee "$EVIDENCIA/studio-reposo.log"
+      - name: Cierre de todos los controles (sin ocultar fallos)
+        if: always()
+        env:
+          MAVEN: ${{ steps.maven_live.outcome }}
+          BROWSERS: ${{ steps.navegadores.outcome }}
+          STUDIO: ${{ steps.studio.outcome }}
+        run: |
+          printf 'Maven real: %s\nNavegadores: %s\nStudio: %s\n' "$MAVEN" "$BROWSERS" "$STUDIO"
+          test "$MAVEN" = success && test "$BROWSERS" = success && test "$STUDIO" = success
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wisp-evidencia-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/wisp-evidencia/*.log
+            ${{ runner.temp }}/wisp-evidencia/*.sha256
+          if-no-files-found: warn
