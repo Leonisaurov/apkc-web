@@ -143,6 +143,8 @@ async function fin(code,error=""){await fetch("/resultado",{method:"POST",body:J
 	cmd := exec.CommandContext(ctx, chrome, "--headless", "--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--no-proxy-server", "--no-first-run", "--user-data-dir="+t.TempDir(), site.URL)
 	if driver != "" {
 		cmd = exec.CommandContext(ctx, "node", driver, site.URL)
+		cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+		cmd.WaitDelay = 3 * time.Second
 	}
 	var stderr bytes.Buffer
 	cmd.Stdout = &stderr
@@ -156,6 +158,9 @@ async function fin(code,error=""){await fetch("/resultado",{method:"POST",body:J
 	case raw := <-resultado:
 		cancel()
 		<-wait
+		if driver != "" {
+			t.Logf("Motor: %s", stderr.String())
+		}
 		var got struct {
 			Code  int
 			Error string

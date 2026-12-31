@@ -32,8 +32,8 @@ en `main.go:14-18`. Es el único mecanismo: no hace falta exportar `GOMEMLIMIT`.
 | `-origenes` | vacío | orígenes adicionales para `/wisp/`, separados por comas |
 | `-origenes-generales` | vacío | orígenes autorizados en `/wisp-general/`, separados por comas |
 | `-cert` / `-key` | vacíos | TLS; si faltan, sirve `ws://` |
-| `-credito` | `64` | paquetes del `CONTINUE` inicial (`streamID=0`) |
-| `-maxstreams` | `8` | flujos máximos por conexión |
+| `-credito` | `64` | paquetes del `CONTINUE` inicial (`streamID=0`), 1..64 |
+| `-maxstreams` | `8` | máximo simultáneo y acumulado de CONNECT por conexión, 1..128 |
 | `-dev` | falso | añade `http://127.0.0.1:8801`, `:8787` y `:8791` |
 
 La allowlist de `Origin` contiene **exactamente** `https://apkc-studio.surge.sh`
@@ -59,7 +59,9 @@ loopback (`127/8`, `::1`), privadas (`10/8`, `172.16/12`, `192.168/16`,
 `fc00::/7`), link-local (`169.254/16`, `fe80::/10`), multicast, la dirección no
 especificada y los bloques `100.64.0.0/10`, `192.0.0.0/24`, `192.0.2.0/24`,
 `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `240.0.0.0/4` y
-`2001:db8::/32`. `localhost` (con o sin punto final) no pasa la expresión; los
+`2001:db8::/32`. IPv6 sólo admite el espacio unicast global 2000::/3,
+excluyendo 2001::/23, 2002::/16 y 3fff::/20. El DNS es absoluto y todas sus
+respuestas se validan antes de probar las direcciones numéricas con el mismo plazo. `localhost` (con o sin punto final) no pasa la expresión; los
 nombres totalmente cualificados como `example.com.` **sí se normalizan**
 quitando el punto final, igual que en la política Maven, antes de validarlos.
 Los CONNECT denegados reciben `CLOSE 0x41` (datos inválidos/reservados) o `0x48`
@@ -71,13 +73,16 @@ Trama máxima de lectura 1 MiB + 5 bytes; cola de 64 paquetes de 16 KiB por fluj
 (1 MiB) y 1024 paquetes globales (16 MiB), con contrapresión en el socket;
 8 flujos por conexión y 16 conexiones (el exceso recibe `CLOSE 0x49`);
 dial de 5 s que termina en `CLOSE 0x43` (o `0x42`/`0x44` según el error);
-inactividad de 120 s con ping de 30 s. TCP y UDP (datagramas de hasta 8 KiB)
-están soportados.
+inactividad de 120 s con ping de 30 s y escritura de 15 s. Además hay
+FIFO de entrada por flujo (16 MiB de carga pendiente global), DNS y dial
+por flujo cancelables. UDP (8 KiB) funciona exclusivamente bajo política
+interna de pruebas; ambas políticas de producción lo deniegan.
 
 El `CONTINUE` inicial (`streamID=0`, `-credito`) da crédito al cliente para
-enviar DATA; el relay lo renueva antes de que se agote, siempre con valor >0,
-porque `apkc/wisp.go:894-916` bloquea el `Write` del cliente en crédito 0. En la
-otra dirección, un `CONTINUE` del cliente limita los DATA que el relay le envía;
+enviar DATA; el relay renueva tras recibir y drenar una ventana completa,
+sin sobreconceder paquetes en vuelo. Si se excede el crédito o los topes,
+se cierra el flujo con 0x49. En la
+otra dirección, un `CONTINUE` del cliente (extensión propia) limita los DATA que el relay le envía; cero pausa,
 hasta que llega el primero no hay tope, por compatibilidad con los clientes
 Wisp v1 de este repo, que no lo envían. En UDP no hay contabilidad de crédito.
 
