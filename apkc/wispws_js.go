@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"sync"
 	"syscall/js"
 	"time"
@@ -226,6 +227,14 @@ func (t *transporteWebSocket) EnviarConPlazo(b []byte, hasta time.Time) error {
 	}
 	if err := t.esperarDrenaje(hasta); err != nil {
 		return err
+	}
+	select {
+	case <-t.cerrada:
+		return t.error()
+	default:
+	}
+	if !hasta.IsZero() && !time.Now().Before(hasta) {
+		return os.ErrDeadlineExceeded
 	}
 	arreglo := js.Global().Get("Uint8Array").New(len(b))
 	js.CopyBytesToJS(arreglo, b)

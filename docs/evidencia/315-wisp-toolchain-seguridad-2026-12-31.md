@@ -1,0 +1,47 @@
+# §515 — Calificación de toolchain y suministro (en curso)
+
+SHA candidato de carga/privacidad: `62f280089b3def05e7f35d08be67f67be69cfe6a`.
+CI 53057382298 estaba en curso. Go 1.24.0 canónico de APKC se conserva sin cambiar.
+Fecha consulta: 2026-12-31 23:45 UTC; govulncheck v1.11.0, base pública Go vulnerability database.
+Gorilla websocket v1.5.3 coincide con la última versión del módulo en el proxy oficial en esa consulta.
+
+## Resultados de la auditoría de dependencias
+
+- Relay y wispcheck, Go 1.24.0: govulncheck exit 3, 37 hallazgos en stdlib en símbolos alcanzados, algunos en cliente de verificación; no todos equivalen a vulnerabilidades explotables en la configuración real.
+- APKC Go/WASM, Go 1.24.0: exit 3, 24 hallazgos en stdlib en símbolos alcanzados; 10 trazas incluyen ficheros WISP, p. ej. GO-2026-6607, GO-2026-6090, GO-2026-4870, GO-2026-4340, GO-2026-4337 llegan a tls.Conn.Handshake desde AbrirTLSWISP; URL y PEM también aparecen. Son hallazgos del escáner, no CVEs reproducidos dinámicamente por este trabajo.
+- Go 1.27.5 (tarball oficial verificado): relay y wispcheck govulncheck exit 0, "No vulnerabilities found"; módulo wispd y github.com/gorilla/websocket@v1.5.3. Suite relay `go test -race -count=1 ./...` PASS en 4.874 s. Cliente APKC GOOS=js GOARCH=wasm govulncheck exit 0, "No vulnerabilities found".
+- No se garantiza ausencia de vulnerabilidades desconocidas, código no alcanzado o configuración/entorno vulnerable. No publicar un relay de producción compilado con 1.24.0 a pesar de CI funcional verde. Recomendar toolchain actualizado para servidor y una cualificación separada del pin del WASM completo. No cambiar globalmente el pin hasta demostrar los otros gates APKC/Studio y permiso del propietario.
+
+Comandos: toolchain Go 1.27.5 para construir govulncheck v1.11.0 en binario externo al repo; usar PATH de cada toolchain, GOTOOLCHAIN=local.
+```
+go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+(cd tools/wispd && govulncheck ./...)
+(cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 govulncheck .)
+```
+
+Salida completa en logs locales govulncheck-relay.log, govulncheck-relay-pinned.log, govulncheck-client-pinned.log, govulncheck-client-current.log. Compilación WASM con Go 1.27.5 completada. Primera ejecución Node con
+GOMAXPROCS=2 heredado: fatal newosproc: not implemented (WASM js de un hilo).
+Mismo binario con GOMAXPROCS=1: pruebas focales WISP/Puente PASS; no se
+cambió código ni se deshabilitaron pruebas. Chromium real, dos corridas
+`TestNavegadorWISPReal` PASS (3,343s), cuerpo CL/chunked 99.017 B SHA-256
+`e4afa8edc6d9fe3fddf02049e40a94c1c85e6bdff63593b1ee226ee3e31b6aa9`,
+JAR Maven autenticado de la fixture 1.708.006 B SHA-256
+`35aeffbe2db5aa446072cee50fcee48b7fa9e2fc51ca37c0cc7d7d0bc39d952e`,
+rechazos de truncamiento y TLS.
+Compilación del binario experimental APKC:
+SHA-256 `e6174b383fbf8d6e61414a61add9bf13b587019e64f43d19fddb70917f34e020`.
+El wasm_exec.js original de Go 1.27.5 medido tiene el mismo SHA-256 que el
+canónico del repositorio: `0c949f4996f9a89698e4b5c586de32249c3b69b7baadb64d220073cc04acba14`.
+Sonda Studio de reposo con el binario experimental: 9/9, 45 peticiones,
+cero fuera del origen y cero WebSocket. No es el gate completo de APKC.
+
+Se añade job CI separado toolchain-mantenido: escaneo en Go 1.27.5, carreras
+relay, Maven directo, WASM focal, tres motores navegador y sonda Studio. No
+cambia el pin canónico, ningún archivo de toolchain general ni despliegue.
+El job escrito **no** es evidencia de ejecución hasta verse su resultado.
+Para una migración global de APKC se necesitan los gates completos con esa
+versión y autorización del propietario.
+
+## CPU y RSS, medición auxiliar
+
+Dos binarios de test del benchmark corregido (§514), GOMAXPROCS=2, 2s por subbenchmark, Python resource.getrusage(RUSAGE_CHILDREN) en proceso distinto por variante: base user 2.440s system 3.681s elapsed 5.814s maxRSS 15.888 KiB; candidato user 2.309s system 3.518s elapsed 5.928s maxRSS 15.704 KiB. Número de operaciones varió y las latencias de esta tanda difieren de la mediana; medir es indicativo solamente del test de eco en host compartido, no prueba de RSS/CPU del VPS ni regresión estable. Logs cpu-rss-base.log y cpu-rss-post.log.

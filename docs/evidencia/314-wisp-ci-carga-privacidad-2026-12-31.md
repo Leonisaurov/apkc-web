@@ -85,3 +85,20 @@ de flujos; el experimento de carga valida integridad/cotas, no saturación
 del VPS. Siguiente corrida de CI revalida el SHA final con métricas, fuzz
 de estados y la prueba real larga. Ni el CI verde anterior ni estos ensayos
 autorizan despliegue o sustituyen revisión de dependencias y egress.
+
+## Recalificación remota del incremento
+
+[Run 53057382298](https://github.com/Leonisaurov/apkc-web/actions/runs/53057382298),
+job 164293822255, SHA `62f280089b3def05e7f35d08be67f67be69cfe6a`,
+conclusión **success**. Artifact 18366934177,
+`wisp-evidencia-62f280089b3def05e7f35d08be67f67be69cfe6a`.
+- Carreras, carga y métricas PASS; parser fuzz 637.443 ejecuciones en 30 s;
+  estados fuzz 26.494 en 20 s. Sesión sin pong terminada 120,0239 s,
+  sesión viva 125,0044 s con cuatro pings/pongs.
+- Maven directo HTTPS 200, 1.708.006 B, SHA-256
+  `35aeffbe2db5aa446072cee50fcee48b7fa9e2fc51ca37c0cc7d7d0bc39d952e`,
+  138 DATA, cierre 02, TLS verificado.
+- Cliente WISP nativo y WASM PASS; Chromium, Firefox y WebKit, dos ensayos
+  cada uno, y Studio 9/9 PASS. Los tres controles finales success.
+- La cualificación funcional de Go 1.24.0 no certifica seguridad del
+  toolchain. Véase §515 para evaluación separada de una versión mantenida.
