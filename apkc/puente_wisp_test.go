@@ -163,7 +163,7 @@ func TestPuenteWispObtenerConConnSinRespuestaParcial(t *testing.T) {
 		{"sin 200", "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", ""},
 		{"cuerpo por encima del tope", "HTTP/1.1 200 OK\r\nContent-Length: 67108865\r\n\r\n", ""},
 		{"cuerpo cortado", "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n", "abc"},
-		{"chunked", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n", ""},
+		{"chunked truncado", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n", ""},
 		{"sin Content-Length", "HTTP/1.1 200 OK\r\n\r\n", "abc"},
 		{"estado inventado", "HTTP/1.1 999 ?\r\nContent-Length: 0\r\n\r\n", ""},
 		{"CL 3 / cuerpo pommas", "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n", "pommas"},

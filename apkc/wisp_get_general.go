@@ -261,7 +261,14 @@ func getHTTPGeneral(conn net.Conn, host, ruta string) (respuestaHTTPGeneral, err
 			}
 			consumido++
 			if b == '\n' {
-				return strings.TrimSuffix(string(linea), "\r"), nil
+				if len(linea) == 0 || linea[len(linea)-1] != '\r' {
+					return "", errors.New("red general: cabecera exige CRLF")
+				}
+				texto := string(linea[:len(linea)-1])
+				if !lineaHTTPValida(texto) {
+					return "", errors.New("red general: control inválido en cabecera")
+				}
+				return texto, nil
 			}
 			linea = append(linea, b)
 		}
@@ -271,12 +278,12 @@ func getHTTPGeneral(conn net.Conn, host, ruta string) (respuestaHTTPGeneral, err
 	if err != nil {
 		return vacia, err
 	}
-	partes := strings.Fields(lineaEstado)
+	partes := strings.SplitN(lineaEstado, " ", 3)
 	if len(partes) < 2 || (partes[0] != "HTTP/1.1" && partes[0] != "HTTP/1.0") {
 		return vacia, fmt.Errorf("red general: línea de estado HTTP no válida: %q", lineaEstado)
 	}
-	codigo, err := strconv.Atoi(partes[1])
-	if err != nil || codigo < 100 || codigo > 599 {
+	codigo, err := longitudHTTP(partes[1], 599)
+	if err != nil || len(partes[1]) != 3 || codigo < 100 || codigo > 599 {
 		return vacia, fmt.Errorf("red general: código HTTP no válido: %q", partes[1])
 	}
 
@@ -295,7 +302,9 @@ func getHTTPGeneral(conn net.Conn, host, ruta string) (respuestaHTTPGeneral, err
 		if !ok {
 			return vacia, fmt.Errorf("red general: cabecera HTTP sin «:»: %q", linea)
 		}
-		clave = strings.TrimSpace(clave)
+		if !nombreHTTPValido(clave) {
+			return vacia, errors.New("red general: nombre de cabecera inválido")
+		}
 		valor = strings.TrimSpace(valor)
 		if strings.EqualFold(clave, "Transfer-Encoding") {
 			if chunked || largo >= 0 {
@@ -312,8 +321,8 @@ func getHTTPGeneral(conn net.Conn, host, ruta string) (respuestaHTTPGeneral, err
 			if largo != -1 || chunked {
 				return vacia, errors.New("red general: Content-Length repetido o junto a Transfer-Encoding")
 			}
-			largo, err = strconv.Atoi(valor)
-			if err != nil || largo < 0 || largo > topeCuerpoGeneral {
+			largo, err = longitudHTTP(valor, topeCuerpoGeneral)
+			if err != nil {
 				return vacia, fmt.Errorf("red general: Content-Length %q fuera de 0..%d bytes", valor, topeCuerpoGeneral)
 			}
 		}
@@ -330,12 +339,9 @@ func getHTTPGeneral(conn net.Conn, host, ruta string) (respuestaHTTPGeneral, err
 			return vacia, err
 		}
 	} else {
-		cuerpo, err = io.ReadAll(io.LimitReader(lector, int64(largo)+1))
+		cuerpo, err = leerCuerpoLongitudWISP(lector, largo)
 		if err != nil {
-			return vacia, fmt.Errorf("red general: no se pudo leer el cuerpo: %w", err)
-		}
-		if len(cuerpo) != largo {
-			return vacia, fmt.Errorf("red general: cuerpo de %d bytes no coincide con Content-Length %d", len(cuerpo), largo)
+			return vacia, fmt.Errorf("red general: %w", err)
 		}
 	}
 	return respuestaHTTPGeneral{
@@ -367,6 +373,10 @@ func esHexGeneral(s string) bool {
 // con las líneas del marco; los datos del cuerpo no cuentan para ese tope, pero
 // sí para el de 8 MiB. Nada del cuerpo se compone: cada byte llega del lector.
 func leerCuerpoChunkedGeneral(lector *bufio.Reader, consumido *int) ([]byte, error) {
+	return leerCuerpoChunkedWISP(lector, consumido, topeCuerpoGeneral)
+}
+
+func leerCuerpoChunkedWISP(lector *bufio.Reader, consumido *int, topeCuerpo int) ([]byte, error) {
 	leerLineaCRLF := func() (string, error) {
 		var linea []byte
 		for {
@@ -407,8 +417,8 @@ func leerCuerpoChunkedGeneral(lector *bufio.Reader, consumido *int) ([]byte, err
 		if n > topeChunkGeneral {
 			return nil, fmt.Errorf("red general: chunk de %d bytes supera el tope de %d", n, topeChunkGeneral)
 		}
-		if n > uint64(topeCuerpoGeneral-len(cuerpo)) {
-			return nil, fmt.Errorf("red general: cuerpo chunked supera el tope de %d bytes", topeCuerpoGeneral)
+		if n > uint64(topeCuerpo-len(cuerpo)) {
+			return nil, fmt.Errorf("red general: cuerpo chunked supera el tope de %d bytes", topeCuerpo)
 		}
 		if n == 0 {
 			trailer, err := leerLineaCRLF()
@@ -428,11 +438,11 @@ func leerCuerpoChunkedGeneral(lector *bufio.Reader, consumido *int) ([]byte, err
 			}
 			return cuerpo, nil
 		}
-		trozo := make([]byte, int(n))
-		if _, err := io.ReadFull(lector, trozo); err != nil {
+		offset := len(cuerpo)
+		cuerpo = append(cuerpo, make([]byte, int(n))...)
+		if _, err := io.ReadFull(lector, cuerpo[offset:]); err != nil {
 			return nil, fmt.Errorf("red general: no se pudo leer el chunk de %d bytes: %w", n, err)
 		}
-		cuerpo = append(cuerpo, trozo...)
 		var fin [2]byte
 		if _, err := io.ReadFull(lector, fin[:]); err != nil {
 			return nil, fmt.Errorf("red general: falta el CRLF tras el chunk: %w", err)

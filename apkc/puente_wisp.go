@@ -24,7 +24,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -169,10 +168,10 @@ func obtenerConConn(abrir abrirConexionPuente, coord string) (respuestaPuenteWis
 }
 
 // getHTTPPuente manda un GET HTTP/1.1 con `Connection: close` y devuelve nil
-// cuando la respuesta no es 200. El cuerpo se lee hasta el cierre, acotado por
+// cuando la respuesta es 404/410. El cuerpo se lee con marco explícito, acotado por
 // `topeCuerpoPuente`, y se compara con Content-Length: un cuerpo con más bytes
 // de los declarados se rechaza entero, sin devolver un trozo ni dejar bytes
-// para otra extensión. La codificación chunked se rechaza en las cabeceras.
+// para otra extensión. Chunked se admite con el mismo marco estricto.
 func getHTTPPuente(conn net.Conn, lector *bufio.Reader, rutaWeb string) ([]byte, error) {
 	peticion := "GET " + rutaWeb + " HTTP/1.1\r\n" +
 		"Host: " + hostPuenteWisp + "\r\n" +
@@ -183,26 +182,28 @@ func getHTTPPuente(conn net.Conn, lector *bufio.Reader, rutaWeb string) ([]byte,
 		return nil, fmt.Errorf("puente wisp: no se pudo mandar el GET %q: %w", rutaWeb, err)
 	}
 
-	estado, largo, err := leerCabecerasPuente(lector)
+	consumido := 0
+	estado, largo, err := leerCabecerasPuente(lector, &consumido)
 	if err != nil {
 		return nil, err
 	}
-	cuerpo, err := io.ReadAll(io.LimitReader(lector, int64(topeCuerpoPuente)+1))
+	// Nunca seguir Location ni confundir errores del servidor con ausencia.
+	if estado != 200 && estado != 404 && estado != 410 {
+		return nil, fmt.Errorf("puente wisp: HTTP %d no autorizado como artefacto ni ausencia", estado)
+	}
+	var cuerpo []byte
+	if largo < 0 {
+		cuerpo, err = leerCuerpoChunkedWISP(lector, &consumido, topeCuerpoPuente)
+	} else {
+		cuerpo, err = leerCuerpoLongitudWISP(lector, largo)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("puente wisp: no se pudo leer el cuerpo: %w", err)
-	}
-	if len(cuerpo) > topeCuerpoPuente {
-		return nil, fmt.Errorf("puente wisp: cuerpo de %d bytes supera el tope de %d",
-			len(cuerpo), topeCuerpoPuente)
-	}
-	if len(cuerpo) != largo {
-		return nil, fmt.Errorf("puente wisp: cuerpo de %d bytes no coincide con Content-Length %d",
-			len(cuerpo), largo)
+		return nil, fmt.Errorf("puente wisp: %w", err)
 	}
 	if estado != 200 {
 		return nil, nil
 	}
-	if largo == 0 {
+	if len(cuerpo) == 0 {
 		return nil, errors.New("puente wisp: el servidor devolvió 200 con cuerpo vacío")
 	}
 	return cuerpo, nil
@@ -211,21 +212,27 @@ func getHTTPPuente(conn net.Conn, lector *bufio.Reader, rutaWeb string) ([]byte,
 // leerCabecerasPuente lee la línea de estado y las cabeceras con un tope estricto.
 // Devuelve el código y el Content-Length. Lee byte a byte a propósito: así no se
 // pierden bytes que un `bufio.Reader` ajeno hubiera adelantado para la respuesta.
-func leerCabecerasPuente(lector *bufio.Reader) (estado, largo int, err error) {
-	consumido := 0
+func leerCabecerasPuente(lector *bufio.Reader, consumido *int) (estado, largo int, err error) {
 	leerLinea := func() (string, error) {
 		var linea []byte
 		for {
-			if consumido >= topeLineaPuente {
+			if *consumido >= topeLineaPuente {
 				return "", errors.New("puente wisp: cabeceras HTTP demasiado largas")
 			}
 			b, e := lector.ReadByte()
 			if e != nil {
 				return "", fmt.Errorf("puente wisp: cabeceras HTTP cortadas: %w", e)
 			}
-			consumido++
+			*consumido++
 			if b == '\n' {
-				return strings.TrimSuffix(string(linea), "\r"), nil
+				if len(linea) == 0 || linea[len(linea)-1] != '\r' {
+					return "", errors.New("puente wisp: cabecera exige CRLF")
+				}
+				texto := string(linea[:len(linea)-1])
+				if !lineaHTTPValida(texto) {
+					return "", errors.New("puente wisp: control inválido en cabecera")
+				}
+				return texto, nil
 			}
 			linea = append(linea, b)
 		}
@@ -235,16 +242,16 @@ func leerCabecerasPuente(lector *bufio.Reader) (estado, largo int, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	partes := strings.Fields(linea)
+	partes := strings.SplitN(linea, " ", 3)
 	if len(partes) < 2 || (partes[0] != "HTTP/1.1" && partes[0] != "HTTP/1.0") {
 		return 0, 0, fmt.Errorf("puente wisp: línea de estado HTTP no válida: %q", linea)
 	}
-	estado, err = strconv.Atoi(partes[1])
-	if err != nil || estado < 100 || estado > 599 {
+	estado, err = longitudHTTP(partes[1], 599)
+	if err != nil || len(partes[1]) != 3 || estado < 100 || estado > 599 {
 		return 0, 0, fmt.Errorf("puente wisp: código HTTP no válido: %q", partes[1])
 	}
 
-	vistoLargo := false
+	vistoLargo, vistoChunked := false, false
 	for {
 		linea, err = leerLinea()
 		if err != nil {
@@ -257,24 +264,32 @@ func leerCabecerasPuente(lector *bufio.Reader) (estado, largo int, err error) {
 		if !ok {
 			return 0, 0, fmt.Errorf("puente wisp: cabecera HTTP sin «:»: %q", linea)
 		}
-		clave = strings.TrimSpace(clave)
+		if !nombreHTTPValido(clave) {
+			return 0, 0, errors.New("puente wisp: nombre de cabecera inválido")
+		}
 		valor = strings.TrimSpace(valor)
 		if strings.EqualFold(clave, "Transfer-Encoding") {
-			return 0, 0, errors.New("puente wisp: Transfer-Encoding chunked no está admitido")
+			if vistoLargo || vistoChunked || !strings.EqualFold(valor, "chunked") {
+				return 0, 0, errors.New("puente wisp: Transfer-Encoding ambiguo o no admitido")
+			}
+			vistoChunked = true
 		}
 		if strings.EqualFold(clave, "Content-Length") {
-			if vistoLargo {
-				return 0, 0, errors.New("puente wisp: Content-Length repetido")
+			if vistoLargo || vistoChunked {
+				return 0, 0, errors.New("puente wisp: Content-Length repetido o junto a Transfer-Encoding")
 			}
-			largo, err = strconv.Atoi(valor)
-			if err != nil || largo < 0 || largo > topeCuerpoPuente {
+			largo, err = longitudHTTP(valor, topeCuerpoPuente)
+			if err != nil {
 				return 0, 0, fmt.Errorf("puente wisp: Content-Length %q fuera de 0..%d bytes", valor, topeCuerpoPuente)
 			}
 			vistoLargo = true
 		}
 	}
+	if vistoChunked {
+		return estado, -1, nil
+	}
 	if !vistoLargo {
-		return 0, 0, errors.New("puente wisp: la respuesta no trae Content-Length; no se lee hasta el cierre")
+		return 0, 0, errors.New("puente wisp: la respuesta no trae Content-Length ni chunked; no se lee hasta el cierre")
 	}
 	if estado != 200 && largo == 0 {
 		return estado, 0, nil

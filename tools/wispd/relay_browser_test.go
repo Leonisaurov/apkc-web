@@ -3,10 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,15 +25,46 @@ import (
 
 func TestNavegadorWISPReal(t *testing.T) {
 	wasm, js, chrome := os.Getenv("APKC_WISP_BROWSER_WASM"), os.Getenv("APKC_WISP_BROWSER_EXEC_JS"), os.Getenv("CHROME_BIN")
-	if wasm == "" || js == "" || chrome == "" {
+	driver := os.Getenv("APKC_WISP_BROWSER_DRIVER")
+	if wasm == "" || js == "" || (chrome == "" && driver == "") {
 		t.Skip("requiere WASM de pruebas, wasm_exec.js fijado y Chromium")
 	}
 	body := make([]byte, 96*1024+713)
 	for i := range body {
 		body[i] = byte((i*19 + i/17) % 251)
 	}
-	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var maven []byte
+	const mavenSHA = "35aeffbe2db5aa446072cee50fcee48b7fa9e2fc51ca37c0cc7d7d0bc39d952e"
+	if path := os.Getenv("APKC_WISP_MAVEN_FIXTURE"); path != "" {
+		var err error
+		maven, err = os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sum := fmt.Sprintf("%x", sha256.Sum256(maven)); sum != mavenSHA {
+			t.Fatalf("fixture Maven no coincide con SHA fijado: %s", sum)
+		}
+	}
+	clave, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"example.com", "repo1.maven.org"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &clave.PublicKey, clave)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.0/kotlin-stdlib-1.9.0.jar":
+			if len(maven) == 0 {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Length", fmt.Sprint(len(maven)))
+			w.Header().Set("Connection", "close")
+			_, _ = w.Write(maven)
+			return
 		case "/largo", "/truncado":
 			w.Header().Set("Content-Length", fmt.Sprint(len(body)))
 		case "/chunked":
@@ -48,6 +86,8 @@ func TestNavegadorWISPReal(t *testing.T) {
 			w.(http.Flusher).Flush()
 		}
 	}))
+	upstream.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: clave}}, MinVersion: tls.VersionTLS12}
+	upstream.StartTLS()
 	defer upstream.Close()
 	allow, _ := nuevaAllowlist(false, nil, nil)
 	srv := nuevoServidor(allow, 64, 8)
@@ -59,6 +99,7 @@ func TestNavegadorWISPReal(t *testing.T) {
 	resultado := make(chan []byte, 1)
 	mux := http.NewServeMux()
 	mux.Handle("/wisp-general/", srv)
+	mux.Handle("/wisp/", srv)
 	mux.HandleFunc("/test.wasm", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/wasm")
 		http.ServeFile(w, r, wasm)
@@ -95,10 +136,14 @@ async function fin(code,error=""){await fetch("/resultado",{method:"POST",body:J
 	site := httptest.NewServer(mux)
 	defer site.Close()
 	allow.permitidosGeneral[site.URL] = struct{}{}
-	env, _ = json.Marshal(map[string]string{"APKC_WISP_BROWSER_FIXTURE": "ws" + site.URL[len("http"):] + "/wisp-general/", "APKC_WISP_BROWSER_CA": base64.StdEncoding.EncodeToString(upstream.Certificate().Raw)})
+	allow.permitidos[site.URL] = struct{}{}
+	env, _ = json.Marshal(map[string]string{"APKC_WISP_BROWSER_FIXTURE": "ws" + site.URL[len("http"):] + "/wisp-general/", "APKC_WISP_BROWSER_CA": base64.StdEncoding.EncodeToString(upstream.Certificate().Raw), "APKC_WISP_BROWSER_MAVEN": fmt.Sprint(len(maven) > 0)})
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, chrome, "--headless", "--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--no-proxy-server", "--no-first-run", "--user-data-dir="+t.TempDir(), site.URL)
+	if driver != "" {
+		cmd = exec.CommandContext(ctx, "node", driver, site.URL)
+	}
 	var stderr bytes.Buffer
 	cmd.Stdout = &stderr
 	cmd.Stderr = &stderr
@@ -119,7 +164,7 @@ async function fin(code,error=""){await fetch("/resultado",{method:"POST",body:J
 		if err := json.Unmarshal(raw, &got); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("Chromium Go/WASM:\n%s", bytes.Join(func() [][]byte {
+		t.Logf("Navegador Go/WASM:\n%s", bytes.Join(func() [][]byte {
 			var p [][]byte
 			for _, line := range got.Logs {
 				p = append(p, []byte(line))
@@ -130,10 +175,10 @@ async function fin(code,error=""){await fetch("/resultado",{method:"POST",body:J
 			t.Fatalf("WASM code=%d err=%s", got.Code, got.Error)
 		}
 	case err := <-wait:
-		t.Fatalf("Chromium terminó antes del resultado: %v %s", err, stderr.String())
+		t.Fatalf("Navegador terminó antes del resultado: %v %s", err, stderr.String())
 	case <-ctx.Done():
 		cancel()
 		<-wait
-		t.Fatalf("Chromium sin resultado: %s", stderr.String())
+		t.Fatalf("Navegador sin resultado: %s", stderr.String())
 	}
 }

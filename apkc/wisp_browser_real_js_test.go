@@ -7,9 +7,10 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
-	"fmt"
+	"net"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -77,5 +78,33 @@ func TestWISPNavegadorRelayReal(t *testing.T) {
 		_ = conn.Close()
 		t.Fatal("certificado de nombre distinto aceptado")
 	}
-	t.Log(fmt.Sprintf("WebSocket real, TLS verificado, HTTP de longitud y chunked, truncamiento y nombre rechazados"))
+	sinConfianza := cfg
+	sinConfianza.RootCAs = x509.NewCertPool()
+	if conn, e := AbrirTLSWISP(c, "example.com", 443, sinConfianza); e == nil {
+		_ = conn.Close()
+		t.Fatal("certificado sin CA confiable aceptado")
+	}
+	if os.Getenv("APKC_WISP_BROWSER_MAVEN") == "true" {
+		mavenCfg := cfg
+		mavenCfg.Relay = strings.TrimSuffix(relay, "wisp-general/") + "wisp/"
+		mavenCfg.PermitirDestinosPersonalizados = false
+		mavenCfg.DestinosExtra = nil
+		mc, e := ConectarWISP(mavenCfg)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer mc.Cerrar()
+		artefacto, e := obtenerConConn(func() (net.Conn, error) {
+			conn, e := AbrirTLSWISP(mc, "repo1.maven.org", 443, mavenCfg)
+			if e == nil {
+				_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+			}
+			return conn, e
+		}, "org.jetbrains.kotlin:kotlin-stdlib:1.9.0")
+		if e != nil || artefacto.SHA256 != "35aeffbe2db5aa446072cee50fcee48b7fa9e2fc51ca37c0cc7d7d0bc39d952e" || len(artefacto.Bytes) != 1708006 {
+			t.Fatalf("Maven real en fixture: bytes=%d hash=%s err=%v", len(artefacto.Bytes), artefacto.SHA256, e)
+		}
+		t.Logf("Maven fixture auténtica: %d bytes SHA-256 %s", len(artefacto.Bytes), artefacto.SHA256)
+	}
+	t.Log("WebSocket real, TLS verificado, HTTP de longitud y chunked, truncamiento, nombre y CA incorrectos rechazados")
 }
