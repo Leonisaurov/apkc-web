@@ -99,6 +99,13 @@ rm -rf "$DESTINO/.github"
 rm -f "$DESTINO/.gitmodules"
 rm -rf "$DESTINO/apkc-emulador"
 
+# El fallback Android incrustado en el WASM usa recursos AOSP bajo Apache 2.0. Su aviso está en
+# NOTICE.md y el texto completo de la licencia debe viajar con el sitio, no depender del repo fuente.
+mkdir -p "$DESTINO/LICENSES"
+cp "$AQUI/studio/apkc-emulador/LICENSES/Apache-2.0.txt" "$DESTINO/LICENSES/Apache-2.0.txt"
+cp "$AQUI/studio/apkc-emulador/LICENSES/android-default-app-icon.txt" \
+  "$DESTINO/LICENSES/android-default-app-icon.txt"
+
 cp "$WASM" "$DESTINO/apkc.wasm"
 # El navegador baja la versión comprimida con metadatos deterministas y la descomprime con
 # DecompressionStream; el wasm sin comprimir se conserva como respaldo (§173).
