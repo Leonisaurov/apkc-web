@@ -102,7 +102,7 @@ func TestEOFFIFOYCredito(t *testing.T) {
 	comprobarDatos(t, cl, dos)
 	esperarCondicion(t, func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.finLectura && f.creditoSalida == 0 })
 	// El final n>0/EOF espera crédito; no admitir más escrituras al socket.
-	c.datosAlSocket(1, []byte("after-EOF"))
+	c.escribirEntrada(f, []byte("after-EOF"))
 	if r.escrituras.Load() != 0 {
 		t.Fatal("accepted DATA after orderly EOF")
 	}
@@ -193,7 +193,7 @@ func TestAbortoErrorRedYEscritura(t *testing.T) {
 		r := guion(t)
 		r.errorEscritura = errors.New("broken pipe")
 		f := flujoDirecto(t, c, r)
-		c.datosAlSocket(1, []byte("request"))
+		c.escribirEntrada(f, []byte("request"))
 		c.leerRed(f)
 		writer := lanzar(func() { c.escribirRed(f) })
 		comprobarCierre(t, cl, motivoErrorRed)

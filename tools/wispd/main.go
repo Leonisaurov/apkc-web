@@ -36,11 +36,11 @@ func main() {
 	if (*cert == "") != (*key == "") {
 		log.Fatal("-cert y -key deben ir juntos")
 	}
-	if *credito == 0 || *credito > 0xFFFFFFFF {
-		log.Fatal("-credito debe estar entre 1 y 4294967295")
+	if *credito == 0 || *credito > cupoPorFlujo {
+		log.Fatalf("-credito debe estar entre 1 y %d", cupoPorFlujo)
 	}
-	if *maxStreams < 1 {
-		log.Fatal("-maxstreams debe ser al menos 1")
+	if *maxStreams < 1 || *maxStreams > topeFlujosConexion {
+		log.Fatalf("-maxstreams debe estar entre 1 y %d", topeFlujosConexion)
 	}
 
 	extras := make([]string, 0)

@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -23,11 +24,13 @@ import (
 )
 
 const (
-	maxConexiones   = 16
-	cupoPorFlujo    = 64
-	cupoGlobal      = (16 << 20) / tamMaxDatos
-	tamMaxMensaje   = (1 << 20) + 5
-	tamMaxDatagrama = 8 << 10
+	maxConexiones      = 16
+	cupoPorFlujo       = 64
+	cupoGlobal         = (16 << 20) / tamMaxDatos
+	topeEntradaGlobal  = 16 << 20
+	topeFlujosConexion = 128
+	tamMaxMensaje      = (1 << 20) + 5
+	tamMaxDatagrama    = 8 << 10
 
 	plazoInactividad = 120 * time.Second
 	plazoPing        = 30 * time.Second
@@ -51,8 +54,9 @@ type servidor struct {
 	dialer   func(context.Context, string, string) (net.Conn, error)
 
 	// Semaforos: se envia para tomar hueco y se recibe para liberarlo.
-	tokens     chan struct{}
-	conexiones chan struct{}
+	tokens       chan struct{}
+	conexiones   chan struct{}
+	bytesEntrada *atomic.Int64
 }
 
 func (s *servidor) lookupIP(ctx context.Context, host string) ([]net.IPAddr, error) {
@@ -76,6 +80,8 @@ func nuevoServidor(a *allowlist, credito uint32, maxFlujos int) *servidor {
 	if maxFlujos < 1 {
 		maxFlujos = 8
 	}
+	credito = min(credito, cupoPorFlujo)
+	maxFlujos = min(maxFlujos, topeFlujosConexion)
 	return &servidor{
 		allow:             a,
 		destinos:          politicaProduccion,
@@ -84,6 +90,7 @@ func nuevoServidor(a *allowlist, credito uint32, maxFlujos int) *servidor {
 		generalHabilitado: false,
 		tokens:            make(chan struct{}, cupoGlobal),
 		conexiones:        make(chan struct{}, maxConexiones),
+		bytesEntrada:      &atomic.Int64{},
 	}
 }
 
@@ -177,24 +184,28 @@ type conexion struct {
 }
 
 type flujo struct {
-	id     uint32
-	tipo   byte
-	conn   net.Conn
-	salida chan []byte
-	done   chan struct{}
+	id         uint32
+	tipo       byte
+	conn       net.Conn
+	salida     chan []byte
+	entrada    chan []byte
+	redLista   chan struct{}
+	cancelDial context.CancelFunc
+	done       chan struct{}
 
 	// Credito en los dos sentidos, en paquetes. `creditoEntrada` lo anuncia este
 	// relay al cliente; `creditoSalida` lo anuncia el cliente al relay. Hasta que
 	// el cliente envie su primer CONTINUE de flujo se mantiene sin tope: los
 	// clientes Wisp v1 de este repo no lo envian.
-	mu             sync.Mutex
-	cond           *sync.Cond
-	creditoEntrada uint32 // paquetes que el cliente aún puede enviar
-	creditoSalida  int64  // paquetes que el relay aún puede enviar al cliente
-	cerrado        bool   // aborto o cierre final; done se cierra una sola vez
-	finLectura     bool   // EOF TCP: no se admite más DATA del cliente
-	motivoCierre   byte
-	avisarCierre   bool
+	mu                sync.Mutex
+	cond              *sync.Cond
+	creditoEntrada    uint32 // paquetes que el cliente aún puede enviar
+	pendientesEntrada uint32 // incluidos los que se están escribiendo
+	creditoSalida     int64  // paquetes que el relay aún puede enviar al cliente
+	cerrado           bool   // aborto o cierre final; done se cierra una sola vez
+	finLectura        bool   // EOF TCP: no se admite más DATA del cliente
+	motivoCierre      byte
+	avisarCierre      bool
 }
 
 func nuevoFlujo(id uint32, tipo byte) *flujo {
@@ -221,9 +232,13 @@ func (f *flujo) cerrarRed(motivo byte, avisar bool) {
 	f.cerrado = true
 	f.motivoCierre, f.avisarCierre = motivo, avisar
 	conn := f.conn
+	cancel := f.cancelDial
 	close(f.done)
 	f.cond.Broadcast()
 	f.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	if conn != nil {
 		_ = conn.Close()
 	}
@@ -252,10 +267,10 @@ func (f *flujo) marcarEOF() {
 	f.mu.Unlock()
 }
 
-// recargarSalida aplica el valor absoluto de un CONTINUE del cliente. Un valor
-// 0 se descarta: conceder cero dejaría al relay esperando para siempre.
+// recargarSalida aplica el valor absoluto de un CONTINUE del cliente. Cero
+// pausa la salida hasta una renovación o un cierre.
 func (f *flujo) recargarSalida(restantes uint32) {
-	if restantes == 0 || f.tipo == tipoFlujoUDP {
+	if f.tipo == tipoFlujoUDP {
 		return
 	}
 	f.mu.Lock()
@@ -280,35 +295,6 @@ func (f *flujo) tomarSalida() bool {
 	}
 	f.creditoSalida--
 	return true
-}
-
-// contabilizarEntrada descuenta un paquete recibido del cliente y avisa cuándo
-// conviene renovar el credito. Nunca se anuncia 0: apkc/wisp.go:894-916 bloquea
-// el Write del cliente si el credito llega a cero.
-func (f *flujo) contabilizarEntrada(ventana uint32) bool {
-	if f.tipo == tipoFlujoUDP {
-		return false
-	}
-	f.mu.Lock()
-	if f.creditoEntrada > 0 {
-		f.creditoEntrada--
-	}
-	umbral := ventana / 4
-	if umbral < 1 {
-		umbral = 1
-	}
-	renovar := f.creditoEntrada <= umbral
-	f.mu.Unlock()
-	return renovar
-}
-
-func (f *flujo) renovarEntrada(ventana uint32) {
-	if ventana == 0 {
-		return
-	}
-	f.mu.Lock()
-	f.creditoEntrada = ventana
-	f.mu.Unlock()
 }
 
 func (c *conexion) atender() {
@@ -400,7 +386,7 @@ func (c *conexion) escribirMensaje(pkt []byte) error {
 // recibirContinuo aplica el credito que el cliente concede al relay para enviar
 // DATA en ese flujo. En UDP no hay contabilidad de buffers (spec v1.2).
 func (c *conexion) recibirContinuo(id uint32, restantes uint32) {
-	if id == 0 || restantes == 0 {
+	if id == 0 {
 		return
 	}
 	c.mu.Lock()
@@ -436,6 +422,13 @@ func (c *conexion) abrirFlujo(id uint32, carga []byte) {
 		_ = c.escribirPaquete(tipoClose, id, []byte{motivoCierreGenerico})
 		return
 	}
+	c.mu.Lock()
+	existente := c.flujos[id]
+	c.mu.Unlock()
+	if existente != nil {
+		existente.cerrarRed(motivoCierreGenerico, true)
+		return
+	}
 	sol, err := decodificarConnect(carga)
 	if err != nil {
 		_ = c.escribirPaquete(tipoClose, id, []byte{motivoInfoInvalida})
@@ -459,56 +452,68 @@ func (c *conexion) abrirFlujo(id uint32, carga []byte) {
 		_ = c.escribirPaquete(tipoClose, id, []byte{motivoLimitado})
 		return
 	}
-	if _, existe := c.flujos[id]; existe {
+	if existente := c.flujos[id]; existente != nil {
 		c.mu.Unlock()
-		_ = c.escribirPaquete(tipoClose, id, []byte{motivoCierreGenerico})
+		existente.cerrarRed(motivoCierreGenerico, true)
 		return
 	}
 	c.conectos++
 	f := nuevoFlujo(id, sol.tipoFlujo)
 	f.creditoEntrada = c.srv.credito
+	f.entrada = make(chan []byte, c.srv.credito)
+	f.redLista = make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), plazoDial)
+	f.cancelDial = cancel
 	c.flujos[id] = f
 	c.mu.Unlock()
 
-	// Cada flujo admitido tiene exactamente un consumidor. Mientras no se
-	// transfiera la producción a leerRed, abrirFlujo es dueño del cierre de
-	// salida (incluidos errores de DNS/dial y cancelación concurrente).
-	c.escritores.Add(1)
+	// Reservar el flujo antes de iniciar DNS: DATA puede llegar enseguida.
+	// Los tres trabajadores están contabilizados antes de volver a leer WS.
+	c.escritores.Add(3)
 	go func() {
 		defer c.escritores.Done()
 		c.escribirRed(f)
 	}()
+	go func() {
+		defer c.escritores.Done()
+		c.escribirColaEntrada(f)
+	}()
+	go func() {
+		defer c.escritores.Done()
+		c.conectarYLeer(f, ctx, cancel, sol)
+	}()
+}
+
+func (c *conexion) conectarYLeer(f *flujo, ctx context.Context, cancel context.CancelFunc, sol solicitudConnect) {
+	defer cancel()
 	productor := false
 	defer func() {
 		if !productor {
 			close(f.salida)
 		}
 	}()
-
-	// La allowlist de destinos se aplica antes de resolver y antes de dialear.
-	ctx, cancel := context.WithTimeout(context.Background(), plazoDial)
-	defer cancel()
 	dir, motivo := c.srv.resolverDestino(ctx, sol.host, sol.puerto, sol.tipoFlujo)
 	if motivo != 0 {
 		f.cerrarRed(motivo, true)
 		return
 	}
-
 	red := "tcp"
 	if sol.tipoFlujo == tipoFlujoUDP {
 		red = "udp"
 	}
-	conn, errDial := c.srv.dial(ctx, red, dir)
-	if errDial != nil {
-		f.cerrarRed(motivoDial(errDial), true)
+	conn, err := c.srv.dial(ctx, red, dir)
+	if err != nil {
+		f.cerrarRed(motivoDial(err), true)
 		return
 	}
 	if !f.asignarRed(conn) {
 		_ = conn.Close()
 		return
 	}
+	close(f.redLista)
+	cancel()
 	productor = true
-	go c.leerRed(f)
+	c.leerRed(f)
 }
 
 // motivoDial traduce el fallo del socket a la tabla de motivos de Wisp v1.2.
@@ -526,6 +531,20 @@ func motivoDial(err error) byte {
 	return motivoErrorRed
 }
 
+// reservarEntrada acota la memoria de todos los DATA recibidos pendientes de
+// escribir por TCP. Nunca espera en el lector multiplexado del WebSocket.
+func (s *servidor) reservarEntrada(n int) bool {
+	for {
+		actual := s.bytesEntrada.Load()
+		if int64(n) > topeEntradaGlobal-actual {
+			return false
+		}
+		if s.bytesEntrada.CompareAndSwap(actual, actual+int64(n)) {
+			return true
+		}
+	}
+}
+
 func (c *conexion) datosAlSocket(id uint32, datos []byte) {
 	c.mu.Lock()
 	f := c.flujos[id]
@@ -534,22 +553,66 @@ func (c *conexion) datosAlSocket(id uint32, datos []byte) {
 		_ = c.escribirPaquete(tipoClose, id, []byte{motivoCierreGenerico})
 		return
 	}
-	if !f.admiteEntrada() {
+	f.mu.Lock()
+	if f.cerrado || f.finLectura {
+		f.mu.Unlock()
 		return
 	}
 	if f.tipo == tipoFlujoUDP && len(datos) > tamMaxDatagrama {
+		f.mu.Unlock()
 		f.cerrarRed(motivoInfoInvalida, true)
 		return
 	}
+	if (f.tipo == tipoFlujoTCP && f.creditoEntrada == 0) || len(f.entrada) == cap(f.entrada) || !c.srv.reservarEntrada(len(datos)) {
+		f.mu.Unlock()
+		f.cerrarRed(motivoLimitado, true)
+		return
+	}
+	if f.tipo == tipoFlujoTCP {
+		f.creditoEntrada--
+	}
+	f.pendientesEntrada++
+	// Copiar solo la carga: no retener el mensaje WS con otros paquetes.
+	f.entrada <- append([]byte(nil), datos...)
+	f.mu.Unlock()
+}
+
+// Cada flujo tiene su propio escritor FIFO, incluso antes de terminar DNS.
+// En cierre, ya no se admiten productores y se libera cada reserva pendiente.
+func (c *conexion) escribirColaEntrada(f *flujo) {
+	defer func() {
+		for {
+			select {
+			case datos := <-f.entrada:
+				c.srv.bytesEntrada.Add(-int64(len(datos)))
+			default:
+				return
+			}
+		}
+	}()
 	select {
+	case <-f.redLista:
 	case <-f.done:
 		return
-	default:
 	}
-	select {
-	case <-c.done:
+	for {
+		select {
+		case <-f.done:
+			return
+		case datos := <-f.entrada:
+			c.escribirEntrada(f, datos)
+			c.srv.bytesEntrada.Add(-int64(len(datos)))
+			f.mu.Lock()
+			f.pendientesEntrada--
+			f.mu.Unlock()
+			c.renovarSiDrenado(f)
+		}
+	}
+}
+
+func (c *conexion) escribirEntrada(f *flujo, datos []byte) {
+	if !f.admiteEntrada() {
 		return
-	default:
 	}
 	if err := escribirSocket(f.conn, f.tipo, datos); err != nil {
 		motivo := motivoErrorRed
@@ -557,28 +620,42 @@ func (c *conexion) datosAlSocket(id uint32, datos []byte) {
 			motivo = motivoTransferenciaAgotada
 		}
 		f.cerrarRed(motivo, true)
+	}
+}
+
+// No renovar una ventana mientras queden DATA concedidos pero aún no
+// recibidos: un CONTINUE absoluto podría sobrecontar los que estaban en vuelo.
+// Cuando se recibe y drena la ventana completa se concede una nueva.
+func (c *conexion) renovarSiDrenado(f *flujo) {
+	if f.tipo != tipoFlujoTCP {
 		return
 	}
-	// El cliente solo puede enviar lo que este CONTINUE le concedió. Antes de
-	// agotarse se renueva el crédito, para que su Write nunca se bloquee en 0.
-	if f.contabilizarEntrada(c.srv.credito) {
-		f.renovarEntrada(c.srv.credito)
+	f.mu.Lock()
+	candidato := !f.cerrado && !f.finLectura && f.creditoEntrada == 0 && f.pendientesEntrada == 0
+	f.mu.Unlock()
+	if !candidato {
+		return
+	}
+	c.escribe.Lock()
+	f.mu.Lock()
+	renovar := !f.cerrado && !f.finLectura && f.creditoEntrada == 0 && f.pendientesEntrada == 0
+	if renovar {
+		f.creditoEntrada = c.srv.credito
+	}
+	f.mu.Unlock()
+	var err error
+	if renovar {
 		credito := make([]byte, 4)
 		binary.LittleEndian.PutUint32(credito, c.srv.credito)
-		// No publicar CONTINUE después del CLOSE de este flujo.
-		c.escribe.Lock()
-		var err error
-		if f.admiteEntrada() {
-			select {
-			case <-c.done:
-			default:
-				err = c.escribirMensaje(codificarPaquete(tipoContinue, id, credito))
-			}
+		select {
+		case <-c.done:
+		default:
+			err = c.escribirMensaje(codificarPaquete(tipoContinue, f.id, credito))
 		}
-		c.escribe.Unlock()
-		if err != nil {
-			c.terminar()
-		}
+	}
+	c.escribe.Unlock()
+	if err != nil {
+		c.terminar()
 	}
 }
 

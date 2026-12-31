@@ -1,0 +1,109 @@
+package main
+
+import (
+	"bytes"
+	"encoding/binary"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gorilla/websocket"
+)
+
+// Mide el viaje completo WS → TCP local → WS, no solo la codificación.
+func BenchmarkRelayEcoTCP(b *testing.B) {
+	for _, tam := range []int{64, 16 << 10} {
+		b.Run(stringNombreTam(tam), func(b *testing.B) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer ln.Close()
+			go func() {
+				c, e := ln.Accept()
+				if e == nil {
+					defer c.Close()
+					_, _ = io.Copy(c, c)
+				}
+			}()
+			a, _ := nuevaAllowlist(false, nil, nil)
+			srv := nuevoServidor(a, 64, 8)
+			srv.destinos = politicaPrueba
+			s := httptest.NewServer(srv)
+			defer s.Close()
+			header := http.Header{"Origin": []string{origenProduccion}}
+			ws, _, err := websocket.DefaultDialer.Dial(urlWS(s.URL)+"/wisp/", header)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer ws.Close()
+			if _, _, err = ws.ReadMessage(); err != nil {
+				b.Fatal(err)
+			}
+			p := make([]byte, 3+len("127.0.0.1"))
+			p[0] = tipoFlujoTCP
+			binary.LittleEndian.PutUint16(p[1:3], uint16(ln.Addr().(*net.TCPAddr).Port))
+			copy(p[3:], "127.0.0.1")
+			if err = ws.WriteMessage(websocket.BinaryMessage, codificarPaquete(tipoConnect, 1, p)); err != nil {
+				b.Fatal(err)
+			}
+			datos := bytes.Repeat([]byte("x"), tam)
+			trama := codificarPaquete(tipoData, 1, datos)
+			b.SetBytes(int64(tam) * 2)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if err := ws.WriteMessage(websocket.BinaryMessage, trama); err != nil {
+					b.Fatal(err)
+				}
+				recibidos := 0
+				for recibidos < tam {
+					_, msg, err := ws.ReadMessage()
+					if err != nil {
+						b.Fatal(err)
+					}
+					q, _, err := decodificarPaquete(msg)
+					if err != nil {
+						b.Fatal(err)
+					}
+					if q.tipo == tipoContinue {
+						continue
+					}
+					if q.tipo != tipoData || q.streamID != 1 || recibidos+len(q.carga) > tam || !bytes.Equal(q.carga, datos[recibidos:recibidos+len(q.carga)]) {
+						b.Fatal("eco incorrecto")
+					}
+					recibidos += len(q.carga)
+				}
+			}
+		})
+	}
+}
+func stringNombreTam(n int) string {
+	if n == 64 {
+		return "64B"
+	}
+	return "16KiB"
+}
+
+func FuzzDecodificarTramaWISP(f *testing.F) {
+	for _, p := range [][]byte{nil, {0x03, 0, 0, 0, 0}, {0x04, 1, 0, 0, 0, 2}, {0x01, 1, 0, 0, 0, 1, 0xbb, 1, 'a'}, {0x02, 1, 0, 0, 0, 'x'}} {
+		f.Add(p)
+	}
+	f.Fuzz(func(t *testing.T, m []byte) {
+		for len(m) > 0 {
+			p, r, e := decodificarPaquete(m)
+			if e != nil {
+				return
+			}
+			if len(r) >= len(m) {
+				t.Fatal("sin progreso")
+			}
+			if p.tipo == tipoConnect {
+				_, _ = decodificarConnect(p.carga)
+			}
+			m = r
+		}
+	})
+}

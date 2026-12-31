@@ -95,7 +95,7 @@ func TestEscrituraParcialTCPConPlazo(t *testing.T) {
 	f := flujoDirecto(t, c, r)
 	f.creditoEntrada = c.srv.credito
 	datos := []byte("abcdefghijk")
-	c.datosAlSocket(f.id, datos)
+	c.escribirEntrada(f, datos)
 	if string(r.datos) != string(datos) {
 		t.Fatalf("escritura truncada: %q de %q", r.datos, datos)
 	}
@@ -107,4 +107,153 @@ func TestEscrituraParcialTCPConPlazo(t *testing.T) {
 		t.Fatal("flujo cerrado después de una escritura parcial recuperable")
 	default:
 	}
+}
+
+func TestMultiplexNoBloqueaPorDNS(t *testing.T) {
+	allow, _ := nuevaAllowlist(false, nil, nil)
+	srv := nuevoServidor(allow, 64, 8)
+	entro := make(chan struct{})
+	liberar := make(chan struct{})
+	defer close(liberar)
+	srv.resolver = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		if host == "repo1.maven.org" {
+			close(entro)
+			select {
+			case <-liberar:
+			case <-ctx.Done():
+			}
+			return nil, net.ErrClosed
+		}
+		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+	}
+	srv.dialer = func(context.Context, string, string) (net.Conn, error) {
+		a, b := net.Pipe()
+		go func() {
+			defer b.Close()
+			buf := make([]byte, 128)
+			for {
+				n, e := b.Read(buf)
+				if n > 0 {
+					_, _ = b.Write(buf[:n])
+				}
+				if e != nil {
+					return
+				}
+			}
+		}()
+		return a, nil
+	}
+	s := httptest.NewServer(srv)
+	defer s.Close()
+	client := abrirCliente(t, s.URL, origenProduccion)
+	client.leer()
+	client.connect(1, tipoFlujoTCP, "repo1.maven.org", 443)
+	esperarFin(t, entro)
+	client.connect(2, tipoFlujoTCP, "repo.maven.apache.org", 443)
+	client.enviar(tipoData, 2, []byte("independiente"))
+	_ = client.ws.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	_, raw, err := client.ws.ReadMessage()
+	if err != nil {
+		t.Fatalf("un DNS bloqueó otro flujo: %v", err)
+	}
+	p, _, err := decodificarPaquete(raw)
+	if err != nil || p.tipo != tipoData || p.streamID != 2 || string(p.carga) != "independiente" {
+		t.Fatalf("eco independiente: %+v %v", p, err)
+	}
+}
+
+func TestMultiplexNoBloqueaPorEscrituraTCP(t *testing.T) {
+	allow, _ := nuevaAllowlist(false, nil, nil)
+	srv := nuevoServidor(allow, 64, 8)
+	srv.resolver = resolverFijo("93.184.216.34")
+	var num atomic.Int64
+	srv.dialer = func(context.Context, string, string) (net.Conn, error) {
+		a, b := net.Pipe()
+		if num.Add(1) == 1 {
+			t.Cleanup(func() { _ = b.Close() })
+			return a, nil
+		}
+		go func() {
+			defer b.Close()
+			buf := make([]byte, 128)
+			for {
+				n, e := b.Read(buf)
+				if n > 0 {
+					_, _ = b.Write(buf[:n])
+				}
+				if e != nil {
+					return
+				}
+			}
+		}()
+		return a, nil
+	}
+	s := httptest.NewServer(srv)
+	defer s.Close()
+	client := abrirCliente(t, s.URL, origenProduccion)
+	client.leer()
+	client.connect(1, tipoFlujoTCP, "repo1.maven.org", 443)
+	esperarCondicion(t, func() bool { return num.Load() == 1 })
+	client.enviar(tipoData, 1, []byte("sin lector"))
+	client.connect(2, tipoFlujoTCP, "repo.maven.apache.org", 443)
+	client.enviar(tipoData, 2, []byte("independiente"))
+	_ = client.ws.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	_, raw, err := client.ws.ReadMessage()
+	if err != nil {
+		t.Fatalf("una escritura bloqueó otro flujo: %v", err)
+	}
+	p, _, err := decodificarPaquete(raw)
+	if err != nil || p.tipo != tipoData || p.streamID != 2 || string(p.carga) != "independiente" {
+		t.Fatalf("eco independiente: %+v %v", p, err)
+	}
+}
+
+func TestCreditoEntradaExcedidoCancelaDialYLimpia(t *testing.T) {
+	allow, _ := nuevaAllowlist(false, nil, nil)
+	srv := nuevoServidor(allow, 2, 8)
+	entro, salio := make(chan struct{}), make(chan struct{})
+	srv.resolver = func(ctx context.Context, _ string) ([]net.IPAddr, error) {
+		close(entro)
+		<-ctx.Done()
+		close(salio)
+		return nil, ctx.Err()
+	}
+	s := httptest.NewServer(srv)
+	defer s.Close()
+	client := abrirCliente(t, s.URL, origenProduccion)
+	if p := client.leer(); creditoDe(p) != 2 {
+		t.Fatal("ventana incorrecta")
+	}
+	client.connect(1, tipoFlujoTCP, "repo1.maven.org", 443)
+	esperarFin(t, entro)
+	client.enviar(tipoData, 1, []byte("uno"))
+	client.enviar(tipoData, 1, []byte("dos"))
+	esperarCondicion(t, func() bool { return srv.bytesEntrada.Load() == 6 })
+	client.enviar(tipoData, 1, []byte("exceso"))
+	comprobarCierre(t, client, motivoLimitado)
+	esperarFin(t, salio)
+	esperarCondicion(t, func() bool { return srv.bytesEntrada.Load() == 0 })
+}
+
+func TestCierreWebSocketDrenaEntradaDuranteDNS(t *testing.T) {
+	allow, _ := nuevaAllowlist(false, nil, nil)
+	srv := nuevoServidor(allow, 2, 8)
+	entro, salio := make(chan struct{}), make(chan struct{})
+	srv.resolver = func(ctx context.Context, _ string) ([]net.IPAddr, error) {
+		close(entro)
+		<-ctx.Done()
+		close(salio)
+		return nil, ctx.Err()
+	}
+	s := httptest.NewServer(srv)
+	defer s.Close()
+	client := abrirCliente(t, s.URL, origenProduccion)
+	client.leer()
+	client.connect(1, tipoFlujoTCP, "repo1.maven.org", 443)
+	esperarFin(t, entro)
+	client.enviar(tipoData, 1, []byte("pendiente"))
+	esperarCondicion(t, func() bool { return srv.bytesEntrada.Load() == 9 })
+	_ = client.ws.Close()
+	esperarFin(t, salio)
+	esperarCondicion(t, func() bool { return srv.bytesEntrada.Load() == 0 && len(srv.conexiones) == 0 && len(srv.tokens) == 0 })
 }
