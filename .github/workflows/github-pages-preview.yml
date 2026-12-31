@@ -35,8 +35,8 @@ jobs:
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
           git merge-base --is-ancestor b9151057149138b9c6b18daee22fef84c79575f3 HEAD
-          test "$(git -C studio rev-parse HEAD)" = 4d0d966921da7178b3360a8df56714059574b978
-          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 552b0d2ae69a0320bee257bf8266935579262968
+          test "$(git -C studio rev-parse HEAD)" = 3aa6c7459d3f645a3f878454da16bab6db9bbfce
+          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = f41658d265994dc686dce69959b5db66e7be6c94
       - name: Set up pinned Go toolchain
         uses: actions/setup-go@v5
         with:
@@ -91,7 +91,7 @@ jobs:
           (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 GOTOOLCHAIN=local \
             GOCACHE="$PAGES_TMP/go-cache" go build -buildvcs=false -trimpath \
             -ldflags='-s -w' -o "$PAGES_TMP/apkc.wasm" .)
-          echo "9bae19162462175d4b8d0365ed602d71ce824db2b58b291b2cca981caeaebe34  $PAGES_TMP/apkc.wasm" | sha256sum -c -
+          echo "0a30d84c8ac84626853d53e5dfb22aeab2d46c993938266d946f05934c7e6ff7  $PAGES_TMP/apkc.wasm" | sha256sum -c -
           HOME="$PAGES_TMP/home" APKC_WASM="$PAGES_TMP/apkc.wasm" \
             ANDROID_STUB_JAR="$jar" ANDROID_STUB_NOTICES_DIR="$PAGES_TMP/android-stub-34" \
             sh tools/sitio.sh "$PAGES_TMP/site"
@@ -101,10 +101,10 @@ jobs:
           with open(sys.argv[1], encoding="utf-8") as f:
               manifest = json.load(f)
           expected = {
-              "bytes": 27709372,
-              "sha256": "9bae19162462175d4b8d0365ed602d71ce824db2b58b291b2cca981caeaebe34",
-              "gzBytes": 6796020,
-              "gzSha256": "0cd662e0a34bce644b1fbe0429a858ff993820f69e0a48bacd22e861959f92c7",
+              "bytes": 27729506,
+              "sha256": "0a30d84c8ac84626853d53e5dfb22aeab2d46c993938266d946f05934c7e6ff7",
+              "gzBytes": 6800894,
+              "gzSha256": "36509e9b247c42d7f864a11f23e9847730c319f0b079ca22dc81fd2aa876cdc8",
           }
           if manifest != expected:
               raise SystemExit(f"unexpected WASM integrity manifest: {manifest!r}")
