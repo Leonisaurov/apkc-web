@@ -35,7 +35,7 @@ jobs:
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
           git merge-base --is-ancestor b9151057149138b9c6b18daee22fef84c79575f3 HEAD
-          test "$(git -C studio rev-parse HEAD)" = 81b6199ac3b73f69f184044acb15b61e42f21e12
+          test "$(git -C studio rev-parse HEAD)" = 29183daa40c223019837d8c16038d898a350af37
           test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 066c5298901c9b633f4cb772af4b371616aa2b4e
       - name: Set up pinned Go toolchain
         uses: actions/setup-go@v5
