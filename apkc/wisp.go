@@ -97,6 +97,9 @@ const (
 	// para inundar el socket: el tope son 1024 paquetes, los mismos 16 MiB que
 	// la cola de un flujo.
 	creditoMaximoWISP = 1024
+	// También se acotan las cabeceras de slices y asignaciones pequeñas.
+	topeTrozosFlujoWISP  = 4096
+	topeTrozosGlobalWISP = 16384
 )
 
 // ErrColaDesbordada marca el cierre de un flujo porque su cola superó el tope de
@@ -619,9 +622,11 @@ func (c *ClienteWISP) fallar(err error) {
 // topeBytes es un contador de bytes con límite. Se comparte entre las colas para
 // acotar el total que el cliente retiene en memoria.
 type topeBytes struct {
-	mu     sync.Mutex
-	usado  int
-	limite int
+	mu        sync.Mutex
+	usado     int // bytes pendientes de lectura
+	reservado int // capacidad de los arrays todavía vivos
+	trozos    int
+	limite    int
 }
 
 func nuevoTopeBytes(limite int) *topeBytes {
@@ -632,19 +637,20 @@ func nuevoTopeBytes(limite int) *topeBytes {
 func (t *topeBytes) reservar(n int) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.usado+n > t.limite {
+	if n > t.limite-t.reservado || t.trozos >= topeTrozosGlobalWISP {
 		return false
 	}
 	t.usado += n
+	t.reservado += n
+	t.trozos++
 	return true
 }
 
-func (t *topeBytes) liberar(n int) {
+func (t *topeBytes) liberar(leidos, asignados, trozos int) {
 	t.mu.Lock()
-	t.usado -= n
-	if t.usado < 0 {
-		t.usado = 0
-	}
+	t.usado -= leidos
+	t.reservado -= asignados
+	t.trozos -= trozos
 	t.mu.Unlock()
 }
 
@@ -666,10 +672,16 @@ func (t *topeBytes) capacidad() int {
 // otros flujos y todo el multiplexado se detendría. A cambio, la cola está
 // acotada por flujo y en conjunto, y cuando el tope se agota el flujo se cierra
 // con un CLOSE en vez de crecer.
+type trozoColaWISP struct {
+	datos     []byte
+	asignados int
+}
+
 type colaBytes struct {
-	mu     sync.Mutex
-	trozos [][]byte
-	usado  int
+	mu        sync.Mutex
+	trozos    []trozoColaWISP
+	usado     int
+	reservado int
 
 	topeFlujo  int
 	topeGlobal *topeBytes
@@ -705,9 +717,9 @@ func (q *colaBytes) poner(b []byte) error {
 		return nil
 	default:
 	}
-	if q.usado+n > q.topeFlujo {
-		desborde := q.usado + n
-		enCola := q.usado
+	if n > q.topeFlujo-q.reservado || len(q.trozos) >= topeTrozosFlujoWISP {
+		desborde := q.reservado + n
+		enCola := q.reservado
 		tope := q.topeFlujo
 		q.mu.Unlock()
 		return fmt.Errorf("%w: %d bytes pedidos con %d ya en cola y %d de tope",
@@ -724,9 +736,10 @@ func (q *colaBytes) poner(b []byte) error {
 	// para que nadie vea bytes contados que aún no están en la cola; el máximo
 	// que puede copiarse de una vez es el tope del flujo.
 	q.usado += n
+	q.reservado += n
 	copia := make([]byte, n)
 	copy(copia, b)
-	q.trozos = append(q.trozos, copia)
+	q.trozos = append(q.trozos, trozoColaWISP{datos: copia, asignados: n})
 	q.mu.Unlock()
 	q.despertar()
 	return nil
@@ -755,18 +768,24 @@ func (q *colaBytes) leer(b []byte) (int, error) {
 			return 0, nil
 		}
 	}
-	trozo := q.trozos[0]
-	n := copy(b, trozo)
+	trozo := &q.trozos[0]
+	n := copy(b, trozo.datos)
 	q.usado -= n
-	if q.topeGlobal != nil {
-		q.topeGlobal.liberar(n)
-	}
-	if n == len(trozo) {
-		// Soltar el búfer del array que se recorta, para que no quede retenido.
-		q.trozos[0] = nil
+	asignados, trozos := 0, 0
+	if n == len(trozo.datos) {
+		// La memoria solo se libera cuando sale el array entero.
+		asignados, trozos = trozo.asignados, 1
+		q.reservado -= asignados
+		q.trozos[0] = trozoColaWISP{}
 		q.trozos = q.trozos[1:]
+		if len(q.trozos) == 0 {
+			q.trozos = nil
+		}
 	} else {
-		q.trozos[0] = trozo[n:]
+		trozo.datos = trozo.datos[n:]
+	}
+	if q.topeGlobal != nil {
+		q.topeGlobal.liberar(n, asignados, trozos)
 	}
 	return n, nil
 }
@@ -801,11 +820,12 @@ func (q *colaBytes) cerrar(err error) {
 // usa cuando el flujo se abandona sin drenar (por ejemplo, un Close propio).
 func (q *colaBytes) soltar() {
 	q.mu.Lock()
-	q.trozos = nil
 	if q.topeGlobal != nil {
-		q.topeGlobal.liberar(q.usado)
+		q.topeGlobal.liberar(q.usado, q.reservado, len(q.trozos))
 	}
+	q.trozos = nil
 	q.usado = 0
+	q.reservado = 0
 	q.mu.Unlock()
 }
 

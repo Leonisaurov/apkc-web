@@ -33,17 +33,27 @@ const plazoAperturaWISP = 30 * time.Second
 // lo acote. 1 MiB son 64 mensajes del tamaño máximo de DATA.
 const umbralBufferWISP = 1 << 20
 
+// Las tramas del navegador esperan antes de entrar a las colas de cada flujo.
+// Acotar tanto carga como número de mensajes también limita sus metadatos.
+const (
+	topeColaTransporteWISP    = 32 << 20
+	topeEventosTransporteWISP = 4096
+)
+
+type eventoTransporteWISP struct {
+	mensaje []byte
+	err     error
+}
+
 type transporteWebSocket struct {
-	ws js.Value
+	ws          js.Value
+	manejadores []js.Func
 
 	envioMu sync.Mutex
 
-	colaMu sync.Mutex
-	cola   [][]byte
-
-	// fallos lleva los errores de un solo flujo (trama demasiado grande) al
-	// bucle de lectura sin cerrar el WebSocket.
-	fallos chan error
+	colaMu    sync.Mutex
+	cola      []eventoTransporteWISP
+	bytesCola int
 
 	mu      sync.Mutex
 	err     error
@@ -68,9 +78,9 @@ func AbrirWebSocketWISP(cfg ConfigWISP) (TransporteWISP, error) {
 		return nil, err
 	}
 	t := &transporteWebSocket{
+		ws:      ws,
 		cerrada: make(chan struct{}),
 		aviso:   make(chan struct{}, 1),
-		fallos:  make(chan error, 8),
 	}
 	abierto := make(chan error, 1)
 
@@ -95,12 +105,15 @@ func AbrirWebSocketWISP(cfg ConfigWISP) (TransporteWISP, error) {
 			return nil
 		}
 		datos := args[0].Get("data")
-		if datos.Type() != js.TypeObject {
+		if datos.Type() != js.TypeObject || datos.Get("byteLength").Type() != js.TypeNumber {
+			t.cerrarCon(errors.New("wisp: mensaje WebSocket no binario"))
 			return nil
 		}
 		// El tamaño se mira sobre el ArrayBuffer, antes de crear el Uint8Array:
 		// una trama de N bytes no puede costar N bytes para ser rechazada.
-		if err := comprobarMensajeWISP(datos.Get("byteLength").Int()); err != nil {
+		largo := datos.Get("byteLength").Float()
+		if largo > topeMensajeWISP {
+			err := fmt.Errorf("%w: trama de %.0f bytes", ErrColaDesbordada, largo)
 			cabecera := t.cabeceraDe(datos)
 			if flujo, ok := flujoDeTramaGrandeWISP(cabecera); ok {
 				t.entregarFallo(&errorFlujoWISP{flujo: flujo, err: err})
@@ -120,16 +133,15 @@ func AbrirWebSocketWISP(cfg ConfigWISP) (TransporteWISP, error) {
 		return nil
 	})
 
+	t.manejadores = []js.Func{onAbrir, onMensaje, onCerrar, onError}
 	ws.Set("binaryType", "arraybuffer")
 	ws.Set("onopen", onAbrir)
 	ws.Set("onmessage", onMensaje)
 	ws.Set("onclose", onCerrar)
 	ws.Set("onerror", onError)
-	t.ws = ws
 
-	// Los `js.Func` no se liberan: viven mientras dure la conexión, y liberar el
-	// de `close` desde dentro del propio evento no es seguro. Es una conexión por
-	// sesión de descargas, no una por artefacto.
+	// cerrarCon retira los cuatro manejadores antes de liberar sus js.Func.
+	// Release admite que el manejador actual todavía esté ejecutándose.
 	select {
 	case err := <-abierto:
 		if err != nil {
@@ -163,8 +175,13 @@ func abrirWebSocketJS(direccion string) (ws js.Value, err error) {
 
 func (t *transporteWebSocket) encolar(mensaje []byte) {
 	if len(mensaje) == 0 {
+		t.cerrarCon(errors.New("wisp: mensaje WebSocket vacío"))
 		return
 	}
+	t.encolarEvento(eventoTransporteWISP{mensaje: mensaje})
+}
+
+func (t *transporteWebSocket) encolarEvento(evento eventoTransporteWISP) {
 	t.colaMu.Lock()
 	select {
 	case <-t.cerrada:
@@ -172,7 +189,13 @@ func (t *transporteWebSocket) encolar(mensaje []byte) {
 		return
 	default:
 	}
-	t.cola = append(t.cola, mensaje)
+	if len(t.cola) >= topeEventosTransporteWISP || len(evento.mensaje) > topeColaTransporteWISP-t.bytesCola {
+		t.colaMu.Unlock()
+		t.cerrarCon(fmt.Errorf("%w: cola de eventos WebSocket", ErrColaDesbordada))
+		return
+	}
+	t.cola = append(t.cola, evento)
+	t.bytesCola += len(evento.mensaje)
 	t.colaMu.Unlock()
 	select {
 	case t.aviso <- struct{}{}:
@@ -212,10 +235,7 @@ func (t *transporteWebSocket) EnviarConPlazo(b []byte, hasta time.Time) error {
 // cabeceraDe copia solo los primeros bytes del ArrayBuffer, para saber de qué
 // flujo era una trama que se descarta sin convertirla entera.
 func (t *transporteWebSocket) cabeceraDe(datos js.Value) []byte {
-	largo := datos.Get("byteLength").Int()
-	if largo > 1024 {
-		largo = 1024
-	}
+	largo := int(min(datos.Get("byteLength").Float(), 1024))
 	arreglo := js.Global().Get("Uint8Array").New(datos.Call("slice", 0, largo))
 	copia := make([]byte, largo)
 	js.CopyBytesToGo(copia, arreglo)
@@ -225,10 +245,9 @@ func (t *transporteWebSocket) cabeceraDe(datos js.Value) []byte {
 // entregarFallo pasa al bucle de lectura el error de un flujo concreto sin
 // cerrar el WebSocket.
 func (t *transporteWebSocket) entregarFallo(err error) {
-	select {
-	case t.fallos <- err:
-	default:
-	}
+	// Un fallo ocupa su posición cronológica; no puede adelantarse ni
+	// perderse ante DATA o CLOSE de mensajes posteriores.
+	t.encolarEvento(eventoTransporteWISP{err: err})
 }
 
 // esperarDrenaje espera a que `bufferedAmount` baje del umbral. En wasm,
@@ -261,18 +280,28 @@ func (t *transporteWebSocket) Recibir() ([]byte, error) {
 	for {
 		t.colaMu.Lock()
 		if len(t.cola) > 0 {
-			mensaje := t.cola[0]
+			evento := t.cola[0]
+			t.cola[0] = eventoTransporteWISP{}
 			t.cola = t.cola[1:]
+			t.bytesCola -= len(evento.mensaje)
+			if len(t.cola) == 0 {
+				t.cola = nil
+			}
 			t.colaMu.Unlock()
-			return mensaje, nil
+			return evento.mensaje, evento.err
 		}
 		t.colaMu.Unlock()
 		select {
 		case <-t.aviso:
-		case err := <-t.fallos:
-			return nil, err
 		case <-t.cerrada:
-			return nil, t.error()
+			// La última trama puede llegar entre el vistazo a la cola y
+			// el cierre. El cierre no adelanta los eventos ya encolados.
+			t.colaMu.Lock()
+			pendientes := len(t.cola) > 0
+			t.colaMu.Unlock()
+			if !pendientes {
+				return nil, t.error()
+			}
 		}
 	}
 }
@@ -287,10 +316,19 @@ func (t *transporteWebSocket) cerrarCon(err error) {
 		t.mu.Lock()
 		t.err = err
 		t.mu.Unlock()
+		t.colaMu.Lock()
 		close(t.cerrada)
+		t.colaMu.Unlock()
 		if !t.ws.IsUndefined() && !t.ws.IsNull() {
 			func() {
 				defer func() { _ = recover() }()
+				for _, nombre := range []string{"onopen", "onmessage", "onclose", "onerror"} {
+					t.ws.Set(nombre, js.Null())
+				}
+				for _, m := range t.manejadores {
+					m.Release()
+				}
+				t.manejadores = nil
 				t.ws.Call("close")
 			}()
 		}

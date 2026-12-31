@@ -322,8 +322,8 @@ type ConfigWISP struct {
 	Relay      string
 	RootCAs    *x509.CertPool
 
-	// VerificacionInsegura desactiva la verificación del certificado. Solo para
-	// pruebas locales: con esto, el relay podría hacer MITM.
+	// VerificacionInsegura se conserva para detectar llamadas antiguas, pero
+	// Validar rechaza siempre true. Las pruebas locales usan una CA explícita.
 	VerificacionInsegura bool
 
 	// Plazo acota el handshake TLS. Cero usa el valor por defecto.
@@ -434,6 +434,9 @@ func CargarCAsPEMFijadas(bundle []byte, huella [sha256.Size]byte) (*x509.CertPoo
 // forma que exige WISP (WebSocket seguro y terminado en «/»), que el relay está
 // en la allowlist y que los destinos extra, si los hay, están bien formados.
 func (c ConfigWISP) Validar() error {
+	if c.VerificacionInsegura {
+		return errors.New("wisp: la verificación TLS no se puede desactivar")
+	}
 	if !c.Habilitado {
 		return errors.New("wisp: el módulo está desactivado (ConfigWISP.Habilitado = false)")
 	}
@@ -734,10 +737,9 @@ func AbrirTLSWISP(cliente *ClienteWISP, host string, puerto uint16, cfg ConfigWI
 	_ = bruto.SetDeadline(time.Now().Add(plazo))
 
 	conf := &tls.Config{
-		ServerName:         host,
-		RootCAs:            raices,
-		MinVersion:         tls.VersionTLS12,
-		InsecureSkipVerify: cfg.VerificacionInsegura,
+		ServerName: host,
+		RootCAs:    raices,
+		MinVersion: tls.VersionTLS12,
 	}
 	conexion := tls.Client(bruto, conf)
 	if err := conexion.Handshake(); err != nil {
