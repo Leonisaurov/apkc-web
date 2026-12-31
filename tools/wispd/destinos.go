@@ -159,21 +159,31 @@ var politicaGeneral = politicaDestinos{
 	},
 }
 
-// resolverDestino valida antes de abrir el socket y devuelve la dirección ya
-// resuelta, para que un cambio de DNS entre la validación y el dial no pueda
-// colar una IP privada (rebinding).
-func (s *servidor) resolverDestino(ctx context.Context, host string, puerto uint16, tipo byte) (string, byte) {
+// resolverDestino valida todas las direcciones antes de abrir un socket.
+// Devuelve solo IP numéricas ya comprobadas; el dial nunca repite DNS.
+func (s *servidor) resolverDestino(ctx context.Context, host string, puerto uint16, tipo byte) ([]string, byte) {
 	if motivo := s.destinos.host(host, puerto, tipo); motivo != 0 {
-		return "", motivo
+		return nil, motivo
 	}
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
 	ips, err := s.lookupIP(ctx, host)
 	if err != nil || len(ips) == 0 {
-		return "", motivoHostInalcanzable
+		return nil, motivoHostInalcanzable
 	}
+	direcciones := make([]string, 0, len(ips))
+	vistas := make(map[string]bool, len(ips))
 	for _, direccion := range ips {
+		if direccion.Zone != "" {
+			return nil, motivoInfoInvalida
+		}
 		if motivo := s.destinos.ip(direccion.IP, puerto, tipo); motivo != 0 {
-			return "", motivo
+			return nil, motivo
+		}
+		dir := net.JoinHostPort(direccion.IP.String(), strconv.Itoa(int(puerto)))
+		if !vistas[dir] {
+			vistas[dir] = true
+			direcciones = append(direcciones, dir)
 		}
 	}
-	return net.JoinHostPort(ips[0].IP.String(), strconv.Itoa(int(puerto))), 0
+	return direcciones, 0
 }

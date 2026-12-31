@@ -257,3 +257,41 @@ func TestCierreWebSocketDrenaEntradaDuranteDNS(t *testing.T) {
 	esperarFin(t, salio)
 	esperarCondicion(t, func() bool { return srv.bytesEntrada.Load() == 0 && len(srv.conexiones) == 0 && len(srv.tokens) == 0 })
 }
+
+func TestDialPruebaSiguienteDireccionValidada(t *testing.T) {
+	allow, _ := nuevaAllowlist(false, nil, nil)
+	srv := nuevoServidor(allow, 64, 8)
+	srv.resolver = func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("2606:4700:4700::1111")}, {IP: net.ParseIP("93.184.216.34")}}, nil
+	}
+	var diales atomic.Int64
+	srv.dialer = func(_ context.Context, _ string, addr string) (net.Conn, error) {
+		diales.Add(1)
+		if addr == "[2606:4700:4700::1111]:443" {
+			return nil, net.ErrClosed
+		}
+		if addr != "93.184.216.34:443" {
+			return nil, net.ErrClosed
+		}
+		a, b := net.Pipe()
+		go func() {
+			defer b.Close()
+			buf := make([]byte, 16)
+			n, e := b.Read(buf)
+			if e == nil {
+				_, _ = b.Write(buf[:n])
+			}
+		}()
+		return a, nil
+	}
+	s := httptest.NewServer(srv)
+	defer s.Close()
+	cl := abrirCliente(t, s.URL, origenProduccion)
+	cl.leer()
+	cl.connect(1, tipoFlujoTCP, "repo1.maven.org", 443)
+	cl.enviar(tipoData, 1, []byte("eco"))
+	p := cl.leer()
+	if p.tipo != tipoData || string(p.carga) != "eco" || diales.Load() != 2 {
+		t.Fatalf("no probó segundo destino: %+v diales=%d", p, diales.Load())
+	}
+}

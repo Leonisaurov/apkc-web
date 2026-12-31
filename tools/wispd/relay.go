@@ -7,6 +7,7 @@ package main
 // paquetes de 16 KiB (1 MiB) y el global, 1024 paquetes (16 MiB).
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -62,6 +64,10 @@ type servidor struct {
 func (s *servidor) lookupIP(ctx context.Context, host string) ([]net.IPAddr, error) {
 	if s.resolver != nil {
 		return s.resolver(ctx, host)
+	}
+	// DNS absoluto: no expandir el nombre autorizado por un sufijo local.
+	if net.ParseIP(host) == nil {
+		host = strings.TrimSuffix(host, ".") + "."
 	}
 	return net.DefaultResolver.LookupIPAddr(ctx, host)
 }
@@ -318,11 +324,20 @@ func (c *conexion) atender() {
 	}
 
 	go c.latidos()
+	// Reutilizar el búfer de la lectura WS; la cola de cada flujo copia su
+	// carga antes de volver aquí. ReadMessage asignaba un buffer por trama.
+	var buffer bytes.Buffer
+	buffer.Grow(tamMaxDatos + cabeceraPaquete)
 	for {
-		tipoMensaje, mensaje, err := c.ws.ReadMessage()
-		if err != nil || tipoMensaje != websocket.BinaryMessage || len(mensaje) == 0 {
+		tipoMensaje, lector, err := c.ws.NextReader()
+		if err != nil || tipoMensaje != websocket.BinaryMessage {
 			return
 		}
+		buffer.Reset()
+		if _, err := buffer.ReadFrom(lector); err != nil || buffer.Len() == 0 {
+			return
+		}
+		mensaje := buffer.Bytes()
 		c.actualizarPlazo()
 		for len(mensaje) > 0 {
 			p, resto, err := decodificarPaquete(mensaje)
@@ -331,6 +346,11 @@ func (c *conexion) atender() {
 			}
 			mensaje = resto
 			c.procesar(p)
+		}
+		// Una trama grande no debe fijar la capacidad para toda la sesión.
+		if buffer.Cap() > 4*tamMaxDatos {
+			buffer = bytes.Buffer{}
+			buffer.Grow(tamMaxDatos + cabeceraPaquete)
 		}
 	}
 }
@@ -492,7 +512,7 @@ func (c *conexion) conectarYLeer(f *flujo, ctx context.Context, cancel context.C
 			close(f.salida)
 		}
 	}()
-	dir, motivo := c.srv.resolverDestino(ctx, sol.host, sol.puerto, sol.tipoFlujo)
+	dirs, motivo := c.srv.resolverDestino(ctx, sol.host, sol.puerto, sol.tipoFlujo)
 	if motivo != 0 {
 		f.cerrarRed(motivo, true)
 		return
@@ -501,8 +521,22 @@ func (c *conexion) conectarYLeer(f *flujo, ctx context.Context, cancel context.C
 	if sol.tipoFlujo == tipoFlujoUDP {
 		red = "udp"
 	}
-	conn, err := c.srv.dial(ctx, red, dir)
-	if err != nil {
+	var conn net.Conn
+	var err error
+	for _, dir := range dirs {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+			break
+		}
+		conn, err = c.srv.dial(ctx, red, dir)
+		if err == nil {
+			break
+		}
+	}
+	if err != nil || conn == nil {
+		if err == nil {
+			err = net.ErrClosed
+		}
 		f.cerrarRed(motivoDial(err), true)
 		return
 	}
