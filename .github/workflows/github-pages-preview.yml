@@ -27,27 +27,37 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 0
       - name: Show recursive source pins
         run: |
           set -euo pipefail
           echo "web=$(git rev-parse HEAD)"
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
-          test "$(git -C studio rev-parse HEAD)" = 532d7515743182450b14bd085dbc127227319982
-          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 76acb21b7839ad1dc692ac43181f8c351b6e51f9
+          git merge-base --is-ancestor b9151057149138b9c6b18daee22fef84c79575f3 HEAD
+          test "$(git -C studio rev-parse HEAD)" = 4d0d966921da7178b3360a8df56714059574b978
+          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 552b0d2ae69a0320bee257bf8266935579262968
       - name: Set up pinned Go toolchain
         uses: actions/setup-go@v5
         with:
           go-version: '1.24.0'
           check-latest: false
           cache-dependency-path: apkc/go.sum
-      - name: Download previously verified AOSP API 34 artifact
+      - name: Download exact legacy AOSP API 34 notices and negative control
         uses: actions/download-artifact@v4
         with:
           name: android-stub-34
           path: ${{ runner.temp }}/android-stub-34
           repository: Leonisaurov/apkc-web
           run-id: 52224055219
+          github-token: ${{ github.token }}
+      - name: Download qualified generic API 34 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: native-go-test-api34-generated
+          path: ${{ runner.temp }}/api34-qualified
+          repository: Leonisaurov/apkc-web
+          run-id: 52639926821
           github-token: ${{ github.token }}
       - name: Materialize pinned emulator preview sources
         run: sh tools/materializar-emulador.sh . studio/apkc-emulador
@@ -56,20 +66,50 @@ jobs:
           PAGES_TMP: ${{ runner.temp }}
         run: |
           set -euo pipefail
-          jar="$PAGES_TMP/android-stub-34/full/android-stub-34.jar"
-          test -f "$jar"
-          echo "747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674  $jar" | sha256sum -c -
+          old="$PAGES_TMP/android-stub-34/full/android-stub-34.jar"
+          jar="$PAGES_TMP/api34-qualified/android-34-generated/candidate/android-stub-34.jar"
+          provenance="$PAGES_TMP/api34-qualified/android-34-generated/candidate/PROCEDENCIA.json"
+          test -f "$jar" && test -f "$provenance"
+          echo "747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674  $old" | sha256sum -c -
+          echo "520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1  $jar" | sha256sum -c -
+          python3 - "$provenance" <<'PYCODE'
+          import json,sys
+          p=json.load(open(sys.argv[1]))
+          assert p["outputSHA256"]=="520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1"
+          assert p["sourceRelease"]=="android-14.0.0_r75"
+          PYCODE
+          # El JAR de la página debe ser exactamente el que supera la prueba.
+          (cd apkc && APKC_STUB_JAR="$jar" APKC_PAGES_LEGACY_STUB="$old" go test -run '^(TestPagesSDKConservaRetornoLista|TestFirmasAPI34AusentesEnElStub)$' -count=1 -v .)
           test -f "$PAGES_TMP/android-stub-34/full/PROCEDENCIA.md"
+          {
+            printf '\n# Metadata del JAR candidato recuperado\n\nLa procedencia anterior describe el JAR base. El servido proviene de native-go-test-api34-generated, ejecución 52639926821.\n\n```json\n'
+            cat "$provenance"
+            printf '\n```\n'
+          } >> "$PAGES_TMP/android-stub-34/full/PROCEDENCIA.md"
           mkdir -p "$PAGES_TMP/home/sdk" "$PAGES_TMP/go-cache"
           ln -s "$(go env GOROOT)" "$PAGES_TMP/home/sdk/go1.24.0"
           (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 GOTOOLCHAIN=local \
             GOCACHE="$PAGES_TMP/go-cache" go build -buildvcs=false -trimpath \
             -ldflags='-s -w' -o "$PAGES_TMP/apkc.wasm" .)
-          echo "2e5ea9e81519587fc0a0961e7a1630de965495f598378590bcad729d5c3182ff  $PAGES_TMP/apkc.wasm" | sha256sum -c -
+          echo "9bae19162462175d4b8d0365ed602d71ce824db2b58b291b2cca981caeaebe34  $PAGES_TMP/apkc.wasm" | sha256sum -c -
           HOME="$PAGES_TMP/home" APKC_WASM="$PAGES_TMP/apkc.wasm" \
             ANDROID_STUB_JAR="$jar" ANDROID_STUB_NOTICES_DIR="$PAGES_TMP/android-stub-34" \
             sh tools/sitio.sh "$PAGES_TMP/site"
           test -f "$PAGES_TMP/site/notices-aosp/NOTICE-frameworks-base"
+          python3 - "$PAGES_TMP/site/wasm-manifest.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              manifest = json.load(f)
+          expected = {
+              "bytes": 27709372,
+              "sha256": "9bae19162462175d4b8d0365ed602d71ce824db2b58b291b2cca981caeaebe34",
+              "gzBytes": 6796020,
+              "gzSha256": "0cd662e0a34bce644b1fbe0429a858ff993820f69e0a48bacd22e861959f92c7",
+          }
+          if manifest != expected:
+              raise SystemExit(f"unexpected WASM integrity manifest: {manifest!r}")
+          print(f"WASM integrity manifest: {manifest}")
+          PY
           test "$(cat "$PAGES_TMP/site/manifest.webmanifest" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["scope"]=="./" and d["start_url"]=="./"; print("manifest scope/start_url: ./")')" = 'manifest scope/start_url: ./'
           if find "$PAGES_TMP/site" -type f \( -iname '*.apk' -o -iname '*.aab' -o -iname '*.idsig' -o -iname '*.jks' -o -iname '*.keystore' -o -iname '*.pem' -o -iname '*.p12' \) | grep -q .; then
             echo 'unexpected fixture or signing material in Pages package' >&2
