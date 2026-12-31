@@ -253,6 +253,43 @@ jobs:
           path: ${{ runner.temp }}/marcador-webkit.txt
           if-no-files-found: error
 
+  # Firefox ejecuta el mismo paquete WASM y SDK generado por `pesado`, en un perfil nuevo.
+  # Esta prueba usa WebDriver porque Firefox no ofrece el protocolo CDP empleado por Chromium.
+  firefox:
+    needs: pesado
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
+        with:
+          node-version: "22"
+      - name: preparar Firefox
+        id: firefox
+        uses: browser-actions/setup-firefox@0bc507ddf224827e3b1af68e014d5e42ab93e795  # v1.7.2
+        with:
+          firefox-version: latest
+      - name: preparar geckodriver
+        uses: browser-actions/setup-geckodriver@617ad6f7b2f162033adf38138d619be5101af52e
+        with:
+          geckodriver-version: "0.37.1"
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: localizar geckodriver
+        run: echo "GECKODRIVER=$(command -v geckodriver)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: sitio
+          path: sitio
+      - name: Firefox sobre el sitio con WASM y SDK verificados
+        env:
+          FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
+          SITIO_DIR: sitio
+          ANDROID_JAR: sitio/android-stub-34.jar
+        run: node studio/prueba-firefox.js
+
   # El WebKit de Playwright se puede automatizar; la app Safari no. En macos-latest lo que se
   # ejecuta es el motor WebKit empaquetado por Playwright, que es el mismo motor pero no la app
   # de Apple. Por eso el job informa de la identidad del ejecutable y captura el rc real de la
