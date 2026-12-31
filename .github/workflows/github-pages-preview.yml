@@ -35,8 +35,8 @@ jobs:
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
           git merge-base --is-ancestor b9151057149138b9c6b18daee22fef84c79575f3 HEAD
-          test "$(git -C studio rev-parse HEAD)" = 860244e217a73607713b036f97206b203021cad3
-          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 0af0db8d951f70371f062a93fe7540e2639b3bb8
+          test "$(git -C studio rev-parse HEAD)" = bbc80d4795dd0d3c7ed8f6252b4391c9ca2fe496
+          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 7047a72ff7649b3e87f3c1b6b4c4a2fa3d2cd49f
       - name: Set up pinned Go toolchain
         uses: actions/setup-go@v5
         with:
@@ -81,8 +81,8 @@ jobs:
           # El JAR de la página debe ser exactamente el que supera la prueba.
           (cd apkc && APKC_STUB_JAR="$jar" APKC_PAGES_LEGACY_STUB="$old" go test -run '^(TestPagesSDKConservaRetornoLista|TestFirmasAPI34AusentesEnElStub)$' -count=1 -v .)
           # Historical parity must pass on the same SDK and recursive pins.
-          (cd apkc && APKC_ANDROID_JAR="$jar" go test -run '^(TestPreviewFilaConPesoReservaBotonMaterial|TestDialogoFuera.*|TestElBuilderEncadenaComoEnElFramework|TestDialogoCustomPublicaArbolYConservaCallback|TestLaListaVaciaNoReviveCapturasNiPierdeElDialogoActivo|TestLeeSourceDirPropioVerificadoSinPermisoGlobal|TestExternalFilesDirRespetaPaqueteDelManifiesto|TestImagenExternaConservadaPorInstanciaDeFila|TestPuenteCompartirFronteras)$' -count=1 -v .)
-          (cd studio && node prueba.js)
+          (cd apkc && APKC_ANDROID_JAR="$jar" go test -run '^(TestPreviewFilaConPesoReservaBotonMaterial|TestDialogoFuera.*|TestElBuilderEncadenaComoEnElFramework|TestDialogoCustomPublicaArbolYConservaCallback|TestLaListaVaciaNoReviveCapturasNiPierdeElDialogoActivo|TestLeeSourceDirPropioVerificadoSinPermisoGlobal|TestExternalFilesDirRespetaPaqueteDelManifiesto|TestImagenExternaConservadaPorInstanciaDeFila|TestPuenteCompartir.*|TestExportacionLocalProviderYChooser)$' -count=1 -v .)
+          (cd studio && node prueba.js && node prueba-archivo-compartido.mjs && node prueba-archivo-compartido-studio.mjs)
           test -f "$PAGES_TMP/android-stub-34/full/PROCEDENCIA.md"
           {
             printf '\n# Metadata del JAR candidato recuperado\n\nLa procedencia anterior describe el JAR base. El servido proviene de native-go-test-api34-generated, ejecución 52639926821.\n\n```json\n'
@@ -94,7 +94,7 @@ jobs:
           (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 GOTOOLCHAIN=local \
             GOCACHE="$PAGES_TMP/go-cache" go build -buildvcs=false -trimpath \
             -ldflags='-s -w' -o "$PAGES_TMP/apkc.wasm" .)
-          echo "8784461ce8373adda9d2152551594622a8179c141265088728381a8aa745af74  $PAGES_TMP/apkc.wasm" | sha256sum -c -
+          echo "6c4bdfcd008be660be22274e1e86793e069b9a98ffeed5e1a3e06e83335df9ae  $PAGES_TMP/apkc.wasm" | sha256sum -c -
           HOME="$PAGES_TMP/home" APKC_WASM="$PAGES_TMP/apkc.wasm" \
             ANDROID_STUB_JAR="$jar" ANDROID_STUB_NOTICES_DIR="$PAGES_TMP/android-stub-34" \
             sh tools/sitio.sh "$PAGES_TMP/site"
@@ -122,10 +122,10 @@ jobs:
           with open(sys.argv[1], encoding="utf-8") as f:
               manifest = json.load(f)
           expected = {
-              "bytes": 27746721,
-              "sha256": "8784461ce8373adda9d2152551594622a8179c141265088728381a8aa745af74",
-              "gzBytes": 6805904,
-              "gzSha256": "34ab23b292f078a0396e8c9f5a01ff2e1e3186ffad4cb33acb40df5fa2cfd681",
+              "bytes": 27753340,
+              "sha256": "6c4bdfcd008be660be22274e1e86793e069b9a98ffeed5e1a3e06e83335df9ae",
+              "gzBytes": 6806690,
+              "gzSha256": "3b903901eceb7d114d3b0e0ae87a4472024fa41f03beede1c42606a8ed79ed8a",
           }
           if manifest != expected:
               raise SystemExit(f"unexpected WASM integrity manifest: {manifest!r}")
