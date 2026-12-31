@@ -107,3 +107,48 @@ GOTMPDIR=$HOME/.cache/apkc-web/wispd/gotmp go test ./...
 go vet ./...
 gofmt -l .
 ```
+
+## EOF TCP y comprobación del despliegue
+
+El EOF de lectura TCP es un cierre ordenado, no un aborto. El productor
+marca el EOF antes de encolar los últimos bytes (incluido `Read(n>0, EOF)`),
+cierra la cola cuando termina y el consumidor escribe los DATA en FIFO,
+respeta sus créditos y emite un solo CLOSE/02 al final. Los errores de red,
+cancelación y desconexión siguen la vía de aborto; el consumidor descarta
+la cola hasta su cierre y libera los tokens que recibió, sin modificar
+las políticas de destinos, Origin, TLS, memoria ni crédito.
+
+Pruebas focales, suite previa y detector de carreras:
+
+```sh
+go test -race -count=20 -timeout=120s -run 'TestEOF|TestAborto|TestDesconexionDuranteDial'
+go test -race -count=5 -timeout=120s ./...
+go vet ./...
+```
+
+La sonda `cmd/wispcheck` realiza un handshake WISP autorizado y otro
+denegado, TLS con validación de certificados y una descarga Maven inmutable
+de Kotlin stdlib 1.9.0. Exige HTTP 200, cuerpo íntegro, SHA-256 exacto
+y CLOSE/02 posterior; no reintenta ni admite un cuerpo cortado.
+Solo permite WSS salvo el relay de prueba en una IP loopback. Ejecútese
+contra el binario en prueba y, tras un despliegue autorizado, contra el
+servicio real usando un Origin ya permitido por su configuración (sin
+añadir excepciones para la sonda):
+
+```sh
+go build -trimpath -buildvcs=true -o /ruta/de/trabajo/wispd .
+go version -m /ruta/de/trabajo/wispd
+sha256sum /ruta/de/trabajo/wispd
+go run ./cmd/wispcheck -relay wss://wisp.dolci-vita.link/wisp/ -origin https://apkc-studio.surge.sh
+```
+
+**No es evidencia de despliegue.** Antes de sustituir el servicio, verificar
+en el VPS la unidad efectiva, `MainPID`, el ejecutable real, arquitectura,
+SHA-256 y procedencia VCS del binario; guardar una copia exacta con permisos
+y propietario intactos y verificar su hash. Usar el binario de la
+arquitectura del servicio con SHA y VCS identificados, sustituirlo de forma
+atómica y reiniciar solo `wispd.service`. Comparar la unidad y los drop-ins
+antes y después, verificar `active`, el binario cargado y los handshakes/HTTPS.
+Ante cualquier fallo, restaurar atómicamente el binario de respaldo,
+reiniciar solo el mismo servicio y verificar la restauración. No modificar
+la configuración de Origin, TLS, systemd ni otros servicios.
