@@ -2,7 +2,7 @@ import argparse,http.server,threading,pathlib,hashlib,time
 from playwright.sync_api import sync_playwright
 p=argparse.ArgumentParser(description="Real browser upgrade of the exact legacy SDK cache")
 p.add_argument("--site",required=True,type=pathlib.Path);p.add_argument("--legacy-jar",required=True,type=pathlib.Path)
-p.add_argument("--browser",choices=("firefox","chromium"),default="firefox"); p.add_argument("--require-webcrypto",action="store_true"); args=p.parse_args()
+p.add_argument("--browser",choices=("firefox","chromium"),default="firefox"); p.add_argument("--require-webcrypto",action="store_true"); p.add_argument("--samples",type=int,default=0,choices=range(0,6)); args=p.parse_args()
 SITE=args.site.resolve();OLD=args.legacy_jar.resolve()
 OLD_SHA="747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674"
 NEW_SHA="520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1"
@@ -80,6 +80,11 @@ with sync_playwright() as pw:
   assert page.evaluate("async()=>asegurarJarDelProyecto()")
   manual=identity(page);print('manual legacy SDK preserved',manual,flush=True)
   assert manual['sha256']==OLD_SHA and manual['meta']['tipo']=='manual'
+  if args.samples:
+   samples=page.evaluate("""async n=>{const r=[];for(let i=0;i<n;i++){const ruta='/sdk/debug-keygen-sample-'+i+'.keystore';const inicio=performance.now();const out=await hospedador.ejecutar(['debug-keystore','--out',ruta,'--storepass','android','--keyalias','androiddebugkey']);const ms=performance.now()-inicio;const b=await hospedador.bytes(ruta);const sha=b?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),x=>x.toString(16).padStart(2,'0')).join(''):null;r.push({codigo:out?.codigo,ms,bytes:b?.length||0,sha,backend:out?.consola?.includes('RSA 2048 generated with browser Web Crypto')||false});}return r}""",args.samples)
+   print('fresh debug key generation samples', [{k:v for k,v in s.items() if k!='sha'} for s in samples],flush=True)
+   assert all(s['codigo']==0 and s['bytes']>0 and s['sha'] for s in samples) and len({s['sha'] for s in samples})==args.samples
+   if args.require_webcrypto:assert all(s['backend'] for s in samples)
   print('errors',errors,'external',outside,flush=True);assert not errors and not outside
   print('QUALIFIED real browser SDK legacy cache migration, generic build, corruption recovery, mismatch rejection, manual preservation',flush=True)
  finally:browser.close();server.shutdown()
