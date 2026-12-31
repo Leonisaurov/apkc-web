@@ -260,6 +260,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
+      actions: read
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -268,6 +269,31 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
         with:
           node-version: "22"
+      - name: descargar y verificar el stub API 34 exacto
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: native-go-test-api34-generated
+          path: ${{ runner.temp }}/api34-qualified
+          repository: Leonisaurov/apkc-web
+          run-id: 52639926821
+          github-token: ${{ github.token }}
+      - name: verificar procedencia y seleccionar android.jar
+        shell: bash
+        run: |
+          set -euo pipefail
+          jar="$RUNNER_TEMP/api34-qualified/android-34-generated/candidate/android-stub-34.jar"
+          provenance="$RUNNER_TEMP/api34-qualified/android-34-generated/candidate/PROCEDENCIA.json"
+          test -f "$jar" && test -f "$provenance"
+          echo "520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1  $jar" | sha256sum -c -
+          python3 - "$provenance" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              data = json.load(f)
+          assert data["outputSHA256"] == "520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1"
+          assert data["sourceRelease"] == "android-14.0.0_r75"
+          print("API 34 stub provenance: android-14.0.0_r75 and exact output hash")
+          PY
+          echo "ANDROID_JAR=$jar" >> "$GITHUB_ENV"
       - name: preparar Firefox
         id: firefox
         uses: browser-actions/setup-firefox@0bc507ddf224827e3b1af68e014d5e42ab93e795  # v1.7.2
@@ -296,7 +322,6 @@ jobs:
         env:
           FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
           SITIO_DIR: sitio
-          ANDROID_JAR: sitio/android-stub-34.jar
         run: node studio/prueba-firefox.js
 
   # El WebKit de Playwright se puede automatizar; la app Safari no. En macos-latest lo que se
