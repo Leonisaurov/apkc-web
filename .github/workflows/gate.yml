@@ -185,10 +185,10 @@ jobs:
       - name: compilar dos APK sintéticas FileProvider con la misma etiqueta
         env:
           APKC: ${{ runner.temp }}/apkc-gate
-          ANDROID_JAR: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-34/android.jar
           APKC_TEST_KEYSTORE: ${{ runner.temp }}/apkc-test-debug.keystore
           APK_SHARE_FIXTURE_DIR: ${{ runner.temp }}/apk-share-fixtures
         run: |
+          export ANDROID_JAR="$ANDROID_SDK_ROOT/platforms/android-34/android.jar"
           keytool -genkeypair -keystore "$APKC_TEST_KEYSTORE" \
             -storepass android -keypass android -alias androiddebugkey \
             -keyalg RSA -keysize 2048 -validity 10000 \
