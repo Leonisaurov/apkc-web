@@ -3,7 +3,7 @@ name: APKC typed guest exception Pages preflight
 on:
   push:
     branches:
-      - clayton/typed-null-pages-preflight-20270101
+      - clayton/typed-null-clicker-pages-preflight-20270101
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   qualified-pages-candidate:
-    if: github.ref == 'refs/heads/clayton/typed-null-pages-preflight-20270101'
+    if: github.ref == 'refs/heads/clayton/typed-null-clicker-pages-preflight-20270101'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -29,20 +29,20 @@ jobs:
           echo "web=$(git rev-parse HEAD)"
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
-          git merge-base --is-ancestor 9f8085baa6aae77845cfe50c9f4fd3dd3ba7a7f2 HEAD
-          test "$(git -C studio rev-parse HEAD)" = a827a952f02e29384da594efff26d7dd27716aaa
-          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = ed0af3e287fb31b6101d139448e741318438e8cf
+          git merge-base --is-ancestor f45931e78dc2a1332cdd130269ba7e7d9e03f5a8 HEAD
+          test "$(git -C studio rev-parse HEAD)" = 8a2e026b693f71f7e98a7836ea969d0ce00d3170
+          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = ceeab1732662a20d45aa96b437e203edbac8e62a
       - name: Require exact combined three-engine review
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53198378478 > "$RUNNER_TEMP/bluetooth-review.json"
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53198378478/jobs > "$RUNNER_TEMP/bluetooth-review-jobs.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53201399245 > "$RUNNER_TEMP/bluetooth-review.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53201399245/jobs > "$RUNNER_TEMP/bluetooth-review-jobs.json"
           python3 - "$RUNNER_TEMP/bluetooth-review.json" "$RUNNER_TEMP/bluetooth-review-jobs.json" <<'PY'
           import json,sys
           r=json.load(open(sys.argv[1]))
-          assert r["head_sha"]=="9f8085baa6aae77845cfe50c9f4fd3dd3ba7a7f2"
+          assert r["head_sha"]=="f45931e78dc2a1332cdd130269ba7e7d9e03f5a8"
           assert r["status"]=="completed" and r["conclusion"]=="success"
           jobs=json.load(open(sys.argv[2]))["jobs"]
           for motor in ("chromium","firefox","webkit"):
@@ -55,10 +55,10 @@ jobs:
       - name: Download exact qualified Chromium evidence
         uses: actions/download-artifact@v4
         with:
-          name: typed-null-invoke-review-chromium
+          name: typed-null-clicker-review-chromium
           path: ${{ runner.temp }}/gatt-review
           repository: Leonisaurov/apkc-web
-          run-id: 53198378478
+          run-id: 53201399245
           github-token: ${{ github.token }}
       - name: Set up pinned Go toolchain
         uses: actions/setup-go@v5
@@ -318,13 +318,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pages-typed-null-bluetooth-lab
+          name: pages-typed-null-clicker-bluetooth-lab
           path: ${{ runner.temp }}/bluetooth-*.png
           if-no-files-found: ignore
       - name: Save candidate integrity manifest
         uses: actions/upload-artifact@v4
         with:
-          name: typed-null-pages-preflight-digests
+          name: typed-null-clicker-pages-preflight-digests
           path: |
             ${{ runner.temp }}/pages-after.sha256
             ${{ runner.temp }}/site/wasm-manifest.json
