@@ -9842,7 +9842,15 @@ func (e *emisor) cargaDelExteriorHasta(destino string) error {
 	}
 	dueño := e.interno
 	c := e.c
-	e.cargaDe(0, "L")
+	if e.esCtor && e.metodo == "<init>" && e.esInnerNoEstatica() && dueño != destino {
+		// javac uses the hidden outer constructor parameter directly,
+		// not the just-written this$0 field, for an enclosing instance access.
+		c = c.encierre
+		dueño = internoDe(c.paquete, c.nombre)
+		e.cargaDe(1, "L"+dueño+";")
+	} else {
+		e.cargaDe(0, "L")
+	}
 	for dueño != destino {
 		if !tieneExterior(c) {
 			return fmt.Errorf("no se alcanza %s desde %s: la cadena de exteriores se corta", destino, e.interno)
