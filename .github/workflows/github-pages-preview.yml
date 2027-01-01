@@ -34,40 +34,41 @@ jobs:
           echo "web=$(git rev-parse HEAD)"
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
-          git merge-base --is-ancestor 5310e28f180d485408cdd7c82e379e7cbfaf2f29 HEAD
-          git diff --exit-code 5310e28f180d485408cdd7c82e379e7cbfaf2f29 HEAD -- . ':!.github/workflows/github-pages-preview.yml'
-          git merge-base --is-ancestor ad2116e250e0aaf6b7f186552f9a1d3f34ad0aad HEAD
-          test "$(git -C studio rev-parse HEAD)" = 1148758277df70fc84c7e816178cb7c351000b56
-          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 1ba9479211c3af4588640cdb93a9fec89d1c2cd0
+          git merge-base --is-ancestor 8667e6610083b38245b0cc5affa5f4a0b590fa89 HEAD
+          git diff --exit-code 8667e6610083b38245b0cc5affa5f4a0b590fa89 HEAD -- . ':!.github/workflows/github-pages-preview.yml'
+          git merge-base --is-ancestor 4ff252e4e171a964a402e6fed0531fd16e6a5ca1 HEAD
+          test "$(git -C studio rev-parse HEAD)" = 1a08d762931dc0ad3e649417ad3e05c31a26deac
+          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = c5d87b1dc33b4c0f0bf0a32f3b4db1cec2caf68b
       - name: Require exact three-engine Bluetooth review
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53153989634 > "$RUNNER_TEMP/bluetooth-review.json"
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53153989634/jobs > "$RUNNER_TEMP/bluetooth-review-jobs.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53166341760 > "$RUNNER_TEMP/bluetooth-review.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53166341760/jobs > "$RUNNER_TEMP/bluetooth-review-jobs.json"
           python3 - "$RUNNER_TEMP/bluetooth-review.json" "$RUNNER_TEMP/bluetooth-review-jobs.json" <<'PY'
           import json,sys
           r=json.load(open(sys.argv[1]))
-          assert r["head_sha"]=="ad2116e250e0aaf6b7f186552f9a1d3f34ad0aad"
+          assert r["head_sha"]=="4ff252e4e171a964a402e6fed0531fd16e6a5ca1"
           assert r["status"]=="completed" and r["conclusion"]=="success"
           jobs=json.load(open(sys.argv[2]))["jobs"]
           for motor in ("chromium","firefox","webkit"):
               assert any(motor in j["name"] and j["conclusion"]=="success" and
                   any(s["name"]=="Real isolated two-device UI, normal service worker" and s["conclusion"]=="success" for s in j["steps"]) for j in jobs), motor
           assert any("chromium" in j["name"] and any(s["name"]=="Full native compiler and runtime regression" and s["conclusion"]=="success" for s in j["steps"]) for j in jobs)
+          assert any("chromium" in j["name"] and any(s["name"]=="Cooperative scheduler and real DEX race regression" and s["conclusion"]=="success" for s in j["steps"]) for j in jobs)
           PY
-      - name: Require exact successful shared text Pages preflight
+      - name: Require exact successful RFCOMM Pages preflight
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53155648956 > "$RUNNER_TEMP/ble-preflight.json"
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53155648956/jobs > "$RUNNER_TEMP/ble-preflight-jobs.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53168193015 > "$RUNNER_TEMP/ble-preflight.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53168193015/jobs > "$RUNNER_TEMP/ble-preflight-jobs.json"
           python3 - "$RUNNER_TEMP/ble-preflight.json" "$RUNNER_TEMP/ble-preflight-jobs.json" <<'PYCODE'
           import json,sys
           r=json.load(open(sys.argv[1]))
-          assert r["head_sha"]=="5310e28f180d485408cdd7c82e379e7cbfaf2f29"
+          assert r["head_sha"]=="8667e6610083b38245b0cc5affa5f4a0b590fa89"
           assert r["status"]=="completed" and r["conclusion"]=="success"
           jobs=json.load(open(sys.argv[2]))["jobs"]
           j=next(x for x in jobs if x["name"]=="qualified-pages-candidate")
@@ -81,18 +82,18 @@ jobs:
       - name: Download exact preflight digest manifest
         uses: actions/download-artifact@v4
         with:
-          name: shared-text-pages-preflight-digests
+          name: cooperative-rfcomm-pages-preflight-digests
           path: ${{ runner.temp }}/ble-preflight-digests
           repository: Leonisaurov/apkc-web
-          run-id: 53155648956
+          run-id: 53168193015
           github-token: ${{ github.token }}
       - name: Download exact qualified Chromium evidence
         uses: actions/download-artifact@v4
         with:
-          name: shared-text-review-chromium
+          name: cooperative-rfcomm-review-chromium
           path: ${{ runner.temp }}/gatt-review
           repository: Leonisaurov/apkc-web
-          run-id: 53153989634
+          run-id: 53166341760
           github-token: ${{ github.token }}
       - name: Set up pinned Go toolchain
         uses: actions/setup-go@v5
@@ -321,6 +322,13 @@ jobs:
               "$RUNNER_TEMP/radio-native" build --compiler go --linker go --signer go --android-jar "$GOOGLE_JAR_34" --sdk-version 34 --codename 14 --keystore "$RUNNER_TEMP/gatt-fixtures/test.keystore"
               "$RUNNER_TEMP/radio-native" verify build/app.apk)
           done
+          mkdir "$RUNNER_TEMP/cooperative-fixtures"
+          cp -R studio/prueba-radio-cooperativa-fixtures/server studio/prueba-radio-cooperativa-fixtures/client "$RUNNER_TEMP/cooperative-fixtures/"
+          for role in server client; do
+            (cd "$RUNNER_TEMP/cooperative-fixtures/$role"
+              "$RUNNER_TEMP/radio-native" build --compiler go --linker go --signer go --android-jar "$GOOGLE_JAR_34" --sdk-version 34 --codename 14 --keystore "$RUNNER_TEMP/gatt-fixtures/test.keystore"
+              "$RUNNER_TEMP/radio-native" verify build/app.apk)
+          done
           cp -R studio/prueba-texto-guest-fixture "$RUNNER_TEMP/text-fixture"
           (cd "$RUNNER_TEMP/text-fixture"
             "$RUNNER_TEMP/radio-native" build --compiler go --linker go --signer go --android-jar "$GOOGLE_JAR_34" --sdk-version 34 --codename 14 --keystore "$RUNNER_TEMP/gatt-fixtures/test.keystore"
@@ -330,20 +338,21 @@ jobs:
             node studio/prueba-superficie-texto.cjs
             APKC_SITE="$RUNNER_TEMP/site" APKC_TEXT_FIXTURE="$RUNNER_TEMP/text-fixture/build/app.apk" node studio/prueba-texto-guest.cjs
             APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/radio-fixtures" APKC_GATT_FIXTURES="$RUNNER_TEMP/gatt-fixtures" APKC_LAB_SCREENSHOT="$RUNNER_TEMP/bluetooth-$motor.png" node studio/prueba-radio-bluetooth-lab.cjs
+            APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/cooperative-fixtures" node studio/prueba-radio-cooperativa-lab.cjs
             APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/radio-fixtures" node studio/prueba-radio-bluetooth-guest.cjs
             APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/gatt-fixtures" node studio/prueba-radio-gatt-guest.cjs
           done
           (cd "$RUNNER_TEMP/site" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/pages-after.sha256"
           cmp "$RUNNER_TEMP/pages-before.sha256" "$RUNNER_TEMP/pages-after.sha256"
-          echo "4605aa5f168279956193bc9f30d3bf221aac0f4a605e3cb0385fd8328e7cf7cb  $RUNNER_TEMP/ble-preflight-digests/pages-after.sha256" | sha256sum -c -
+          echo "d1c871a9b0160de2f3050885b7d58a17559a8a0404a5d3e63cc6ddfdfd716d38  $RUNNER_TEMP/ble-preflight-digests/pages-after.sha256" | sha256sum -c -
           cmp "$RUNNER_TEMP/ble-preflight-digests/pages-after.sha256" "$RUNNER_TEMP/pages-after.sha256"
           cmp "$RUNNER_TEMP/ble-preflight-digests/site/wasm-manifest.json" "$RUNNER_TEMP/site/wasm-manifest.json"
-          echo "Staged Pages bytes unchanged and identical to qualified shared text preflight."
+          echo "Staged Pages bytes unchanged and identical to qualified RFCOMM preflight."
       - name: Save Bluetooth acceptance screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pages-shared-text-bluetooth-lab
+          name: pages-cooperative-rfcomm-bluetooth-lab
           path: ${{ runner.temp }}/bluetooth-*.png
           if-no-files-found: ignore
       - name: Upload Pages artifact
