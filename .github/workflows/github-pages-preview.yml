@@ -34,22 +34,22 @@ jobs:
           echo "web=$(git rev-parse HEAD)"
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
-          git merge-base --is-ancestor 921ab61f5c6c1267386e979fed223e705e26cc2e HEAD
-          git diff --exit-code 921ab61f5c6c1267386e979fed223e705e26cc2e HEAD -- . ':!.github/workflows/github-pages-preview.yml'
-          git merge-base --is-ancestor f97de9d6f5b79ab023d45bebfb619b44cf78cee1 HEAD
-          test "$(git -C studio rev-parse HEAD)" = 1f8b18577945f9c6981a8a93f1e798ed79e5d45f
-          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = a01c54048c78a9379914d57ea3e518acff2ad146
+          git merge-base --is-ancestor 5da923350f2177b9c2810e3ee9f59b7d5ff2154a HEAD
+          git diff --exit-code 5da923350f2177b9c2810e3ee9f59b7d5ff2154a HEAD -- . ':!.github/workflows/github-pages-preview.yml'
+          git merge-base --is-ancestor f45931e78dc2a1332cdd130269ba7e7d9e03f5a8 HEAD
+          test "$(git -C studio rev-parse HEAD)" = 8a2e026b693f71f7e98a7836ea969d0ce00d3170
+          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = ceeab1732662a20d45aa96b437e203edbac8e62a
       - name: Require exact combined three-engine review
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53197030803 > "$RUNNER_TEMP/bluetooth-review.json"
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53197030803/jobs > "$RUNNER_TEMP/bluetooth-review-jobs.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53201399245 > "$RUNNER_TEMP/bluetooth-review.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53201399245/jobs > "$RUNNER_TEMP/bluetooth-review-jobs.json"
           python3 - "$RUNNER_TEMP/bluetooth-review.json" "$RUNNER_TEMP/bluetooth-review-jobs.json" <<'PY'
           import json,sys
           r=json.load(open(sys.argv[1]))
-          assert r["head_sha"]=="f97de9d6f5b79ab023d45bebfb619b44cf78cee1"
+          assert r["head_sha"]=="f45931e78dc2a1332cdd130269ba7e7d9e03f5a8"
           assert r["status"]=="completed" and r["conclusion"]=="success"
           jobs=json.load(open(sys.argv[2]))["jobs"]
           for motor in ("chromium","firefox","webkit"):
@@ -59,17 +59,17 @@ jobs:
           assert any("chromium" in j["name"] and any(s["name"]=="Cooperative scheduler and real DEX race regression" and s["conclusion"]=="success" for s in j["steps"]) for j in jobs)
           assert any("chromium" in j["name"] and any(s["name"]=="Actual Java short-circuit and JVM parity" and s["conclusion"]=="success" for s in j["steps"]) for j in jobs)
           PY
-      - name: Require exact successful Java and network Pages preflight
+      - name: Require exact successful typed null Pages preflight
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53198483438 > "$RUNNER_TEMP/ble-preflight.json"
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53198483438/jobs > "$RUNNER_TEMP/ble-preflight-jobs.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53203160415 > "$RUNNER_TEMP/ble-preflight.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53203160415/jobs > "$RUNNER_TEMP/ble-preflight-jobs.json"
           python3 - "$RUNNER_TEMP/ble-preflight.json" "$RUNNER_TEMP/ble-preflight-jobs.json" <<'PYCODE'
           import json,sys
           r=json.load(open(sys.argv[1]))
-          assert r["head_sha"]=="921ab61f5c6c1267386e979fed223e705e26cc2e"
+          assert r["head_sha"]=="5da923350f2177b9c2810e3ee9f59b7d5ff2154a"
           assert r["status"]=="completed" and r["conclusion"]=="success"
           jobs=json.load(open(sys.argv[2]))["jobs"]
           j=next(x for x in jobs if x["name"]=="qualified-pages-candidate")
@@ -83,18 +83,18 @@ jobs:
       - name: Download exact preflight digest manifest
         uses: actions/download-artifact@v4
         with:
-          name: java-network-pages-preflight-digests
+          name: typed-null-clicker-pages-preflight-digests
           path: ${{ runner.temp }}/ble-preflight-digests
           repository: Leonisaurov/apkc-web
-          run-id: 53198483438
+          run-id: 53203160415
           github-token: ${{ github.token }}
       - name: Download exact qualified Chromium evidence
         uses: actions/download-artifact@v4
         with:
-          name: java-network-combined-review-chromium
+          name: typed-null-clicker-review-chromium
           path: ${{ runner.temp }}/gatt-review
           repository: Leonisaurov/apkc-web
-          run-id: 53197030803
+          run-id: 53201399245
           github-token: ${{ github.token }}
       - name: Set up pinned Go toolchain
         uses: actions/setup-go@v5
@@ -310,9 +310,11 @@ jobs:
           (cd apkc && go build -o "$RUNNER_TEMP/radio-native" .)
           python3 tools/staged-shortcircuit-fixture.py studio/prueba-build-copia.cjs
           node --check studio/.prueba-build-copia-shortcircuit-review.cjs
+          python3 tools/staged-null-throwable-fixture.py studio/.prueba-build-copia-shortcircuit-review.cjs
+          node --check studio/.prueba-build-copia-typed-null-review.cjs
           for motor in chromium firefox; do
             export APKC_BROWSER="$motor"
-            node studio/.prueba-build-copia-shortcircuit-review.cjs "$RUNNER_TEMP/site"
+            node studio/.prueba-build-copia-typed-null-review.cjs "$RUNNER_TEMP/site"
             node studio/prueba-sdk-copia-publicado.cjs "$RUNNER_TEMP/site"
           done
           # The Bluetooth lab is tested against the same staged site, never a separate build.
@@ -347,15 +349,15 @@ jobs:
           done
           (cd "$RUNNER_TEMP/site" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/pages-after.sha256"
           cmp "$RUNNER_TEMP/pages-before.sha256" "$RUNNER_TEMP/pages-after.sha256"
-          echo "0510e30f9ec149e16e3daae52d3b115179f873d44a52ff72fdf1756be134e5c3  $RUNNER_TEMP/ble-preflight-digests/pages-after.sha256" | sha256sum -c -
+          echo "3bda78621abed0f3fd1713d63b54cdc9984158700cdc8d4945750cff0acad172  $RUNNER_TEMP/ble-preflight-digests/pages-after.sha256" | sha256sum -c -
           cmp "$RUNNER_TEMP/ble-preflight-digests/pages-after.sha256" "$RUNNER_TEMP/pages-after.sha256"
           cmp "$RUNNER_TEMP/ble-preflight-digests/site/wasm-manifest.json" "$RUNNER_TEMP/site/wasm-manifest.json"
-          echo "Staged Pages bytes unchanged and identical to qualified RFCOMM preflight."
+          echo "Staged Pages bytes unchanged and identical to qualified typed null preflight."
       - name: Save Bluetooth acceptance screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pages-java-network-bluetooth-lab
+          name: pages-typed-null-clicker-bluetooth-lab
           path: ${{ runner.temp }}/bluetooth-*.png
           if-no-files-found: ignore
       - name: Upload Pages artifact
