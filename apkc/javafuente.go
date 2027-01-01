@@ -364,6 +364,7 @@ type jswitch struct {
 func (jswitch) jstmtPuede() {}
 
 type jcaso struct {
+	clave  jexpr // source key, resolved by emitter after registering types
 	valor  int32
 	cadena string // clave de un switch de String
 	cuerpo []jstmt
@@ -505,9 +506,13 @@ type jclas struct {
 	anonima bool
 	// siguienteAnonima cuenta las anonimas creadas dentro de esta clase: javac las nombra
 	// Exterior$1$1, Exterior$1$2… cuando la clase que las crea ya es anonima (medido con javac 17)
-	siguienteAnonima int
-	encierre         *jclas
-	metodoEncierre   *jmetodo
+	siguienteAnonima     int
+	encierre             *jclas
+	metodoEncierre       *jmetodo
+	anonimaEnCampo       bool
+	anonimaCampoEstatico bool
+	anonimaArgumentos    []jexpr
+	anonimaCtorPadre     string // binary descriptor resolved before class emission
 	// capturas: las locales/parámetros effectively-final que la anonima usa y que javac baja a
 	// campos `val$x` y parámetros del constructor (5.14).
 	capturas []captura
@@ -884,8 +889,10 @@ type analizadorJava struct {
 	exterior string // nombre interno de la clase de primera nivel, para nombrar a sus anonimas
 	// claseActual y metodoActual son el contexto del `new ... { ... }`: javac anota en la anonima la clase y
 	// el metodo que la crean (EnclosingMethod, parrafo 42) y le pasa la clase como captura.
-	claseActual  *jclas
-	metodoActual *jmetodo
+	claseActual           *jclas
+	metodoActual          *jmetodo
+	enInicializadorCampo  bool
+	inicializadorEstatico bool
 }
 
 func (a *analizadorJava) actual() tokenJava { return a.toks[a.i] }
@@ -1383,9 +1390,20 @@ cuerpo:
 	// que el enlazador de la Fase 3 escribe la R.java que despues hay que compilar
 	if a.es('p', "=") {
 		a.avanzar()
+		anteriorCampo, anteriorEstatico := a.enInicializadorCampo, a.inicializadorEstatico
+		a.enInicializadorCampo, a.inicializadorEstatico = true, esEstatico || c.esInterface
+		prevAnonimas, prevHijas := a.anonima, c.siguienteAnonima
 		e, err := a.expresion()
+		a.enInicializadorCampo, a.inicializadorEstatico = anteriorCampo, anteriorEstatico
 		if err != nil {
 			return nil, err
+		}
+		if a.anonima != prevAnonimas || c.siguienteAnonima != prevHijas {
+			nuevo, ok := e.(jnuevo)
+			if !ok || nuevo.cuerpo == nil || !nuevo.cuerpo.anonimaEnCampo ||
+				(a.anonima-prevAnonimas)+(c.siguienteAnonima-prevHijas) != 1 {
+				return nil, fmt.Errorf("linea %d: sólo inicializador de campo anónimo directo está medido", linea)
+			}
 		}
 		campo.valor = e
 	}
@@ -1896,9 +1914,11 @@ func (a *analizadorJava) cambio(linea int) (jstmt, bool, error) {
 	}
 	cam := jswitch{selector: sel, donde: pos{linea: linea}}
 	vistas := map[int32]bool{}
+	cadenas := map[string]bool{}
 	for !a.es('p', "}") {
 		esDefecto := false
 		var valor int32
+		var clave jexpr
 		cadena := ""
 		switch {
 		case a.es('k', "case"):
@@ -1907,9 +1927,18 @@ func (a *analizadorJava) cambio(linea int) (jstmt, bool, error) {
 			if err != nil {
 				return nil, false, err
 			}
+			clave = e
 			lit, esLit := e.(jlit)
-			if !esLit || (lit.tipoJ != 'i' && lit.tipoJ != 'c' && lit.tipoJ != 's') {
-				return nil, false, fmt.Errorf("linea %d: una clave de `case` que no es un literal entero, char o cadena no esta medida", a.actual().donde.linea)
+			if !esLit {
+				// Deferred constant resolution is needed for member fields whose
+				// declarations and classpath are not available during parsing.
+				if _, ok := e.(jacceso); !ok {
+					return nil, false, fmt.Errorf("linea %d: clave de case no medida", a.actual().donde.linea)
+				}
+				break
+			}
+			if lit.tipoJ != 'i' && lit.tipoJ != 'c' && lit.tipoJ != 's' {
+				return nil, false, fmt.Errorf("linea %d: tipo de clave de case no admitido", a.actual().donde.linea)
 			}
 			if lit.tipoJ == 's' {
 				cam.esCadena = true
@@ -1970,16 +1999,21 @@ func (a *analizadorJava) cambio(linea int) (jstmt, bool, error) {
 			cam.orden = append(cam.orden, -1)
 			continue
 		}
-		if vistas[valor] {
-			motivo := fmt.Sprintf("la clave %d aparece dos veces en el switch", valor)
-			if cam.esCadena {
-				motivo = "la cadena " + cadena + " aparece dos veces en el switch"
+		if lit, ok := clave.(jlit); ok {
+			if lit.tipoJ == 's' {
+				if cadenas[cadena] {
+					return nil, false, fmt.Errorf("linea %d: cadena de case duplicada", linea)
+				}
+				cadenas[cadena] = true
+			} else {
+				if vistas[valor] {
+					return nil, false, fmt.Errorf("linea %d: la clave %d aparece dos veces en el switch", linea, valor)
+				}
+				vistas[valor] = true
 			}
-			return nil, false, fmt.Errorf("linea %d: %s", linea, motivo)
 		}
-		vistas[valor] = true
 		cam.casos = append(cam.casos, jcaso{
-			valor: valor, cadena: cadena, cuerpo: cuerpo, rompe: rompe, donde: pos{linea: linea},
+			clave: clave, valor: valor, cadena: cadena, cuerpo: cuerpo, rompe: rompe, donde: pos{linea: linea},
 		})
 		cam.orden = append(cam.orden, len(cam.casos)-1)
 	}
@@ -3032,7 +3066,7 @@ func (a *analizadorJava) atomo() (jexpr, error) {
 			// toca en el orden de creación (párrafo 41). El número lo asigna `claseAnonima`, que es
 			// quien sabe si la clase que la crea ya es anónima: entonces el número no sale del contador
 			// de la clase exterior, sino del de esa anónima (Tipo$1$1).
-			cuerpo, err = a.claseAnonima(tipo, tipoArgs, len(args))
+			cuerpo, err = a.claseAnonima(tipo, tipoArgs, args)
 			if err != nil {
 				return nil, err
 			}
@@ -3198,7 +3232,7 @@ var anonimaAnidadaGastaNumeroDelExterior = false
 
 // claseAnonima lee el cuerpo de un `new Interface() { ... }`. Lo que no sea implementar metodos no esta
 // medido: javac le pone el campo this$0 y el constructor con la captura, y eso se comprueba aparte.
-func (a *analizadorJava) claseAnonima(nombre string, argsTipo []tipoArgumento, numArgumentos int) (*jclas, error) {
+func (a *analizadorJava) claseAnonima(nombre string, argsTipo []tipoArgumento, argumentos []jexpr) (*jclas, error) {
 	// La declaración de la clase anónima conserva los argumentos del tipo
 	// que instancia. Los usa tanto la comprobación de métodos heredados
 	// como su Signature, no solamente el descriptor de la expresión new.
@@ -3207,8 +3241,9 @@ func (a *analizadorJava) claseAnonima(nombre string, argsTipo []tipoArgumento, n
 			return nil, fmt.Errorf("linea %d: una clase anonima no se puede instanciar con comodín", a.actual().donde.linea)
 		}
 	}
-	if numArgumentos != 0 {
-		return nil, fmt.Errorf("linea %d: constructor con argumentos de clase anonima no está medido", a.actual().donde.linea)
+	enCampo := a.metodoActual == nil && a.enInicializadorCampo
+	if len(argumentos) != 0 && !enCampo {
+		return nil, fmt.Errorf("linea %d: constructor con argumentos de clase anonima en método no está medido", a.actual().donde.linea)
 	}
 	if a.claseActual == nil {
 		return nil, fmt.Errorf("linea %d: una clase anonima fuera de una declaracion de clase no es Java", a.actual().donde.linea)
@@ -3232,16 +3267,19 @@ func (a *analizadorJava) claseAnonima(nombre string, argsTipo []tipoArgumento, n
 		nombreAnonima = a.exterior + "$" + strconv.Itoa(a.anonima)
 	}
 	c := &jclas{
-		nombre:         nombreAnonima,
-		implementa:     []string{nombre},
-		implementaArgs: [][]tipoArgumento{argsTipo},
-		paquete:        a.paquete,
-		linea:          a.actual().donde.linea,
-		anonima:        true,
-		encierre:       a.claseActual,
-		metodoEncierre: a.metodoActual,
+		nombre:               nombreAnonima,
+		implementa:           []string{nombre},
+		implementaArgs:       [][]tipoArgumento{argsTipo},
+		paquete:              a.paquete,
+		linea:                a.actual().donde.linea,
+		anonima:              true,
+		encierre:             a.claseActual,
+		metodoEncierre:       a.metodoActual,
+		anonimaEnCampo:       enCampo,
+		anonimaCampoEstatico: enCampo && a.inicializadorEstatico,
+		anonimaArgumentos:    argumentos,
 	}
-	if a.metodoActual == nil {
+	if a.metodoActual == nil && !enCampo {
 		return nil, fmt.Errorf("linea %d: una anonima creada fuera de un metodo (en un campo o un inicializador) no esta medida: falta el EnclosingMethod", c.linea)
 	}
 	if err := a.comerSimbolo("{"); err != nil {

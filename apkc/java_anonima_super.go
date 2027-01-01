@@ -25,6 +25,9 @@ func (ctx *contextoJava) preparaSupertipoAnonimo(c *jclas) error {
 		return err
 	}
 	if flags&accInterface != 0 {
+		if len(c.anonimaArgumentos) != 0 {
+			return fmt.Errorf("una interfaz anónima no recibe argumentos de constructor")
+		}
 		return nil
 	}
 	if flags&accFinal != 0 || flags&accEnum != 0 {
@@ -33,12 +36,20 @@ func (ctx *contextoJava) preparaSupertipoAnonimo(c *jclas) error {
 	// Only the no-explicit-argument form is measured. The anonymous constructor
 	// must invoke a constructor on this direct parent, not one inherited from
 	// Object; constructors are never inherited in Java.
-	acceso, ok, err := ctx.constructorAnonimoSinArgumentos(interno)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("constructor sin argumentos de clase anonima no existe en %s", interno)
+	acceso, ok := accPublic, true
+	if len(c.anonimaArgumentos) == 0 {
+		acceso, ok, err = ctx.constructorAnonimoSinArgumentos(interno)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("constructor sin argumentos de clase anonima no existe en %s", interno)
+		}
+	} else {
+		// Resolve argument types after all anonymous supertypes have been normalized.
+		if strings.Contains(interno, "$") {
+			return fmt.Errorf("superclase anidada con argumentos de clase anónima no medida")
+		}
 	}
 	pkg := strings.ReplaceAll(c.paquete, ".", "/")
 	padrePkg := ""
@@ -108,4 +119,49 @@ func (ctx *contextoJava) constructorAnonimoSinArgumentos(interno string) (int, b
 		}
 	}
 	return 0, false, nil
+}
+
+// Type the direct field initializer in its declaring class, without constructor
+// parameters or arbitrary method locals in scope. Retain the selected exact
+// parent descriptor so both callsite and emitted anonymous constructor agree.
+func (ctx *contextoJava) preparaConstructorAnonimoCampo(c *jclas) error {
+	if !c.anonimaEnCampo || len(c.anonimaArgumentos) == 0 {
+		return nil
+	}
+	return ctx.enAlcanceDe(c.encierre, func() error {
+		e := &emisor{ctx: ctx, pool: nuevoPool(), c: c.encierre, interno: internoDe(c.encierre.paquete, c.encierre.nombre), vistas: map[string]bool{}}
+		e.preparaMetodo("()V", c.anonimaCampoEstatico)
+		padre, err := ctx.padreDe(c)
+		if err != nil {
+			return err
+		}
+		tipos := make([]string, 0, len(c.anonimaArgumentos))
+		for _, arg := range c.anonimaArgumentos {
+			if _, ok := arg.(jlambda); ok {
+				return fmt.Errorf("lambda de constructor anónimo de campo no medida")
+			}
+			tipo, err := e.tipoEstimado(arg)
+			if err != nil {
+				return err
+			}
+			tipos = append(tipos, tipo)
+		}
+		cand, err := e.buscaCtorAccesible(padre, tipos, true)
+		if err != nil {
+			return err
+		}
+		if cand.acceso&accPrivate != 0 {
+			return fmt.Errorf("constructor privado de anónima de campo no medido")
+		}
+		if cand.empaquetar || cand.varargs {
+			return fmt.Errorf("constructor variable de anónima de campo no medido")
+		}
+		// Checked parent exceptions require a synthesized throws contract and
+		// checks against all outer constructors. Until implemented, fail closed.
+		if err := e.compruebaExcepcionesInvocacion(jllamada{nombre: "<init>", args: c.anonimaArgumentos, donde: pos{linea: c.linea}}, padre, cand, nil, nil); err != nil {
+			return err
+		}
+		c.anonimaCtorPadre = cand.desc
+		return nil
+	})
 }

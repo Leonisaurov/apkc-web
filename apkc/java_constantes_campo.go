@@ -243,3 +243,10 @@ func (ctx *contextoJava) evaluarConstanteCampo(cl *jclas, f jcampo, desc string)
 	}
 	return convertirConstanteCampo(ref, desc)
 }
+
+// JLS 4.12.4: only primitives and String can be constant variables.
+// Final reference fields still retain ACC_FINAL, but their initializers
+// execute in <init> or <clinit> and do not carry ConstantValue.
+func esTipoConstanteJava(desc string) bool {
+	return desc == "Ljava/lang/String;" || (len(desc) == 1 && strings.ContainsRune("BCSIJFDZ", rune(desc[0])))
+}

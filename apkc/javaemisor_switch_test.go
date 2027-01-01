@@ -97,11 +97,11 @@ func TestElSwitchSeEscribeComoJavac(t *testing.T) {
 	conOpcode("disperso", 0x2c)
 }
 
-// TestElSwitchDelFuenteRechazaLoNoMedido: una clave que no es literal entero y una clave repetida se
+// TestElSwitchDelFuenteRechazaLoNoMedido: una clave mutable y una clave repetida se
 // rechazan por nombre.
 func TestElSwitchDelFuenteRechazaLoNoMedido(t *testing.T) {
 	casos := []struct{ nombre, fuente, pista string }{
-		{"clave", "package p;\npublic class A { static int t; static final int K = 3; public static void f(int n) { switch (n) { case K: t = 1; break; } } }\n", "literal entero"},
+		{"clave", "package p;\npublic class A { static int t; static int K = 3; public static void f(int n) { switch (n) { case K: t = 1; break; } } }\n", "constante entera"},
 		{"repetida", "package p;\npublic class A { static int t; public static void f(int n) { switch (n) { case 1: t = 1; break; case 1: t = 2; break; } } }\n", "dos veces"},
 	}
 	for _, c := range casos {

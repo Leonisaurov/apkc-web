@@ -393,6 +393,12 @@ func reglasDe(cf classFull) anotacionesDe {
 		sal.clase = append(sal.clase, anotacion{tipo: anotacionEnclosingMethod, visibilidad: visibilidadSistema, elementos: []par{
 			{elementoValue, valorMetodo(cf.Enclosing.clase, cf.Enclosing.desc, cf.Enclosing.nombre)},
 		}})
+	} else if cf.EnclosingMethod && cf.Enclosing.clase != "" && propia != nil && propia.name == "" && propia.access&accSynthetic == 0 {
+		// Anonymous class declared in a field initializer has an EnclosingMethod
+		// attribute with zero method_index; DEX records EnclosingClass, not a fake method.
+		sal.clase = append(sal.clase, anotacion{tipo: anotacionEnclosingClass, visibilidad: visibilidadSistema, elementos: []par{
+			{elementoValue, valorTipo(cf.Enclosing.clase)},
+		}})
 	} else if propia != nil && propia.outer != "" && propia.name != "" {
 		// @EnclosingClass la pide una clase miembro CON nombre (R$id, R$layout, R$style), no la
 		// anonima: asi esta en el fichero de d8 del fixture, medido en el parrafo 59
