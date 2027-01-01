@@ -194,6 +194,17 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=APKC Synthetic Fixture,O=APKC,C=US"
           node studio/preparar-fixtures-apk-share.mjs
+      - name: instalar Playwright para la prueba de copia en Chromium
+        run: npm install --no-save --no-package-lock playwright@1.62.1
+      - name: preservar APK firmada tras tres errores de fuente y validar reemplazo
+        env:
+          CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          APKC_VERIFICADOR_LOCAL: ${{ runner.temp }}/apkc-gate
+        run: |
+          export GOOGLE_JAR_34="$ANDROID_SDK_ROOT/platforms/android-34/android.jar"
+          export AAPT2="$ANDROID_SDK_ROOT/build-tools/34.0.0/aapt2"
+          export APKSIGNER="$ANDROID_SDK_ROOT/build-tools/34.0.0/apksigner"
+          APKC_BROWSER=chromium node studio/prueba-build-copia.cjs "$RUNNER_TEMP/sitio"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: apk-share-synthetic-fixtures
