@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -141,10 +140,13 @@ func TestJavaLogicaCortocircuitoRealDEX(t *testing.T) {
 	if err == nil {
 		t.Fatal("reached null must execute String.length and fail, not short-circuit")
 	}
-	if ex := excepcionDe(err); ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" {
+	ex := excepcionDe(err)
+	if ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" || ex.objeto == nil {
 		t.Fatalf("reached null must throw guest NullPointerException, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "java.lang.String.length()I") || !strings.Contains(err.Error(), "sobre un objeto nulo") {
+	// Compare the guest Throwable message, not the host invoke wrapper. Once
+	// typed, the interpreter propagates the guest exception without that wrapper.
+	if ex.objeto.mensajeExcepcion != "se llamó a java.lang.String.length sobre un objeto nulo" {
 		t.Fatalf("reached null must fail at String.length, got %v", err)
 	}
 	t.Log("reached RHS throws a typed guest NullPointerException")
