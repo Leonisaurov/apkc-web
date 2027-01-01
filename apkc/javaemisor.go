@@ -7520,7 +7520,6 @@ func (e *emisor) branca(v jif) error {
 // cabeza. En la cabeza la pila JVM está vacía, que es lo que el verificador exige a los dos caminos, y
 // los locales van clavados a su registro, así que el reparto no cambia entre vueltas.
 func (e *emisor) mientras(v jmientras) error {
-	e.marcaLinea(v.donde.linea)
 	cabeza := e.nuevaEtiqueta()
 	fin := e.nuevaEtiqueta()
 	e.cierra(cabeza)
@@ -7530,6 +7529,7 @@ func (e *emisor) mientras(v jmientras) error {
 		return fmt.Errorf("linea %d: cuerpo de while(false) inalcanzable", v.donde.linea)
 	}
 	if !constante {
+		e.marcaLinea(v.donde.linea)
 		op, consume, err := e.condicionBranca(v.cond)
 		if err != nil {
 			return err
@@ -7547,6 +7547,37 @@ func (e *emisor) mientras(v jmientras) error {
 	// A constant true loop needs no conditional edge. Avoid a dead
 	// backedge when all paths of its body already terminate.
 	if !constante || !terminaBrazoBucle(v.cuerpo) {
+		// The final catch may leave the loop abruptly while the normal
+		// try path jumps to the loop tail. There is no fallthrough in
+		// that case; target the head directly, not an extra goto.
+		ultimo := v.cuerpo
+		if b, ok := ultimo.(jbloque); ok && len(b.sentencias) > 0 {
+			ultimo = b.sentencias[len(b.sentencias)-1]
+		}
+		if tr, ok := ultimo.(jtry); constante && ok && len(tr.recursos) == 0 && (tr.finalmente == nil || bloqueVacio(tr.finalmente)) && len(tr.atrapas) > 0 && terminaBrazoBucle(tr.atrapas[len(tr.atrapas)-1].atrapa) {
+			var saltos []int
+			seguro := true
+			for i, p := range e.parches {
+				if pos, ok := e.etiquetas[p.etiqueta]; ok && pos == len(e.codigo) {
+					if p.op != opGOTO {
+						seguro = false
+					}
+					saltos = append(saltos, i)
+				}
+			}
+			for _, p := range e.parches4 {
+				if pos, ok := e.etiquetas[p.etiqueta]; ok && pos == len(e.codigo) {
+					seguro = false
+				}
+			}
+			if seguro && len(saltos) > 0 {
+				for _, i := range saltos {
+					e.parches[i].etiqueta = cabeza
+				}
+				e.cierra(fin)
+				return nil
+			}
+		}
 		if constante {
 			if e.preservaGoto == nil {
 				e.preservaGoto = map[int]bool{}
@@ -7878,9 +7909,8 @@ func (e *emisor) cambioCadena(v jswitch, d string) error {
 // cambio: `switch` del fuente a `tableswitch` o `lookupswitch`, con la forma medida en el §64: el
 // relleno va del opcode al siguiente múltiplo de cuatro **contado desde el principio del `Code`**, y
 // cada destino es un entero de 32 bits con signo desde el principio de la instrucción. La elección de
-// forma es de este emisor —`tableswitch` cuando el rango no pasa del doble de los casos—: el criterio
-// exacto de javac 21 se sondeó y no es una desigualdad sencilla (con dos casos y rango 4 elige
-// `lookupswitch`, con cuatro casos y rango 10 elige `tableswitch`), y las dos formas son correctas.
+// forma usa el coste de espacio más tres veces el coste temporal de javac:
+// tabla (4+rango)+3*3; búsqueda (3+2*n)+3*n. Se calcula en int64 para los extremos de int.
 func (e *emisor) cambio(v jswitch) error {
 	e.marcaLinea(v.donde.linea)
 	if v.selector != nil {
@@ -7952,7 +7982,8 @@ func (e *emisor) cambio(v jswitch) error {
 		defecto = e.nuevaEtiqueta()
 	}
 	inicio := len(e.codigo)
-	tabla := rango <= 2*int64(len(casos))
+	n := int64(len(casos))
+	tabla := 4+rango+3*3 <= 3+2*n+3*n
 	if tabla {
 		e.emite(0xaa)
 	} else {
