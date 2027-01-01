@@ -1344,7 +1344,7 @@ cuerpo:
 	}
 	// un constructor: `Nombre(`. El nombre lo consume `metodo`, que es quien distingue el `<init>`
 	// por `retorno == c.nombre`; avanzarlo tambien aqui se comia el parentesis (parrafo 91).
-	if a.actual().kind == 'i' && a.actual().valor == sinPaquete(c.nombre) && a.pegaParentesis() {
+	if a.actual().kind == 'i' && a.actual().valor == simpleDeClase(c) && a.pegaParentesis() {
 		return leerMetodo(c.nombre, nil)
 	}
 	decl, err := a.tipoConArgumentos()

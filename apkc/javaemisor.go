@@ -1366,6 +1366,10 @@ func (ctx *contextoJava) descDeMetodoEn(c *jclas, m jmetodo) (string, error) {
 	err := ctx.enAlcanceDe(c, func() error {
 		var e error
 		desc, e = ctx.descDeMetodo(m)
+		if e == nil && m.nombre == "<init>" && c.encierre != nil && !c.esEstatica && !c.anonima {
+			externo := internoDe(c.encierre.paquete, c.encierre.nombre)
+			desc = "(L" + externo + ";" + desc[1:]
+		}
 		return e
 	})
 	return desc, err
@@ -2183,7 +2187,11 @@ func (ctx *contextoJava) candidatosDe(interno, nombre string, argc int, conVarar
 			if m.nombre != nombre {
 				continue
 			}
-			if !(len(m.params) == argc || (conVarargs && aridadSirve(len(m.params), m.varargs, argc))) {
+			aridad := len(m.params)
+			if m.nombre == "<init>" && propia.encierre != nil && !propia.esEstatica && !propia.anonima {
+				aridad++ // hidden outer argument in the binary descriptor
+			}
+			if !(aridad == argc || (conVarargs && aridadSirve(aridad, m.varargs, argc))) {
 				continue
 			}
 			d, err := ctx.descDeMetodoEn(propia, *m)
@@ -5702,6 +5710,9 @@ func (e *emisor) nuevo(n jnuevo) (string, error) {
 	e.emite(opDup)
 	e.sube()
 	if externoDesc != "" {
+		if e.estatico {
+			return "", fmt.Errorf("linea %d: un constructor interno requiere una instancia exterior", n.donde.linea)
+		}
 		if e.interno == externo {
 			e.cargaDe(0, "L")
 		} else if err := e.cargaDelExteriorHasta(externo); err != nil {
@@ -9460,10 +9471,7 @@ func (ctx *contextoJava) emmitirClase(c *jclas) ([]byte, error) {
 		}
 		metodos = append(metodos, b...)
 		conte++
-	} else if esInner {
-		if constructorEscrito {
-			return nil, fmt.Errorf("linea %d: un constructor escrito en una anidada no estatica no esta medido; javac le añade el parametro del exterior", c.linea)
-		}
+	} else if esInner && !constructorEscrito {
 		b, err := e.initInner()
 		if err != nil {
 			return nil, err
@@ -10428,7 +10436,23 @@ func (e *emisor) firmaDeMetodoAttr(m jmetodo) ([]byte, error) {
 }
 
 func (e *emisor) metodoDeClassFile(m jmetodo) ([]byte, error) {
-	desc, err := e.ctx.descDeMetodo(m)
+	esCtorInner := m.nombre == "<init>" && e.esInnerNoEstatica()
+	if esCtorInner {
+		// A bounded first implementation: this(...) delegation requires passing
+		// the same hidden outer argument, not writing a second capture.
+		if l, delega := delegacionDeConstructor(m.cuerpo); delega && l.constructorPropio {
+			return nil, fmt.Errorf("linea %d: delegación this(...) de constructor interno no medida", m.linea)
+		}
+		if m.varargs || len(m.formales) != 0 {
+			return nil, fmt.Errorf("linea %d: constructor interno genérico o varargs no medido", m.linea)
+		}
+		for _, p := range m.params {
+			if p.generico != nil {
+				return nil, fmt.Errorf("linea %d: parámetro genérico de constructor interno no medido", m.linea)
+			}
+		}
+	}
+	desc, err := e.ctx.descDeMetodoEn(e.c, m)
 	if err != nil {
 		return nil, err
 	}
@@ -10493,6 +10517,16 @@ func (e *emisor) metodoDeClassFile(m jmetodo) ([]byte, error) {
 	e.esCtor = m.nombre == "<init>"
 	if !m.esEstatico {
 		e.reserva("", "L") // this en el hueco 0
+	}
+	if esCtorInner {
+		externo := "L" + e.encierreInterno() + ";"
+		e.reserva("", externo) // hidden enclosing instance, local 1
+		e.marcaLinea(m.linea)
+		e.cargaDe(0, "L")
+		e.cargaDe(1, externo)
+		idx := e.pool.campo(e.interno, nombreDelExterior(e.c), externo)
+		e.emite(opPutfield, byte(idx>>8), byte(idx))
+		e.baja(2)
 	}
 	for _, p := range m.params {
 		d, err := e.ctx.descriptorDe(p.tipo)
