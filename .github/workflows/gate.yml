@@ -102,7 +102,7 @@ jobs:
         run: |
           sh tools/materializar-emulador.sh . studio/apkc-emulador
           if [ "$GITHUB_REF" = 'refs/heads/clayton/uuid-copy-hotswap-browser-gate-20270101' ]; then
-            test "$(git -C studio rev-parse HEAD)" = 'f8fa854f035fd78c41aa0546fed7e1fa6740ae25'
+            test "$(git -C studio rev-parse HEAD)" = 'f6a28ba52625d8a5ce6b7f9bae78b8f4c1defaea'
             test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 'c5a44f123f7d9b26e5378a222c31709c5c4e7d07'
             icon='apkc/assets/android-default-app-icon-api34.png'
             echo 'a399738300083452e72249db2cc716702618196711037199b6b3b7f9d1de3fa9  '"$icon" | sha256sum -c -
