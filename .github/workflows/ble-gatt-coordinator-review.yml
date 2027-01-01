@@ -77,7 +77,14 @@ jobs:
               "$RUNNER_TEMP/apkc-native" build --compiler go --linker go --signer go --android-jar "$RUNNER_TEMP/official-sdk/android-34/android.jar" --sdk-version 34 --codename 14 --keystore "$RUNNER_TEMP/gatt-fixtures/test.keystore"
               "$RUNNER_TEMP/apkc-native" verify build/app.apk)
           done
-          shasum -a 256 "$RUNNER_TEMP/apkc.wasm" "$RUNNER_TEMP/radio-fixtures/"*/build/app.apk "$RUNNER_TEMP/gatt-fixtures/"*/build/app.apk | tee "$RUNNER_TEMP/bluetooth-evidence/digests.txt"
+          mkdir "$RUNNER_TEMP/lamp-fixtures"
+          cp -R studio/prueba-radio-lamp-fixtures/lamp studio/prueba-radio-lamp-fixtures/controller "$RUNNER_TEMP/lamp-fixtures/"
+          for role in lamp controller; do
+            (cd "$RUNNER_TEMP/lamp-fixtures/$role"
+              "$RUNNER_TEMP/apkc-native" build --compiler go --linker go --signer go --android-jar "$RUNNER_TEMP/official-sdk/android-34/android.jar" --sdk-version 34 --codename 14 --keystore "$RUNNER_TEMP/gatt-fixtures/test.keystore"
+              "$RUNNER_TEMP/apkc-native" verify build/app.apk)
+          done
+          shasum -a 256 "$RUNNER_TEMP/apkc.wasm" "$RUNNER_TEMP/radio-fixtures/"*/build/app.apk "$RUNNER_TEMP/gatt-fixtures/"*/build/app.apk "$RUNNER_TEMP/lamp-fixtures/"*/build/app.apk | tee "$RUNNER_TEMP/bluetooth-evidence/digests.txt"
           (cd apkc && APKC_GATT_SERVER_APK="$RUNNER_TEMP/gatt-fixtures/server/build/app.apk" go test -run '^TestGattActualServerDiagnostic$' -count=1 -v .)
           provenance="$RUNNER_TEMP/api34-qualified/android-34-generated/candidate/PROCEDENCIA.json"
           test -f "$provenance"
@@ -104,7 +111,7 @@ jobs:
           node prueba.js
           node --test prueba-radio-bluetooth-virtual.mjs
           node prueba-radio-bluetooth-navegador.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/broker.log"
-          APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/radio-fixtures" APKC_GATT_FIXTURES="$RUNNER_TEMP/gatt-fixtures" APKC_LAB_SCREENSHOT="$RUNNER_TEMP/bluetooth-evidence/lab.png" node prueba-radio-bluetooth-lab.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/ui.log"
+          APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/radio-fixtures" APKC_GATT_FIXTURES="$RUNNER_TEMP/gatt-fixtures" APKC_LAMP_FIXTURES="$RUNNER_TEMP/lamp-fixtures" APKC_LAB_SCREENSHOT="$RUNNER_TEMP/bluetooth-evidence/lab.png" node prueba-radio-bluetooth-lab.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/ui.log"
           APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/radio-fixtures" node prueba-radio-bluetooth-guest.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/guest.log"
           APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/gatt-fixtures" node prueba-radio-gatt-guest.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/gatt-guest.log"
       - name: Full native compiler and runtime regression
