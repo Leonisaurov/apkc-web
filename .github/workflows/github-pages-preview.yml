@@ -34,22 +34,22 @@ jobs:
           echo "web=$(git rev-parse HEAD)"
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
-          git merge-base --is-ancestor 8667e6610083b38245b0cc5affa5f4a0b590fa89 HEAD
-          git diff --exit-code 8667e6610083b38245b0cc5affa5f4a0b590fa89 HEAD -- . ':!.github/workflows/github-pages-preview.yml'
-          git merge-base --is-ancestor 4ff252e4e171a964a402e6fed0531fd16e6a5ca1 HEAD
-          test "$(git -C studio rev-parse HEAD)" = 1a08d762931dc0ad3e649417ad3e05c31a26deac
+          git merge-base --is-ancestor 36a930f4244edc1bd211a39447fe0ced63f90eb9 HEAD
+          git diff --exit-code 36a930f4244edc1bd211a39447fe0ced63f90eb9 HEAD -- . ':!.github/workflows/github-pages-preview.yml'
+          git merge-base --is-ancestor 0487aaf228551d0817dd0e17d5cf0345c2286312 HEAD
+          test "$(git -C studio rev-parse HEAD)" = b7cbed7ce34cc2f36962ec24dcd7f9af8d489ff0
           test "$(git -C studio/apkc-emulador rev-parse HEAD)" = c5d87b1dc33b4c0f0bf0a32f3b4db1cec2caf68b
       - name: Require exact three-engine Bluetooth review
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53166341760 > "$RUNNER_TEMP/bluetooth-review.json"
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53166341760/jobs > "$RUNNER_TEMP/bluetooth-review-jobs.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53175589434 > "$RUNNER_TEMP/bluetooth-review.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53175589434/jobs > "$RUNNER_TEMP/bluetooth-review-jobs.json"
           python3 - "$RUNNER_TEMP/bluetooth-review.json" "$RUNNER_TEMP/bluetooth-review-jobs.json" <<'PY'
           import json,sys
           r=json.load(open(sys.argv[1]))
-          assert r["head_sha"]=="4ff252e4e171a964a402e6fed0531fd16e6a5ca1"
+          assert r["head_sha"]=="0487aaf228551d0817dd0e17d5cf0345c2286312"
           assert r["status"]=="completed" and r["conclusion"]=="success"
           jobs=json.load(open(sys.argv[2]))["jobs"]
           for motor in ("chromium","firefox","webkit"):
@@ -63,12 +63,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53168193015 > "$RUNNER_TEMP/ble-preflight.json"
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53168193015/jobs > "$RUNNER_TEMP/ble-preflight-jobs.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53177390038 > "$RUNNER_TEMP/ble-preflight.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53177390038/jobs > "$RUNNER_TEMP/ble-preflight-jobs.json"
           python3 - "$RUNNER_TEMP/ble-preflight.json" "$RUNNER_TEMP/ble-preflight-jobs.json" <<'PYCODE'
           import json,sys
           r=json.load(open(sys.argv[1]))
-          assert r["head_sha"]=="8667e6610083b38245b0cc5affa5f4a0b590fa89"
+          assert r["head_sha"]=="36a930f4244edc1bd211a39447fe0ced63f90eb9"
           assert r["status"]=="completed" and r["conclusion"]=="success"
           jobs=json.load(open(sys.argv[2]))["jobs"]
           j=next(x for x in jobs if x["name"]=="qualified-pages-candidate")
@@ -82,18 +82,18 @@ jobs:
       - name: Download exact preflight digest manifest
         uses: actions/download-artifact@v4
         with:
-          name: cooperative-rfcomm-pages-preflight-digests
+          name: event-rfcomm-pages-preflight-digests
           path: ${{ runner.temp }}/ble-preflight-digests
           repository: Leonisaurov/apkc-web
-          run-id: 53168193015
+          run-id: 53177390038
           github-token: ${{ github.token }}
       - name: Download exact qualified Chromium evidence
         uses: actions/download-artifact@v4
         with:
-          name: cooperative-rfcomm-review-chromium
+          name: event-rfcomm-review-chromium
           path: ${{ runner.temp }}/gatt-review
           repository: Leonisaurov/apkc-web
-          run-id: 53166341760
+          run-id: 53175589434
           github-token: ${{ github.token }}
       - name: Set up pinned Go toolchain
         uses: actions/setup-go@v5
@@ -344,7 +344,7 @@ jobs:
           done
           (cd "$RUNNER_TEMP/site" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/pages-after.sha256"
           cmp "$RUNNER_TEMP/pages-before.sha256" "$RUNNER_TEMP/pages-after.sha256"
-          echo "d1c871a9b0160de2f3050885b7d58a17559a8a0404a5d3e63cc6ddfdfd716d38  $RUNNER_TEMP/ble-preflight-digests/pages-after.sha256" | sha256sum -c -
+          echo "017b8b0d28b5b8754c11ae52cd215a16b4c793dc3505ed34b4dda0cc2a893e9b  $RUNNER_TEMP/ble-preflight-digests/pages-after.sha256" | sha256sum -c -
           cmp "$RUNNER_TEMP/ble-preflight-digests/pages-after.sha256" "$RUNNER_TEMP/pages-after.sha256"
           cmp "$RUNNER_TEMP/ble-preflight-digests/site/wasm-manifest.json" "$RUNNER_TEMP/site/wasm-manifest.json"
           echo "Staged Pages bytes unchanged and identical to qualified RFCOMM preflight."
@@ -352,7 +352,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pages-cooperative-rfcomm-bluetooth-lab
+          name: pages-event-rfcomm-bluetooth-lab
           path: ${{ runner.temp }}/bluetooth-*.png
           if-no-files-found: ignore
       - name: Upload Pages artifact
