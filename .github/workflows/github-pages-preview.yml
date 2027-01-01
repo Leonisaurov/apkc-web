@@ -35,7 +35,7 @@ jobs:
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
           git merge-base --is-ancestor b9151057149138b9c6b18daee22fef84c79575f3 HEAD
-          test "$(git -C studio rev-parse HEAD)" = dac151e8c61fc86b890217671a41e18f604a32b6
+          test "$(git -C studio rev-parse HEAD)" = 4c73e9b1cb8383bf4000e4ba292768ed1bc061ce
           test "$(git -C studio/apkc-emulador rev-parse HEAD)" = c5a44f123f7d9b26e5378a222c31709c5c4e7d07
       - name: Set up pinned Go toolchain
         uses: actions/setup-go@v5
@@ -177,6 +177,28 @@ jobs:
           name: pages-exact-method-firefox
           path: ${{ runner.temp }}/exact-method-firefox
           if-no-files-found: ignore
+      - name: Download qualified synthetic inventory fixtures
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: inventory-lifecycle-fixtures
+          path: ${{ runner.temp }}/inventory-lifecycle-fixtures
+          repository: Leonisaurov/apkc-web
+          run-id: 53056248085
+          github-token: ${{ github.token }}
+      - name: Verify synthetic inventory fixture hashes
+        run: |
+          set -euo pipefail
+          echo "e1f8b5a6a967b409e10d450b05bc39104e6157e1648fb6b0c89460ae1c4b1746  $RUNNER_TEMP/inventory-lifecycle-fixtures/self.apk" | sha256sum -c -
+          echo "9ef5d4bb93150dbc77e8a2e506b31f659e47cb3486fa62222025be51984a2835  $RUNNER_TEMP/inventory-lifecycle-fixtures/twin.apk" | sha256sum -c -
+      - name: Verify full Firefox regression, toolbar and insertion marker
+        env:
+          FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
+          SITIO_DIR: ${{ runner.temp }}/site
+          ANDROID_JAR: ${{ runner.temp }}/api34-qualified/android-34-generated/candidate/android-stub-34.jar
+          APK_FIXTURE_INSTALLED_SELF: ${{ runner.temp }}/inventory-lifecycle-fixtures/self.apk
+          APK_FIXTURE_DUPLICATE_LABEL: ${{ runner.temp }}/inventory-lifecycle-fixtures/twin.apk
+          PREFIX: ${{ runner.temp }}/pages-firefox
+        run: node studio/prueba-firefox.js
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
