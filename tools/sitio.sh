@@ -270,10 +270,10 @@ for cuerpo in re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re
     hashes.append("'sha256-" + base64.b64encode(
         hashlib.sha256(cuerpo.encode("utf-8")).digest()).decode("ascii") + "'")
 csp = ("default-src 'self'; script-src 'self' 'wasm-unsafe-eval' " + " ".join(hashes) +
-       # `index.html` crea también la política `apkc-sw` para registrar el service worker desde el
-       # <head> (commit 47fc826 del submódulo): sin nombrarla aquí, Chromium bloquea el register y
-       # la página nunca consigue crossOriginIsolated en un host sin cabeceras (prueba-sitio.js).
-       "; require-trusted-types-for 'script'; trusted-types apkc-studio apkc-sw; " +
+       # `index.html` crea también `apkc-sw` para registrar el service worker y el hospedador
+       # Android crea `apkc-worker` con una URL fijada a hospedador.js. Cada nombre se autoriza
+       # explícitamente: sin ellos, Trusted Types bloquea esas políticas en el navegador.
+       "; require-trusted-types-for 'script'; trusted-types apkc-studio apkc-worker apkc-sw; " +
        "worker-src 'self'; connect-src 'self'; img-src 'self' data:; " +
        "style-src 'self'; font-src 'self' data:; object-src 'none'; " +
        "form-action 'none'; base-uri 'none'; frame-ancestors 'none'")
@@ -307,6 +307,10 @@ grep -q 'trusted-types apkc-studio' "$DESTINO/index.html" ||
   { printf 'la CSP del <meta> no nombra la política trusted-types apkc-studio\n' >&2; exit 1; }
 grep -q 'trusted-types apkc-studio' "$DESTINO/sw.js" ||
   { printf 'la CSP del service worker no nombra la política trusted-types apkc-studio\n' >&2; exit 1; }
+grep -q 'trusted-types apkc-studio apkc-worker apkc-sw' "$DESTINO/index.html" ||
+  { printf 'la CSP del documento no autoriza las políticas de Studio, Android y Service Worker\n' >&2; exit 1; }
+grep -q 'trusted-types apkc-studio apkc-worker apkc-sw' "$DESTINO/sw.js" ||
+  { printf 'la CSP de respuestas del Service Worker no conserva la lista completa de políticas\n' >&2; exit 1; }
 if grep -R -q -e '__APKC_VERSION__' -e '__APKC_CSP__' "$DESTINO" 2>/dev/null; then
   printf 'quedó un marcador de versión o de CSP sin sustituir\n' >&2
   exit 1
