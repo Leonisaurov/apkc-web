@@ -175,3 +175,66 @@ func TestWISPTransporteDeadlineDinamicoDuranteDrenaje(t *testing.T) {
 		})
 	}
 }
+
+func TestWISPTransporteClosePropioLiberaEventosPendientes(t *testing.T) {
+	tr := &transporteWebSocket{cerrada: make(chan struct{}), aviso: make(chan struct{}, 1)}
+	tr.encolar(make([]byte, 1<<20))
+	tr.entregarFallo(&errorFlujoWISP{flujo: 1, err: ErrColaDesbordada})
+	if err := tr.Cerrar(); err != nil {
+		t.Fatal(err)
+	}
+	if tr.bytesCola != 0 || len(tr.cola) != 0 {
+		t.Fatalf("Close propio retuvo %d B / %d eventos", tr.bytesCola, len(tr.cola))
+	}
+	if b, e := tr.Recibir(); b != nil || !errors.Is(e, net.ErrClosed) {
+		t.Fatalf("tras Close: %d B, %v", len(b), e)
+	}
+}
+
+// El mismo evento WebSocket puede traer control legítimo de otro flujo antes
+// de DATA demasiado grande. El descarte de DATA no debe perder ese control.
+func TestWISPTransporteGrandePreservaControlAnterior(t *testing.T) {
+	global := js.Global()
+	original := global.Get("WebSocket")
+	ws := global.Get("Object").New()
+	cerrar := js.FuncOf(func(js.Value, []js.Value) any { return nil })
+	defer cerrar.Release()
+	ws.Set("close", cerrar)
+	fabrica := js.FuncOf(func(js.Value, []js.Value) any {
+		go func() { time.Sleep(time.Millisecond); ws.Get("onopen").Invoke() }()
+		return ws
+	})
+	global.Set("WebSocket", fabrica)
+	defer func() { global.Set("WebSocket", original); fabrica.Release() }()
+	cfg := NuevaConfigWISP()
+	cfg.Habilitado = true
+	cfg.Relay = RelaysWISP()[0]
+	tp, err := AbrirWebSocketWISP(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tp.Cerrar()
+	prefijo := append(paqueteContinue(7, 4), paqueteData(9, nil)...)
+	arr := global.Get("Uint8Array").New(topeMensajeWISP + 1)
+	js.CopyBytesToJS(arr, prefijo)
+	evento := global.Get("Object").New()
+	evento.Set("data", arr.Get("buffer"))
+	ws.Get("onmessage").Invoke(evento)
+	b, e := tp.Recibir()
+	if e != nil || string(b) != string(paqueteContinue(7, 4)) {
+		t.Fatalf("el CONTINUE anterior se perdió: %x, %v", b, e)
+	}
+	b, e = tp.Recibir()
+	var fallo *errorFlujoWISP
+	if b != nil || !errors.As(e, &fallo) || fallo.flujo != 9 || !errors.Is(e, ErrColaDesbordada) {
+		t.Fatalf("DATA grande no aislado: %d B, %v", len(b), e)
+	}
+	// Un cierre remoto sí debe preservar eventos pendientes para su consumo.
+	tr := tp.(*transporteWebSocket)
+	tr.encolar(paqueteData(7, []byte("final")))
+	tr.cerrarCon(net.ErrClosed)
+	b, e = tp.Recibir()
+	if e != nil || string(b) != string(paqueteData(7, []byte("final"))) {
+		t.Fatalf("cierre remoto perdió DATA: %x %v", b, e)
+	}
+}

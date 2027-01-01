@@ -1344,3 +1344,5 @@ sigue bloqueada por `APK_FDROID`, `APKC_STUB_JAR` y el `preview-post.json` que e
 **§516 revisión (cliente):** cierres remotos seguidos de Close local, plazos ya vencidos, espera de envío multiplexada y TCP con configuración desactivada se reprodujeron rojos; [§516 correcciones y límites](evidencia/316-wisp-cierre-plazos-2026-12-31.md). Recalificación del SHA candidato pendiente.
 
 **WISP — disponibilidad (incremento aislado)**: cuatro regresiones reproducidas en la base; cotas previas al Upgrade y al HTTP/TLS, cierre ante errores de control y respaldo IPv4/IPv6 con cancelación de diales. [Resultados locales y límites](evidencia/317-wisp-disponibilidad-2027-01-01.md).
+
+**WISP — disponibilidad del cliente (incremento aislado)**: seis regresiones reproducidas, crédito concurrente, CLOSE de sesión, límites de metadatos, liberación de cola y control anterior al DATA sobredimensionado. [Pruebas y límites](evidencia/318-wisp-disponibilidad-cliente-2027-01-01.md).

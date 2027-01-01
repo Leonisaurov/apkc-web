@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"net"
 	"net/url"
 	"os"
@@ -106,5 +107,27 @@ func TestWISPNavegadorRelayReal(t *testing.T) {
 		}
 		t.Logf("Maven fixture auténtica: %d bytes SHA-256 %s", len(artefacto.Bytes), artefacto.SHA256)
 	}
+	t.Run("rechazo-sesion", func(t *testing.T) {
+		rechazo := cfg
+		rechazo.Relay = os.Getenv("APKC_WISP_BROWSER_RECHAZO")
+		u, e := url.Parse(rechazo.Relay)
+		if e != nil || u.Scheme != "ws" || u.Hostname() != "127.0.0.1" || u.Path != "/wisp-general/" {
+			t.Fatal("fixture de rechazo no local")
+		}
+		rc, e := ConectarWISP(rechazo)
+		if e != nil {
+			t.Fatalf("no se recibió el WebSocket de rechazo: %v", e)
+		}
+		defer rc.Cerrar()
+		conn, e := rc.AbrirTCPAutorizado(rechazo, "example.com", 443)
+		if conn != nil {
+			_ = conn.Close()
+		}
+		var cierre *errorCierreWISP
+		if !errors.As(e, &cierre) || cierre.flujo != 0 || cierre.motivo != 0x49 {
+			t.Fatalf("CLOSE/49 de sesión perdido: %v", e)
+		}
+		t.Log("CLOSE/49 del stream 0 conservado tras rechazo real")
+	})
 	t.Log("WebSocket real, TLS verificado, HTTP de longitud y chunked, truncamiento, nombre y CA incorrectos rechazados")
 }

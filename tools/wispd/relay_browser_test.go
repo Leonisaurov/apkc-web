@@ -133,11 +133,30 @@ async function fin(code,error=""){await fetch("/resultado",{method:"POST",body:J
 (async()=>{const go=new Go();go.env=%s;go.argv=["test.wasm","-test.run=^TestWISPNavegadorRelayReal$","-test.v","-test.count=1"];go.exit=code=>{void fin(code)};const {instance}=await WebAssembly.instantiateStreaming(fetch("/test.wasm"),go.importObject);await go.run(instance)})().catch(e=>fin(99,String(e)));
 </script>`, env)
 	})
-	site := httptest.NewServer(mux)
+	// Configurar por completo la fixture antes de publicar el listener:
+	// el servidor HTTP no debe leer los mapas ni env durante su escritura.
+	site := httptest.NewUnstartedServer(mux)
 	defer site.Close()
-	allow.permitidosGeneral[site.URL] = struct{}{}
-	allow.permitidos[site.URL] = struct{}{}
-	env, _ = json.Marshal(map[string]string{"APKC_WISP_BROWSER_FIXTURE": "ws" + site.URL[len("http"):] + "/wisp-general/", "APKC_WISP_BROWSER_CA": base64.StdEncoding.EncodeToString(upstream.Certificate().Raw), "APKC_WISP_BROWSER_MAVEN": fmt.Sprint(len(maven) > 0)})
+	siteURL := "http://" + site.Listener.Addr().String()
+	allow.permitidosGeneral[siteURL] = struct{}{}
+	allow.permitidos[siteURL] = struct{}{}
+	// Fixture separada: las plazas normales están reservadas de forma
+	// determinista. El Upgrade, el CLOSE/49 y el cierre WS son reales.
+	rechazo := nuevoServidor(allow, 64, 8)
+	rechazo.generalHabilitado = true
+	for i := 0; i < maxConexiones; i++ {
+		rechazo.conexiones <- struct{}{}
+	}
+	siteRechazo := httptest.NewUnstartedServer(rechazo)
+	defer siteRechazo.Close()
+	env, _ = json.Marshal(map[string]string{
+		"APKC_WISP_BROWSER_FIXTURE": "ws://" + site.Listener.Addr().String() + "/wisp-general/",
+		"APKC_WISP_BROWSER_RECHAZO": "ws://" + siteRechazo.Listener.Addr().String() + "/wisp-general/",
+		"APKC_WISP_BROWSER_CA":      base64.StdEncoding.EncodeToString(upstream.Certificate().Raw),
+		"APKC_WISP_BROWSER_MAVEN":   fmt.Sprint(len(maven) > 0),
+	})
+	site.Start()
+	siteRechazo.Start()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, chrome, "--headless", "--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--no-proxy-server", "--no-first-run", "--user-data-dir="+t.TempDir(), site.URL)
@@ -178,6 +197,9 @@ async function fin(code,error=""){await fetch("/resultado",{method:"POST",body:J
 		}(), []byte("\n")))
 		if got.Code != 0 || got.Error != "" {
 			t.Fatalf("WASM code=%d err=%s", got.Code, got.Error)
+		}
+		if m := rechazo.resumen(); m.CupoSesionesDenegado != 1 || m.SesionesAdmitidas != 0 || m.FlujosAdmitidos != 0 {
+			t.Fatalf("fixture de rechazo no ejercitada: %+v", m)
 		}
 	case err := <-wait:
 		t.Fatalf("Navegador terminó antes del resultado: %v %s", err, stderr.String())

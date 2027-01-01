@@ -60,6 +60,11 @@ const (
 // cabeceraWISP son el tipo y el streamID que preceden a cualquier carga.
 const cabeceraWISP = 5
 
+// Una trama puede contener muchos CONTINUE/CLOSE cortos. La cota de bytes
+// sola no acota sus metadatos: un mensaje de unos pocos MiB podría producir
+// millones de estructuras y bloquear el lector multiplexado.
+const topePaquetesMensajeWISP = 4096
+
 // tamMaxDatosWISP parte un Write grande en varios paquetes DATA. El límite es
 // conservador: el crédito se cuenta en paquetes y un mensaje demasiado grande
 // puede incomodar a relays con buffers pequeños.
@@ -188,8 +193,14 @@ func paqueteClose(flujo uint32, motivo byte) []byte {
 // se lleva el resto del mensaje, así que si va acompañada tiene que ser la última.
 // Un mensaje truncado o con un tipo desconocido es un error de protocolo.
 func decodificarPaquetes(mensaje []byte) ([]paqueteWISP, error) {
+	if len(mensaje) == 0 {
+		return nil, errors.New("wisp: mensaje WebSocket vacío")
+	}
 	paquetes := []paqueteWISP{}
 	for len(mensaje) > 0 {
+		if len(paquetes) >= topePaquetesMensajeWISP {
+			return nil, fmt.Errorf("%w: más de %d paquetes coalescidos", ErrColaDesbordada, topePaquetesMensajeWISP)
+		}
 		if len(mensaje) < cabeceraWISP {
 			return nil, fmt.Errorf("wisp: mensaje truncado: %d bytes sin cabecera", len(mensaje))
 		}
@@ -236,31 +247,39 @@ func comprobarMensajeWISP(largo int) error {
 	return nil
 }
 
-// flujoDeTramaGrandeWISP busca el streamID del DATA de una trama que se descarta
-// sin convertirla. Solo mira la cabecera y los CONTINUE/CLOSE que la precedan; si
-// el primer paquete no permite seguir, devuelve su flujo y el llamador decide.
-func flujoDeTramaGrandeWISP(prefix []byte) (uint32, bool) {
+// prefijoTramaGrandeWISP identifica el DATA y el control completo que lo
+// precede, sin convertir su carga. Si no se demuestra una cabecera DATA no
+// nula tras control válido, se debe cerrar la sesión en vez de adivinar el ID.
+func prefijoTramaGrandeWISP(prefix []byte) (flujo uint32, control int, ok bool) {
 	for len(prefix) >= cabeceraWISP {
 		tipo := prefix[0]
-		flujo := binary.LittleEndian.Uint32(prefix[1:cabeceraWISP])
+		id := binary.LittleEndian.Uint32(prefix[1:cabeceraWISP])
+		var n int
 		switch tipo {
 		case tipoWISPData:
-			return flujo, true
+			if id == 0 {
+				return 0, 0, false
+			}
+			return id, control, true
 		case tipoWISPContinue:
-			if len(prefix) < cabeceraWISP+4 {
-				return flujo, true
-			}
-			prefix = prefix[cabeceraWISP+4:]
+			n = cabeceraWISP + 4
 		case tipoWISPClose:
-			if len(prefix) < cabeceraWISP+1 {
-				return flujo, true
-			}
-			prefix = prefix[cabeceraWISP+1:]
+			n = cabeceraWISP + 1
 		default:
-			return flujo, true
+			return 0, 0, false
 		}
+		if len(prefix) < n {
+			return 0, 0, false
+		}
+		control += n
+		prefix = prefix[n:]
 	}
-	return 0, false
+	return 0, 0, false
+}
+
+func flujoDeTramaGrandeWISP(prefix []byte) (uint32, bool) {
+	flujo, _, ok := prefijoTramaGrandeWISP(prefix)
+	return flujo, ok
 }
 
 // errorCierreWISP describe un cierre ordenado por el relay.
@@ -401,6 +420,13 @@ func (c *ClienteWISP) despachar(p paqueteWISP) bool {
 			}
 		}
 	case tipoWISPClose:
+		// El stream 0 es la sesión: el relay puede rechazarla antes
+		// de enviar CONTINUE inicial. Conservar el motivo en vez de
+		// esperar el timeout o perderlo al recibir el cierre WebSocket.
+		if p.flujo == 0 {
+			c.fallar(&errorCierreWISP{flujo: 0, motivo: p.carga[0]})
+			return false
+		}
 		if f := c.flujo(p.flujo); f != nil {
 			var err error
 			if motivo := p.carga[0]; motivo == motivoCierreVoluntario {
@@ -938,7 +964,7 @@ func nuevoFlujoWISP(c *ClienteWISP, id uint32, host string, puerto uint16, credi
 		puerto:       puerto,
 		cola:         nuevaColaBytes(c.topeFlujo, c.topeGlobal),
 		credito:      creditoInicial,
-		avisoCredito: make(chan struct{}, 1),
+		avisoCredito: make(chan struct{}),
 		plazos:       nuevoPlazosWISP(),
 		cerrada:      make(chan struct{}),
 	}
@@ -1023,8 +1049,11 @@ func (f *flujoWISP) tomarCredito() (uint64, error) {
 			f.mu.Unlock()
 			return generacion, nil
 		}
+		// Capturar la generación del aviso bajo el mismo mutex que el
+		// crédito: cerrar el canal despierta a todos, sin perder señales.
+		aviso := f.avisoCredito
 		f.mu.Unlock()
-		if err := f.esperarBloqueo(false, f.avisoCredito, f.cerrada); err != nil {
+		if err := f.esperarBloqueo(false, aviso, f.cerrada); err != nil {
 			return 0, err
 		}
 	}
@@ -1036,12 +1065,17 @@ func (f *flujoWISP) devolverCredito(generacion uint64) {
 	f.mu.Lock()
 	if !f.cerradoFlag && f.generacionCredito == generacion && f.credito < creditoMaximoWISP {
 		f.credito++
+		f.despertarCredito()
 	}
 	f.mu.Unlock()
-	select {
-	case f.avisoCredito <- struct{}{}:
-	default:
-	}
+}
+
+// despertarCredito se llama con mu tomado. La renovación absoluta o una
+// devolución puede habilitar varias escrituras; un canal de un solo hueco
+// dejaba a las demás dormidas pese a que aún quedaba crédito.
+func (f *flujoWISP) despertarCredito() {
+	close(f.avisoCredito)
+	f.avisoCredito = make(chan struct{})
 }
 
 // esperarBloqueo suelta la gorutina hasta que haya algo que revisar: un aviso de
@@ -1094,12 +1128,9 @@ func (f *flujoWISP) fijarCredito(restantes int64) {
 	if !f.cerradoFlag {
 		f.generacionCredito++
 		f.credito = restantes
+		f.despertarCredito()
 	}
 	f.mu.Unlock()
-	select {
-	case f.avisoCredito <- struct{}{}:
-	default:
-	}
 }
 
 // entregar encola los bytes de un DATA. Si la cola ya no admite el bloque,
@@ -1121,10 +1152,6 @@ func (f *flujoWISP) cerrarCon(err error) bool {
 
 	f.cola.cerrar(err)
 	f.cliente.olvidar(f.id)
-	select {
-	case f.avisoCredito <- struct{}{}:
-	default:
-	}
 	return true
 }
 

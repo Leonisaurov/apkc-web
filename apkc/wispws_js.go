@@ -115,7 +115,12 @@ func AbrirWebSocketWISP(cfg ConfigWISP) (TransporteWISP, error) {
 		if largo > topeMensajeWISP {
 			err := fmt.Errorf("%w: trama de %.0f bytes", ErrColaDesbordada, largo)
 			cabecera := t.cabeceraDe(datos)
-			if flujo, ok := flujoDeTramaGrandeWISP(cabecera); ok {
+			if flujo, control, ok := prefijoTramaGrandeWISP(cabecera); ok {
+				// El prefijo pudo renovar crédito o cerrar otros flujos.
+				// Entregarlo antes del fallo del DATA, en orden de llegada.
+				if control > 0 {
+					t.encolar(cabecera[:control:control])
+				}
 				t.entregarFallo(&errorFlujoWISP{flujo: flujo, err: err})
 			} else {
 				t.cerrarCon(err)
@@ -149,7 +154,18 @@ func AbrirWebSocketWISP(cfg ConfigWISP) (TransporteWISP, error) {
 		}
 		return t, nil
 	case <-t.cerrada:
-		return nil, t.error()
+		// Un WebSocket puede abrir, recibir CLOSE/49 y cerrarse antes de
+		// que esta gorutina vuelva a ejecutarse. Si open ya ocurrió, los
+		// eventos encolados pertenecen al lector WISP, no se pierden aquí.
+		select {
+		case err := <-abierto:
+			if err == nil {
+				return t, nil
+			}
+			return nil, err
+		default:
+			return nil, t.error()
+		}
 	case <-time.After(plazoAperturaWISP):
 		err := errors.New("wisp: el WebSocket no abrió a tiempo")
 		t.cerrarCon(err)
@@ -312,6 +328,14 @@ func (t *transporteWebSocket) Recibir() ([]byte, error) {
 
 func (t *transporteWebSocket) Cerrar() error {
 	t.cerrarCon(net.ErrClosed)
+	// Close propio abandona la recepción. También cuando el cierre remoto
+	// ocurrió antes, el lector puede haber terminado por un error de protocolo
+	// y estos eventos ya no tienen consumidor. El cierre remoto por sí solo
+	// conserva los eventos para que se drenen en orden.
+	t.colaMu.Lock()
+	t.cola = nil
+	t.bytesCola = 0
+	t.colaMu.Unlock()
 	return nil
 }
 
