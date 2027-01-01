@@ -3909,6 +3909,9 @@ func (e *emisor) exp(x jexpr) (string, error) {
 		if v.op == "+" && e.esConcatenacion(v) {
 			return e.concatenar(v)
 		}
+		if v.op == "&&" || v.op == "||" {
+			return e.logicaComoValor(v)
+		}
 		if v.op == "==" || v.op == "!=" || v.op == "<" || v.op == ">" || v.op == "<=" || v.op == ">=" {
 			// Una comparación usada como **valor** (no como condición de `if`) no es aritmética:
 			// javac escribe los operandos, el salto invertido al `iconst_0`, `iconst_1`, `goto` y
@@ -4038,6 +4041,9 @@ func (e *emisor) exp(x jexpr) (string, error) {
 		e.baja(1)
 		return "I", nil
 	case jnegacion:
+		if esLogica(v) {
+			return e.logicaComoValor(v)
+		}
 		return "", fmt.Errorf("linea %d: la negacion no esta medida en este emisor", v.donde.linea)
 	case jnegativo:
 		// la `-` de la aritmetica: el operando va primero y debajo suyo la negacion de su ancho,
@@ -6575,6 +6581,9 @@ func tipoDeFirma(s string, i int, vars map[string]string) (string, int, bool) {
 // argumentos de un `new` son literales o variables, y ambos se saben aqui; tambien el `new` de una
 // clase propia (`f(new S())`) y el literal `null`, que llega como `tipoNulo`.
 func (e *emisor) tipoEstimado(x jexpr) (string, error) {
+	if esLogica(x) {
+		return "Z", nil
+	}
 	switch v := x.(type) {
 	case jlit:
 		switch v.tipoJ {
@@ -6762,6 +6771,9 @@ func (e *emisor) tipoEstimado(x jexpr) (string, error) {
 // para saber si una cuenta es larga antes de emitir el lado izquierdo, que es donde javac mete el
 // `i2l` (parrafo 74). Lo que no se puede prever sin emitir sale con ok falso y el llamador lo dice.
 func (e *emisor) tipoPrevisto(x jexpr) (string, bool) {
+	if esLogica(x) {
+		return "Z", true
+	}
 	switch v := x.(type) {
 	case jlit:
 		switch v.tipoJ {
@@ -7444,6 +7456,86 @@ func (e *emisor) condicionBranca(cond jexpr) (byte, int, error) {
 	return pares.dos, 2, nil
 }
 
+// esLogica reports a compound short-circuit expression, possibly negated.
+func esLogica(x jexpr) bool {
+	switch v := x.(type) {
+	case joperador:
+		return v.op == "&&" || v.op == "||"
+	case jnegacion:
+		return esLogica(v.dentro)
+	}
+	return false
+}
+
+// saltaCondicion emits one branch when the requested truth value holds.
+// Intermediate labels implement Java's left-to-right short circuit without
+// materializing intermediate booleans or evaluating the right operand early.
+func (e *emisor) saltaCondicion(x jexpr, destino int, verdad bool) error {
+	if v, ok := x.(jnegacion); ok {
+		return e.saltaCondicion(v.dentro, destino, !verdad)
+	}
+	if v, ok := x.(joperador); ok && (v.op == "&&" || v.op == "||") {
+		// For AND-false or OR-true either operand is sufficient; otherwise
+		// the first operand may skip the remaining evaluation altogether.
+		if (v.op == "||") == verdad {
+			if err := e.saltaCondicion(v.izq, destino, verdad); err != nil {
+				return err
+			}
+			return e.saltaCondicion(v.der, destino, verdad)
+		}
+		puente := e.nuevaEtiqueta()
+		if err := e.saltaCondicion(v.izq, puente, !verdad); err != nil {
+			return err
+		}
+		if err := e.saltaCondicion(v.der, destino, verdad); err != nil {
+			return err
+		}
+		e.cierra(puente)
+		return nil
+	}
+	// Boolean literals inside a compound retain type checks on both operands.
+	// No constant-folding claim: their conditional edge simply selects the path.
+	if v, ok := x.(jlit); ok && v.tipoJ == 'b' {
+		if _, err := e.exp(v); err != nil {
+			return err
+		}
+		op := byte(opIFEQ)
+		if verdad {
+			op = opIFNE
+		}
+		e.saltoEmite(op, destino, 1)
+		return nil
+	}
+	op, consume, err := e.condicionBranca(x)
+	if err != nil {
+		return err
+	}
+	if verdad {
+		inverso, ok := opuestoDeSalto[op]
+		if !ok {
+			return fmt.Errorf("linea %d: salto lógico sin opuesto", lineaDeExpr(x))
+		}
+		op = inverso
+	}
+	e.saltoEmite(op, destino, consume)
+	return nil
+}
+
+func (e *emisor) logicaComoValor(x jexpr) (string, error) {
+	falso, fin := e.nuevaEtiqueta(), e.nuevaEtiqueta()
+	if err := e.saltaCondicion(x, falso, false); err != nil {
+		return "", err
+	}
+	base := e.prof
+	e.cargaEntero(1)
+	e.saltoEmite(opGOTO, fin, 0)
+	e.cierra(falso)
+	e.prof = base
+	e.cargaEntero(0)
+	e.cierra(fin)
+	return "Z", nil
+}
+
 // comparacionComoValor: `==`, `!=` y los cuatro relacionales como valor booleano. Los operandos y el
 // salto invertido los decide `condicionBranca`, que ya sabe escribir `if_acmp*`, `if_icmp*`,
 // `ifnull`/`ifnonnull` y el `cmp` con su salto contra cero de cada ancho. Después viene el esqueleto
@@ -7472,15 +7564,21 @@ func (e *emisor) comparacionComoValor(v joperador) (string, error) {
 // final solo cuando el cuerpo no sale ya por su cuenta — medido con `if (a == b) return 1;`, que no lo lleva.
 func (e *emisor) branca(v jif) error {
 	e.marcaLinea(v.donde.linea)
-	op, consume, err := e.condicionBranca(v.cond)
-	if err != nil {
-		return err
-	}
 	if v.entonces == nil {
 		return fmt.Errorf("linea %d: un `if` sin cuerpo no esta medido", v.donde.linea)
 	}
 	otroLado := e.nuevaEtiqueta()
-	e.saltoEmite(op, otroLado, consume)
+	if esLogica(v.cond) {
+		if err := e.saltaCondicion(v.cond, otroLado, false); err != nil {
+			return err
+		}
+	} else {
+		op, consume, err := e.condicionBranca(v.cond)
+		if err != nil {
+			return err
+		}
+		e.saltoEmite(op, otroLado, consume)
+	}
 	if err := e.stm(v.entonces); err != nil {
 		return err
 	}
@@ -7568,11 +7666,17 @@ func (e *emisor) mientras(v jmientras) error {
 
 	if !constante {
 		e.marcaLinea(v.donde.linea)
-		op, consume, err := e.condicionBranca(v.cond)
-		if err != nil {
-			return err
+		if esLogica(v.cond) {
+			if err := e.saltaCondicion(v.cond, fin, false); err != nil {
+				return err
+			}
+		} else {
+			op, consume, err := e.condicionBranca(v.cond)
+			if err != nil {
+				return err
+			}
+			e.saltoEmite(op, fin, consume)
 		}
-		e.saltoEmite(op, fin, consume)
 	}
 	if constante {
 		if e.marcaQuiebreConstante == nil {
@@ -7649,14 +7753,20 @@ func (e *emisor) para(v jpara) error {
 	fin := e.nuevaEtiqueta()
 	paso := e.nuevaEtiqueta()
 	e.cierra(cabeza)
-	op, consume, err := e.condicionBranca(v.cond)
-	if err != nil {
-		return err
+	if esLogica(v.cond) {
+		if err := e.saltaCondicion(v.cond, fin, false); err != nil {
+			return err
+		}
+	} else {
+		op, consume, err := e.condicionBranca(v.cond)
+		if err != nil {
+			return err
+		}
+		e.saltoEmite(op, fin, consume)
 	}
-	e.saltoEmite(op, fin, consume)
 	e.quiebres = append(e.quiebres, fin)
 	e.continuar = append(e.continuar, paso)
-	err = e.stm(v.cuerpo)
+	err := e.stm(v.cuerpo)
 	e.quiebres = e.quiebres[:len(e.quiebres)-1]
 	e.continuar = e.continuar[:len(e.continuar)-1]
 	if err != nil {
@@ -7888,15 +7998,21 @@ func (e *emisor) hacer(v jhacer) error {
 		e.marcaLinea(linea)
 	}
 	e.cierra(cond)
-	negada, err := niegaComparacion(v.cond, v.donde.linea)
-	if err != nil {
-		return err
+	if esLogica(v.cond) {
+		if err := e.saltaCondicion(v.cond, cabeza, true); err != nil {
+			return err
+		}
+	} else {
+		negada, err := niegaComparacion(v.cond, v.donde.linea)
+		if err != nil {
+			return err
+		}
+		op, consume, err := e.condicionBranca(negada)
+		if err != nil {
+			return err
+		}
+		e.saltoEmite(op, cabeza, consume)
 	}
-	op, consume, err := e.condicionBranca(negada)
-	if err != nil {
-		return err
-	}
-	e.saltoEmite(op, cabeza, consume)
 	if err := e.resuelveAtras(cabeza); err != nil {
 		return fmt.Errorf("linea %d: %w", v.donde.linea, err)
 	}
