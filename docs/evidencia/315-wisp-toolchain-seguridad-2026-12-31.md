@@ -148,3 +148,21 @@ métodos default/static corregidos, otros miembros intactos. Con JDK
 Temurin 17.0.21.1 descargado y SHA verificado se repite la suite nativa
 local con el stub exacto y HOME escribible; la primera corrida sin
 esas entradas era roja por entorno y no se traslada a la calificación.
+
+### Control del test incremental heredado
+
+En ambas versiones de Go, `go test -run
+'^TestClasesAlDiaSigueAlContenidoDelJar$' -count=1 -v .` dio rojo con
+la misma aserción: el estado sintético del test no reproducía la prueba
+de propiedad ahora exigida por el emisor. No es una regresión de Go.
+El fixture reproduce el plan y registro de propiedad mediante las
+funciones reales; se añade el caso negativo explícito de reutilización
+sin propiedad y se conservan todas las aserciones de contenido y fecha.
+Go 1.27.5: prueba focal más los dos tests de propiedad PASS. No se
+modifica el compilador ni la decisión fail-closed.
+
+Los seis tests de recursos/check también fallaban en la corrida local
+por una ruta del SDK sin `platforms/android-34/android.jar`; al montar
+el mismo archivo final en esa ruta, los seis pasan con Go 1.27.5.
+`TestCheckTiempo`: 43,2 ms sin R, 18,6 ms con R (umbral previo intacto).
+El CI de matriz prepara esa ruta desde el origen.

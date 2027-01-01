@@ -469,6 +469,23 @@ func TestClasesAlDiaSigueAlContenidoDelJar(t *testing.T) {
 	DataTable.AndroidJar = huellaDelJarTexto(jar)
 	saveTable()
 	huella := DataTable.AndroidJar
+	if clasesAlDia(huella) {
+		t.Fatal("un estado sin prueba de propiedad no puede reutilizar clases")
+	}
+	// El emisor también guarda la prueba de propiedad. Reproduce ese paso con
+	// las mismas funciones de compilación, sin cambiar las decisiones del atajo.
+	classDir := filepath.Join("build", "classes")
+	sources := []fuenteJava{{nombre: "src/p/A.java", contenido: "package p;\npublic class A {}\n"}}
+	emitted := []claseEmitida{{interno: "p/A", datos: []byte{0xca, 0xfe, 0xba, 0xbe}, fuente: sources[0].nombre}}
+	plan, err := planGoJavaOwnedOutputs(classDir, sources, emitted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyGoJavaOutputPlan(classDir, plan); err != nil {
+		t.Fatal(err)
+	}
+	DataTable.ClassRoster = classRosterSHA()
+	saveTable()
 	if huella == "" {
 		t.Fatal("el jar de la prueba no deja huella")
 	}
