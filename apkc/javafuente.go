@@ -1144,9 +1144,13 @@ nombre:
 	}
 	c.formales = formales
 	if c.esInterface && exteriores != nil {
-		// una interface anidada cambia los flags del InnerClasses y el acceso; queda fuera del
-		// subconjunto hasta que una sonda los mida (parrafo 92)
-		return nil, fmt.Errorf("linea %d: una interface anidada no esta medida", c.linea)
+		// Una interfaz miembro es estática aunque no lo declare. ACC_STATIC
+		// pertenece a InnerClasses, no a access_flags del ClassFile. No puede
+		// capturar this$0 ni recibir un constructor sintético de clase interna.
+		c.esEstatica = true
+		if exteriores.esInterface {
+			c.esPublica = true
+		}
 	}
 	if a.es('k', "extends") {
 		a.avanzar()
@@ -1274,8 +1278,11 @@ func (a *analizadorJava) miembroDeClase(c *jclas, linea int) (interface{}, error
 			if esNativo {
 				return nil, fmt.Errorf("linea %d: el modificador `native` solo se permite en métodos", linea)
 			}
-			if esAbstracta {
+			if esAbstracta && !a.es('k', "interface") {
 				return nil, fmt.Errorf("linea %d: una clase anidada abstracta no esta medida", linea)
+			}
+			if a.es('k', "interface") && (esFinal || (c.esInterface && esPrivado)) {
+				return nil, fmt.Errorf("linea %d: modificadores incompatibles con una interfaz miembro", linea)
 			}
 			if esProtegido {
 				return nil, fmt.Errorf("linea %d: una clase anidada `protected` no esta medida: cambia los flags del ClassFile y del InnerClasses", linea)
