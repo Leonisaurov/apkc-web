@@ -308,6 +308,23 @@ func esPresionParBajo(err error) bool {
 	return ok && e.motivo == "no low register pair is free to carry a high wide slot down"
 }
 
+// Un alias de un local alto es válido en una secuencia lineal, pero no
+// necesariamente domina sus usos tras una rama o un handler. Repartir todos
+// los locales de ese método en sus ranuras canónicas es la salida segura.
+const motivoAliasLocalNoDominante = "a high local alias may not dominate all control-flow paths"
+
+func requiereLocalesCanonicos(err error) bool {
+	e, ok := err.(*traduceError)
+	return esPresionParBajo(err) || (ok && e.motivo == motivoAliasLocalNoDominante)
+}
+func (p *traduce) requiereAliasCanonico(in jvmInstr) bool {
+	if !p.localesCanonicos && (len(p.comienzos) > 0 || len(p.m.Tries) > 0) {
+		p.falla(in, motivoAliasLocalNoDominante)
+		return true
+	}
+	return false
+}
+
 // ocupado: el registro no se puede repartir. Está ocupado si es un local (`fijos`), si es la mitad
 // alta de un par vivo (`altos`) o si lo usa un valor de la pila. Sin esta comprobación el par nuevo
 // caía sobre la mitad alta de un par vivo: medido en ART con `ArrMain`, donde `move-result-wide v7`
@@ -1580,6 +1597,9 @@ func (p *traduce) bajaAltoGuardar(in jvmInstr, n int, op byte) int {
 	if r <= techo {
 		return r
 	}
+	if p.requiereAliasCanonico(in) {
+		return 0
+	}
 	var t int
 	if ancho {
 		t = p.tomaPar(in)
@@ -1641,6 +1661,9 @@ func (p *traduce) bajaAlto(in jvmInstr, n int, op byte) int {
 	r := p.local(n)
 	if r <= techo {
 		return r
+	}
+	if p.requiereAliasCanonico(in) {
+		return 0
 	}
 	var t int
 	if ancho {
@@ -3715,7 +3738,7 @@ medir:
 		prueba := &traduce{t: t, x: x, clase: clase, m: m, locales: m.LocalCount,
 			base: m.MaxStack + m.LocalCount + 1, promover: promover, localesCanonicos: localesCanonicos}
 		if err := prueba.recorre(); err != nil {
-			if !localesCanonicos && esPresionParBajo(err) {
+			if !localesCanonicos && requiereLocalesCanonicos(err) {
 				localesCanonicos = true
 				continue
 			}
@@ -3750,7 +3773,7 @@ medir:
 				// la instrucción crece: hay que volver a medir con la nueva forma
 				continue medir
 			}
-			if !localesCanonicos && esPresionParBajo(err) {
+			if !localesCanonicos && requiereLocalesCanonicos(err) {
 				localesCanonicos = true
 				continue medir
 			}

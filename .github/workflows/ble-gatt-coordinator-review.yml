@@ -67,7 +67,7 @@ jobs:
           sh tools/materializar-emulador.sh . studio/apkc-emulador
           (cd apkc && go build -o "$RUNNER_TEMP/apkc-native" .)
           (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags='-s -w' -o "$RUNNER_TEMP/apkc.wasm" .)
-          (cd apkc && APKC_ANDROID_JAR="$jar" go test -run 'TestPermisosYBluetooth|TestPermisosCheckSelfPermission|TestBroadcastReceivers|TestModeloGattVirtualAtributos|TestServidorGattVirtualRespuestaYRevocacion|TestClienteGattVirtualRespuestaNoCache|TestDescubrimientoGattVirtualAnuncioYEscaneo' -count=1 -v .)
+          (cd apkc && APKC_ANDROID_JAR="$jar" go test -run 'TestPermisosYBluetooth|TestPermisosCheckSelfPermission|TestBroadcastReceivers|TestModeloGattVirtualAtributos|TestServidorGattVirtualRespuestaYRevocacion|TestClienteGattVirtualRespuestaNoCache|TestDescubrimientoGattVirtualAnuncioYEscaneo|TestAliasLocalAltoDominaAmbasRamas|TestUnArgumentoAltoBajaConMoveFrom16|TestUnaParejaAltaBajaConMoveWideFrom16|TestLosPuntosDeUnionIgualanElReparto|TestDexadoPorClaseReutilizaYNoCambiaUnByte|TestCacheDexCorruptaCaeAlDexadoCompleto' -count=1 -v .)
           APKC_NATIVE="$RUNNER_TEMP/apkc-native" APKC_ANDROID_JAR="$RUNNER_TEMP/official-sdk/android-34/android.jar" sh studio/prueba-radio-bluetooth-guest-fixtures.sh "$RUNNER_TEMP/radio-fixtures"
           mkdir "$RUNNER_TEMP/gatt-fixtures"
           cp -R studio/prueba-radio-gatt-guest-fixtures/server studio/prueba-radio-gatt-guest-fixtures/client "$RUNNER_TEMP/gatt-fixtures/"
@@ -78,6 +78,10 @@ jobs:
               "$RUNNER_TEMP/apkc-native" verify build/app.apk)
           done
           shasum -a 256 "$RUNNER_TEMP/apkc.wasm" "$RUNNER_TEMP/radio-fixtures/"*/build/app.apk "$RUNNER_TEMP/gatt-fixtures/"*/build/app.apk | tee "$RUNNER_TEMP/bluetooth-evidence/digests.txt"
+          (cd apkc && APKC_GATT_SERVER_APK="$RUNNER_TEMP/gatt-fixtures/server/build/app.apk" go test -run '^TestGattActualServerDiagnostic$' -count=1 -v .)
+          if [[ "$APKC_BROWSER" == chromium ]]; then
+            (cd apkc && APKC_ANDROID_JAR="$jar" go test ./... -count=1) | tee "$RUNNER_TEMP/bluetooth-evidence/native-suite.log"
+          fi
           provenance="$RUNNER_TEMP/api34-qualified/android-34-generated/candidate/PROCEDENCIA.json"
           test -f "$provenance"
           { printf '\n# Metadata del JAR candidato recuperado\n'; cat "$provenance"; } >> "$RUNNER_TEMP/android-stub-34/full/PROCEDENCIA.md"

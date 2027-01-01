@@ -37,7 +37,7 @@ const (
 	cacheDexFichero = "build/dexcache.bin"
 	// la marca lleva versión: un cambio en lo que se guarda tiene que dejar ilegible lo anterior,
 	// porque una entrada vieja leída con otro formato no es una entrada, es basura
-	cacheDexMarca = "apkc-dex-reuso-2\n"
+	cacheDexMarca = "apkc-dex-reuso-3\n"
 )
 
 // cacheDex es la caché de una pasada: lo leído de la vuelta anterior, lo que esta pasada vuelve a
