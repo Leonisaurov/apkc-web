@@ -2815,11 +2815,12 @@ type emisor struct {
 	// las branquias dejan el operando en blanco y lo rellenan al cerrar la etiqueta: el desplazamiento
 	// del JVMS se cuenta en bytes desde el principio de la instruccion, así que no se conoce hasta que
 	// esta escrito el cuerpo del `if` (parrafo 52)
-	parches           []parcheSalto
-	parches4          []parcheSalto4
-	etiquetas         map[int]int
-	preservaGoto      map[int]bool // do not thread jumps past a required loop backedge
-	siguienteEtiqueta int
+	parches               []parcheSalto
+	parches4              []parcheSalto4
+	etiquetas             map[int]int
+	preservaGoto          map[int]bool // do not thread jumps past a required loop backedge
+	marcaQuiebreConstante map[int]bool // literal-loop break line when its condition emits no code
+	siguienteEtiqueta     int
 	// quiebres y continuar son las pilas de destinos de `break` y `continue`: cada bucle y cada
 	// switch apila el suyo mientras emite su cuerpo (parrafo 70)
 	quiebres  []int
@@ -7536,6 +7537,13 @@ func (e *emisor) mientras(v jmientras) error {
 		}
 		e.saltoEmite(op, fin, consume)
 	}
+	if constante {
+		if e.marcaQuiebreConstante == nil {
+			e.marcaQuiebreConstante = map[int]bool{}
+		}
+		e.marcaQuiebreConstante[fin] = true
+		defer delete(e.marcaQuiebreConstante, fin)
+	}
 	e.quiebres = append(e.quiebres, fin)
 	e.continuar = append(e.continuar, cabeza)
 	err := e.stm(v.cuerpo)
@@ -7579,6 +7587,9 @@ func (e *emisor) mientras(v jmientras) error {
 			}
 		}
 		if constante {
+			if e.etiquetas[cabeza] == len(e.codigo) {
+				e.marcaLinea(v.donde.linea)
+			}
 			if e.preservaGoto == nil {
 				e.preservaGoto = map[int]bool{}
 			}
@@ -9228,6 +9239,9 @@ func (e *emisor) stm(s jstmt) error {
 			e.reabreLosFinally()
 			return nil
 		}
+		if e.marcaQuiebreConstante[e.quiebres[len(e.quiebres)-1]] {
+			e.marcaLinea(v.donde.linea)
+		}
 		e.saltoEmite(opGOTO, e.quiebres[len(e.quiebres)-1], 0)
 		return nil
 	case jtry:
@@ -10370,6 +10384,7 @@ func (e *emisor) preparaMetodo(desc string, estatico bool) {
 	e.parches4 = nil
 	e.etiquetas = nil
 	e.preservaGoto = nil
+	e.marcaQuiebreConstante = nil
 	e.siguienteEtiqueta = 0
 	e.quiebres = nil
 	e.continuar = nil

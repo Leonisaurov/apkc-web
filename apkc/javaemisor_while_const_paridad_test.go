@@ -28,6 +28,13 @@ func TestWhileConstanteContraJavac17(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, b := buscarClaseEmitida(t, propias, "LLoop;", deJavac)
+	for _, own := range a.Methods {
+		for _, ref := range b.Methods {
+			if own.Name == ref.Name && own.Desc == ref.Desc {
+				t.Logf("%s%s lines own=%+v javac=%+v; code own=%x javac=%x", own.Name, own.Desc, own.Lines, ref.Lines, own.Code, ref.Code)
+			}
+		}
+	}
 	compararMetodos(t, a, b)
 	if err := compararDex(t, propias, deJavac); err != nil {
 		t.Fatal(err)
