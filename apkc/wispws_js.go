@@ -18,7 +18,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"sync"
 	"syscall/js"
 	"time"
@@ -205,40 +204,36 @@ func (t *transporteWebSocket) encolarEvento(evento eventoTransporteWISP) {
 }
 
 func (t *transporteWebSocket) Enviar(b []byte) error {
-	return t.EnviarConPlazo(b, time.Time{})
+	_, err := t.enviarComprobado(b, func() error { return nil })
+	return err
 }
 
-// EnviarConPlazo manda un mensaje esperando a que `bufferedAmount` drene. `hasta`
-// es el plazo de escritura del flujo y manda sobre `plazoDrenajeWISP`: un Write
-// con deadline corto no puede quedarse 10 s esperando por paquete.
-func (t *transporteWebSocket) EnviarConPlazo(b []byte, hasta time.Time) error {
-	select {
-	case <-t.cerrada:
-		return t.error()
-	default:
-	}
+// enviarComprobado comprueba el cierre y los plazos incluso cuando un Write
+// ya entró al transporte pero todavía está esperando bufferedAmount. Una
+// vez llamado send no se presume que sea seguro devolver crédito.
+func (t *transporteWebSocket) enviarComprobado(b []byte, comprobar func() error) (bool, error) {
 	t.envioMu.Lock()
 	defer t.envioMu.Unlock()
-	if t.ws.IsUndefined() || t.ws.IsNull() {
-		return net.ErrClosed
+	estado := func() error {
+		select {
+		case <-t.cerrada:
+			return t.error()
+		default:
+		}
+		if t.ws.IsUndefined() || t.ws.IsNull() || t.ws.Get("readyState").Int() != 1 {
+			return net.ErrClosed
+		}
+		return comprobar()
 	}
-	if t.ws.Get("readyState").Int() != 1 {
-		return net.ErrClosed
-	}
-	if err := t.esperarDrenaje(hasta); err != nil {
-		return err
-	}
-	select {
-	case <-t.cerrada:
-		return t.error()
-	default:
-	}
-	if !hasta.IsZero() && !time.Now().Before(hasta) {
-		return os.ErrDeadlineExceeded
+	if err := t.esperarDrenaje(estado); err != nil {
+		return true, err
 	}
 	arreglo := js.Global().Get("Uint8Array").New(len(b))
 	js.CopyBytesToJS(arreglo, b)
-	return t.enviarSeguro(arreglo)
+	if err := estado(); err != nil {
+		return true, err
+	}
+	return false, t.enviarSeguro(arreglo)
 }
 
 // cabeceraDe copia solo los primeros bytes del ArrayBuffer, para saber de qué
@@ -262,7 +257,7 @@ func (t *transporteWebSocket) entregarFallo(err error) {
 // esperarDrenaje espera a que `bufferedAmount` baje del umbral. En wasm,
 // `time.Sleep` devuelve el control al bucle de eventos de JavaScript, que es
 // quien vacía el búfer del socket; no es una espera activa.
-func (t *transporteWebSocket) esperarDrenaje(hasta time.Time) error {
+func (t *transporteWebSocket) esperarDrenaje(comprobar func() error) error {
 	pendiente := func() (int, bool) {
 		valor := t.ws.Get("bufferedAmount")
 		if valor.IsUndefined() || valor.IsNull() {
@@ -270,7 +265,7 @@ func (t *transporteWebSocket) esperarDrenaje(hasta time.Time) error {
 		}
 		return int(valor.Float()), true
 	}
-	return esperarDrenajeWISP(pendiente, umbralBufferWISP, hasta, time.Now, time.Sleep)
+	return esperarDrenajeComprobadoWISP(pendiente, umbralBufferWISP, comprobar, time.Now, time.Sleep)
 }
 
 // enviarSeguro convierte en error la excepción de JavaScript que lanza `send`

@@ -542,10 +542,11 @@ func (c *ClienteWISP) enviar(b []byte) error {
 	return c.transporte.Enviar(b)
 }
 
-// transporteConPlazoWISP sabe esperar a que drene el búfer WebSocket.
-// ErrDeadlineExceeded significa que no llamó a send: no puso la trama en red.
-type transporteConPlazoWISP interface {
-	EnviarConPlazo(b []byte, hasta time.Time) error
+// transporteConEstadoWISP vuelve a comprobar el estado del flujo mientras
+// espera drenaje y justo antes de send. El booleano distingue un error previo
+// a send de una entrega potencialmente ambigua.
+type transporteConEstadoWISP interface {
+	enviarComprobado(b []byte, comprobar func() error) (sinEnviar bool, err error)
 }
 
 // enviarConPlazo retorna además si es seguro devolver el crédito (la trama
@@ -560,16 +561,21 @@ func (c *ClienteWISP) enviarConPlazo(f *flujoWISP, b []byte) (sinEnviar bool, er
 		return true, c.Err()
 	default:
 	}
-	if err := f.comprobarAbierta(); err != nil {
+	comprobar := func() error {
+		if err := f.comprobarAbierta(); err != nil {
+			return err
+		}
+		hasta, _ := f.plazos.instantanea(false)
+		if !hasta.IsZero() && !time.Now().Before(hasta) {
+			return os.ErrDeadlineExceeded
+		}
+		return nil
+	}
+	if err := comprobar(); err != nil {
 		return true, err
 	}
-	hasta, _ := f.plazos.instantanea(false)
-	if !hasta.IsZero() && !time.Now().Before(hasta) {
-		return true, os.ErrDeadlineExceeded
-	}
-	if tp, ok := c.transporte.(transporteConPlazoWISP); ok {
-		err := tp.EnviarConPlazo(b, hasta)
-		return errors.Is(err, os.ErrDeadlineExceeded), err
+	if tp, ok := c.transporte.(transporteConEstadoWISP); ok {
+		return tp.enviarComprobado(b, comprobar)
 	}
 	return false, c.transporte.Enviar(b)
 }
@@ -607,13 +613,21 @@ func (c *ClienteWISP) bombeoAvisos() {
 // deadline corto podía esperar 10 s por cada paquete. `reloj` y `dormir` se
 // inyectan para probarlo sin navegador.
 func esperarDrenajeWISP(pendiente func() (int, bool), umbral int, hasta time.Time, reloj func() time.Time, dormir func(time.Duration)) error {
-	limite := reloj().Add(plazoDrenajeWISP)
-	if !hasta.IsZero() && hasta.Before(limite) {
-		limite = hasta
-	}
-	for {
+	return esperarDrenajeComprobadoWISP(pendiente, umbral, func() error {
 		if !hasta.IsZero() && !reloj().Before(hasta) {
 			return os.ErrDeadlineExceeded
+		}
+		return nil
+	}, reloj, dormir)
+}
+
+// El límite del transporte es fijo, pero la decisión del flujo no: un
+// SetWriteDeadline puede acortar, extender o retirar el deadline en curso.
+func esperarDrenajeComprobadoWISP(pendiente func() (int, bool), umbral int, comprobar func() error, reloj func() time.Time, dormir func(time.Duration)) error {
+	limite := reloj().Add(plazoDrenajeWISP)
+	for {
+		if err := comprobar(); err != nil {
+			return err
 		}
 		enCola, ok := pendiente()
 		if !ok || enCola <= umbral {
@@ -1034,8 +1048,8 @@ func (f *flujoWISP) devolverCredito(generacion uint64) {
 // la cola o del crédito, el cierre o un cambio de plazo. Sin el canal de plazo,
 // un SetReadDeadline sobre una lectura ya bloqueada no la despertaría, que es
 // justo lo que exige net.Conn. La espera que cubre es la del crédito (y la de
-// la cola); el envío ya al transporte no es interrumpible, pero en wasm está
-// acotado por el plazo de drenaje de `bufferedAmount`.
+// la cola); el navegador vuelve a comprobar el cierre y plazo durante el
+// drenaje. Una llamada que ya entregó bytes a send no es reversible.
 func (f *flujoWISP) esperarBloqueo(lectura bool, aviso, cierre <-chan struct{}) error {
 	hasta, cambioPlazo := f.plazos.instantanea(lectura)
 	if !hasta.IsZero() {

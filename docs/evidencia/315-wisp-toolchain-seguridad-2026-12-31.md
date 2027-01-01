@@ -45,3 +45,21 @@ versión y autorización del propietario.
 ## CPU y RSS, medición auxiliar
 
 Dos binarios de test del benchmark corregido (§514), GOMAXPROCS=2, 2s por subbenchmark, Python resource.getrusage(RUSAGE_CHILDREN) en proceso distinto por variante: base user 2.440s system 3.681s elapsed 5.814s maxRSS 15.888 KiB; candidato user 2.309s system 3.518s elapsed 5.928s maxRSS 15.704 KiB. Número de operaciones varió y las latencias de esta tanda difieren de la mediana; medir es indicativo solamente del test de eco en host compartido, no prueba de RSS/CPU del VPS ni regresión estable. Logs cpu-rss-base.log y cpu-rss-post.log.
+
+### CI mantenido ejecutado (no solo configurado)
+
+Run [53058682427](https://github.com/Leonisaurov/apkc-web/actions/runs/53058682427),
+SHA `fbd31f06921e0436f27ca324d852e75f1124716f`, job 164298041314:
+**SUCCESS**. Go 1.27.5 confirmado, govulncheck relay y APKC/WASM: "No
+vulnerabilities found" en ambos; carrera relay y WASM focal PASS. Maven
+externo por el relay candidato (no un servidor de producción): HTTP 200,
+1.708.006 B, SHA fijado, 149 DATA, CLOSE=02, TLS_verified=true.
+Chromium/Firefox/WebKit 2/2 cada motor con la misma fixture auténtica,
+rechazos TLS y truncamiento correctos. Studio reposo 9/9, 16 peticiones
+locales, dos sesiones page/worker, cero externas y cero WebSocket.
+Artefacto `wisp-toolchain-mantenido-fbd31f06921e0436f27ca324d852e75f1124716f`
+ID 18367942979, digest ZIP
+`353d78b4efbf26d99a9cb49a36837c5ec2161f8a54492073a8d9591493ffec48`.
+Este resultado cualifica la ruta WISP con toolchain mantenido, no todo
+APKC ni un despliegue. El incremento posterior de drenaje dinámico necesita
+su propia corrida exacta.

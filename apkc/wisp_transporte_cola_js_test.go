@@ -4,6 +4,8 @@ package main
 
 import (
 	"errors"
+	"net"
+	"os"
 	"syscall/js"
 	"testing"
 	"time"
@@ -72,5 +74,104 @@ func TestWISPTransporteRetiraEventosAlCerrar(t *testing.T) {
 		if !ws.Get(nombre).IsNull() {
 			t.Fatalf("evento todavía conectado: %s", nombre)
 		}
+	}
+}
+
+func TestWISPTransporteDeadlineDinamicoDuranteDrenaje(t *testing.T) {
+	for _, caso := range []string{"acortar", "extender", "cerrar"} {
+		t.Run(caso, func(t *testing.T) {
+			ws := js.Global().Get("Object").New()
+			ws.Set("readyState", 1)
+			pendiente := 0
+			entro := make(chan struct{}, 1)
+			getter := js.FuncOf(func(js.Value, []js.Value) any {
+				if pendiente > 0 {
+					select {
+					case entro <- struct{}{}:
+					default:
+					}
+				}
+				return pendiente
+			})
+			datos := 0
+			envio := js.FuncOf(func(_ js.Value, args []js.Value) any {
+				if args[0].Index(0).Int() == int(tipoWISPData) {
+					datos++
+				}
+				return nil
+			})
+			cierre := js.FuncOf(func(js.Value, []js.Value) any { return nil })
+			defer getter.Release()
+			defer envio.Release()
+			defer cierre.Release()
+			js.Global().Get("Object").Call("defineProperty", ws, "bufferedAmount", map[string]any{"get": getter})
+			ws.Set("send", envio)
+			ws.Set("close", cierre)
+			tr := &transporteWebSocket{ws: ws, cerrada: make(chan struct{}), aviso: make(chan struct{}, 1)}
+			c := NuevoClienteWISP(tr)
+			defer c.Cerrar()
+			tr.encolar(paqueteContinue(0, 1))
+			f, e := c.abrirTCPCrudo("fixture.test", 80)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer f.Close()
+			pendiente = umbralBufferWISP + 1
+			if caso == "extender" {
+				f.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
+			}
+			type resultado struct {
+				n   int
+				err error
+			}
+			fin := make(chan resultado, 1)
+			go func() { n, e := f.Write([]byte("x")); fin <- resultado{n, e} }()
+			select {
+			case <-entro:
+			case <-time.After(time.Second):
+				t.Fatal("Write no entró al drenaje")
+			}
+			switch caso {
+			case "acortar":
+				f.SetWriteDeadline(time.Now().Add(30 * time.Millisecond))
+			case "extender":
+				f.SetWriteDeadline(time.Now().Add(time.Second))
+				time.Sleep(150 * time.Millisecond)
+				pendiente = 0
+			case "cerrar":
+				f.Close()
+			}
+			select {
+			case r := <-fin:
+				switch caso {
+				case "acortar":
+					if r.n != 0 || !errors.Is(r.err, os.ErrDeadlineExceeded) {
+						t.Fatalf("plazo acortado: %+v", r)
+					}
+				case "extender":
+					if r.n != 1 || r.err != nil || datos != 1 {
+						t.Fatalf("plazo extendido: %+v, DATA=%d", r, datos)
+					}
+				case "cerrar":
+					if r.n != 0 || !errors.Is(r.err, net.ErrClosed) || datos != 0 {
+						t.Fatalf("cierre: %+v, DATA=%d", r, datos)
+					}
+				}
+			case <-time.After(500 * time.Millisecond):
+				pendiente = 0
+				<-fin
+				t.Fatal("Write ignoró el cambio durante bufferedAmount")
+			}
+			if caso == "acortar" {
+				if datos != 0 {
+					t.Fatal("se emitió DATA vencido")
+				}
+				pendiente = 0
+				f.SetWriteDeadline(time.Time{})
+				if n, e := f.Write([]byte("y")); n != 1 || e != nil || datos != 1 {
+					t.Fatalf("crédito no recuperado: %d,%v, DATA=%d", n, e, datos)
+				}
+			}
+		})
 	}
 }
