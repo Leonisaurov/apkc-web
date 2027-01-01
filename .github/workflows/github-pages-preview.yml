@@ -13,7 +13,7 @@ jobs:
   publish-preview:
     if: github.ref == 'refs/heads/preview/github-pages-functional-2026-12-29'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       actions: read
       contents: read
@@ -35,7 +35,7 @@ jobs:
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
           git merge-base --is-ancestor b9151057149138b9c6b18daee22fef84c79575f3 HEAD
-          test "$(git -C studio rev-parse HEAD)" = 4c73e9b1cb8383bf4000e4ba292768ed1bc061ce
+          test "$(git -C studio rev-parse HEAD)" = f6a28ba52625d8a5ce6b7f9bae78b8f4c1defaea
           test "$(git -C studio/apkc-emulador rev-parse HEAD)" = c5a44f123f7d9b26e5378a222c31709c5c4e7d07
       - name: Set up pinned Go toolchain
         uses: actions/setup-go@v5
@@ -199,6 +199,57 @@ jobs:
           APK_FIXTURE_DUPLICATE_LABEL: ${{ runner.temp }}/inventory-lifecycle-fixtures/twin.apk
           PREFIX: ${{ runner.temp }}/pages-firefox
         run: node studio/prueba-firefox.js
+      # No se publica por la señal verde de un artefacto diferente. Primero se
+      # verifica la ejecución exacta de revisión y luego se usan las pruebas
+      # de copias sobre los mismos bytes que recibirá Pages.
+      - name: Verify exact completed review before selecting test toolchain
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53094788290 > "$RUNNER_TEMP/copy-review.json"
+          python3 - "$RUNNER_TEMP/copy-review.json" <<'PY'
+          import json,sys
+          d=json.load(open(sys.argv[1]))
+          assert d["head_sha"]=="f5c7d76362890c886f6c25d862dd4bda3216ca3a"
+          assert d["status"]=="completed" and d["conclusion"]=="success"
+          PY
+      - name: Download test-only tools from exact review
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: copy-hotswap-toolchain
+          path: ${{ runner.temp }}/copy-hotswap-toolchain
+          repository: Leonisaurov/apkc-web
+          run-id: 53094788290
+          github-token: ${{ github.token }}
+      - name: Verify fixture SDK and record staged site hashes
+        run: |
+          set -euo pipefail
+          jar="$RUNNER_TEMP/copy-hotswap-toolchain/android.jar"
+          test "$(stat -c %s "$jar")" = 26361808
+          echo "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad  $jar" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/copy-hotswap-toolchain/apkc-native" "$RUNNER_TEMP/copy-hotswap-toolchain/aapt2"
+          (cd "$RUNNER_TEMP/site" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/pages-before.sha256"
+      - name: Prepare pinned Chromium and Firefox for copied project acceptance
+        working-directory: studio
+        run: |
+          npm install --no-save --no-package-lock playwright@1.62.1
+          ./node_modules/.bin/playwright install --with-deps chromium firefox
+      - name: Qualify UUID copies and HotSwap on exact staged Pages payload
+        env:
+          GOOGLE_JAR_34: ${{ runner.temp }}/copy-hotswap-toolchain/android.jar
+          AAPT2: ${{ runner.temp }}/copy-hotswap-toolchain/aapt2
+          APKC_VERIFICADOR_LOCAL: ${{ runner.temp }}/copy-hotswap-toolchain/apkc-native
+        run: |
+          set -euo pipefail
+          for motor in chromium firefox; do
+            export APKC_BROWSER="$motor"
+            node studio/prueba-build-copia.cjs "$RUNNER_TEMP/site"
+            node studio/prueba-sdk-copia-publicado.cjs "$RUNNER_TEMP/site"
+          done
+          (cd "$RUNNER_TEMP/site" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/pages-after.sha256"
+          cmp "$RUNNER_TEMP/pages-before.sha256" "$RUNNER_TEMP/pages-after.sha256"
+          echo "Staged Pages bytes unchanged after both real browser suites."
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
