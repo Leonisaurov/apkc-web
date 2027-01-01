@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -295,7 +294,7 @@ func TestCompilaAppConVariosDexEnElApk(t *testing.T) {
 	if err := os.WriteFile(suelto, enApk[ultimoNombre], 0644); err != nil {
 		t.Fatal(err)
 	}
-	salida, err := exec.Command(dexdump, suelto).CombinedOutput()
+	salida, err := ejecutarOraculoSDK(t, dexdump, true, suelto)
 	if err != nil {
 		t.Fatalf("dexdump falló sobre %s: %v\n%s", ultimoNombre, err, salida)
 	}
@@ -311,7 +310,7 @@ func TestCompilaAppConVariosDexEnElApk(t *testing.T) {
 	if !v.v1 || !v.v2 || !v.v3 {
 		t.Fatalf("el apk no verifica v1/v2/v3: v1=%v v2=%v v3=%v", v.v1, v.v2, v.v3)
 	}
-	salida, err = exec.Command(apksigner, "verify", "--verbose", filepath.Join("build", "app.apk")).CombinedOutput()
+	salida, err = ejecutarOraculoSDK(t, apksigner, true, "verify", "--verbose", filepath.Join("build", "app.apk"))
 	if err != nil {
 		t.Fatalf("apksigner verify falló: %v\n%s", err, salida)
 	}
@@ -324,7 +323,7 @@ func TestCompilaAppConVariosDexEnElApk(t *testing.T) {
 			t.Fatalf("apksigner no confirma %q:\n%s", esquema, salida)
 		}
 	}
-	salida, err = exec.Command(zipalign, "-c", "-p", "4", filepath.Join("build", "app.apk")).CombinedOutput()
+	salida, err = ejecutarOraculoSDK(t, zipalign, true, "-c", "-p", "4", filepath.Join("build", "app.apk"))
 	if err != nil {
 		t.Fatalf("zipalign no da el apk por alineado: %v\n%s", err, salida)
 	}

@@ -23,7 +23,6 @@ package main
 import (
 	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -143,7 +142,7 @@ func TestBucketDeDependenciasNoSeDexaBajoApi21(t *testing.T) {
 		{filepath.Join("build", "classes.dex"), []string{"Lgrande/Arranque;", "Landroidx/multidex/MultiDex;"}},
 		{filepath.Join("build", "classes2.dex"), []string{"Lgrande/C7;"}},
 	} {
-		salida, err := exec.Command(dexdump, "-f", caso.ruta).CombinedOutput()
+		salida, err := ejecutarOraculoSDK(t, dexdump, true, "-f", caso.ruta)
 		if err != nil {
 			t.Fatalf("dexdump falló sobre %s: %v\n%s", caso.ruta, err, salida)
 		}
@@ -189,7 +188,7 @@ func TestBucketDeDependenciasNoSeDexaBajoApi21(t *testing.T) {
 	if !bucketDos["Landroidx/multidex/MultiDex;"] {
 		t.Fatal("sin fijas el cargador no cayó en el segundo dex del bucket: el reparto no lo movió")
 	}
-	salida, err := exec.Command(dexdump, "-f", filepath.Join(staging, dexEntryName(2))).CombinedOutput()
+	salida, err := ejecutarOraculoSDK(t, dexdump, true, "-f", filepath.Join(staging, dexEntryName(2)))
 	if err != nil {
 		t.Fatalf("dexdump falló sobre el segundo dex del bucket: %v\n%s", err, salida)
 	}

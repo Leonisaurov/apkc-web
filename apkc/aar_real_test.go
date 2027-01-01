@@ -80,8 +80,8 @@ func aarConRecursosYNativos(t *testing.T, saludo string, so []byte) []byte {
 		"AndroidManifest.xml": []byte(`<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.hola.util"/>`),
 		// el campo fantasma solo vive en R.txt: si apareciera en la R del enlace, se habría
 		// fusionado el R.txt del AAR en vez de regenerar la tabla desde sus recursos
-		"R.txt": []byte("int string aar_saludo 0x0\nint layout aar_panel 0x0\nint string aar_fantasma 0x0\n"),
-		"classes.jar":         clases.Bytes(),
+		"R.txt":       []byte("int string aar_saludo 0x0\nint layout aar_panel 0x0\nint string aar_fantasma 0x0\n"),
+		"classes.jar": clases.Bytes(),
 		"res/values/aar_strings.xml": []byte(`<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="aar_saludo">` + saludo + `</string>
@@ -310,7 +310,7 @@ public class Usa {
 	// un oráculo ajeno lista el zip: `unzip -l` no comparte código con el empaquetador, y el `.so`
 	// tiene que estar con la ruta que busca System.loadLibrary
 	if unzipBin, err := exec.LookPath("unzip"); err == nil {
-		salida, err := exec.Command(unzipBin, "-l", filepath.Join("build", "app.apk")).CombinedOutput()
+		salida, err := ejecutarOraculoSDK(t, unzipBin, true, "-l", filepath.Join("build", "app.apk"))
 		if err != nil {
 			t.Fatalf("unzip -l no pudo listar el apk: %v\n%s", err, salida)
 		}
@@ -323,7 +323,7 @@ public class Usa {
 	}
 
 	// los oráculos del SDK, por fuera de nuestro código
-	salida, err := exec.Command(apksigner, "verify", "--verbose", filepath.Join("build", "app.apk")).CombinedOutput()
+	salida, err := ejecutarOraculoSDK(t, apksigner, true, "verify", "--verbose", filepath.Join("build", "app.apk"))
 	if err != nil {
 		t.Fatalf("apksigner verify falló: %v\n%s", err, salida)
 	}
@@ -333,7 +333,7 @@ public class Usa {
 			t.Logf("  %s", strings.TrimSpace(linea))
 		}
 	}
-	if salida, err := exec.Command(zipalign, "-c", "-p", "4", filepath.Join("build", "app.apk")).CombinedOutput(); err != nil {
+	if salida, err := ejecutarOraculoSDK(t, zipalign, true, "-c", "-p", "4", filepath.Join("build", "app.apk")); err != nil {
 		t.Fatalf("zipalign no da el apk por alineado: %v\n%s", err, salida)
 	} else {
 		t.Logf("zipalign -c -p 4: rc 0")
@@ -366,7 +366,7 @@ public class Usa {
 		t.Fatalf("el apk conserva el .so anterior; viaja % x", datos[:8])
 	}
 	verificada(t)
-	if salida, err := exec.Command(zipalign, "-c", "-p", "4", filepath.Join("build", "app.apk")).CombinedOutput(); err != nil {
+	if salida, err := ejecutarOraculoSDK(t, zipalign, true, "-c", "-p", "4", filepath.Join("build", "app.apk")); err != nil {
 		t.Fatalf("tras cambiar el AAR, zipalign no da el apk por alineado: %v\n%s", err, salida)
 	}
 }

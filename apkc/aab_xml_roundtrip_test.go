@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -163,7 +162,7 @@ func TestProtoXmlAXMLAapt2Oracle(t *testing.T) {
 				if err := os.WriteFile(apk, zipDeEntradas(t, archivos), 0600); err != nil {
 					t.Fatal(err)
 				}
-				out, err := exec.Command(aapt2, "dump", "xmltree", apk, "--file", path).CombinedOutput()
+				out, err := ejecutarOraculoSDK(t, aapt2, true, "dump", "xmltree", apk, "--file", path)
 				if err != nil {
 					t.Fatalf("aapt2 %s: %v %s", nombre, err, out)
 				}

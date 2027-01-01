@@ -166,3 +166,79 @@ por una ruta del SDK sin `platforms/android-34/android.jar`; al montar
 el mismo archivo final en esa ruta, los seis pasan con Go 1.27.5.
 `TestCheckTiempo`: 43,2 ms sin R, 18,6 ms con R (umbral previo intacto).
 El CI de matriz prepara esa ruta desde el origen.
+
+### Gate general y falsación de oráculos nativos en WASM
+
+`1988c16001ff09f7cfdb1b683e8864430b54b175`: WISP
+53064162565 ambos jobs verdes, Android jar 53064162566 verde,
+gate 53064162581 verde (Chromium 288 comprobaciones, APK/AAB verificados
+por aapt2/d8/apksigner/zipalign/jarsigner, inventario y ciclo de vida;
+WebKit Linux 3/3 rc=0, WebKit Playwright macOS rc=0). ART omitido por
+KVM=no, publicación omitida. `bb243ccd4cbc2dfc4b14a40c3e4a25c96543adc3`:
+gate 53065143936 y Android jar 53065143957 verdes, mismas fronteras
+de ART y publicación. WISP no cambió sus fuentes ni la toolchain
+entre esos dos SHA.
+
+En la matriz 53065143952, candidato bb243ccd (artefacto 18371916830,
+SHA-256 ZIP `62551ee48a740068591bf55f684bb3d59564156593cda78b2e67389bb609291a`):
+suite nativa completa **PASS** con 31.856 nodos pass y 161 skip
+(no todos son tests superiores). WASM 31.018 pass, 188 skip y ocho
+nodos de test fallidos, todos por oráculos externos que llaman
+os/exec en GOOS=js: dos subcasos y padre de ProtoXmlAXMLAapt2Oracle,
+AAR, bucket pre21, multidex pre21, multidex moderno y PreviewDiceLoMismoQueAapt2.
+Omitir esos tests eliminaría parte de la prueba de paquetes producidos.
+
+El mismo fallo se verificó en la base inmutable Go1.24.0 dos veces:
+artefactos 18371742299
+(`93030492e4f7c56ec792630f6f5a3765b34ca151972c9cd711a0577bf8b6289c`)
+y 18370449842
+(`f50b938016a1b2949d1dfb209eafba01283131f45601176ee903fcbfa4975961`).
+Base: nativo un fallo de fixture de propiedad, WASM los mismos ocho
+nodos de oráculo más el de propiedad; el comparador exige exactamente
+esos nombres, el único paquete fallido, mensajes y resultados failure.
+No convierte las suites antiguas en PASS: certifica que la falsación
+se reprodujo. Se ejecutó el comparador sobre ambos ZIP con resultado
+correcto; un candidato failure se rechaza y se exige native/WASM success.
+
+Se añade `ejecutarOraculoSDK` exclusivamente en ficheros `_test.go`.
+Nativo sigue invocando os/exec con los mismos argumentos. Node/WASM
+requiere opt-in APKC_TEST_NODE_ORACLES=1, resuelve las herramientas
+existentes del PATH/SDK y ejecuta solo las operaciones de consulta y
+verificación listadas (aapt2 dump xmltree, apksigner verify, zipalign -c,
+dexdump, unzip -l) sin shell, con timeout 120 s y límite 128 MiB de salida
+(el primer ensayo con 16 MiB demostró ENOBUFS de dexdump). Una prueba
+negativa rechaza comandos, acciones o rutas no autorizados. Go list
+GOOS=js confirma sdk_oracle_wasm_test.go en TestGoFiles, no en GoFiles;
+ninguna capacidad se añade a la aplicación/servidor de producción.
+El entorno de Node para las pruebas se limita a los insumos explícitos
+para no rebasar el límite de argv/env del runtime WASM.
+
+El test del emulador materializado se modifica en su fuente real,
+en la rama aislada de apkc-emulador
+`09c535230bf459c03a20e77a239e7a2e3a44a9b5`; apkc-studio
+`a58571de197ffdd0c7f7f410374b68b23d12665d` apunta a ese gitlink.
+No hay cambio de código del emulador ni Studio de producción: solo una
+llamada de test y su puntero, que deben integrarse con el ayudante del
+padre. Se verifica recursivamente el puntero del SHA exacto.
+
+Prueba focal con SDK Google build-tools 34.0.0 (descarga según índice
+repository2-1.xml, SHA-1 publicado
+`d6d58e0c6925a9e4d9a541e84cd1f405c2f9d2a9`, aapt2 2.19-10229193;
+JDK17 y el mismo JAR final comprobado):
+- Go nativo: siete pruebas de propiedad/oráculos de SDK PASS, 24,291 s.
+- Go/WASM: diez pruebas superiores focales, incluidos los controles
+  de recursos y negativo de capacidad, PASS 92,615 s; 18 llamadas
+  reales de SDK sobre bytes generados por WASM devuelven rc=0.
+  No se suprimió ninguna aserción, incluidos los dos DEX, el .so del
+  AAR, las firmas y alineación, cache y geometría externa de aapt2.
+
+Comando focal (variables de SDK/JAR/JDK y ejecutor de
+go-toolchain-qualification.yml configurados):
+
+```sh
+GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -count=1 -v \
+  -exec="$lanzador" -run '^(TestProtoXmlAXMLAapt2Oracle|TestAarEnJarAportaRecursosYNativos|TestBucketDeDependenciasNoSeDexaBajoApi21|TestCompilaAppPre21FijaElDexPrimario|TestCompilaAppConVariosDexEnElApk|TestPreviewDiceLoMismoQueAapt2|TestClasesAlDiaSigueAlContenidoDelJar|TestOraculoSDKWASMRechazaAccionesAjenas|TestCheckMarcoCacheadoCorruptoNoFalsifica|TestCheckMarcoCacheadoMideElAhorro)$' .
+```
+
+La calificación de la suite completa y el gate del nuevo árbol queda
+pendiente de CI, no se extrapolan los tests focales.

@@ -19,7 +19,6 @@ package main
 import (
 	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -296,7 +295,7 @@ public class Arranque {
 		{appDexes[0], []string{"Lgrande/Arranque;", "Landroidx/multidex/MultiDex;"}},
 		{appDexes[1], []string{"Lgrande/C7;"}},
 	} {
-		salida, err := exec.Command(dexdump, "-f", caso.ruta).CombinedOutput()
+		salida, err := ejecutarOraculoSDK(t, dexdump, true, "-f", caso.ruta)
 		if err != nil {
 			t.Fatalf("dexdump falló sobre %s: %v\n%s", caso.ruta, err, salida)
 		}
@@ -321,7 +320,7 @@ public class Arranque {
 	if !v.v2 || !v.v3 {
 		t.Fatalf("el apk no verifica v2/v3: v2=%v v3=%v", v.v2, v.v3)
 	}
-	salida, err := exec.Command(apksigner, "verify", "--verbose", apk).CombinedOutput()
+	salida, err := ejecutarOraculoSDK(t, apksigner, true, "verify", "--verbose", apk)
 	if err != nil {
 		t.Fatalf("apksigner verify falló: %v\n%s", err, salida)
 	}
@@ -333,7 +332,7 @@ public class Arranque {
 			t.Fatalf("apksigner no confirma %q:\n%s", esquema, salida)
 		}
 	}
-	salida, err = exec.Command(zipalign, "-c", "-p", "4", apk).CombinedOutput()
+	salida, err = ejecutarOraculoSDK(t, zipalign, true, "-c", "-p", "4", apk)
 	if err != nil {
 		t.Fatalf("zipalign no da el apk por alineado: %v\n%s", err, salida)
 	}
@@ -481,7 +480,7 @@ public class Arranque {
 		{filepath.Join("build", "classes.dex"), []string{"Lgrande/Arranque;", "Landroidx/multidex/MultiDex;"}},
 		{filepath.Join("build", "classes2.dex"), []string{"Lgrande/C0;"}},
 	} {
-		salida, err := exec.Command(dexdump, "-f", caso.ruta).CombinedOutput()
+		salida, err := ejecutarOraculoSDK(t, dexdump, true, "-f", caso.ruta)
 		if err != nil {
 			t.Fatalf("dexdump falló sobre %s: %v\n%s", caso.ruta, err, salida)
 		}

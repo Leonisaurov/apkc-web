@@ -59,8 +59,8 @@ jobs:
           echo "web=$(git rev-parse HEAD)"
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
-          test "$(git -C studio rev-parse HEAD)" = dd9744208ec3589903b8e9d1311fb3cd072e2672
-          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 552b0d2ae69a0320bee257bf8266935579262968
+          test "$(git -C studio rev-parse HEAD)" = "$(git rev-parse HEAD:studio)"
+          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = "$(git -C studio rev-parse HEAD:apkc-emulador)"
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           go version
           APKC_GOROOT="$(go env GOROOT)" sh tools/wasm-exec-hash.sh
@@ -185,21 +185,84 @@ jobs:
         run: |
           set -euo pipefail
           export WASM_NODE="$(go env GOROOT)/lib/wasm/wasm_exec_node.js"
+          export APKC_TEST_NODE_ORACLES=1
+          export NODE_BIN="$(command -v node)"
           lanzador="$RUNNER_TEMP/wasm-lanzador.sh"
           cat > "$lanzador" <<'EOF'
           #!/bin/sh
-          GOMAXPROCS=1 exec node --liftoff-only --stack-size=8192 "$WASM_NODE" "$@"
+          # No volcar el entorno del CI al espacio de argumentos del runtime JS.
+          # Se conservan los insumos explícitos de la prueba y las herramientas.
+          exec env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" \
+            XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}" LC_ALL=C.UTF-8 \
+            JAVA_HOME="$JAVA_HOME" JAVAC17="$JAVAC17" ANDROID_HOME="$ANDROID_HOME" \
+            ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}" \
+            APKC_ANDROID_JAR="$APKC_ANDROID_JAR" APKC_ANDROID_JAR_STUB="$APKC_ANDROID_JAR_STUB" \
+            APKC_LEGACY_ANDROID_JAR_STUB="$APKC_LEGACY_ANDROID_JAR_STUB" APKC_STUB_JAR="$APKC_STUB_JAR" \
+            APKC_TEST_NODE_ORACLES=1 GOMAXPROCS=1 "$NODE_BIN" --liftoff-only --stack-size=8192 "$WASM_NODE" "$@"
           EOF
           chmod +x "$lanzador"
           (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -json -count=1 -timeout=25m -exec="$lanzador" ./...) | tee "$RUNNER_TEMP/wasm-go-test.log"
-      - name: Comprobar ambos resultados sin ocultar fallos
+      - name: Calificar candidato o reproducir exactamente la falsación de base
         if: always()
         env:
+          ETIQUETA: ${{ matrix.etiqueta }}
           NATIVO: ${{ steps.nativo.outcome }}
           WASM: ${{ steps.wasm.outcome }}
         run: |
+          set -euo pipefail
           printf 'nativo=%s wasm=%s\n' "$NATIVO" "$WASM"
-          test "$NATIVO" = success && test "$WASM" = success
+          if [ "$ETIQUETA" = candidato ]; then
+            test "$NATIVO" = success && test "$WASM" = success
+          elif [ "$ETIQUETA" = base ]; then
+            # La base inmutable es una falsación, no una versión aprobada.
+            # Requiere exactamente los fallos observados en 53064162695;
+            # no admite fallos nuevos ni cambia los resultados originales.
+            test "$NATIVO" = failure && test "$WASM" = failure
+            python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          raiz = Path(os.environ["RUNNER_TEMP"])
+          paquete = "github.com/ajinasokan/apkc"
+          propiedad = "TestClasesAlDiaSigueAlContenidoDelJar"
+          sin_proceso = {
+              "TestProtoXmlAXMLAapt2Oracle/AndroidManifest.xml",
+              "TestProtoXmlAXMLAapt2Oracle/res/layout/main.xml",
+              "TestAarEnJarAportaRecursosYNativos",
+              "TestBucketDeDependenciasNoSeDexaBajoApi21",
+              "TestCompilaAppPre21FijaElDexPrimario",
+              "TestCompilaAppConVariosDexEnElApk",
+              "TestPreviewDiceLoMismoQueAapt2",
+          }
+          esperados = {
+              "native": {propiedad},
+              "wasm": {propiedad, "TestProtoXmlAXMLAapt2Oracle"} | sin_proceso,
+          }
+          for modo, pruebas in esperados.items():
+              errores, paquetes, mensajes = set(), set(), {}
+              for linea in (raiz / f"{modo}-go-test.log").read_text().splitlines():
+                  try:
+                      dato = json.loads(linea)
+                  except json.JSONDecodeError:
+                      continue
+                  prueba = dato.get("Test")
+                  if dato.get("Action") == "fail":
+                      if prueba:
+                          errores.add((dato.get("Package"), prueba))
+                      else:
+                          paquetes.add(dato.get("Package"))
+                  if dato.get("Action") == "output" and prueba:
+                      mensajes.setdefault((dato.get("Package"), prueba), []).append(dato.get("Output", ""))
+              assert paquetes == {paquete}, (modo, paquetes)
+              assert errores == {(paquete, prueba) for prueba in pruebas}, (modo, errores)
+              assert "con el estado que deja una compilación" in "".join(mensajes[paquete, propiedad])
+              if modo == "wasm":
+                  for prueba in sin_proceso:
+                      assert "pipe: not implemented on js" in "".join(mensajes[paquete, prueba]), prueba
+              print(f"{modo}: falsación de base reproducida, {len(pruebas)} nodos de fallo (sin aprobar la suite)")
+          PY
+          else
+            exit 1
+          fi
       - name: Preserve raw log and generated stub evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
