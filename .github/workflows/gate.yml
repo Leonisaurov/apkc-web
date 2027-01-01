@@ -6,7 +6,7 @@ name: gate
 # pesado (docs/plan.md, fase E).
 on:
   push:
-    branches: ["web", "main"]
+    branches: ["web", "main", "clayton/uuid-copy-hotswap-browser-gate-20270101"]
     # `publicar` exige un ref de tag; sin esta lista el push de una tag no disparaba el workflow
     # y el artefacto de release nunca se creaba. Cualquier tag sirve: el job usa GITHUB_REF_NAME.
     tags: ["*"]
@@ -95,7 +95,16 @@ jobs:
       - name: materializar las fuentes del emulador
         #Los 35 ficheros apkc/preview*.go se copian del submódulo y están ignorados: sin este
         #paso el checkout no los trae y `go build` falla con `undefined: previewSesion`.
-        run: sh tools/materializar-emulador.sh . studio/apkc-emulador
+        run: |
+          sh tools/materializar-emulador.sh . studio/apkc-emulador
+          if [ "$GITHUB_REF" = 'refs/heads/clayton/uuid-copy-hotswap-browser-gate-20270101' ]; then
+            test "$(git -C studio rev-parse HEAD)" = '3d51db9b1d7a9b5c9a6048bf94c0efcf4de125b5'
+            test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 'c5a44f123f7d9b26e5378a222c31709c5c4e7d07'
+            icon='apkc/assets/android-default-app-icon-api34.png'
+            echo 'a399738300083452e72249db2cc716702618196711037199b6b3b7f9d1de3fa9  '"$icon" | sha256sum -c -
+            cmp "$icon" studio/apkc-emulador/assets/android-default-app-icon-api34.png
+            echo 'Pinned Studio, Emulator, and tracked API 34 icon are exact.'
+          fi
 
       - name: binarios de apkc (nativo y wasm)
         run: |
@@ -184,6 +193,71 @@ jobs:
         with:
           name: sitio
           path: ${{ runner.temp }}/sitio
+      - name: herramientas privadas de la prueba de copia
+        if: github.ref == 'refs/heads/clayton/uuid-copy-hotswap-browser-gate-20270101'
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/copy-hotswap-toolchain"
+          mkdir -p "$out"
+          cp "$RUNNER_TEMP/apkc-gate" "$out/apkc-native"
+          cp "$ANDROID_HOME/platforms/android-34/android.jar" "$out/android.jar"
+          cp "$ANDROID_HOME/build-tools/34.0.0/aapt2" "$out/aapt2"
+          test "$(stat -c %s "$out/android.jar")" = 26361808
+          echo '6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad  '"$out/android.jar" | sha256sum -c -
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        if: github.ref == 'refs/heads/clayton/uuid-copy-hotswap-browser-gate-20270101'
+        with:
+          name: copy-hotswap-toolchain
+          path: ${{ runner.temp }}/copy-hotswap-toolchain
+          if-no-files-found: error
+
+  copias-hotswap:
+    if: github.ref == 'refs/heads/clayton/uuid-copy-hotswap-browser-gate-20270101'
+    needs: pesado
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: sitio
+          path: ${{ runner.temp }}/sitio
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: copy-hotswap-toolchain
+          path: ${{ runner.temp }}/copy-hotswap-toolchain
+      - name: confirmar el SDK 34 exacto
+        shell: bash
+        run: |
+          set -euo pipefail
+          jar="$RUNNER_TEMP/copy-hotswap-toolchain/android.jar"
+          test "$(stat -c %s "$jar")" = 26361808
+          echo '6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad  '"$jar" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/copy-hotswap-toolchain/apkc-native" "$RUNNER_TEMP/copy-hotswap-toolchain/aapt2"
+      - name: Playwright fijado y navegador real
+        working-directory: studio
+        run: |
+          npm install --no-save --no-package-lock playwright@1.62.1
+          ./node_modules/.bin/playwright install --with-deps '${{ matrix.browser }}'
+      - name: compilar dos copias y probar HotSwap 5 a 7 a 14
+        env:
+          APKC_BROWSER: ${{ matrix.browser }}
+          GOOGLE_JAR_34: ${{ runner.temp }}/copy-hotswap-toolchain/android.jar
+          AAPT2: ${{ runner.temp }}/copy-hotswap-toolchain/aapt2
+          APKC_VERIFICADOR_LOCAL: ${{ runner.temp }}/copy-hotswap-toolchain/apkc-native
+        run: node studio/prueba-build-copia.cjs "$RUNNER_TEMP/sitio"
 
   # WebKit es el motor de Safari. Esta comprobación corre en un runner Linux con el WebKit de
   # Playwright; el job `safari` repite la prueba en macos-latest con el WebKit de Playwright y dice
