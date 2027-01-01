@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 type respuestaHijackPrueba struct {
@@ -100,6 +102,55 @@ func TestSobrecupoLimitaUpgradesDeRechazo(t *testing.T) {
 	s.ServeHTTP(r, solicitudUpgradePrueba())
 	if len(s.conexiones) != maxConexiones-1 || s.resumen().CupoSesionesDenegado != 4 {
 		t.Fatalf("cupo normal no recuperado: %+v", s.resumen())
+	}
+}
+
+func TestCierreRechazoAcotadoSinRespuesta(t *testing.T) {
+	allow, _ := nuevaAllowlist(false, nil, nil)
+	s := nuevoServidor(allow, 64, 8)
+	for i := 0; i < maxConexiones; i++ {
+		s.conexiones <- struct{}{}
+	}
+	h := httptest.NewServer(s)
+	defer h.Close()
+	cabeceras := http.Header{"Origin": []string{origenProduccion}}
+	dialer := &websocket.Dialer{HandshakeTimeout: 2 * time.Second}
+	dial := func() (*websocket.Conn, *http.Response, error) {
+		return dialer.Dial(urlWS(h.URL)+"/wisp/", cabeceras)
+	}
+	for i := 0; i < maxRechazosUpgrade; i++ {
+		ws, _, err := dial()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ws.Close()
+		_ = ws.SetReadDeadline(time.Now().Add(2 * time.Second))
+		_, raw, err := ws.ReadMessage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, _, err := decodificarPaquete(raw)
+		if err != nil || p.tipo != tipoClose || p.streamID != 0 || len(p.carga) != 1 || p.carga[0] != motivoLimitado {
+			t.Fatalf("rechazo inválido: %+v, %v", p, err)
+		}
+		// No leer el cierre WebSocket: simular pares que no contestan.
+	}
+	ws, resp, err := dial()
+	if ws != nil {
+		ws.Close()
+	}
+	if resp != nil {
+		defer resp.Body.Close()
+	}
+	if err == nil || resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("rechazos pendientes excedieron el cupo: %v, %v", resp, err)
+	}
+	limite := time.Now().Add(plazoRechazo + time.Second)
+	for len(s.rechazos) != 0 && time.Now().Before(limite) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(s.rechazos) != 0 || s.resumen().FlujosAdmitidos != 0 {
+		t.Fatalf("rechazo sin respuesta retuvo recursos: %d, %+v", len(s.rechazos), s.resumen())
 	}
 }
 

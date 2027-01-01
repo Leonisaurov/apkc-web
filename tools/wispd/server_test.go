@@ -255,6 +255,11 @@ func TestLimiteConexiones(t *testing.T) {
 		t.Fatalf("conexión 17: tipo=0x%02x stream=%d motivo=0x%02x, quería CLOSE 0x49 en 0",
 			p.tipo, p.streamID, p.carga[0])
 	}
+	// Un EOF TCP abrupto puede descartar el CLOSE WISP en algunos
+	// navegadores. El cierre RFC 6455 debe seguir a la trama binaria.
+	if _, _, err := ws.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseTryAgainLater) {
+		t.Fatalf("cierre WebSocket de rechazo sin handshake: %v", err)
+	}
 }
 
 func TestAllowlistNormaliza(t *testing.T) {

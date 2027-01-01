@@ -187,10 +187,24 @@ func (s *servidor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rechazo {
-		_ = ws.SetWriteDeadline(time.Now().Add(plazoRechazo))
-		_ = ws.WriteMessage(websocket.BinaryMessage,
-			codificarPaquete(tipoClose, 0, []byte{motivoLimitado}))
-		_ = ws.Close()
+		defer ws.Close()
+		limite := time.Now().Add(plazoRechazo)
+		_ = ws.SetWriteDeadline(limite)
+		if err := ws.WriteMessage(websocket.BinaryMessage,
+			codificarPaquete(tipoClose, 0, []byte{motivoLimitado})); err != nil {
+			return
+		}
+		// Un cierre TCP abrupto puede descartar el CLOSE WISP antes de que
+		// el navegador despache open/message (observado en Firefox).
+		// Completar el handshake RFC 6455, sin ampliar el presupuesto
+		// temporal ni aceptar DATA/CONNECT de una sesión rechazada.
+		if err := ws.WriteControl(websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "relay ocupado"), limite); err != nil {
+			return
+		}
+		ws.SetReadLimit(128)
+		_ = ws.SetReadDeadline(limite)
+		_, _, _ = ws.NextReader()
 		return
 	}
 	s.metricas.sesionesAdmitidas.Add(1)
