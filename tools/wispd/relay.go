@@ -26,6 +26,7 @@ import (
 
 const (
 	maxConexiones      = 16
+	maxRechazosUpgrade = 2
 	cupoPorFlujo       = 64
 	cupoGlobal         = (16 << 20) / tamMaxDatos
 	topeEntradaGlobal  = 16 << 20
@@ -33,6 +34,8 @@ const (
 	tamMaxMensaje      = (1 << 20) + 5
 	tamMaxDatagrama    = 8 << 10
 
+	plazoHandshake   = 5 * time.Second
+	plazoRechazo     = time.Second
 	plazoInactividad = 120 * time.Second
 	plazoPing        = 30 * time.Second
 	plazoPong        = 5 * time.Second
@@ -57,6 +60,7 @@ type servidor struct {
 	// Semaforos: se envia para tomar hueco y se recibe para liberarlo.
 	tokens       chan struct{}
 	conexiones   chan struct{}
+	rechazos     chan struct{}
 	bytesEntrada *atomic.Int64
 	metricas     *metricasRelay
 }
@@ -96,6 +100,7 @@ func nuevoServidor(a *allowlist, credito uint32, maxFlujos int) *servidor {
 		generalHabilitado: false,
 		tokens:            make(chan struct{}, cupoGlobal),
 		conexiones:        make(chan struct{}, maxConexiones),
+		rechazos:          make(chan struct{}, maxRechazosUpgrade),
 		bytesEntrada:      &atomic.Int64{},
 		metricas:          &metricasRelay{},
 	}
@@ -149,9 +154,29 @@ func (s *servidor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		copia.destinos = politicaGeneral
 		srv = &copia
 	}
+	// Reservar antes de Upgrade: el handshake también consume memoria y un
+	// socket. Conservar CLOSE/49 para una pequeña vía de rechazo acotada;
+	// si está ocupada, no crear otro WebSocket solo para denegarlo.
+	rechazo := false
+	select {
+	case s.conexiones <- struct{}{}:
+		defer func() { <-s.conexiones }()
+	default:
+		s.metricas.cupoSesionesDenegado.Add(1)
+		select {
+		case s.rechazos <- struct{}{}:
+			rechazo = true
+			defer func() { <-s.rechazos }()
+		default:
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "relay ocupado", http.StatusServiceUnavailable)
+			return
+		}
+	}
 	up := websocket.Upgrader{
-		ReadBufferSize:  tamMaxDatos,
-		WriteBufferSize: tamMaxDatos,
+		HandshakeTimeout: plazoHandshake,
+		ReadBufferSize:   tamMaxDatos,
+		WriteBufferSize:  tamMaxDatos,
 		CheckOrigin: func(req *http.Request) bool {
 			return valido(req.Header.Get("Origin"))
 		},
@@ -161,18 +186,14 @@ func (s *servidor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.metricas.upgradeFallido.Add(1)
 		return
 	}
-	select {
-	case s.conexiones <- struct{}{}:
-		s.metricas.sesionesAdmitidas.Add(1)
-	default:
-		s.metricas.cupoSesionesDenegado.Add(1)
-		_ = ws.SetWriteDeadline(time.Now().Add(plazoEscritura))
+	if rechazo {
+		_ = ws.SetWriteDeadline(time.Now().Add(plazoRechazo))
 		_ = ws.WriteMessage(websocket.BinaryMessage,
 			codificarPaquete(tipoClose, 0, []byte{motivoLimitado}))
 		_ = ws.Close()
 		return
 	}
-	defer func() { <-s.conexiones }()
+	s.metricas.sesionesAdmitidas.Add(1)
 
 	c := &conexion{
 		srv:    srv,
@@ -410,13 +431,20 @@ func (c *conexion) escribirPaquete(tipo byte, id uint32, carga []byte) error {
 	default:
 	}
 	c.escribe.Lock()
-	defer c.escribe.Unlock()
 	select {
 	case <-c.done:
+		c.escribe.Unlock()
 		return errors.New("wispd: conexion cerrada")
 	default:
 	}
-	return c.escribirMensaje(codificarPaquete(tipo, id, carga))
+	err := c.escribirMensaje(codificarPaquete(tipo, id, carga))
+	c.escribe.Unlock()
+	// El WebSocket no se puede reutilizar tras fallar una escritura. También
+	// las respuestas de control generadas por el lector deben cancelar flujos.
+	if err != nil {
+		c.terminar()
+	}
+	return err
 }
 
 // escribirMensaje solo se llama con escribe tomado. Un cliente que deja de
@@ -556,18 +584,7 @@ func (c *conexion) conectarYLeer(f *flujo, ctx context.Context, cancel context.C
 	if sol.tipoFlujo == tipoFlujoUDP {
 		red = "udp"
 	}
-	var conn net.Conn
-	var err error
-	for _, dir := range dirs {
-		if ctx.Err() != nil {
-			err = ctx.Err()
-			break
-		}
-		conn, err = c.srv.dial(ctx, red, dir)
-		if err == nil {
-			break
-		}
-	}
+	conn, err := c.srv.dialValidado(ctx, red, dirs)
 	if err != nil || conn == nil {
 		if err == nil {
 			err = net.ErrClosed

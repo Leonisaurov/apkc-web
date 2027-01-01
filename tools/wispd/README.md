@@ -71,8 +71,16 @@ Los CONNECT denegados reciben `CLOSE 0x41` (datos inválidos/reservados) o `0x48
 
 Trama máxima de lectura 1 MiB + 5 bytes; cola de 64 paquetes de 16 KiB por flujo
 (1 MiB) y 1024 paquetes globales (16 MiB), con contrapresión en el socket;
-8 flujos por conexión y 16 conexiones (el exceso recibe `CLOSE 0x49`);
-dial de 5 s que termina en `CLOSE 0x43` (o `0x42`/`0x44` según el error);
+8 flujos por conexión y 16 sesiones (la reserva incluye el handshake);
+dos plazas adicionales solo para entregar `CLOSE 0x49` en stream 0 por
+compatibilidad; saturadas ambas, HTTP 503 con Retry-After sin Upgrade.
+64 sockets aceptados en total, incluidos HTTP y TLS previos a Upgrade;
+handshake WebSocket de 5 s y escritura de rechazo de 1 s; lectura de
+cabeceras y escritura HTTP de 10 s;
+DNS y dial comparten un tope de 5 s; en TCP de doble pila, se prueba la
+familia alternativa a los 300 ms (o antes si falla la preferida), como máximo
+dos intentos simultáneos por flujo, únicamente a IP previamente validadas.
+Si no hay conexión, `CLOSE 0x43` (o `0x42`/`0x44` según el error);
 inactividad de 120 s con ping de 30 s y escritura de 15 s. Además hay
 FIFO de entrada por flujo (16 MiB de carga pendiente global), DNS y dial
 por flujo cancelables. UDP (8 KiB) funciona exclusivamente bajo política
@@ -166,3 +174,10 @@ sin endpoint HTTP ni etiquetas de host, IP, Origin o ID de flujo. Por defecto
 de destino o HTTP. Los totales de tramas escritas no son bytes garantizados
 recibidos por la aplicación final; el snapshot no es transaccional. Los
 picos de entrada y de paquetes de salida indican carga de cotas observada.
+`sesiones_activas` cuenta plazas normales ocupadas, incluso durante el
+handshake; `sesiones_admitidas` solo incrementa tras un Upgrade correcto.
+Las denegaciones se cuentan antes de intentar un Upgrade de rechazo.
+El listener limita a 64 sockets aceptados antes de HTTP/TLS; la cola TCP
+del kernel queda fuera de esta cota. Las cotas no autentican al cliente ni
+garantizan disponibilidad ante saturación; el perímetro necesita sus propios
+límites y controles de acceso.

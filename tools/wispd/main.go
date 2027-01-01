@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"runtime/debug"
 	"strings"
@@ -83,14 +84,20 @@ func main() {
 		Addr:              *addr,
 		Handler:           relay,
 		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      10 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 		IdleTimeout:       30 * time.Second,
 		ErrorLog:          log.New(erroresHTTPAgregados{m: relay.metricas}, "", 0),
 	}
 
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	limitado := limitarListener(ln, maxSocketsHTTP)
 	log.Printf("wispd escuchando en %s (destinos %s)", *addr, *destinos)
 	if *cert != "" {
-		log.Fatal(srv.ListenAndServeTLS(*cert, *key))
+		log.Fatal(srv.ServeTLS(limitado, *cert, *key))
 	}
-	log.Fatal(srv.ListenAndServe())
+	log.Fatal(srv.Serve(limitado))
 }
