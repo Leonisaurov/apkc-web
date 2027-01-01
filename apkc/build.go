@@ -2087,6 +2087,9 @@ func buildBundle(useAAB bool, depDexes []string, auxDigests map[string]string, l
 	if err := outFile.Close(); err != nil {
 		aborta(err)
 	}
+	if err := previous.Close(); err != nil {
+		aborta(err)
+	}
 	if err := os.Rename(tmpPath, packed); err != nil {
 		aborta(err)
 	}

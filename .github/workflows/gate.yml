@@ -6,7 +6,7 @@ name: gate
 # pesado (docs/plan.md, fase E).
 on:
   push:
-    branches: ["web", "main"]
+    branches: ["web", "main", "clayton/exact-method-studio-20261231"]
     # `publicar` exige un ref de tag; sin esta lista el push de una tag no disparaba el workflow
     # y el artefacto de release nunca se creaba. Cualquier tag sirve: el job usa GITHUB_REF_NAME.
     tags: ["*"]
@@ -160,6 +160,21 @@ jobs:
           path: |
             ${{ runner.temp }}/tmp/*.log
           if-no-files-found: ignore
+      - name: generar fixtures de método exacto multidex
+        run: |
+          set -eu
+          export APKC_ANDROID_JAR="$ANDROID_SDK_ROOT/platforms/android-34/android.jar"
+          export APKC_EXACT_MULTIDEX_FIXTURES="$RUNNER_TEMP/exact-method-fixtures"
+          mkdir -p "$APKC_EXACT_MULTIDEX_FIXTURES"
+          (cd apkc && go test -count=1 -run '^TestSesionIntercambia(SoloMetodoExacto|MetodoExactoEnSegundoDex)$' -v .)
+          for archivo in start.apk main.dex original.dex modified.dex adjacent.dex; do
+            test -s "$APKC_EXACT_MULTIDEX_FIXTURES/$archivo"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: exact-method-fixtures
+          path: ${{ runner.temp }}/exact-method-fixtures
+          if-no-files-found: error
       - name: preparar el sitio estático
         env:
           APKC_WASM: ${{ runner.temp }}/apkc-wasm.wasm
@@ -174,6 +189,12 @@ jobs:
           APK_FIXTURE_DUPLICATE_LABEL: ${{ runner.temp }}/tmp/studio-e2e-inventory-twin/com.hola.apkcstudio/build/app.apk
           CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
         run: node studio/prueba-inventory-lifecycle.mjs
+      - name: fixtures de ciclo de vida para Firefox
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: inventory-lifecycle-fixtures
+          path: ${{ runner.temp }}/tmp/inventory-lifecycle-fixtures
+          if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: sitio
@@ -318,11 +339,34 @@ jobs:
         with:
           name: sitio
           path: sitio
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: inventory-lifecycle-fixtures
+          path: ${{ runner.temp }}/inventory-lifecycle-fixtures
       - name: Firefox sobre el sitio con WASM y SDK verificados
         env:
           FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
           SITIO_DIR: sitio
+          APK_FIXTURE_INSTALLED_SELF: ${{ runner.temp }}/inventory-lifecycle-fixtures/self.apk
+          APK_FIXTURE_DUPLICATE_LABEL: ${{ runner.temp }}/inventory-lifecycle-fixtures/twin.apk
         run: node studio/prueba-firefox.js
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: exact-method-fixtures
+          path: ${{ runner.temp }}/exact-method-fixtures
+      - name: Firefox método exacto, deshacer y rechazos
+        env:
+          FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
+          SITIO_DIR: sitio
+          APKC_EXACT_MULTIDEX_FIXTURES: ${{ runner.temp }}/exact-method-fixtures
+          APKC_EXACT_LOG_DIR: ${{ runner.temp }}/exact-method-firefox
+        run: python3 studio/prueba-metodo-exacto-firefox.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        if: always()
+        with:
+          name: exact-method-firefox-logs
+          path: ${{ runner.temp }}/exact-method-firefox
+          if-no-files-found: ignore
 
   # El WebKit de Playwright se puede automatizar; la app Safari no. En macos-latest lo que se
   # ejecuta es el motor WebKit empaquetado por Playwright, que es el mismo motor pero no la app

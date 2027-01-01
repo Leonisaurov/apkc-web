@@ -13,7 +13,7 @@ jobs:
   publish-preview:
     if: github.ref == 'refs/heads/preview/github-pages-functional-2026-12-29'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       actions: read
       contents: read
@@ -35,8 +35,8 @@ jobs:
           echo "studio=$(git -C studio rev-parse HEAD)"
           echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
           git merge-base --is-ancestor b9151057149138b9c6b18daee22fef84c79575f3 HEAD
-          test "$(git -C studio rev-parse HEAD)" = 5d5cb3d71582dca818f5ff84272029c0dd39994b
-          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 066c5298901c9b633f4cb772af4b371616aa2b4e
+          test "$(git -C studio rev-parse HEAD)" = dac151e8c61fc86b890217671a41e18f604a32b6
+          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = c5a44f123f7d9b26e5378a222c31709c5c4e7d07
       - name: Set up pinned Go toolchain
         uses: actions/setup-go@v5
         with:
@@ -94,7 +94,7 @@ jobs:
           (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 GOTOOLCHAIN=local \
             GOCACHE="$PAGES_TMP/go-cache" go build -buildvcs=false -trimpath \
             -ldflags='-s -w' -o "$PAGES_TMP/apkc.wasm" .)
-          echo "8e6c72cd293fe6464b503f2c5721d53935ffdae92b8ac16116eb4ce49b369796  $PAGES_TMP/apkc.wasm" | sha256sum -c -
+          echo "86cf973584fa72367178851267120736e4ec1e2cff11cf2894126a9323669311  $PAGES_TMP/apkc.wasm" | sha256sum -c -
           HOME="$PAGES_TMP/home" APKC_WASM="$PAGES_TMP/apkc.wasm" \
             ANDROID_STUB_JAR="$jar" ANDROID_STUB_NOTICES_DIR="$PAGES_TMP/android-stub-34" \
             sh tools/sitio.sh "$PAGES_TMP/site"
@@ -122,10 +122,10 @@ jobs:
           with open(sys.argv[1], encoding="utf-8") as f:
               manifest = json.load(f)
           expected = {
-              "bytes": 27777174,
-              "sha256": "8e6c72cd293fe6464b503f2c5721d53935ffdae92b8ac16116eb4ce49b369796",
-              "gzBytes": 6810669,
-              "gzSha256": "6452bc97383eb588524d8b08adb2d293650ad583f2560b25c7f3359bc5a3e225",
+              "bytes": 27822866,
+              "sha256": "86cf973584fa72367178851267120736e4ec1e2cff11cf2894126a9323669311",
+              "gzBytes": 6824812,
+              "gzSha256": "4cdf448f95c5aea566caa9ecd7a575030ecc98cfb72d00e93d6dc1ae19d9285f",
           }
           if manifest != expected:
               raise SystemExit(f"unexpected WASM integrity manifest: {manifest!r}")
@@ -136,6 +136,47 @@ jobs:
             echo 'unexpected fixture or signing material in Pages package' >&2
             exit 1
           fi
+      - name: Generate exact-method fixtures from pinned native sources
+        run: |
+          set -euo pipefail
+          export APKC_ANDROID_JAR="$RUNNER_TEMP/api34-qualified/android-34-generated/candidate/android-stub-34.jar"
+          export APKC_EXACT_MULTIDEX_FIXTURES="$RUNNER_TEMP/exact-method-fixtures"
+          mkdir -p "$APKC_EXACT_MULTIDEX_FIXTURES"
+          (cd apkc && go test -count=1 -run '^TestSesionIntercambia(SoloMetodoExacto|MetodoExactoEnSegundoDex)$' -v .)
+          for archivo in start.apk main.dex original.dex modified.dex adjacent.dex; do
+            test -s "$APKC_EXACT_MULTIDEX_FIXTURES/$archivo"
+          done
+      - name: Prepare Firefox for packaged-site acceptance
+        id: firefox
+        uses: browser-actions/setup-firefox@0bc507ddf224827e3b1af68e014d5e42ab93e795
+        with:
+          firefox-version: latest
+      - name: Verify geckodriver archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          archivo="$RUNNER_TEMP/geckodriver-v0.37.1-linux64.tar.gz"
+          destino="$RUNNER_TEMP/geckodriver-v0.37.1"
+          curl --fail --location --retry 2 https://github.com/mozilla/geckodriver/releases/download/v0.37.1/geckodriver-v0.37.1-linux64.tar.gz --output "$archivo"
+          echo "e815130ea95983e162ae91843b48d3a3ce991735635fce83a647afde21e09f7e  $archivo" | sha256sum -c -
+          mkdir -p "$destino"
+          tar -xzf "$archivo" -C "$destino" geckodriver
+          chmod +x "$destino/geckodriver"
+          echo "GECKODRIVER=$destino/geckodriver" >> "$GITHUB_ENV"
+      - name: Verify exact method, undo and rejection on Pages package
+        env:
+          FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
+          SITIO_DIR: ${{ runner.temp }}/site
+          APKC_EXACT_MULTIDEX_FIXTURES: ${{ runner.temp }}/exact-method-fixtures
+          APKC_EXACT_LOG_DIR: ${{ runner.temp }}/exact-method-firefox
+        run: python3 studio/prueba-metodo-exacto-firefox.py
+      - name: Save Firefox acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pages-exact-method-firefox
+          path: ${{ runner.temp }}/exact-method-firefox
+          if-no-files-found: ignore
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
