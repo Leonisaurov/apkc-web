@@ -29,12 +29,12 @@ if [ ! -d "$SUBMODULO" ]; then
 fi
 mkdir -p "$DESTINO"
 
-# El número está fijado a propósito para este pin recursivo: 60
+# El número está fijado a propósito para este pin recursivo: 61
 # ficheros preview*.go, incluida la preparación local de archivos compartidos y su puente. Si falta uno o aparece otro, esto
 # falla en vez de compilar a ciegas.
 set -- "$SUBMODULO"/preview*.go
-if [ "$#" -ne 60 ]; then
-	printf 'emulador: esperados 60 ficheros preview*.go en %s, encontrados %s\n' "$SUBMODULO" "$#" >&2
+if [ "$#" -ne 61 ]; then
+	printf 'emulador: esperados 61 ficheros preview*.go en %s, encontrados %s\n' "$SUBMODULO" "$#" >&2
   exit 2
 fi
 

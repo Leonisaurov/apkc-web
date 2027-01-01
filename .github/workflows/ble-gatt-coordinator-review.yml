@@ -1,4 +1,4 @@
-name: Virtual GATT coordinator review
+name: Virtual Android GATT guest review
 on:
   push:
     branches: ["clayton/ble-gatt-coordinator-gate-20270101"]
@@ -67,9 +67,17 @@ jobs:
           sh tools/materializar-emulador.sh . studio/apkc-emulador
           (cd apkc && go build -o "$RUNNER_TEMP/apkc-native" .)
           (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags='-s -w' -o "$RUNNER_TEMP/apkc.wasm" .)
-          (cd apkc && APKC_ANDROID_JAR="$jar" go test -run 'TestPermisosYBluetooth|TestPermisosCheckSelfPermission|TestBroadcastReceivers' -count=1 -v .)
+          (cd apkc && APKC_ANDROID_JAR="$jar" go test -run 'TestPermisosYBluetooth|TestPermisosCheckSelfPermission|TestBroadcastReceivers|TestModeloGattVirtualAtributos|TestServidorGattVirtualRespuestaYRevocacion|TestClienteGattVirtualRespuestaNoCache|TestDescubrimientoGattVirtualAnuncioYEscaneo' -count=1 -v .)
           APKC_NATIVE="$RUNNER_TEMP/apkc-native" APKC_ANDROID_JAR="$RUNNER_TEMP/official-sdk/android-34/android.jar" sh studio/prueba-radio-bluetooth-guest-fixtures.sh "$RUNNER_TEMP/radio-fixtures"
-          shasum -a 256 "$RUNNER_TEMP/apkc.wasm" "$RUNNER_TEMP/radio-fixtures/"*/build/app.apk | tee "$RUNNER_TEMP/bluetooth-evidence/digests.txt"
+          mkdir "$RUNNER_TEMP/gatt-fixtures"
+          cp -R studio/prueba-radio-gatt-guest-fixtures/server studio/prueba-radio-gatt-guest-fixtures/client "$RUNNER_TEMP/gatt-fixtures/"
+          keytool -genkeypair -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 30 -dname "CN=GATT Test Only" -storepass android -keypass android -keystore "$RUNNER_TEMP/gatt-fixtures/test.keystore" -storetype PKCS12
+          for role in server client; do
+            (cd "$RUNNER_TEMP/gatt-fixtures/$role"
+              "$RUNNER_TEMP/apkc-native" build --compiler go --linker go --signer go --android-jar "$RUNNER_TEMP/official-sdk/android-34/android.jar" --sdk-version 34 --codename 14 --keystore "$RUNNER_TEMP/gatt-fixtures/test.keystore"
+              "$RUNNER_TEMP/apkc-native" verify build/app.apk)
+          done
+          shasum -a 256 "$RUNNER_TEMP/apkc.wasm" "$RUNNER_TEMP/radio-fixtures/"*/build/app.apk "$RUNNER_TEMP/gatt-fixtures/"*/build/app.apk | tee "$RUNNER_TEMP/bluetooth-evidence/digests.txt"
           provenance="$RUNNER_TEMP/api34-qualified/android-34-generated/candidate/PROCEDENCIA.json"
           test -f "$provenance"
           { printf '\n# Metadata del JAR candidato recuperado\n'; cat "$provenance"; } >> "$RUNNER_TEMP/android-stub-34/full/PROCEDENCIA.md"
@@ -97,6 +105,7 @@ jobs:
           node prueba-radio-bluetooth-navegador.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/broker.log"
           APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/radio-fixtures" APKC_LAB_SCREENSHOT="$RUNNER_TEMP/bluetooth-evidence/lab.png" node prueba-radio-bluetooth-lab.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/ui.log"
           APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/radio-fixtures" node prueba-radio-bluetooth-guest.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/guest.log"
+          APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/gatt-fixtures" node prueba-radio-gatt-guest.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/gatt-guest.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
