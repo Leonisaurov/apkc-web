@@ -60,7 +60,7 @@ if (!workerData) {
   globalThis.fs = fs;
   if (!globalThis.crypto) globalThis.crypto = require("crypto").webcrypto;
   const { parentPort } = require("worker_threads");
-  const goroot = process.env.APKC_GOROOT || path.join(os.homedir(), "sdk", "go1.24.0");
+  const goroot = process.env.APKC_GOROOT || path.join(os.homedir(), "sdk", "go1.27.5");
   require(path.join(goroot, "lib", "wasm", "wasm_exec.js"));
   const go = new Go();
   go.argv = ["apkc", "preview", "--sesion", "s1", workerData.apk];

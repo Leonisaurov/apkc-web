@@ -16,9 +16,9 @@ HERRAMIENTAS=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)
 # La toolchain fijada por §312 no es opcional: el vigilante no pasa por entorno.sh y, sin esto,
 # compilaría con el go del sistema (1.27.4-X:nodwarf5) mientras el servidor sirve un
 # wasm_exec.js de otra versión. Falla cerrado en lugar de servir un par mezclado.
-GOROOT=${APKC_GOROOT:-$HOME/sdk/go1.24.0}
+GOROOT=${APKC_GOROOT:-$HOME/sdk/go1.27.5}
 if [ ! -x "$GOROOT/bin/go" ]; then
-  printf 'falta la toolchain go1.24.0 en %s; el preview no sirve un par wasm/JS de versiones distintas\n' "$GOROOT" >&2
+  printf 'falta la toolchain go1.27.5 en %s; el preview no sirve un par wasm/JS de versiones distintas\n' "$GOROOT" >&2
   exit 2
 fi
 PATH=$GOROOT/bin:$PATH

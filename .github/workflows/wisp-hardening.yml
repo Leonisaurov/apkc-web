@@ -1,7 +1,7 @@
 name: WISP hardening aislado
 on:
   push:
-    branches: [feat/wisp-end-to-end-hardening]
+    branches: [feat/wisp-end-to-end-hardening, feat/go-toolchain-maintained-qualification]
     paths:
       - 'tools/wispd/**'
       - 'apkc/*wisp*.go'
@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   relay-y-navegadores:
-    if: github.ref == 'refs/heads/feat/wisp-end-to-end-hardening'
+    if: github.ref == 'refs/heads/feat/wisp-end-to-end-hardening' || github.ref == 'refs/heads/feat/go-toolchain-maintained-qualification'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.24.0'
+          go-version: '1.27.5'
           cache-dependency-path: |
             apkc/go.sum
             tools/wispd/go.sum
@@ -131,7 +131,7 @@ jobs:
   toolchain-mantenido:
     # Calificación independiente: conserva el pin de APKC/WASM de producción.
     # No reemplaza el gate canónico ni autoriza actualizarlo o desplegar.
-    if: github.ref == 'refs/heads/feat/wisp-end-to-end-hardening'
+    if: github.ref == 'refs/heads/feat/wisp-end-to-end-hardening' || github.ref == 'refs/heads/feat/go-toolchain-maintained-qualification'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:

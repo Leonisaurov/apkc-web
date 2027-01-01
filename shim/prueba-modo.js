@@ -22,7 +22,7 @@ const cache = process.env.XDG_CACHE_HOME
   : path.join(os.homedir(), ".cache", "apkc-web");
 const tmp = path.join(cache, "prueba-modo");
 
-// Unico sitio para la toolchain y el JS: go1.24.0 validado y wasm_exec.js junto al shim que corre.
+// Unico sitio para la toolchain y el JS: go1.27.5 validado y wasm_exec.js junto al shim que corre.
 // Antes aquí se miraba path.dirname(shim) y en las otras sondas __dirname: ahora todas igual.
 asegurarWasmExec(path.dirname(shim));
 

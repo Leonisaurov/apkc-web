@@ -75,16 +75,16 @@ PATH_EXTRA=/usr/sbin:$PREFIX/bin
 PATH=$PATH_EXTRA:$PATH
 export PATH
 
-# go1.24.0 es la toolchain fijada por W2: la usan las compilaciones de apkc/ y, a través de
+# go1.27.5 es la toolchain candidata de la migración de W2: la usan las compilaciones de apkc/ y, a través de
 # tools/wasm-exec-hash.sh, los tres cp de wasm_exec.js. No se toca el Go del sistema.
-GOROOT=${APKC_GOROOT:-$HOME_REAL/sdk/go1.24.0}
+GOROOT=${APKC_GOROOT:-$HOME_REAL/sdk/go1.27.5}
 if [ -x "$GOROOT/bin/go" ]; then
   PATH=$GOROOT/bin:$PATH
   # El verificador no debe depender del HOME reescrito en worktrees: comparte el mismo GOROOT.
   APKC_GOROOT=$GOROOT
   export GOROOT APKC_GOROOT PATH
 else
-  printf 'aviso: no hay toolchain go1.24.0 en %s; wasm-exec-hash.sh abortará\n' "$GOROOT" >&2
+  printf 'aviso: no hay toolchain go1.27.5 en %s; wasm-exec-hash.sh abortará\n' "$GOROOT" >&2
 fi
 unset HOME_REAL
 

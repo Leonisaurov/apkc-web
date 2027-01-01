@@ -9,7 +9,7 @@ está en `LICENSE-gorilla.txt`.
 
 ```sh
 cd tools/wispd
-/home/leonisauro/sdk/go1.24.0/bin/go build -o wispd .
+/home/leonisauro/sdk/go1.27.5/bin/go build -o wispd .
 ./wispd -addr :443 -cert /ruta/cert.pem -key /ruta/key.pem
 ```
 

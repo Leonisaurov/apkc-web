@@ -13,12 +13,12 @@ set -eu
 AQUI=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 HOME_REAL=${HOME:-/home/leonisauro}
 
-# Go 1.24.0 fijado (§312). wasm-exec-hash.sh valida versión y SHA de wasm_exec.js antes del cp;
+# Go 1.27.5 fijado (§312). wasm-exec-hash.sh valida versión y SHA de wasm_exec.js antes del cp;
 # APKC_GOROOT es el override que el propio verificador documenta para no depender del GOROOT
 # ambiental (aquí el Go del sistema es 1.27.4).
-GOROOT_FIJADO=${APKC_GOROOT:-$HOME_REAL/sdk/go1.24.0}
+GOROOT_FIJADO=${APKC_GOROOT:-$HOME_REAL/sdk/go1.27.5}
 if [ ! -x "$GOROOT_FIJADO/bin/go" ]; then
-	echo "no hay Go fijado en $GOROOT_FIJADO: instala go1.24.0 o fija APKC_GOROOT" >&2
+	echo "no hay Go fijado en $GOROOT_FIJADO: instala go1.27.5 o fija APKC_GOROOT" >&2
 	exit 1
 fi
 APKC_GOROOT=$GOROOT_FIJADO

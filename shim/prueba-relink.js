@@ -22,7 +22,7 @@ const cache = process.env.XDG_CACHE_HOME
   : path.join(os.homedir(), ".cache", "apkc-web");
 const tmp = path.join(cache, "prueba-relink");
 
-// Unico sitio para la toolchain y el JS: go1.24.0 validado y wasm_exec.js junto al shim que corre.
+// Unico sitio para la toolchain y el JS: go1.27.5 validado y wasm_exec.js junto al shim que corre.
 asegurarWasmExec(path.dirname(shim));
 
 // la sonda repite lo que hace el enlazador: escribe un recurso, vacía `build/res`, rehace el

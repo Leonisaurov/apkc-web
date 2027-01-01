@@ -818,7 +818,7 @@ página. Nada de aquí cambia `../apkc` salvo lo que la Fase 0 autorice expresam
   asignaciones de entorno en `sh -c '...'`.
 - Comando pesado por `tcr` (`tcr -j 1 -q -- <cmd>`), jamás `-j$(nproc)`. Antes de algo caro:
   `free -m` y `df -h "$PREFIX"`.
-- **Go queda fijado en 1.24.0** (§312): `tools/entorno.sh` antepone `$HOME_REAL/sdk/go1.24.0/bin`
+- **Go candidato fijado en 1.27.5** (migración aislada de §312): `tools/entorno.sh` antepone `$HOME_REAL/sdk/go1.27.5/bin`
   al PATH y `tools/wasm-exec-hash.sh` valida versión y SHA de `wasm_exec.js` antes de copiarlo. No
   usar el Go del sistema (`go1.27.4-X:nodwarf5`) para compilar este repo; no borrar el toolchain fijado.
 - **Dependencias de las pruebas de paridad en este escritorio**: `JAVAC17=/home/leonisauro/opt/jdk17/bin/javac`

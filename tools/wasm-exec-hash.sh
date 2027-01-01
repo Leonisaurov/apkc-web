@@ -9,7 +9,7 @@
 # preview ya pasa por aquí: tools/preview-local.sh aborta antes del build si la toolchain fijada
 # falta o si la suma no es la de abajo, así que el par servido no mezcla versiones de Go por esa
 # vía. Para comprobar el fichero que sirve el servidor, comparar su suma con SUMA_FIJADA:
-#   sha256sum "$(GOTOOLCHAIN=go1.24.0 go env GOROOT)/lib/wasm/wasm_exec.js"
+#   sha256sum "$(GOTOOLCHAIN=go1.27.5 go env GOROOT)/lib/wasm/wasm_exec.js"
 #
 # Uso:
 #   sh tools/wasm-exec-hash.sh                  # valida y escribe la suma en stdout
@@ -18,15 +18,15 @@
 # No versiona el JS (regla 2) y no añade verificación al cliente (regla 4): solo gobierna a quien
 # empaqueta o corre las pruebas en este equipo.
 #
-# ESTADO (W2, cerrado con medicion real): go1.24.0 se instala fuera del sistema, en
-# $HOME/sdk/go1.24.0, con el tarball oficial de go.dev; la suma de su wasm_exec.js se midio con
+# ESTADO (migración de la toolchain W2, candidata): go1.27.5 se instala fuera del sistema, en
+# $HOME/sdk/go1.27.5, con el tarball oficial de go.dev; la suma de su wasm_exec.js se midio con
 # sha256sum y consta en SUMA_FIJADA. El unico override de operacion es APKC_GOROOT; en CI, donde
 # no existe $HOME/sdk, W1 debe fijarlo al GOROOT que instale setup-go antes de invocar esto.
 # APKC_GO_FIJADO y APKC_WASM_EXEC_SHA256 solo surten en falsificaciones, con APKC_PRUEBA=1; sin
 # esa marca se ignoran y mandan los valores canonicos de arriba.
 set -eu
 
-GO_FIJADO=go1.24.0
+GO_FIJADO=go1.27.5
 SUMA_FIJADA=0c949f4996f9a89698e4b5c586de32249c3b69b7baadb64d220073cc04acba14
 if [ "${APKC_PRUEBA:-}" = 1 ]; then
   GO_FIJADO=${APKC_GO_FIJADO:-$GO_FIJADO}
@@ -41,7 +41,7 @@ elif [ -n "${GOROOT:-}" ] && [ -x "$GOROOT/bin/go" ] &&
      [ "$("$GOROOT/bin/go" version | awk '{print $3}')" = "$GO_FIJADO" ]; then
   GOROOT_FIJADO=$GOROOT
 else
-  GOROOT_FIJADO=$HOME/sdk/go1.24.0
+  GOROOT_FIJADO=$HOME/sdk/go1.27.5
   if [ -n "${GOROOT:-}" ] && [ "$GOROOT" != "$GOROOT_FIJADO" ]; then
     printf 'wasm_exec: GOROOT del entorno %s no es la toolchain fijada %s\n' "$GOROOT" "$GOROOT_FIJADO" >&2
     printf 'use APKC_GOROOT para fijar otro GOROOT deliberadamente\n' >&2
@@ -63,11 +63,11 @@ GOROOT_ACTIVO=$GOROOT_FIJADO
 # bin/go y no debe impedir que se detecte el cambio de suma.
 TOOLCHAIN_GO=$GOROOT_FIJADO
 if [ ! -x "$TOOLCHAIN_GO/bin/go" ]; then
-  TOOLCHAIN_GO=$HOME/sdk/go1.24.0
+  TOOLCHAIN_GO=$HOME/sdk/go1.27.5
 fi
 if [ ! -x "$TOOLCHAIN_GO/bin/go" ]; then
   printf 'wasm_exec: falta la toolchain fijada en %s\n' "$TOOLCHAIN_GO" >&2
-  printf 'comando: curl -fsSL https://go.dev/dl/go1.24.0.linux-amd64.tar.gz | tar -C "$HOME/sdk" -xz\n' >&2
+  printf 'comando: curl -fsSL https://go.dev/dl/go1.27.5.linux-amd64.tar.gz | tar -C "$HOME/sdk" -xz\n' >&2
   exit 1
 fi
 VERSION_ACTIVA=$("$TOOLCHAIN_GO/bin/go" version | awk '{print $3}')

@@ -1,0 +1,202 @@
+name: APKC migración Go, comparación base y candidato
+
+on:
+  push:
+    branches:
+      - feat/go-toolchain-maintained-qualification
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-suite:
+    if: github.ref == 'refs/heads/feat/go-toolchain-maintained-qualification'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - etiqueta: base
+            ref: 0d03c57409bd791f588a26d7acbef19bfdc1fca0
+            go: "1.24.0"
+          - etiqueta: candidato
+            ref: ${{ github.sha }}
+            go: "1.27.5"
+    env:
+      GOTOOLCHAIN: local
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout exact recursive test candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Fijar versión de Go de la matriz
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ matrix.go }}
+          cache-dependency-path: apkc/go.sum
+      - name: Set up Temurin JDK 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Fetch and verify pinned API 34 public source inputs
+        env:
+          RUNNER_TMP: ${{ runner.temp }}
+        run: sh tools/androidjar/descarga-aosp-base.sh 34 "$RUNNER_TMP/android-34-inputs"
+      - name: Verify toolchains and exact source pins
+        env:
+          EXPECTED_SHA: ${{ matrix.ref }}
+        run: |
+          set -euo pipefail
+          echo "web=$(git rev-parse HEAD)"
+          echo "studio=$(git -C studio rev-parse HEAD)"
+          echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
+          test "$(git -C studio rev-parse HEAD)" = dd9744208ec3589903b8e9d1311fb3cd072e2672
+          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 552b0d2ae69a0320bee257bf8266935579262968
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          go version
+          APKC_GOROOT="$(go env GOROOT)" sh tools/wasm-exec-hash.sh
+          javac -version
+          java -version
+          [[ "$(javac -version 2>&1)" == javac\ 17.* ]]
+      - name: Test the Android stub generator
+        run: go -C tools/androidjar test ./...
+      - name: Generate baseline and default-method API 34 stubs
+        env:
+          RUNNER_TMP: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          source="$RUNNER_TMP/android-34-inputs"
+          out="$RUNNER_TMP/android-34-generated"
+          base="$out/baseline/android-stub-34.jar"
+          interface_code="$out/interface-code/android-stub-34.jar"
+          interface="$out/interface/android-stub-34.jar"
+          candidate="$out/candidate/android-stub-34.jar"
+          enum="$RUNNER_TMP/android-34-enum-pilot"
+          mkdir -p "$out/baseline" "$out/interface-code" "$out/interface" "$out/candidate"
+          bash tools/androidjar/descarga-enum-pilot-aosp.sh 34 "$enum"
+          go -C tools/androidjar run . -in "$source" -out "$out/baseline" \
+            -api 34 -tag android-14.0.0_r75 \
+            -notice "$source/NOTICE-frameworks-base" -license "$GITHUB_WORKSPACE/tools/androidjar/LICENSE"
+          go -C tools/androidjar run . -in "$source" -out "$out/interface-code" \
+            -api 34 -tag android-14.0.0_r75 \
+            -notice "$source/NOTICE-frameworks-base" -license "$GITHUB_WORKSPACE/tools/androidjar/LICENSE" \
+            -preserve-interface-code
+          go -C tools/androidjar run . -in "$source" -out "$out/interface" \
+            -api 34 -tag android-14.0.0_r75 \
+            -notice "$source/NOTICE-frameworks-base" -license "$GITHUB_WORKSPACE/tools/androidjar/LICENSE" \
+            -preserve-interface-code -enum-shape-aosp "$enum"
+          echo "71d5312c28053c5449522daa39a9a4b2168089a8de31b85476105e3ab3ad086a  $base" | sha256sum -c -
+          echo "e7a142500a1fea8f111445e24d60e4cc36207dd2250016c1de8cc98af00a83bf  $interface_code" | sha256sum -c -
+          echo "65b5ee7abf2bd8ef7174b0b3539c3fdd003fb69350680b3690396e07069ecc98  $interface" | sha256sum -c -
+          python3 tools/androidjar/verifica-interface-code.py "$base" "$interface_code"
+          go -C tools/androidjar build -buildvcs=false -o "$RUNNER_TMP/signaturemeta-extractor" ./cmd/signaturemeta
+          python3 tools/androidjar/signaturemeta/apply_api34_libcore_batch.py \
+            "$source/current.txt" "$source/libcore-current.txt" \
+            "$RUNNER_TMP/signaturemeta-extractor" "$interface" "$candidate"
+          echo "520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1  $candidate" | sha256sum -c -
+          target="$RUNNER_TMP/android-sdk/platforms/android-34/android.jar"
+          test -f "$candidate"
+          mkdir -p "$(dirname "$target")"
+          cp "$candidate" "$target"
+          echo "APKC_ANDROID_JAR=$target" >> "$GITHUB_ENV"
+          echo "APKC_ANDROID_JAR_STUB=$target" >> "$GITHUB_ENV"
+          echo "APKC_LEGACY_ANDROID_JAR_STUB=$base" >> "$GITHUB_ENV"
+          echo "APKC_STUB_JAR=$candidate" >> "$GITHUB_ENV"
+          echo "JAVAC17=$JAVA_HOME/bin/javac" >> "$GITHUB_ENV"
+          echo "BASE_STUB=$base" >> "$GITHUB_ENV"
+          echo "CANDIDATE_STUB=$candidate" >> "$GITHUB_ENV"
+          echo "android-stub-34 baseline sha256=$(sha256sum "$base" | cut -d' ' -f1)"
+          echo "android-stub-34 candidate sha256=$(sha256sum "$candidate" | cut -d' ' -f1)"
+      - name: Materialize the pinned emulator sources
+        run: sh tools/materializar-emulador.sh . studio/apkc-emulador
+      - name: Run positive and negative API 34 compiler checks
+        env:
+          LC_ALL: C.UTF-8
+        run: |
+          set -euo pipefail
+          (cd apkc && go test -run '^(TestServicioDeclaradoEjecutaCicloStartBindYCallback|TestFirmasAPI34AusentesEnElStub|TestLiteralClaseCalificadoContraJavac17|TestLiteralClaseCalificadoConSDK|TestResolucionPuentesEnumContraJavac17|TestRetencionAnotacionContraJavac17|TestRetencionAnotacionConSDK|TestAnotacionDeprecated|TestElReceptorAdapterViewSinFirmaSeAbstiene|TestElReceptorAdapterViewUsaLaFirmaAPI34|TestFalsificacionDeLaVueltaGenerica|TestElInterpreteConservaElMensajeDeUnaExcepcionPropia)$' .)
+          (cd apkc && go test -run '^(TestSAMDelStubCoincideConJavac17|TestFalsificacionDelStubRestauraElBloqueo)$' .)
+      - name: Confirm javac 17 rejects the checked exception fixture
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/checked-exception-negative"
+          mkdir -p "$dir/classes"
+          cat > "$dir/FalloApp.java" <<'EOF'
+          class FalloApp extends Exception {}
+          class SueltaPropia extends android.app.Activity {
+            @Override public void onCreate(android.os.Bundle state) { throw new FalloApp(); }
+          }
+          EOF
+          if "$JAVA_HOME/bin/javac" --release 8 -cp "$APKC_ANDROID_JAR" -d "$dir/classes" "$dir/FalloApp.java" >"$dir/javac.log" 2>&1; then
+            echo 'javac accepted uncaught checked FalloApp' >&2
+            exit 1
+          fi
+          cat "$dir/javac.log"
+          grep -F 'unreported exception FalloApp' "$dir/javac.log"
+      - name: Run the full native Go test suite
+        id: nativo
+        continue-on-error: true
+        env:
+          LC_ALL: C.UTF-8
+          RUNNER_TMP: ${{ runner.temp }}
+        shell: bash
+        run: |
+          set -o pipefail
+          (cd apkc && go test -json -count=1 -timeout=25m ./...) 2>&1 | tee "$RUNNER_TMP/native-go-test.log"
+      - name: Compilar binario real del compilador y el WASM
+        run: |
+          set -euo pipefail
+          (cd apkc && go build -o "$RUNNER_TEMP/apkc-native" .)
+          (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o "$RUNNER_TEMP/apkc.wasm" .)
+          go version -m "$RUNNER_TEMP/apkc-native"
+          sha256sum "$RUNNER_TEMP/apkc-native" "$RUNNER_TEMP/apkc.wasm" "$(go env GOROOT)/lib/wasm/wasm_exec.js" | tee "$RUNNER_TEMP/binarios.sha256"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Ejecutar suite WASM completa, sin excluir pruebas del origen
+        id: wasm
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          export WASM_NODE="$(go env GOROOT)/lib/wasm/wasm_exec_node.js"
+          lanzador="$RUNNER_TEMP/wasm-lanzador.sh"
+          cat > "$lanzador" <<'EOF'
+          #!/bin/sh
+          GOMAXPROCS=1 exec node --liftoff-only --stack-size=8192 "$WASM_NODE" "$@"
+          EOF
+          chmod +x "$lanzador"
+          (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 go test -json -count=1 -timeout=25m -exec="$lanzador" ./...) | tee "$RUNNER_TEMP/wasm-go-test.log"
+      - name: Comprobar ambos resultados sin ocultar fallos
+        if: always()
+        env:
+          NATIVO: ${{ steps.nativo.outcome }}
+          WASM: ${{ steps.wasm.outcome }}
+        run: |
+          printf 'nativo=%s wasm=%s\n' "$NATIVO" "$WASM"
+          test "$NATIVO" = success && test "$WASM" = success
+      - name: Preserve raw log and generated stub evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: migration-${{ matrix.etiqueta }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/native-go-test.log
+            ${{ runner.temp }}/wasm-go-test.log
+            ${{ runner.temp }}/binarios.sha256
+            ${{ runner.temp }}/android-34-generated/baseline/android-stub-34.jar
+            ${{ runner.temp }}/android-34-generated/interface-code/android-stub-34.jar
+            ${{ runner.temp }}/android-34-generated/interface/android-stub-34.jar
+            ${{ runner.temp }}/android-34-generated/candidate/android-stub-34.jar
+            ${{ runner.temp }}/android-34-generated/candidate/PROCEDENCIA.json
+            ${{ runner.temp }}/android-34-enum-pilot/*
+            ${{ runner.temp }}/android-34-inputs/SHA256SUMS
+          if-no-files-found: ignore

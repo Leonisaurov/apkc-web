@@ -63,3 +63,40 @@ ID 18367942979, digest ZIP
 Este resultado cualifica la ruta WISP con toolchain mantenido, no todo
 APKC ni un despliegue. El incremento posterior de drenaje dinámico necesita
 su propia corrida exacta.
+
+## Migración global aislada, autorizada por el propietario
+
+Base WISP calificada `0d03c57409bd791f588a26d7acbef19bfdc1fca0`
+(run 53059373228, ambos jobs verdes). Rama nueva
+`feat/go-toolchain-maintained-qualification`; Studio
+`dd9744208ec3589903b8e9d1311fb3cd072e2672`, emulador
+`552b0d2ae69a0320bee257bf8266935579262968`. No se fusiona, despliega,
+ni toca una rama de otro trabajo.
+
+El 2027-01-01 UTC se recuperó el checkout remoto en un entorno limpio.
+Los dos tarballs Linux amd64 se descargaron de go.dev y se cotejaron
+contra los SHA-256 del índice oficial JSON:
+- Go 1.27.5: `174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91`.
+- Go 1.24.0: `dea9ca38a0b852a74e81c26134671af7c0fbe65d81b0dc1c5bfe22cf7d4c8858`.
+
+Ambos contienen wasm_exec.js con el SHA fijado. Se cambia la versión
+en las entradas ordinarias de shell y Node, el verificador, el gate
+general, Android jar y WISP. Los tres módulos Go declaran la toolchain
+sugerida 1.27.5 sin cambiar su mínimo de lenguaje; el CI fija
+GOTOOLCHAIN=local y el verificador exige versión exacta. No se edita la
+evidencia histórica ni los workflows de experimentos específicos
+AOSP/nativo o Pages que fijan refs, hashes y ramas ajenas. Estos últimos
+no prueban el nuevo candidato ni se activan en esta rama.
+El gate general se activa en la rama aislada; la publicación de release
+sigue restringida a tags. No se crea tag alguno.
+
+`APKC_GOROOT=<Go-1.27.5> GOTOOLCHAIN=local sh tools/wasm-exec-hash.sh`
+PASS, y con el Go 1.24.0 exacto la guardia rechaza la versión pese a
+coincidir el SHA. Los guiones shell y JS modificados pasan sintaxis, y
+los cuatro workflows se parsearon con PyYAML. `node studio/prueba.js`
+PASS (13 omisiones declaradas, no se presentan como ejecutadas);
+`go -C tools/androidjar test ./...` con Go 1.27.5 PASS.
+La matriz adicional compara los dos SHA y toolchains con el mismo
+API 34 generado y JDK17, suite Go nativa y WASM sin filtros, y
+conserva logs, hashes de artefactos y errores. La calificación de
+esta configuración de CI todavía está pendiente.

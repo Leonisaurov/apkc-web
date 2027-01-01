@@ -6,7 +6,7 @@ name: gate
 # pesado (docs/plan.md, fase E).
 on:
   push:
-    branches: ["web", "main"]
+    branches: ["web", "main", "feat/go-toolchain-maintained-qualification"]
     # `publicar` exige un ref de tag; sin esta lista el push de una tag no disparaba el workflow
     # y el artefacto de release nunca se creaba. Cualquier tag sirve: el job usa GITHUB_REF_NAME.
     tags: ["*"]
@@ -14,6 +14,7 @@ on:
   workflow_dispatch:
 
 env:
+  GOTOOLCHAIN: local
   APKC_REPO: ${{ github.workspace }}/apkc
 
 jobs:
@@ -48,9 +49,9 @@ jobs:
           submodules: recursive
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5
         with:
-          # Pin explícito: `go.mod` solo declara el mínimo (`go 1.24`) y dejaría que el runner
+          # Pin explícito: `go.mod` declara el mínimo y la toolchain sugerida; el pin evita que el runner
           # cambiara de versión sin que este repo lo viera.
-          go-version: '1.24.0'
+          go-version: '1.27.5'
           cache-dependency-path: apkc/go.sum
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
         with:
@@ -87,7 +88,7 @@ jobs:
         # Se sourcea para exportar WASM_EXEC_ORIGEN y se pasa al siguiente paso por GITHUB_ENV:
         # así el cp usa exactamente el fichero verificado, no el GOROOT que `go env` resuelva allí.
         run: |
-          # setup-go instala 1.24.0 en su propia ruta, no en $HOME/sdk/go1.24.0: fijar el GOROOT
+          # setup-go instala 1.27.5 en su propia ruta, no en $HOME/sdk/go1.27.5: fijar el GOROOT
           # real antes de sourcear, como exige el propio verificador en su comentario W1.
           export APKC_GOROOT="$(go env GOROOT)"
           . tools/wasm-exec-hash.sh
@@ -348,9 +349,9 @@ jobs:
           submodules: recursive
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5
         with:
-          # Pin explícito: `go.mod` solo declara el mínimo (`go 1.24`) y dejaría que el runner
+          # Pin explícito: `go.mod` declara el mínimo y la toolchain sugerida; el pin evita que el runner
           # cambiara de versión sin que este repo lo viera.
-          go-version: '1.24.0'
+          go-version: '1.27.5'
           cache-dependency-path: apkc/go.sum
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3  # v4
         with:
