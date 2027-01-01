@@ -34,7 +34,9 @@ jobs:
         run: |
           for f in studio/*.js shim/*.js; do node --check "$f"; done
       - name: pruebas de node (plantillas, zip, reglas, undo tree, fusión)
-        run: node studio/prueba.js
+        run: |
+          node studio/prueba.js
+          node studio/prueba-resolver-bootstrap-test.mjs
 
   pesado:
     needs: rapido
@@ -98,7 +100,7 @@ jobs:
         run: |
           sh tools/materializar-emulador.sh . studio/apkc-emulador
           if [ "$GITHUB_REF" = 'refs/heads/clayton/uuid-copy-hotswap-browser-gate-20270101' ]; then
-            test "$(git -C studio rev-parse HEAD)" = 'c52ce43ba0e977166e112b4242aea7d1ea007108'
+            test "$(git -C studio rev-parse HEAD)" = 'bdcecf7e4593532ea6643afc3028029d3f4fbf1b'
             test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 'c5a44f123f7d9b26e5378a222c31709c5c4e7d07'
             icon='apkc/assets/android-default-app-icon-api34.png'
             echo 'a399738300083452e72249db2cc716702618196711037199b6b3b7f9d1de3fa9  '"$icon" | sha256sum -c -
