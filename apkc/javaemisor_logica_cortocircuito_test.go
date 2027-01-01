@@ -142,15 +142,12 @@ func TestJavaLogicaCortocircuitoRealDEX(t *testing.T) {
 		t.Fatal("reached null must execute String.length and fail, not short-circuit")
 	}
 	if ex := excepcionDe(err); ex == nil || ex.tipo != "Ljava/lang/NullPointerException;" {
-		// The current DEX emulator reports this specific null receiver as a host
-		// error rather than a typed Java throwable. That separate runtime gap
-		// must not hide whether the emitter executed the RHS. The actual JVM
-		// test below still requires a real NullPointerException.
-		if !strings.Contains(err.Error(), "java.lang.String.length()I") || !strings.Contains(err.Error(), "sobre un objeto nulo") {
-			t.Fatalf("reached null must fail at String.length, got %v", err)
-		}
-		t.Log("DEX runtime limitation: reached null receiver reported as host error; JVM requires typed NullPointerException")
+		t.Fatalf("reached null must throw guest NullPointerException, got %v", err)
 	}
+	if !strings.Contains(err.Error(), "java.lang.String.length()I") || !strings.Contains(err.Error(), "sobre un objeto nulo") {
+		t.Fatalf("reached null must fail at String.length, got %v", err)
+	}
+	t.Log("reached RHS throws a typed guest NullPointerException")
 	t.Log("real DEX: truth tables, guarded branches, loops, nested negation, nullable guard and exact side-effect order")
 }
 
