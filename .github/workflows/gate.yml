@@ -37,11 +37,13 @@ jobs:
         run: |
           node studio/prueba.js
           node studio/prueba-resolver-bootstrap-test.mjs
+          node --test studio/prueba-sdk-instalado.mjs studio/prueba-catalogo-sdk.mjs studio/prueba-compile-sdk-proyecto.mjs
 
   pesado:
     needs: rapido
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
     timeout-minutes: 60
     steps:
@@ -100,7 +102,7 @@ jobs:
         run: |
           sh tools/materializar-emulador.sh . studio/apkc-emulador
           if [ "$GITHUB_REF" = 'refs/heads/clayton/uuid-copy-hotswap-browser-gate-20270101' ]; then
-            test "$(git -C studio rev-parse HEAD)" = 'dbc4765e1c2e0531b05ac3a53998059ab7da4765'
+            test "$(git -C studio rev-parse HEAD)" = 'f8fa854f035fd78c41aa0546fed7e1fa6740ae25'
             test "$(git -C studio/apkc-emulador rev-parse HEAD)" = 'c5a44f123f7d9b26e5378a222c31709c5c4e7d07'
             icon='apkc/assets/android-default-app-icon-api34.png'
             echo 'a399738300083452e72249db2cc716702618196711037199b6b3b7f9d1de3fa9  '"$icon" | sha256sum -c -
@@ -195,6 +197,54 @@ jobs:
         with:
           name: sitio
           path: ${{ runner.temp }}/sitio
+      - name: descargar SDK AOSP publicado verificado (solo revisión UUID)
+        if: github.ref == 'refs/heads/clayton/uuid-copy-hotswap-browser-gate-20270101'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: native-go-test-api34-generated
+          path: ${{ runner.temp }}/api34-copy-qualified
+          repository: Leonisaurov/apkc-web
+          run-id: 52639926821
+          github-token: ${{ github.token }}
+      - name: avisos del SDK AOSP publicado
+        if: github.ref == 'refs/heads/clayton/uuid-copy-hotswap-browser-gate-20270101'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: android-stub-34
+          path: ${{ runner.temp }}/api34-copy-notices
+          repository: Leonisaurov/apkc-web
+          run-id: 52224055219
+          github-token: ${{ github.token }}
+      - name: empaquetar el sitio con el SDK AOSP publicado exacto
+        if: github.ref == 'refs/heads/clayton/uuid-copy-hotswap-browser-gate-20270101'
+        env:
+          APKC_WASM: ${{ runner.temp }}/apkc-wasm.wasm
+        run: |
+          set -euo pipefail
+          jar="$RUNNER_TEMP/api34-copy-qualified/android-34-generated/candidate/android-stub-34.jar"
+          procedencia="$RUNNER_TEMP/api34-copy-qualified/android-34-generated/candidate/PROCEDENCIA.json"
+          test "$(stat -c %s "$jar")" = 3089587
+          echo "520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1  $jar" | sha256sum -c -
+          python3 - "$procedencia" <<'PYCODE'
+          import json,sys
+          p=json.load(open(sys.argv[1]))
+          assert p["outputSHA256"]=="520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1"
+          assert p["sourceRelease"]=="android-14.0.0_r75"
+          PYCODE
+          {
+            printf '\n# Metadata del JAR candidato recuperado (run 52639926821)\n\n```json\n'
+            cat "$procedencia"
+            printf '\n```\n'
+          } >> "$RUNNER_TEMP/api34-copy-notices/full/PROCEDENCIA.md"
+          export APKC_GOROOT="$(go env GOROOT)"
+          ANDROID_STUB_JAR="$jar" ANDROID_STUB_NOTICES_DIR="$RUNNER_TEMP/api34-copy-notices" \
+            sh tools/sitio.sh "$RUNNER_TEMP/sitio-sdk-publicado"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.ref == 'refs/heads/clayton/uuid-copy-hotswap-browser-gate-20270101'
+        with:
+          name: sitio-sdk-publicado
+          path: ${{ runner.temp }}/sitio-sdk-publicado
+          if-no-files-found: error
       - name: herramientas privadas de la prueba de copia
         if: github.ref == 'refs/heads/clayton/uuid-copy-hotswap-browser-gate-20270101'
         run: |
@@ -236,6 +286,10 @@ jobs:
         with:
           name: sitio
           path: ${{ runner.temp }}/sitio
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: sitio-sdk-publicado
+          path: ${{ runner.temp }}/sitio-sdk-publicado
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
           name: copy-hotswap-toolchain
@@ -271,7 +325,9 @@ jobs:
             echo 'WebKit Linux: **sin OPFS; protección de capacidad verificada, compilación/HotSwap NO calificados**.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          exit "$rc"
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          set -euo pipefail
+          node studio/prueba-sdk-copia-publicado.cjs "$RUNNER_TEMP/sitio-sdk-publicado"
 
   # La compilación y OPFS de Safari no se infieren del WebKitGTK sin StorageManager.
   # Usa el WebKit de Playwright en macOS (no Safari.app), con herramientas nativas Mac.
@@ -302,6 +358,10 @@ jobs:
         with:
           name: sitio
           path: ${{ runner.temp }}/sitio
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: sitio-sdk-publicado
+          path: ${{ runner.temp }}/sitio-sdk-publicado
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
           name: copy-hotswap-toolchain
@@ -342,7 +402,9 @@ jobs:
           AAPT2: ${{ runner.temp }}/apkc-sdk-mac/build-tools/34.0.0/aapt2
           APKC_VERIFICADOR_LOCAL: ${{ runner.temp }}/apkc-native-mac
         # No se acepta 77: si Mac no ofrece las primitivas, tampoco se afirma calificación.
-        run: node studio/prueba-build-copia.cjs "$RUNNER_TEMP/sitio"
+        run: |
+          node studio/prueba-build-copia.cjs "$RUNNER_TEMP/sitio"
+          node studio/prueba-sdk-copia-publicado.cjs "$RUNNER_TEMP/sitio-sdk-publicado"
 
   # WebKit es el motor de Safari. Esta comprobación corre en un runner Linux con el WebKit de
   # Playwright; el job `safari` repite la prueba en macos-latest con el WebKit de Playwright y dice
