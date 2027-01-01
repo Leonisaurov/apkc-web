@@ -6,7 +6,7 @@ name: gate
 # pesado (docs/plan.md, fase E).
 on:
   push:
-    branches: ["web", "main", "clayton/exact-method-studio-20261231", "clayton/hotswap-toolbar-insertion-20261231"]
+    branches: ["web", "main", "clayton/exact-method-studio-20261231", "clayton/hotswap-toolbar-insertion-20261231", "clayton/apkshare-apk-preservation-regressions-20270102"]
     # `publicar` exige un ref de tag; sin esta lista el push de una tag no disparaba el workflow
     # y el artefacto de release nunca se creaba. Cualquier tag sirve: el job usa GITHUB_REF_NAME.
     tags: ["*"]
@@ -182,11 +182,30 @@ jobs:
           # tools/sitio.sh también verifica wasm_exec.js: fijar el GOROOT real de setup-go.
           export APKC_GOROOT="$(go env GOROOT)"
           sh tools/sitio.sh "$RUNNER_TEMP/sitio"
+      - name: compilar dos APK sintéticas FileProvider con la misma etiqueta
+        env:
+          APKC: ${{ runner.temp }}/apkc-gate
+          ANDROID_JAR: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-34/android.jar
+          APKC_TEST_KEYSTORE: ${{ runner.temp }}/apkc-test-debug.keystore
+          APK_SHARE_FIXTURE_DIR: ${{ runner.temp }}/apk-share-fixtures
+        run: |
+          keytool -genkeypair -keystore "$APKC_TEST_KEYSTORE" \
+            -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=APKC Synthetic Fixture,O=APKC,C=US"
+          node studio/preparar-fixtures-apk-share.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: apk-share-synthetic-fixtures
+          path: ${{ runner.temp }}/apk-share-fixtures/*.apk
+          if-no-files-found: error
       - name: inventario PackageManager y última APK con service worker de producción
         env:
           SITIO_DIR: ${{ runner.temp }}/sitio
           APK_FIXTURE_INSTALLED_SELF: ${{ runner.temp }}/tmp/studio-e2e-inventory-self/com.ejemplo.notas/build/app.apk
           APK_FIXTURE_DUPLICATE_LABEL: ${{ runner.temp }}/tmp/studio-e2e-inventory-twin/com.hola.apkcstudio/build/app.apk
+          APK_FIXTURE_SHARE_A: ${{ runner.temp }}/apk-share-fixtures/alpha.apk
+          APK_FIXTURE_SHARE_B: ${{ runner.temp }}/apk-share-fixtures/beta.apk
           CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
         run: node studio/prueba-inventory-lifecycle.mjs
       - name: fixtures de ciclo de vida para Firefox
@@ -343,12 +362,18 @@ jobs:
         with:
           name: inventory-lifecycle-fixtures
           path: ${{ runner.temp }}/inventory-lifecycle-fixtures
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: apk-share-synthetic-fixtures
+          path: ${{ runner.temp }}/apk-share-synthetic-fixtures
       - name: Firefox sobre el sitio con WASM y SDK verificados
         env:
           FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
           SITIO_DIR: sitio
           APK_FIXTURE_INSTALLED_SELF: ${{ runner.temp }}/inventory-lifecycle-fixtures/self.apk
           APK_FIXTURE_DUPLICATE_LABEL: ${{ runner.temp }}/inventory-lifecycle-fixtures/twin.apk
+          APK_FIXTURE_SHARE_A: ${{ runner.temp }}/apk-share-synthetic-fixtures/alpha.apk
+          APK_FIXTURE_SHARE_B: ${{ runner.temp }}/apk-share-synthetic-fixtures/beta.apk
         run: node studio/prueba-firefox.js
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
