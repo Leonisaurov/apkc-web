@@ -469,6 +469,19 @@ func TestClasesAlDiaSigueAlContenidoDelJar(t *testing.T) {
 	DataTable.AndroidJar = huellaDelJarTexto(jar)
 	saveTable()
 	huella := DataTable.AndroidJar
+	// An otherwise current roster without ownership evidence must not be reused.
+	if clasesAlDia(huella) {
+		t.Fatal("las clases sin prueba de propiedad no pueden reutilizarse")
+	}
+	plan, err := planGoJavaOwnedOutputs("build/classes",
+		[]fuenteJava{{nombre: "src/p/A.java"}},
+		[]claseEmitida{{interno: "p/A", datos: []byte("\xca\xfe\xba\xbe"), fuente: "src/p/A.java"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyGoJavaOutputPlan("build/classes", plan); err != nil {
+		t.Fatal(err)
+	}
 	if huella == "" {
 		t.Fatal("el jar de la prueba no deja huella")
 	}
