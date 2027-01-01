@@ -67,7 +67,7 @@ jobs:
           sh tools/materializar-emulador.sh . studio/apkc-emulador
           (cd apkc && go build -o "$RUNNER_TEMP/apkc-native" .)
           (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags='-s -w' -o "$RUNNER_TEMP/apkc.wasm" .)
-          (cd apkc && APKC_ANDROID_JAR="$jar" go test -run 'TestPermisosYBluetooth|TestPermisosCheckSelfPermission|TestBroadcastReceivers|TestModeloGattVirtualAtributos|TestServidorGattVirtualRespuestaYRevocacion|TestClienteGattVirtualRespuestaNoCache|TestDescubrimientoGattVirtualAnuncioYEscaneo|TestAliasLocalAltoDominaAmbasRamas|TestUnArgumentoAltoBajaConMoveFrom16|TestUnaParejaAltaBajaConMoveWideFrom16|TestLosPuntosDeUnionIgualanElReparto|TestDexadoPorClaseReutilizaYNoCambiaUnByte|TestCacheDexCorruptaCaeAlDexadoCompleto' -count=1 -v .)
+          (cd apkc && APKC_ANDROID_JAR="$jar" go test -run 'TestPermisosYBluetooth|TestPermisosCheckSelfPermission|TestBroadcastReceivers|TestModeloGattVirtualAtributos|TestServidorGattVirtualRespuestaYRevocacion|TestClienteGattVirtualRespuestaNoCache|TestDescubrimientoGattVirtualAnuncioYEscaneo|TestAliasLocalAltoDominaAmbasRamas|TestEscrituraLocalAltaConservaRamaOpuesta|TestParejaLocalAltaDominaAmbasRamas|TestPreviewLienzo|TestUnArgumentoAltoBajaConMoveFrom16|TestUnaParejaAltaBajaConMoveWideFrom16|TestLosPuntosDeUnionIgualanElReparto|TestDexadoPorClaseReutilizaYNoCambiaUnByte|TestCacheDexCorruptaCaeAlDexadoCompleto' -count=1 -v .)
           APKC_NATIVE="$RUNNER_TEMP/apkc-native" APKC_ANDROID_JAR="$RUNNER_TEMP/official-sdk/android-34/android.jar" sh studio/prueba-radio-bluetooth-guest-fixtures.sh "$RUNNER_TEMP/radio-fixtures"
           mkdir "$RUNNER_TEMP/gatt-fixtures"
           cp -R studio/prueba-radio-gatt-guest-fixtures/server studio/prueba-radio-gatt-guest-fixtures/client "$RUNNER_TEMP/gatt-fixtures/"
@@ -79,9 +79,6 @@ jobs:
           done
           shasum -a 256 "$RUNNER_TEMP/apkc.wasm" "$RUNNER_TEMP/radio-fixtures/"*/build/app.apk "$RUNNER_TEMP/gatt-fixtures/"*/build/app.apk | tee "$RUNNER_TEMP/bluetooth-evidence/digests.txt"
           (cd apkc && APKC_GATT_SERVER_APK="$RUNNER_TEMP/gatt-fixtures/server/build/app.apk" go test -run '^TestGattActualServerDiagnostic$' -count=1 -v .)
-          if [[ "$APKC_BROWSER" == chromium ]]; then
-            (cd apkc && APKC_ANDROID_JAR="$jar" go test ./... -count=1) | tee "$RUNNER_TEMP/bluetooth-evidence/native-suite.log"
-          fi
           provenance="$RUNNER_TEMP/api34-qualified/android-34-generated/candidate/PROCEDENCIA.json"
           test -f "$provenance"
           { printf '\n# Metadata del JAR candidato recuperado\n'; cat "$provenance"; } >> "$RUNNER_TEMP/android-stub-34/full/PROCEDENCIA.md"
@@ -110,6 +107,13 @@ jobs:
           APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/radio-fixtures" APKC_LAB_SCREENSHOT="$RUNNER_TEMP/bluetooth-evidence/lab.png" node prueba-radio-bluetooth-lab.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/ui.log"
           APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/radio-fixtures" node prueba-radio-bluetooth-guest.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/guest.log"
           APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/gatt-fixtures" node prueba-radio-gatt-guest.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/gatt-guest.log"
+      - name: Full native compiler and runtime regression
+        if: matrix.browser == 'chromium'
+        shell: bash
+        run: |
+          set -euo pipefail
+          jar="$RUNNER_TEMP/api34-qualified/android-34-generated/candidate/android-stub-34.jar"
+          (cd apkc && APKC_ANDROID_JAR="$RUNNER_TEMP/official-sdk/android-34/android.jar" APKC_STUB_JAR="$jar" APKC_GATT_SERVER_APK="$RUNNER_TEMP/gatt-fixtures/server/build/app.apk" JAVAC17="$JAVA_HOME/bin/javac" go test ./... -count=1) | tee "$RUNNER_TEMP/bluetooth-evidence/native-suite.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

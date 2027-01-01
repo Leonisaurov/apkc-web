@@ -308,23 +308,6 @@ func esPresionParBajo(err error) bool {
 	return ok && e.motivo == "no low register pair is free to carry a high wide slot down"
 }
 
-// Un alias de un local alto es válido en una secuencia lineal, pero no
-// necesariamente domina sus usos tras una rama o un handler. Repartir todos
-// los locales de ese método en sus ranuras canónicas es la salida segura.
-const motivoAliasLocalNoDominante = "a high local alias may not dominate all control-flow paths"
-
-func requiereLocalesCanonicos(err error) bool {
-	e, ok := err.(*traduceError)
-	return esPresionParBajo(err) || (ok && e.motivo == motivoAliasLocalNoDominante)
-}
-func (p *traduce) requiereAliasCanonico(in jvmInstr) bool {
-	if !p.localesCanonicos && (len(p.comienzos) > 0 || len(p.m.Tries) > 0) {
-		p.falla(in, motivoAliasLocalNoDominante)
-		return true
-	}
-	return false
-}
-
 // ocupado: el registro no se puede repartir. Está ocupado si es un local (`fijos`), si es la mitad
 // alta de un par vivo (`altos`) o si lo usa un valor de la pila. Sin esta comprobación el par nuevo
 // caía sobre la mitad alta de un par vivo: medido en ART con `ArrMain`, donde `move-result-wide v7`
@@ -1215,7 +1198,13 @@ func (p *traduce) guardaLocalEn(in jvmInstr, n int, ancho bool) {
 	case in.name == "astore" || (len(in.name) == 8 && in.name[:6] == "astore"):
 		op = opMueveObjeto
 	}
-	if p.localesCanonicos {
+	// En control de flujo no renombrar un local alto a un temporal
+	// que sólo se inicializa en una rama. Conservar el hueco original.
+	techoLocal := 15
+	if ancho {
+		techoLocal = 14
+	}
+	if p.localesCanonicos || ((len(p.comienzos) > 0 || len(p.m.Tries) > 0) && destino > techoLocal) {
 		// No atar un local al temporal que lo produjo: cada predecesor,
 		// incluyendo catch y bucles, escribe en la misma ranura.
 		if !p.mueveRegistro(destino, r, ancho, op == opMueveObjeto, in) {
@@ -1597,9 +1586,6 @@ func (p *traduce) bajaAltoGuardar(in jvmInstr, n int, op byte) int {
 	if r <= techo {
 		return r
 	}
-	if p.requiereAliasCanonico(in) {
-		return 0
-	}
 	var t int
 	if ancho {
 		t = p.tomaPar(in)
@@ -1662,9 +1648,6 @@ func (p *traduce) bajaAlto(in jvmInstr, n int, op byte) int {
 	if r <= techo {
 		return r
 	}
-	if p.requiereAliasCanonico(in) {
-		return 0
-	}
 	var t int
 	if ancho {
 		t = p.tomaPar(in)
@@ -1683,6 +1666,13 @@ func (p *traduce) bajaAlto(in jvmInstr, n int, op byte) int {
 	}
 	p.palabra(unidad22v(mueveFrom16(op), t))
 	p.palabra(uint16(r))
+	// La copia no domina necesariamente todos los usos en un método con
+	// ramas. El registro alto conserva su identidad; esta carga es sólo
+	// un temporal que se devolverá al consumir la pila.
+	if len(p.comienzos) > 0 || len(p.m.Tries) > 0 {
+		return t
+	}
+
 	if p.renom == nil {
 		p.renom = map[int]int{}
 	}
@@ -3738,7 +3728,7 @@ medir:
 		prueba := &traduce{t: t, x: x, clase: clase, m: m, locales: m.LocalCount,
 			base: m.MaxStack + m.LocalCount + 1, promover: promover, localesCanonicos: localesCanonicos}
 		if err := prueba.recorre(); err != nil {
-			if !localesCanonicos && requiereLocalesCanonicos(err) {
+			if !localesCanonicos && esPresionParBajo(err) {
 				localesCanonicos = true
 				continue
 			}
@@ -3773,7 +3763,7 @@ medir:
 				// la instrucción crece: hay que volver a medir con la nueva forma
 				continue medir
 			}
-			if !localesCanonicos && requiereLocalesCanonicos(err) {
+			if !localesCanonicos && esPresionParBajo(err) {
 				localesCanonicos = true
 				continue medir
 			}
