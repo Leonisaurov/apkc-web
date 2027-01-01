@@ -93,7 +93,7 @@ jobs:
           . tools/wasm-exec-hash.sh
           printf 'WASM_EXEC_ORIGEN=%s\n' "$WASM_EXEC_ORIGEN" >> "$GITHUB_ENV"
       - name: materializar las fuentes del emulador
-        #Los 35 ficheros apkc/preview*.go se copian del submódulo y están ignorados: sin este
+        #Los 60 ficheros apkc/preview*.go se copian del submódulo y están ignorados: sin este
         #paso el checkout no los trae y `go build` falla con `undefined: previewSesion`.
         run: |
           sh tools/materializar-emulador.sh . studio/apkc-emulador
