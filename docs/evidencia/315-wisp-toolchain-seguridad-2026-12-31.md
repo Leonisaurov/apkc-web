@@ -100,3 +100,51 @@ La matriz adicional compara los dos SHA y toolchains con el mismo
 API 34 generado y JDK17, suite Go nativa y WASM sin filtros, y
 conserva logs, hashes de artefactos y errores. La calificación de
 esta configuración de CI todavía está pendiente.
+
+### Falsación de reproducibilidad de los JAR con Go 1.27.5
+
+Run 53064162695, candidato 1988c160: fallo real en la comparación de
+SHA de los JAR intermedios (job 164316042030). Se generaron localmente
+con ambos Go, fuentes AOSP verificadas por `descarga-aosp-base.sh` y
+`descarga-enum-pilot-aosp.sh`, mismos flags de la matriz. En cada uno
+de los tres JAR intermedios las 5134 entradas tienen exactamente el
+mismo nombre, orden, bytes descomprimidos, CRC, tamaño descomprimido,
+fecha, tipo, extras, flags y atributos ZIP; cambian 4830/4831/4831
+tamaños comprimidos (Deflate de la biblioteca estándar).
+
+| Perfil | Go 1.24.0 | Go 1.27.5 |
+|---|---|---|
+| base | 71d5312c28053c5449522daa39a9a4b2168089a8de31b85476105e3ab3ad086a | 6ab6c4ebf9b6682646371ecaf76a1b1c0f0672596e082a928245489b3822c320 |
+| interface-code | e7a142500a1fea8f111445e24d60e4cc36207dd2250016c1de8cc98af00a83bf | 79407a6cdecf1cfb48993e54f92fd97e368bbcfb2f1cd6bcb8e464a33b141fc9 |
+| interface | 65b5ee7abf2bd8ef7174b0b3539c3fdd003fb69350680b3690396e07069ecc98 | 3fc1b81da515e073e97cbac2d9dcc2429c85d861f3763c07a078c75c0a7c12ce |
+| candidato final | 520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1 | 520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1 |
+
+El mismo SHA del candidato final se obtuvo después de conservar
+el oráculo del extractor de firmas y todas sus comprobaciones. El
+script de metadatos acepta únicamente las dos versiones de SHA exactas
+del JAR interface; se comprobó rechazo de un byte añadido sin crear
+el resultado. La CI exige las tres huellas intermedias exactas por
+versión y mantiene la huella final original sin cambios. Los scripts
+de producción y las pruebas no aceptan un JAR por CRC o por nombre.
+
+Reproducción de la comparación (archivos locales generados por el
+comando de .github/workflows/go-toolchain-qualification.yml):
+
+```python
+import zipfile
+with zipfile.ZipFile(base) as a, zipfile.ZipFile(mantenido) as b:
+    assert a.namelist() == b.namelist()
+    campos = ("filename", "date_time", "compress_type", "comment",
+              "extra", "create_system", "create_version", "extract_version",
+              "flag_bits", "volume", "internal_attr", "external_attr",
+              "CRC", "file_size")
+    assert all(all(getattr(x,k) == getattr(y,k) for k in campos)
+               for x,y in zip(a.infolist(), b.infolist()))
+    assert all(a.read(n) == b.read(n) for n in a.namelist())
+```
+
+Además `verifica-interface-code.py` devuelve 128 interfaces y 572
+métodos default/static corregidos, otros miembros intactos. Con JDK
+Temurin 17.0.21.1 descargado y SHA verificado se repite la suite nativa
+local con el stub exacto y HOME escribible; la primera corrida sin
+esas entradas era roja por entorno y no se traslada a la calificación.

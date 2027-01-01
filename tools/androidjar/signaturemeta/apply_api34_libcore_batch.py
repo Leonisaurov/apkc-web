@@ -10,7 +10,13 @@ import tempfile
 import apply_pilot
 import audit
 
-BASE_SHA256 = "65b5ee7abf2bd8ef7174b0b3539c3fdd003fb69350680b3690396e07069ecc98"
+# Las dos representaciones se verificaron entrada por entrada (5134 entradas,
+# mismos bytes y metadatos ZIP): Go 1.27.5 cambia la compresión Deflate.
+# No aceptar JAR arbitrarios ni sustituir la comprobación binaria por CRC.
+BASE_SHA256 = {
+    "65b5ee7abf2bd8ef7174b0b3539c3fdd003fb69350680b3690396e07069ecc98",  # Go 1.24.0
+    "3fc1b81da515e073e97cbac2d9dcc2429c85d861f3763c07a078c75c0a7c12ce",  # Go 1.27.5
+}
 SOURCE_SHA256 = "2aed15fc068781c2b153dbd8fa98b5a7de2f9a13eb6379f1c42dae7f3c9da171"
 CURRENT_SHA256 = "534c650e768abf5f669376b6d4529ce12f5844343f3600d45f3072ed51eee961"
 OWNERS = apply_pilot.SECOND_OWNERS | frozenset({
@@ -37,7 +43,7 @@ def main():
         raise ValueError("framework source is not the pinned API34 input")
     if a.libcore.name != "libcore-current.txt" or apply_pilot.digest(a.libcore) != SOURCE_SHA256:
         raise ValueError("libcore source is not the pinned API34 input")
-    if apply_pilot.digest(a.base) != BASE_SHA256:
+    if apply_pilot.digest(a.base) not in BASE_SHA256:
         raise ValueError("base JAR is not the reproducible interface-code candidate")
     if a.out.exists():
         raise ValueError("output must be new")

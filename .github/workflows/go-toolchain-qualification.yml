@@ -72,6 +72,7 @@ jobs:
       - name: Generate baseline and default-method API 34 stubs
         env:
           RUNNER_TMP: ${{ runner.temp }}
+          GO_ESPERADO: ${{ matrix.go }}
         run: |
           set -euo pipefail
           source="$RUNNER_TMP/android-34-inputs"
@@ -94,9 +95,25 @@ jobs:
             -api 34 -tag android-14.0.0_r75 \
             -notice "$source/NOTICE-frameworks-base" -license "$GITHUB_WORKSPACE/tools/androidjar/LICENSE" \
             -preserve-interface-code -enum-shape-aosp "$enum"
-          echo "71d5312c28053c5449522daa39a9a4b2168089a8de31b85476105e3ab3ad086a  $base" | sha256sum -c -
-          echo "e7a142500a1fea8f111445e24d60e4cc36207dd2250016c1de8cc98af00a83bf  $interface_code" | sha256sum -c -
-          echo "65b5ee7abf2bd8ef7174b0b3539c3fdd003fb69350680b3690396e07069ecc98  $interface" | sha256sum -c -
+          # Go 1.27.5 cambió la representación Deflate, no los 5134 miembros,
+          # su orden, bytes ni sus metadatos ZIP. Fijar la representación exacta
+          # por toolchain; el candidato final conserva incluso el SHA anterior.
+          case "$GO_ESPERADO" in
+            1.24.0)
+              sha_base=71d5312c28053c5449522daa39a9a4b2168089a8de31b85476105e3ab3ad086a
+              sha_codigo=e7a142500a1fea8f111445e24d60e4cc36207dd2250016c1de8cc98af00a83bf
+              sha_interfaz=65b5ee7abf2bd8ef7174b0b3539c3fdd003fb69350680b3690396e07069ecc98
+              ;;
+            1.27.5)
+              sha_base=6ab6c4ebf9b6682646371ecaf76a1b1c0f0672596e082a928245489b3822c320
+              sha_codigo=79407a6cdecf1cfb48993e54f92fd97e368bbcfb2f1cd6bcb8e464a33b141fc9
+              sha_interfaz=3fc1b81da515e073e97cbac2d9dcc2429c85d861f3763c07a078c75c0a7c12ce
+              ;;
+            *) exit 1 ;;
+          esac
+          echo "$sha_base  $base" | sha256sum -c -
+          echo "$sha_codigo  $interface_code" | sha256sum -c -
+          echo "$sha_interfaz  $interface" | sha256sum -c -
           python3 tools/androidjar/verifica-interface-code.py "$base" "$interface_code"
           go -C tools/androidjar build -buildvcs=false -o "$RUNNER_TMP/signaturemeta-extractor" ./cmd/signaturemeta
           python3 tools/androidjar/signaturemeta/apply_api34_libcore_batch.py \
