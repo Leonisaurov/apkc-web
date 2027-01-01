@@ -7520,6 +7520,34 @@ func (e *emisor) branca(v jif) error {
 // lo mismo): la cabeza con la condición **invertida** saltando al final, el cuerpo, y un `goto` a la
 // cabeza. En la cabeza la pila JVM está vacía, que es lo que el verificador exige a los dos caminos, y
 // los locales van clavados a su registro, así que el reparto no cambia entre vueltas.
+// sentenciaUnica quita sólo los bloques de una sentencia; no omite
+// declaraciones ni efectos, y conserva el ámbito de todos los demás casos.
+func sentenciaUnica(s jstmt) jstmt {
+	for {
+		b, ok := s.(jbloque)
+		if !ok || len(b.sentencias) != 1 {
+			return s
+		}
+		s = b.sentencias[0]
+	}
+}
+
+// bucleLiteralSinEfecto identifica la forma cuyo único camino sale de inmediato.
+// Es segura como cuerpo completo de otro while(true): javac escribe directamente
+// la vuelta del bucle exterior, sin un goto de break que no hace nada.
+func bucleLiteralSinEfecto(s jstmt) (jrompe, bool) {
+	b, ok := sentenciaUnica(s).(jmientras)
+	if !ok {
+		return jrompe{}, false
+	}
+	l, ok := b.cond.(jlit)
+	if !ok || l.tipoJ != 'b' || !l.booleano {
+		return jrompe{}, false
+	}
+	br, ok := sentenciaUnica(b.cuerpo).(jrompe)
+	return br, ok
+}
+
 func (e *emisor) mientras(v jmientras) error {
 	cabeza := e.nuevaEtiqueta()
 	fin := e.nuevaEtiqueta()
@@ -7529,6 +7557,15 @@ func (e *emisor) mientras(v jmientras) error {
 	if constante && !literal.booleano {
 		return fmt.Errorf("linea %d: cuerpo de while(false) inalcanzable", v.donde.linea)
 	}
+	if constante {
+		if br, ok := bucleLiteralSinEfecto(v.cuerpo); ok {
+			e.marcaLinea(br.donde.linea)
+			e.saltoEmite(opGOTO, cabeza, 0)
+			e.cierra(fin)
+			return e.resuelveAtras(cabeza)
+		}
+	}
+
 	if !constante {
 		e.marcaLinea(v.donde.linea)
 		op, consume, err := e.condicionBranca(v.cond)
