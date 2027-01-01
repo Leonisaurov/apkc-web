@@ -1,0 +1,330 @@
+name: APKC typed guest exception Pages preflight
+
+on:
+  push:
+    branches:
+      - clayton/typed-null-pages-preflight-20270101
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualified-pages-candidate:
+    if: github.ref == 'refs/heads/clayton/typed-null-pages-preflight-20270101'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout exact recursive candidate
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Show recursive source pins
+        run: |
+          set -euo pipefail
+          echo "web=$(git rev-parse HEAD)"
+          echo "studio=$(git -C studio rev-parse HEAD)"
+          echo "emulator=$(git -C studio/apkc-emulador rev-parse HEAD)"
+          git merge-base --is-ancestor 9f8085baa6aae77845cfe50c9f4fd3dd3ba7a7f2 HEAD
+          test "$(git -C studio rev-parse HEAD)" = a827a952f02e29384da594efff26d7dd27716aaa
+          test "$(git -C studio/apkc-emulador rev-parse HEAD)" = ed0af3e287fb31b6101d139448e741318438e8cf
+      - name: Require exact combined three-engine review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53198378478 > "$RUNNER_TEMP/bluetooth-review.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53198378478/jobs > "$RUNNER_TEMP/bluetooth-review-jobs.json"
+          python3 - "$RUNNER_TEMP/bluetooth-review.json" "$RUNNER_TEMP/bluetooth-review-jobs.json" <<'PY'
+          import json,sys
+          r=json.load(open(sys.argv[1]))
+          assert r["head_sha"]=="9f8085baa6aae77845cfe50c9f4fd3dd3ba7a7f2"
+          assert r["status"]=="completed" and r["conclusion"]=="success"
+          jobs=json.load(open(sys.argv[2]))["jobs"]
+          for motor in ("chromium","firefox","webkit"):
+              assert any(motor in j["name"] and j["conclusion"]=="success" and
+                  any(s["name"]=="Real isolated two-device UI, normal service worker" and s["conclusion"]=="success" for s in j["steps"]) for j in jobs), motor
+          assert any("chromium" in j["name"] and any(s["name"]=="Full native compiler and runtime regression" and s["conclusion"]=="success" for s in j["steps"]) for j in jobs)
+          assert any("chromium" in j["name"] and any(s["name"]=="Cooperative scheduler and real DEX race regression" and s["conclusion"]=="success" for s in j["steps"]) for j in jobs)
+          assert any("chromium" in j["name"] and any(s["name"]=="Actual Java short-circuit and JVM parity" and s["conclusion"]=="success" for s in j["steps"]) for j in jobs)
+          PY
+      - name: Download exact qualified Chromium evidence
+        uses: actions/download-artifact@v4
+        with:
+          name: typed-null-invoke-review-chromium
+          path: ${{ runner.temp }}/gatt-review
+          repository: Leonisaurov/apkc-web
+          run-id: 53198378478
+          github-token: ${{ github.token }}
+      - name: Set up pinned Go toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          check-latest: false
+          cache-dependency-path: apkc/go.sum
+      - name: Download exact legacy AOSP API 34 notices and negative control
+        uses: actions/download-artifact@v4
+        with:
+          name: android-stub-34
+          path: ${{ runner.temp }}/android-stub-34
+          repository: Leonisaurov/apkc-web
+          run-id: 52224055219
+          github-token: ${{ github.token }}
+      - name: Download qualified generic API 34 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: native-go-test-api34-generated
+          path: ${{ runner.temp }}/api34-qualified
+          repository: Leonisaurov/apkc-web
+          run-id: 52639926821
+          github-token: ${{ github.token }}
+      - name: Materialize pinned emulator preview sources
+        run: sh tools/materializar-emulador.sh . studio/apkc-emulador
+      - name: Verify SDK stub and build static package
+        env:
+          PAGES_TMP: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          old="$PAGES_TMP/android-stub-34/full/android-stub-34.jar"
+          jar="$PAGES_TMP/api34-qualified/android-34-generated/candidate/android-stub-34.jar"
+          provenance="$PAGES_TMP/api34-qualified/android-34-generated/candidate/PROCEDENCIA.json"
+          test -f "$jar" && test -f "$provenance"
+          echo "747c4824e9205e64347ba7fc137e7c9b9661adc220ec03b008eb802af85d4674  $old" | sha256sum -c -
+          echo "520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1  $jar" | sha256sum -c -
+          python3 - "$provenance" <<'PYCODE'
+          import json,sys
+          p=json.load(open(sys.argv[1]))
+          assert p["outputSHA256"]=="520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1"
+          assert p["sourceRelease"]=="android-14.0.0_r75"
+          PYCODE
+          # El JAR de la página debe ser exactamente el que supera la prueba.
+          (cd apkc && APKC_STUB_JAR="$jar" APKC_PAGES_LEGACY_STUB="$old" go test -run '^(TestPagesSDKConservaRetornoLista|TestFirmasAPI34AusentesEnElStub)$' -count=1 -v .)
+          # Historical parity must pass on the same SDK and recursive pins.
+          (cd apkc && APKC_ANDROID_JAR="$jar" go test -run '^(TestPreviewPaintEstiloEnLienzoDeVista|TestPreviewDibujaElOnDrawDeLaVistaPropia|TestPreviewLienzo|TestPreviewMarcaLaFronteraDelOnDrawSinEjecucion|TestImagenConAjusteCentradoExplicito|TestBarraDeEstadoOpacaDeclarada|TestElModeloTraeElTemaYLasFilasDelAdaptador|TestPreviewFilaConPesoReservaBotonMaterial|TestDialogoFuera.*|TestElBuilderEncadenaComoEnElFramework|TestDialogoCustomPublicaArbolYConservaCallback|TestLaListaVaciaNoReviveCapturasNiPierdeElDialogoActivo|TestLeeSourceDirPropioVerificadoSinPermisoGlobal|TestExternalFilesDirRespetaPaqueteDelManifiesto|TestImagenExternaConservadaPorInstanciaDeFila|TestPuenteCompartir.*|TestExportacionLocalProviderYChooser|TestDebugKeystoreSeEscribeYFirma|TestDebugKeystoreRechazaOtraContrasena)$' -count=1 -v .)
+          (cd studio && node prueba.js && node prueba-archivo-compartido.mjs && node prueba-archivo-compartido-studio.mjs && node --test prueba-compile-sdk-proyecto.mjs prueba-catalogo-sdk.mjs prueba-sdk-instalado.mjs prueba-sesion-vista-editor.mjs)
+          test -f "$PAGES_TMP/android-stub-34/full/PROCEDENCIA.md"
+          {
+            printf '\n# Metadata del JAR candidato recuperado\n\nLa procedencia anterior describe el JAR base. El servido proviene de native-go-test-api34-generated, ejecución 52639926821.\n\n```json\n'
+            cat "$provenance"
+            printf '\n```\n'
+          } >> "$PAGES_TMP/android-stub-34/full/PROCEDENCIA.md"
+          mkdir -p "$PAGES_TMP/home/sdk" "$PAGES_TMP/go-cache"
+          ln -s "$(go env GOROOT)" "$PAGES_TMP/home/sdk/go1.24.0"
+          (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 GOTOOLCHAIN=local \
+            GOCACHE="$PAGES_TMP/go-cache" go build -buildvcs=false -trimpath \
+            -ldflags='-s -w' -o "$PAGES_TMP/apkc.wasm" .)
+          # Compare the recompiled WASM with the exact previously qualified Linux build.
+          expected=$(awk '$2 ~ /\/apkc\.wasm$/ {print $1}' "$PAGES_TMP/gatt-review/digests.txt")
+          [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
+          echo "$expected  $PAGES_TMP/apkc.wasm" | sha256sum -c -
+          HOME="$PAGES_TMP/home" APKC_WASM="$PAGES_TMP/apkc.wasm" \
+            ANDROID_STUB_JAR="$jar" ANDROID_STUB_NOTICES_DIR="$PAGES_TMP/android-stub-34" \
+            sh tools/sitio.sh "$PAGES_TMP/site"
+          # No previous renderer may survive in the static package. Only the
+          # generated service worker and offline module may differ from source.
+          python3 - "$PAGES_TMP/site" <<'PYJS'
+          from pathlib import Path
+          import sys
+          site = Path(sys.argv[1])
+          source = Path("studio")
+          checked = []
+          for path in site.rglob("*"):
+              if not path.is_file() or path.suffix not in (".js", ".mjs") or path.name in ("sw.js", "offline.js", "wasm_exec.js"):
+                  continue
+              origin = source / path.relative_to(site)
+              if origin.is_file():
+                  assert path.read_bytes() == origin.read_bytes(), str(path)
+                  checked.append(path)
+          assert len(checked) >= 57
+          print(f"Studio source-byte checks: {len(checked)} exact")
+          PYJS
+          test -f "$PAGES_TMP/site/notices-aosp/NOTICE-frameworks-base"
+          python3 - "$PAGES_TMP/site" "$expected" <<'PY'
+          import gzip,hashlib,json,sys
+          from pathlib import Path
+          site=Path(sys.argv[1])
+          manifest=json.loads((site/"wasm-manifest.json").read_text())
+          gz=(site/"apkc.wasm.gz").read_bytes()
+          wasm=gzip.decompress(gz)
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          assert sha(wasm)==sys.argv[2]
+          assert manifest=={"bytes":len(wasm),"sha256":sha(wasm),"gzBytes":len(gz),"gzSha256":sha(gz)}
+          print(f"WASM integrity manifest: {manifest}")
+          PY
+          test "$(cat "$PAGES_TMP/site/manifest.webmanifest" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["scope"]=="./" and d["start_url"]=="./"; print("manifest scope/start_url: ./")')" = 'manifest scope/start_url: ./'
+          if find "$PAGES_TMP/site" -type f \( -iname '*.apk' -o -iname '*.aab' -o -iname '*.idsig' -o -iname '*.jks' -o -iname '*.keystore' -o -iname '*.pem' -o -iname '*.p12' \) | grep -q .; then
+            echo 'unexpected fixture or signing material in Pages package' >&2
+            exit 1
+          fi
+      - name: Generate exact-method fixtures from pinned native sources
+        run: |
+          set -euo pipefail
+          export APKC_ANDROID_JAR="$RUNNER_TEMP/api34-qualified/android-34-generated/candidate/android-stub-34.jar"
+          export APKC_EXACT_MULTIDEX_FIXTURES="$RUNNER_TEMP/exact-method-fixtures"
+          mkdir -p "$APKC_EXACT_MULTIDEX_FIXTURES"
+          (cd apkc && go test -count=1 -run '^TestSesionIntercambia(SoloMetodoExacto|MetodoExactoEnSegundoDex)$' -v .)
+          for archivo in start.apk main.dex original.dex modified.dex adjacent.dex; do
+            test -s "$APKC_EXACT_MULTIDEX_FIXTURES/$archivo"
+          done
+      - name: Prepare Firefox for packaged-site acceptance
+        id: firefox
+        uses: browser-actions/setup-firefox@0bc507ddf224827e3b1af68e014d5e42ab93e795
+        with:
+          firefox-version: latest
+      - name: Verify geckodriver archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          archivo="$RUNNER_TEMP/geckodriver-v0.37.1-linux64.tar.gz"
+          destino="$RUNNER_TEMP/geckodriver-v0.37.1"
+          curl --fail --location --retry 2 https://github.com/mozilla/geckodriver/releases/download/v0.37.1/geckodriver-v0.37.1-linux64.tar.gz --output "$archivo"
+          echo "e815130ea95983e162ae91843b48d3a3ce991735635fce83a647afde21e09f7e  $archivo" | sha256sum -c -
+          mkdir -p "$destino"
+          tar -xzf "$archivo" -C "$destino" geckodriver
+          chmod +x "$destino/geckodriver"
+          echo "GECKODRIVER=$destino/geckodriver" >> "$GITHUB_ENV"
+      - name: Verify exact method, undo and rejection on Pages package
+        env:
+          FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
+          SITIO_DIR: ${{ runner.temp }}/site
+          APKC_EXACT_MULTIDEX_FIXTURES: ${{ runner.temp }}/exact-method-fixtures
+          APKC_EXACT_LOG_DIR: ${{ runner.temp }}/exact-method-firefox
+        run: python3 studio/prueba-metodo-exacto-firefox.py
+      - name: Save Firefox acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pages-exact-method-firefox
+          path: ${{ runner.temp }}/exact-method-firefox
+          if-no-files-found: ignore
+      - name: Download qualified synthetic inventory fixtures
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: inventory-lifecycle-fixtures
+          path: ${{ runner.temp }}/inventory-lifecycle-fixtures
+          repository: Leonisaurov/apkc-web
+          run-id: 53056248085
+          github-token: ${{ github.token }}
+      - name: Verify synthetic inventory fixture hashes
+        run: |
+          set -euo pipefail
+          echo "e1f8b5a6a967b409e10d450b05bc39104e6157e1648fb6b0c89460ae1c4b1746  $RUNNER_TEMP/inventory-lifecycle-fixtures/self.apk" | sha256sum -c -
+          echo "9ef5d4bb93150dbc77e8a2e506b31f659e47cb3486fa62222025be51984a2835  $RUNNER_TEMP/inventory-lifecycle-fixtures/twin.apk" | sha256sum -c -
+      - name: Verify full Firefox regression, toolbar and insertion marker
+        env:
+          FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
+          SITIO_DIR: ${{ runner.temp }}/site
+          ANDROID_JAR: ${{ runner.temp }}/api34-qualified/android-34-generated/candidate/android-stub-34.jar
+          APK_FIXTURE_INSTALLED_SELF: ${{ runner.temp }}/inventory-lifecycle-fixtures/self.apk
+          APK_FIXTURE_DUPLICATE_LABEL: ${{ runner.temp }}/inventory-lifecycle-fixtures/twin.apk
+          PREFIX: ${{ runner.temp }}/pages-firefox
+        run: node studio/prueba-firefox.js
+      # No se publica por la señal verde de un artefacto diferente. Primero se
+      # verifica la ejecución exacta de revisión y luego se usan las pruebas
+      # de copias sobre los mismos bytes que recibirá Pages.
+      - name: Verify exact completed review before selecting test toolchain
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53094788290 > "$RUNNER_TEMP/copy-review.json"
+          python3 - "$RUNNER_TEMP/copy-review.json" <<'PY'
+          import json,sys
+          d=json.load(open(sys.argv[1]))
+          assert d["head_sha"]=="f5c7d76362890c886f6c25d862dd4bda3216ca3a"
+          assert d["status"]=="completed" and d["conclusion"]=="success"
+          PY
+      - name: Download test-only tools from exact review
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: copy-hotswap-toolchain
+          path: ${{ runner.temp }}/copy-hotswap-toolchain
+          repository: Leonisaurov/apkc-web
+          run-id: 53094788290
+          github-token: ${{ github.token }}
+      - name: Verify fixture SDK and record staged site hashes
+        run: |
+          set -euo pipefail
+          jar="$RUNNER_TEMP/copy-hotswap-toolchain/android.jar"
+          test "$(stat -c %s "$jar")" = 26361808
+          echo "6cea1df3efb77103ac3e2beb9bf4718964b0e0869ab16d39d29d5cbae1c147ad  $jar" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/copy-hotswap-toolchain/apkc-native" "$RUNNER_TEMP/copy-hotswap-toolchain/aapt2"
+          (cd "$RUNNER_TEMP/site" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/pages-before.sha256"
+      - name: Prepare pinned Chromium and Firefox for copied project acceptance
+        working-directory: studio
+        run: |
+          npm install --no-save --no-package-lock playwright@1.62.1
+          ./node_modules/.bin/playwright install --with-deps chromium firefox
+      - name: Set up Java 17 for fixture key
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Qualify UUID copies and HotSwap on exact staged Pages payload
+        env:
+          GOOGLE_JAR_34: ${{ runner.temp }}/copy-hotswap-toolchain/android.jar
+          AAPT2: ${{ runner.temp }}/copy-hotswap-toolchain/aapt2
+          APKC_VERIFICADOR_LOCAL: ${{ runner.temp }}/radio-native
+        run: |
+          set -euo pipefail
+          (cd apkc && go build -o "$RUNNER_TEMP/radio-native" .)
+          python3 tools/staged-shortcircuit-fixture.py studio/prueba-build-copia.cjs
+          node --check studio/.prueba-build-copia-shortcircuit-review.cjs
+          python3 tools/staged-null-throwable-fixture.py studio/.prueba-build-copia-shortcircuit-review.cjs
+          node --check studio/.prueba-build-copia-typed-null-review.cjs
+          for motor in chromium firefox; do
+            export APKC_BROWSER="$motor"
+            node studio/.prueba-build-copia-typed-null-review.cjs "$RUNNER_TEMP/site"
+            node studio/prueba-sdk-copia-publicado.cjs "$RUNNER_TEMP/site"
+          done
+          # The Bluetooth lab is tested against the same staged site, never a separate build.
+          APKC_NATIVE="$RUNNER_TEMP/radio-native" APKC_ANDROID_JAR="$GOOGLE_JAR_34" sh studio/prueba-radio-bluetooth-guest-fixtures.sh "$RUNNER_TEMP/radio-fixtures"
+          mkdir "$RUNNER_TEMP/gatt-fixtures"
+          cp -R studio/prueba-radio-gatt-guest-fixtures/server studio/prueba-radio-gatt-guest-fixtures/client "$RUNNER_TEMP/gatt-fixtures/"
+          keytool -genkeypair -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 30 -dname "CN=GATT Test Only" -storepass android -keypass android -keystore "$RUNNER_TEMP/gatt-fixtures/test.keystore" -storetype PKCS12
+          for role in server client; do
+            (cd "$RUNNER_TEMP/gatt-fixtures/$role"
+              "$RUNNER_TEMP/radio-native" build --compiler go --linker go --signer go --android-jar "$GOOGLE_JAR_34" --sdk-version 34 --codename 14 --keystore "$RUNNER_TEMP/gatt-fixtures/test.keystore"
+              "$RUNNER_TEMP/radio-native" verify build/app.apk)
+          done
+          mkdir "$RUNNER_TEMP/cooperative-fixtures"
+          cp -R studio/prueba-radio-cooperativa-fixtures/server studio/prueba-radio-cooperativa-fixtures/client "$RUNNER_TEMP/cooperative-fixtures/"
+          for role in server client; do
+            (cd "$RUNNER_TEMP/cooperative-fixtures/$role"
+              "$RUNNER_TEMP/radio-native" build --compiler go --linker go --signer go --android-jar "$GOOGLE_JAR_34" --sdk-version 34 --codename 14 --keystore "$RUNNER_TEMP/gatt-fixtures/test.keystore"
+              "$RUNNER_TEMP/radio-native" verify build/app.apk)
+          done
+          cp -R studio/prueba-texto-guest-fixture "$RUNNER_TEMP/text-fixture"
+          (cd "$RUNNER_TEMP/text-fixture"
+            "$RUNNER_TEMP/radio-native" build --compiler go --linker go --signer go --android-jar "$GOOGLE_JAR_34" --sdk-version 34 --codename 14 --keystore "$RUNNER_TEMP/gatt-fixtures/test.keystore"
+            "$RUNNER_TEMP/radio-native" verify build/app.apk)
+          for motor in chromium firefox; do
+            export APKC_BROWSER="$motor"
+            node studio/prueba-superficie-texto.cjs
+            APKC_SITE="$RUNNER_TEMP/site" APKC_TEXT_FIXTURE="$RUNNER_TEMP/text-fixture/build/app.apk" node studio/prueba-texto-guest.cjs
+            APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/radio-fixtures" APKC_GATT_FIXTURES="$RUNNER_TEMP/gatt-fixtures" APKC_LAB_SCREENSHOT="$RUNNER_TEMP/bluetooth-$motor.png" node studio/prueba-radio-bluetooth-lab.cjs
+            APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/cooperative-fixtures" node studio/prueba-radio-cooperativa-lab.cjs
+            APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/radio-fixtures" node studio/prueba-radio-bluetooth-guest.cjs
+            APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/gatt-fixtures" node studio/prueba-radio-gatt-guest.cjs
+          done
+          (cd "$RUNNER_TEMP/site" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/pages-after.sha256"
+          cmp "$RUNNER_TEMP/pages-before.sha256" "$RUNNER_TEMP/pages-after.sha256"
+          echo "Staged Pages bytes unchanged after historical and Bluetooth real browser suites."
+      - name: Save Bluetooth acceptance screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pages-typed-null-bluetooth-lab
+          path: ${{ runner.temp }}/bluetooth-*.png
+          if-no-files-found: ignore
+      - name: Save candidate integrity manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: typed-null-pages-preflight-digests
+          path: |
+            ${{ runner.temp }}/pages-after.sha256
+            ${{ runner.temp }}/site/wasm-manifest.json
