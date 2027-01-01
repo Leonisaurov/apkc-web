@@ -104,7 +104,7 @@ jobs:
           node prueba.js
           node --test prueba-radio-bluetooth-virtual.mjs
           node prueba-radio-bluetooth-navegador.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/broker.log"
-          APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/radio-fixtures" APKC_LAB_SCREENSHOT="$RUNNER_TEMP/bluetooth-evidence/lab.png" node prueba-radio-bluetooth-lab.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/ui.log"
+          APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/radio-fixtures" APKC_GATT_FIXTURES="$RUNNER_TEMP/gatt-fixtures" APKC_LAB_SCREENSHOT="$RUNNER_TEMP/bluetooth-evidence/lab.png" node prueba-radio-bluetooth-lab.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/ui.log"
           APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/radio-fixtures" node prueba-radio-bluetooth-guest.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/guest.log"
           APKC_SITE="$RUNNER_TEMP/site" APKC_GUEST_FIXTURES="$RUNNER_TEMP/gatt-fixtures" node prueba-radio-gatt-guest.cjs | tee "$RUNNER_TEMP/bluetooth-evidence/gatt-guest.log"
       - name: Full native compiler and runtime regression
