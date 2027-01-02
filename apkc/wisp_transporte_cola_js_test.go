@@ -291,3 +291,94 @@ func TestWISPTransporteCotaProspectiva(t *testing.T) {
 		t.Fatalf("recuperación: %v envíos=%d", e, enviados)
 	}
 }
+
+// CONTINUE puede llegar mientras el WebSocket todavía no admite send.
+// Una reserva vieja no autoriza DATA, pero tampoco debe bloquear hermanos.
+func TestWISPTransporteCreditoRenovadoDuranteDrenaje(t *testing.T) {
+	ws := js.Global().Get("Object").New()
+	ws.Set("readyState", 1)
+	pendiente := 0
+	entro := make(chan struct{}, 1)
+	getter := js.FuncOf(func(js.Value, []js.Value) any {
+		if pendiente > 0 {
+			select {
+			case entro <- struct{}{}:
+			default:
+			}
+		}
+		return pendiente
+	})
+	var datos []byte
+	envio := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if args[0].Index(0).Int() == int(tipoWISPData) {
+			datos = append(datos, byte(args[0].Index(cabeceraWISP).Int()))
+		}
+		return nil
+	})
+	cierre := js.FuncOf(func(js.Value, []js.Value) any { return nil })
+	defer getter.Release()
+	defer envio.Release()
+	defer cierre.Release()
+	js.Global().Get("Object").Call("defineProperty", ws, "bufferedAmount", map[string]any{"get": getter})
+	ws.Set("send", envio)
+	ws.Set("close", cierre)
+	tr := &transporteWebSocket{ws: ws, cerrada: make(chan struct{}), aviso: make(chan struct{}, 1)}
+	c := NuevoClienteWISP(tr)
+	defer c.Cerrar()
+	tr.encolar(paqueteContinue(0, 1))
+	a, e := c.abrirTCPCrudo("a.test", 80)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer a.Close()
+	b, e := c.abrirTCPCrudo("b.test", 80)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer b.Close()
+	f := a.(*flujoWISP)
+	f.mu.Lock()
+	gen := f.generacionCredito
+	f.mu.Unlock()
+	pendiente = umbralBufferWISP + 1
+	a.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	type resultado struct {
+		n int
+		e error
+	}
+	fin := make(chan resultado, 1)
+	go func() { n, e := a.Write([]byte("x")); fin <- resultado{n, e} }()
+	select {
+	case <-entro:
+	case <-time.After(time.Second):
+		t.Fatal("Write no entró a drenaje")
+	}
+	tr.encolar(paqueteContinue(f.id, 0))
+	esperarCreditoPruebaWISP(t, f, 0, gen+1)
+	pendiente = 0
+	b.SetWriteDeadline(time.Now().Add(time.Second))
+	if n, e := b.Write([]byte("s")); n != 1 || e != nil {
+		t.Fatalf("hermano bloqueado: %d %v", n, e)
+	}
+	if string(datos) != "s" {
+		t.Fatalf("DATA sin crédito actual: %q", datos)
+	}
+	select {
+	case r := <-fin:
+		t.Fatalf("Write terminó sin renovación: %+v", r)
+	default:
+	}
+	tr.encolar(paqueteContinue(f.id, 1))
+	select {
+	case r := <-fin:
+		if r.n != 1 || r.e != nil || string(datos) != "sx" {
+			t.Fatalf("recuperación: %+v DATA=%q", r, datos)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Write no se recuperó tras nueva ventana")
+	}
+	a.SetWriteDeadline(time.Now().Add(80 * time.Millisecond))
+	if n, e := a.Write([]byte("z")); n != 0 || !errors.Is(e, os.ErrDeadlineExceeded) || string(datos) != "sx" {
+		t.Fatalf("crédito duplicado: %d %v DATA=%q", n, e, datos)
+	}
+}

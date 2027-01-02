@@ -633,9 +633,13 @@ type transporteConEstadoWISP interface {
 	enviarComprobado(b []byte, comprobar func() error) (sinEnviar bool, err error)
 }
 
+// errCreditoWISPRenovado indica que una reserva todavía no enviada perdió
+// validez ante un CONTINUE absoluto. El Write debe adquirir crédito nuevo.
+var errCreditoWISPRenovado = errors.New("wisp: reserva de crédito renovada antes de enviar")
+
 // enviarConPlazo retorna además si es seguro devolver el crédito (la trama
 // no llegó al transporte). Otros errores pueden tener entrega ambigua.
-func (c *ClienteWISP) enviarConPlazo(f *flujoWISP, b []byte) (sinEnviar bool, err error) {
+func (c *ClienteWISP) enviarConPlazo(f *flujoWISP, b []byte, generacion uint64) (sinEnviar bool, err error) {
 	if err := c.adquirirEnvio(f); err != nil {
 		return true, err
 	}
@@ -646,7 +650,7 @@ func (c *ClienteWISP) enviarConPlazo(f *flujoWISP, b []byte) (sinEnviar bool, er
 	default:
 	}
 	comprobar := func() error {
-		if err := f.comprobarAbierta(); err != nil {
+		if err := f.comprobarReservaCredito(generacion); err != nil {
 			return err
 		}
 		hasta, _ := f.plazos.instantanea(false)
@@ -1144,8 +1148,14 @@ func (f *flujoWISP) Write(b []byte) (int, error) {
 		if err != nil {
 			return total, err
 		}
-		sinEnviar, err := f.cliente.enviarConPlazo(f, paqueteData(f.id, b[:n]))
+		sinEnviar, err := f.cliente.enviarConPlazo(f, paqueteData(f.id, b[:n]), generacion)
 		if err != nil {
+			if sinEnviar && errors.Is(err, errCreditoWISPRenovado) {
+				// CONTINUE sustituyó la ventana. No devolver el crédito
+				// viejo ni retener la puerta global mientras se espera
+				// una reserva de la generación nueva.
+				continue
+			}
 			if sinEnviar {
 				f.devolverCredito(generacion)
 			} else {
@@ -1193,6 +1203,24 @@ func (f *flujoWISP) tomarCredito() (uint64, error) {
 			return 0, err
 		}
 	}
+}
+
+// comprobarReservaCredito verifica la generación justo antes de
+// entregar DATA, también durante el drenaje del WebSocket. Una trama
+// ya entregada al transporte no es reversible.
+func (f *flujoWISP) comprobarReservaCredito(generacion uint64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.cerradoFlag {
+		if f.errCierre != nil {
+			return f.errCierre
+		}
+		return net.ErrClosed
+	}
+	if f.generacionCredito != generacion {
+		return errCreditoWISPRenovado
+	}
+	return nil
 }
 
 // Devolver solo si la ventana absoluta sigue siendo la misma. Un CONTINUE
