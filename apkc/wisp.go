@@ -360,7 +360,14 @@ func (c *ClienteWISP) Err() error {
 	return c.err
 }
 
+// Solo un transporte que entrega arrays nuevos y no los reutiliza puede
+// transferir su propiedad a una cola. Los demás conservan la copia defensiva.
+type transporteMensajesPropiosWISP interface {
+	mensajesPropiosWISP()
+}
+
 func (c *ClienteWISP) bucleLectura() {
+	_, propios := c.transporte.(transporteMensajesPropiosWISP)
 	for {
 		mensaje, err := c.transporte.Recibir()
 		if err != nil {
@@ -376,6 +383,14 @@ func (c *ClienteWISP) bucleLectura() {
 			}
 			c.fallar(err)
 			return
+		}
+		// DATA sin controles delante consume el resto del mensaje por
+		// definición. En la ruta común del navegador no hace falta ni
+		// asignar el slice de paquetes ni copiar de nuevo su carga.
+		if propios && len(mensaje) >= cabeceraWISP && mensaje[0] == tipoWISPData {
+			c.despacharData(binary.LittleEndian.Uint32(mensaje[1:cabeceraWISP]),
+				mensaje[cabeceraWISP:], cap(mensaje))
+			continue
 		}
 		paquetes, err := decodificarPaquetes(mensaje)
 		if err != nil {
@@ -409,16 +424,7 @@ func (c *ClienteWISP) despachar(p paqueteWISP) bool {
 			f.fijarCredito(int64(restantes))
 		}
 	case tipoWISPData:
-		if f := c.flujo(p.flujo); f != nil {
-			if err := f.entregar(p.carga); err != nil {
-				// La cola no crece más: se avisa al relay con un CLOSE y se cierra
-				// el flujo con el motivo. El aviso va por una cola aparte para que
-				// este bucle nunca espere al transporte (el drenaje del WebSocket
-				// puede tardar segundos y pararía todos los flujos).
-				c.avisarSinBloquear(paqueteClose(p.flujo, motivoCierreGenerico))
-				f.cerrarCon(err)
-			}
-		}
+		c.despacharData(p.flujo, p.carga, 0)
 	case tipoWISPClose:
 		// El stream 0 es la sesión: el relay puede rechazarla antes
 		// de enviar CONTINUE inicial. Conservar el motivo en vez de
@@ -441,6 +447,16 @@ func (c *ClienteWISP) despachar(p paqueteWISP) bool {
 		// quizá solo está probando la implementación.
 	}
 	return true
+}
+
+// despacharData nunca bloquea al lector multiplexado esperando el transporte.
+func (c *ClienteWISP) despacharData(id uint32, carga []byte, asignados int) {
+	if f := c.flujo(id); f != nil {
+		if err := f.cola.ponerConPropiedad(carga, asignados); err != nil {
+			c.avisarSinBloquear(paqueteClose(id, motivoCierreGenerico))
+			f.cerrarCon(err)
+		}
+	}
 }
 
 // abrirTCPCrudo abre un flujo WISP hacia `host:puerto`. Espera el CONTINUE
@@ -736,14 +752,14 @@ func nuevoTopeBytes(limite int) *topeBytes {
 }
 
 // reservar suma si el bloque cabe; si no cabe no toca el contador.
-func (t *topeBytes) reservar(n int) bool {
+func (t *topeBytes) reservar(n, asignados int) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if n > t.limite-t.reservado || t.trozos >= topeTrozosGlobalWISP {
+	if asignados > t.limite-t.reservado || t.trozos >= topeTrozosGlobalWISP {
 		return false
 	}
 	t.usado += n
-	t.reservado += n
+	t.reservado += asignados
 	t.trozos++
 	return true
 }
@@ -807,6 +823,13 @@ func nuevaColaBytes(topeFlujo int, topeGlobal *topeBytes) *colaBytes {
 // ErrColaDesbordada sin crecer la cola si no cabe; sobre una cola ya cerrada
 // descarta el bloque en silencio, como hacía la versión sin tope.
 func (q *colaBytes) poner(b []byte) error {
+	return q.ponerConPropiedad(b, 0)
+}
+
+// asignados > 0 indica que el transporte cede el array entero, incluyendo
+// cabecera y capacidad no visible en b. Si no cabe, probar la copia exacta
+// conserva el límite de bytes; nunca se cuenta solo una subslice.
+func (q *colaBytes) ponerConPropiedad(b []byte, asignados int) error {
 	n := len(b)
 	if n == 0 {
 		return nil
@@ -827,21 +850,35 @@ func (q *colaBytes) poner(b []byte) error {
 		return fmt.Errorf("%w: %d bytes pedidos con %d ya en cola y %d de tope",
 			ErrColaDesbordada, desborde, enCola, tope)
 	}
-	if q.topeGlobal != nil && !q.topeGlobal.reservar(n) {
+	propio := asignados >= n && asignados <= q.topeFlujo-q.reservado
+	if !propio {
+		asignados = n
+	}
+	reservado := q.topeGlobal == nil || q.topeGlobal.reservar(n, asignados)
+	if !reservado && propio && asignados > n {
+		// El array original no cabe en la cota global, pero puede caber
+		// la carga sola. No se conserva la cabecera en ese caso.
+		propio, asignados = false, n
+		reservado = q.topeGlobal.reservar(n, asignados)
+	}
+	if !reservado {
 		usado := q.topeGlobal.enUso()
 		capacidad := q.topeGlobal.capacidad()
 		q.mu.Unlock()
 		return fmt.Errorf("%w: %d bytes pedidos con %d en todos los flujos y %d de tope global",
 			ErrColaDesbordada, usado+n, usado, capacidad)
 	}
-	// Solo aquí, con el hueco ya reservado, se copia. La copia va bajo `q.mu`
+	// Solo aquí, con el hueco ya reservado, se admite o copia. Se hace bajo `q.mu`
 	// para que nadie vea bytes contados que aún no están en la cola; el máximo
 	// que puede copiarse de una vez es el tope del flujo.
 	q.usado += n
-	q.reservado += n
-	copia := make([]byte, n)
-	copy(copia, b)
-	q.trozos = append(q.trozos, trozoColaWISP{datos: copia, asignados: n})
+	q.reservado += asignados
+	if !propio {
+		copia := make([]byte, n)
+		copy(copia, b)
+		b = copia
+	}
+	q.trozos = append(q.trozos, trozoColaWISP{datos: b, asignados: asignados})
 	q.mu.Unlock()
 	q.despertar()
 	return nil
@@ -1131,12 +1168,6 @@ func (f *flujoWISP) fijarCredito(restantes int64) {
 		f.despertarCredito()
 	}
 	f.mu.Unlock()
-}
-
-// entregar encola los bytes de un DATA. Si la cola ya no admite el bloque,
-// devuelve ErrColaDesbordada y el llamador cierra el flujo con un CLOSE.
-func (f *flujoWISP) entregar(b []byte) error {
-	return f.cola.poner(b)
 }
 
 func (f *flujoWISP) cerrarCon(err error) bool {

@@ -296,6 +296,10 @@ func (t *transporteWebSocket) enviarSeguro(arreglo js.Value) (err error) {
 	return nil
 }
 
+// Cada onmessage crea un []byte nuevo; Recibir transfiere el único slice
+// y nunca vuelve a tocar su array. El cliente puede adoptarlo sin copiar.
+func (*transporteWebSocket) mensajesPropiosWISP() {}
+
 func (t *transporteWebSocket) Recibir() ([]byte, error) {
 	for {
 		t.colaMu.Lock()

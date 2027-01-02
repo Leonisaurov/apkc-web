@@ -5,12 +5,15 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +109,105 @@ func TestWISPNavegadorRelayReal(t *testing.T) {
 			t.Fatalf("Maven real en fixture: bytes=%d hash=%s err=%v", len(artefacto.Bytes), artefacto.SHA256, e)
 		}
 		t.Logf("Maven fixture auténtica: %d bytes SHA-256 %s", len(artefacto.Bytes), artefacto.SHA256)
+	}
+	for _, atasco := range []bool{false, true} {
+		t.Run(fmt.Sprintf("carga-multiplexada/atasco=%t", atasco), func(t *testing.T) {
+			// Una sesión fresca por variante: el relay limita también
+			// el número acumulado de CONNECT, no solo los flujos activos.
+			c, e := ConectarWISP(cfg)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer c.Cerrar()
+			var lento net.Conn
+			var f *flujoWISP
+			if atasco {
+				lento, e = AbrirTLSWISP(c, "example.com", 443, cfg)
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer lento.Close()
+				f = lento.(*tls.Conn).NetConn().(*flujoWISP)
+				if _, e := fmt.Fprint(lento, "GET /atascado HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"); e != nil {
+					t.Fatal(e)
+				}
+			}
+			const sanos = 4
+			type resultado struct {
+				bytes int
+				err   error
+			}
+			resultados := make(chan resultado, sanos)
+			carga := bytes.Repeat(want, (2<<20)/len(want)+1)[:2<<20]
+			inicio := time.Now()
+			var antes, despues runtime.MemStats
+			runtime.ReadMemStats(&antes)
+			for i := 0; i < sanos; i++ {
+				go func() {
+					conn, e := AbrirTLSWISP(c, "example.com", 443, cfg)
+					if e != nil {
+						resultados <- resultado{err: e}
+						return
+					}
+					_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+					got, e := getHTTPGeneral(conn, "example.com", "/carga")
+					if e == nil && (got.Codigo != 200 || !bytes.Equal(got.Cuerpo, carga)) {
+						e = fmt.Errorf("cuerpo incorrecto")
+					}
+					_ = conn.Close()
+					resultados <- resultado{len(got.Cuerpo), e}
+				}()
+			}
+			if atasco {
+				select {
+				case <-f.cerrada:
+				case <-time.After(30 * time.Second):
+					t.Fatal("el flujo sin lector no se cerró")
+				}
+				if !errors.Is(f.comprobarAbierta(), ErrColaDesbordada) {
+					t.Fatalf("flujo lento: %v", f.comprobarAbierta())
+				}
+				if n := bytesEnCola(f.cola); n > topeBytesFlujoWISP || n == 0 {
+					t.Fatalf("cola lenta: %d", n)
+				} else {
+					t.Logf("cola lenta: %d B (tope %d)", n, topeBytesFlujoWISP)
+				}
+			}
+			for i := 0; i < sanos; i++ {
+				select {
+				case r := <-resultados:
+					if r.err != nil || r.bytes != len(carga) {
+						t.Fatalf("flujo sano: %d B, %v", r.bytes, r.err)
+					}
+				case <-time.After(30 * time.Second):
+					t.Fatal("flujo sano bloqueado")
+				}
+			}
+			if atasco {
+				if e := lento.Close(); e != nil {
+					t.Logf("cierre TLS lento: %v", e)
+				}
+			}
+			if n := c.topeGlobal.enUso(); n != 0 {
+				t.Fatalf("reservas tras cierre: %d", n)
+			}
+			conn, e := AbrirTLSWISP(c, "example.com", 443, cfg)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+			got, e := getHTTPGeneral(conn, "example.com", "/largo")
+			if e != nil || got.Codigo != 200 || !bytes.Equal(got.Cuerpo, want) {
+				t.Fatalf("recuperación: %d %v", len(got.Cuerpo), e)
+			}
+			_ = conn.Close()
+			if n := c.topeGlobal.enUso(); n != 0 {
+				t.Fatalf("reservas tras recuperación: %d", n)
+			}
+			runtime.ReadMemStats(&despues)
+			t.Logf("atasco=%t, %d flujos sanos, %d B exactos y recuperación en la misma sesión; tiempo=%s TotalAlloc=%d B", atasco, sanos, sanos*len(carga), time.Since(inicio), despues.TotalAlloc-antes.TotalAlloc)
+		})
 	}
 	t.Run("rechazo-sesion", func(t *testing.T) {
 		rechazo := cfg

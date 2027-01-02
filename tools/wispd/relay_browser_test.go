@@ -56,6 +56,22 @@ func TestNavegadorWISPReal(t *testing.T) {
 	}
 	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/carga", "/atascado":
+			// Mismo patrón verificable, repetido sin reservar un cuerpo enorme.
+			n := 2 << 20
+			if r.URL.Path == "/atascado" {
+				n = 24 << 20
+			}
+			w.Header().Set("Content-Length", fmt.Sprint(n))
+			w.Header().Set("Connection", "close")
+			for off := 0; off < n; {
+				m := min(len(body), n-off)
+				if _, e := w.Write(body[:m]); e != nil {
+					return
+				}
+				off += m
+			}
+			return
 		case "/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.0/kotlin-stdlib-1.9.0.jar":
 			if len(maven) == 0 {
 				http.NotFound(w, r)
