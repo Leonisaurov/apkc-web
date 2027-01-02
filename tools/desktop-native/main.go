@@ -522,10 +522,15 @@ func main() {
 	data := flag.String("data", "", "registro privado en disco")
 	fallback := flag.String("default-icon", "", "icono Android predeterminado del repositorio")
 	tracePath := flag.String("trace", "", "traza privada JSONL de modelos y eventos")
+	printVersion := flag.Bool("version", false, "mostrar revisión")
 	noUpdates := flag.Bool("no-updates", os.Getenv("APKC_DESKTOP_OFFLINE") == "1", "desactiva consultas y selección del canal de revisión")
 	var importAPKs []string
 	flag.Func("import", "importar APK local al iniciar (repetible; no se ejecuta)", func(path string) error { importAPKs = append(importAPKs, path); return nil })
 	flag.Parse()
+	if *printVersion {
+		fmt.Println("APKC Emulator Linux", runningCommit())
+		return
+	}
 	if *bin == "" || *data == "" {
 		flag.Usage()
 		os.Exit(2)

@@ -228,12 +228,17 @@ func TestUpdateProductionOptIn(t *testing.T) {
 		t.Logf("SHA256 %s %s", name, manifest.Files[name])
 	}
 	exe := filepath.Join(dir, "apkc-gtk")
-	out, err := exec.Command(exe, "--help").CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "-apkc") {
-		t.Fatalf("ELF --help: %s %v", out, err)
+	out, err := exec.Command(exe, "--version").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "APKC Emulator Linux "+target {
+		t.Fatalf("ELF --version: %s %v; esperado %s", out, err, target)
 	}
+	t.Logf("ELF ejecutado: %s", strings.TrimSpace(string(out)))
 	if got, err := os.ReadFile(filepath.Join(root, "apps.json")); err != nil || string(got) != "[]" {
 		t.Fatal("registro alterado")
+	}
+	stale, err := filepath.Glob(filepath.Join(root, "updates", ".build-*"))
+	if err != nil || len(stale) != 0 {
+		t.Fatalf("staging no eliminado: %v %v", stale, err)
 	}
 	t.Log("PASS: actualización real descargada, compilada y seleccionada; registro intacto")
 }
@@ -263,4 +268,24 @@ func TestUpdateProductionCheckOptIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("PASS consulta HTTPS real del canal autorizado: %s", target)
+}
+
+func TestUpdateRemovesReadOnlyModuleCache(t *testing.T) {
+	stage := filepath.Join(t.TempDir(), ".build-fixture")
+	dir := filepath.Join(stage, "home", "go", "pkg", "mod", "fixture")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "readonly.go"), []byte("fixture"), 0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanupUpdateStage(stage); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stage); !os.IsNotExist(err) {
+		t.Fatalf("staging no retirado: %v", err)
+	}
 }

@@ -267,6 +267,26 @@ func selectInstalledUpdate(root, from string) (string, error) {
 	return "", errors.New("cadena de actualización no autorizada para esta versión")
 }
 
+// Go deja módulos descargados en directorios 0555 por defecto. Limpiamos
+// únicamente el staging privado creado por esta operación, sin seguir enlaces.
+func cleanupUpdateStage(path string) error {
+	if err := filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.Chmod(p, 0700)
+		}
+		return nil
+	}); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return os.RemoveAll(path)
+}
+
 func privateDirectory(path string) error {
 	if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
 		return err
@@ -314,7 +334,7 @@ func prepareUpdateFrom(ctx context.Context, root, from, target string, src updat
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(stage)
+	defer func() { _ = cleanupUpdateStage(stage) }()
 	home := filepath.Join(stage, "home")
 	if err = os.Mkdir(home, 0700); err != nil {
 		return "", err
@@ -419,7 +439,7 @@ func prepareUpdateFrom(ctx context.Context, root, from, target string, src updat
 		return "", err
 	}
 	for _, item := range []struct{ dir, name string }{{"apkc", "apkc"}, {"tools/desktop-native", "apkc-gtk"}} {
-		args := []string{"build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-o", filepath.Join(out, item.name)}
+		args := []string{"build", "-mod=readonly", "-modcacherw", "-buildvcs=false", "-trimpath", "-o", filepath.Join(out, item.name)}
 		if item.name == "apkc-gtk" {
 			args = append(args, "-ldflags", "-X main.releaseCommit="+target)
 		}
@@ -466,6 +486,10 @@ func prepareUpdateFrom(ctx context.Context, root, from, target string, src updat
 	destination := updateDir(root, target)
 	if err = os.Rename(out, destination); err != nil {
 		return "", fmt.Errorf("versión ya existe o no se pudo instalar: %w", err)
+	}
+	if err = cleanupUpdateStage(stage); err != nil {
+		_ = os.RemoveAll(destination)
+		return "", fmt.Errorf("limpieza de actualización: %w", err)
 	}
 	if err = ctx.Err(); err != nil {
 		_ = os.RemoveAll(destination)
@@ -591,8 +615,9 @@ func (u *updaterUI) clicked(root string) {
 	windowTransient(d, u.parent)
 	windowModal(d, 1)
 	contents := dialogContent(d)
-	message := label("Nueva revisión " + u.available[:12] + ".\nSe descargará exclusivamente el repositorio de revisión y sus dos submódulos fijados; compilará localmente con Git y Go 1.24+ (puede tardar). Las APK instaladas se conservan. ¿Instalar ahora?")
-	widgetSize(message, 420, -1)
+	borderWidth(contents, 12)
+	message := label("Nueva revisión " + u.available[:12] + ".\n\nSe descargará el canal de revisión y sus\ndos submódulos fijados. Git y Go 1.24+\ncompilarán localmente (puede tardar).\nLas APK instaladas se conservan.\n\n¿Instalar ahora?")
+	widgetSize(message, 390, -1)
 	labelLineWrapMode(message, 2)
 	pack(contents, message, false)
 	dialogButtonNew(d, "Cancelar", 0)
