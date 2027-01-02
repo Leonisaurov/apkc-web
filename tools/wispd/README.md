@@ -231,3 +231,10 @@ sin cupo sin asignar su carga en el heap Go; conserva los eventos
 previamente admitidos en orden. No altera el tratamiento de prefijos
 grandes, el crédito, los límites de flujo ni las políticas del relay.
 Véase [§339](../../docs/evidencia/339-wisp-admision-transporte-2027-01-02.md).
+
+El cliente también difiere la construcción de DATA hasta tomar la puerta
+global de envío con crédito y plazo vigentes. Para WebSocket JS/WASM la
+copia espera hasta que haya drenado bufferedAmount dentro de la cota
+prospectiva; se vuelven a comprobar el estado y generación antes de Send.
+Una cancelación previa a ese punto no necesita copiar su carga.
+Véase [§340](../../docs/evidencia/340-wisp-admision-envio-2027-01-02.md).

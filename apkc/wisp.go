@@ -671,13 +671,20 @@ type transporteConEstadoWISP interface {
 	enviarComprobado(b []byte, comprobar func() error) (sinEnviar bool, err error)
 }
 
+// El transporte del navegador puede retrasar también la construcción de DATA
+// hasta que su bufferedAmount permita enviarlo. La carga pertenece al Write
+// hasta que éste retorna; no se almacena en ninguna cola del transporte.
+type transporteDataDiferidaWISP interface {
+	enviarDataComprobado(id uint32, carga []byte, comprobar func() error) (sinEnviar bool, err error)
+}
+
 // errCreditoWISPRenovado indica que una reserva todavía no enviada perdió
 // validez ante un CONTINUE absoluto. El Write debe adquirir crédito nuevo.
 var errCreditoWISPRenovado = errors.New("wisp: reserva de crédito renovada antes de enviar")
 
 // enviarConPlazo retorna además si es seguro devolver el crédito (la trama
 // no llegó al transporte). Otros errores pueden tener entrega ambigua.
-func (c *ClienteWISP) enviarConPlazo(f *flujoWISP, b []byte, generacion uint64) (sinEnviar bool, err error) {
+func (c *ClienteWISP) enviarConPlazo(f *flujoWISP, carga []byte, generacion uint64) (sinEnviar bool, err error) {
 	if err := c.adquirirEnvio(f); err != nil {
 		return true, err
 	}
@@ -700,8 +707,18 @@ func (c *ClienteWISP) enviarConPlazo(f *flujoWISP, b []byte, generacion uint64) 
 	if err := comprobar(); err != nil {
 		return true, err
 	}
+	// No copiar la carga al esperar la puerta global ni con crédito o
+	// plazo vencido. El navegador pospone además hasta drenar su búfer.
+	if tp, ok := c.transporte.(transporteDataDiferidaWISP); ok {
+		return tp.enviarDataComprobado(f.id, carga, comprobar)
+	}
+	b := paqueteData(f.id, carga)
 	if tp, ok := c.transporte.(transporteConEstadoWISP); ok {
 		return tp.enviarComprobado(b, comprobar)
+	}
+	// El crédito o el deadline pueden cambiar mientras se copia.
+	if err := comprobar(); err != nil {
+		return true, err
 	}
 	return false, c.transporte.Enviar(b)
 }
@@ -1210,7 +1227,7 @@ func (f *flujoWISP) Write(b []byte) (int, error) {
 		if err != nil {
 			return total, err
 		}
-		sinEnviar, err := f.cliente.enviarConPlazo(f, paqueteData(f.id, b[:n]), generacion)
+		sinEnviar, err := f.cliente.enviarConPlazo(f, b[:n], generacion)
 		if err != nil {
 			if sinEnviar && errors.Is(err, errCreditoWISPRenovado) {
 				// CONTINUE sustituyó la ventana. No devolver el crédito

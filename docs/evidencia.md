@@ -1378,3 +1378,5 @@ sigue bloqueada por `APK_FDROID`, `APKC_STUB_JAR` y el `preview-post.json` que e
 **WISP — aislamiento del presupuesto de entrada entre sesiones (incremento aislado)**: una sesión antes retenía 16 MiB y rechazaba DATA de otra; cuota privada 128 KiB por sesión y bolsa común de 14 MiB, mismo tope agregado, 10/10 race, ocho cargas pareadas 6,20 GB y Chromium 90/90. [Pruebas y límites](evidencia/338-wisp-aislamiento-entrada-2027-01-02.md). CI exacta pendiente.
 
 **WISP — admisión antes de copiar ArrayBuffer (incremento aislado)**: el rechazo por bytes/eventos llenos asignaba más de 16 MiB en el heap Go del navegador; ahora 376–792 B, con orden/motivo y límites intactos. Node 6/6 y Chromium real 90/90, cero reservas. [Pruebas y límites](evidencia/339-wisp-admision-transporte-2027-01-02.md). CI exacta pendiente.
+
+**WISP — copia diferida de DATA saliente (incremento aislado)**: 64 escrituras canceladas por plazo/crédito/drenaje antes de Send asignaban 1,24–1,28 MB; ahora 46–97 KB. Node/Chromium y relay race verdes; 90/90 flujos reales, cero reservas. [Pruebas y límites](evidencia/340-wisp-admision-envio-2027-01-02.md). CI exacta pendiente.

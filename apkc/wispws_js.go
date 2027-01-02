@@ -283,8 +283,18 @@ func (t *transporteWebSocket) Enviar(b []byte) error {
 // ya entró al transporte pero todavía está esperando bufferedAmount. Una
 // vez llamado send no se presume que sea seguro devolver crédito.
 func (t *transporteWebSocket) enviarComprobado(b []byte, comprobar func() error) (bool, error) {
-	if len(b) > umbralBufferWISP {
-		return true, fmt.Errorf("%w: trama de salida de %d bytes con tope %d", ErrColaDesbordada, len(b), umbralBufferWISP)
+	return t.enviarDiferido(len(b), func() []byte { return b }, comprobar)
+}
+
+// El DATA todavía no tiene copia Go ni Uint8Array mientras espera drenaje.
+// No se retiene la carga después del retorno ni se reutiliza su array.
+func (t *transporteWebSocket) enviarDataComprobado(id uint32, carga []byte, comprobar func() error) (bool, error) {
+	return t.enviarDiferido(cabeceraWISP+len(carga), func() []byte { return paqueteData(id, carga) }, comprobar)
+}
+
+func (t *transporteWebSocket) enviarDiferido(largo int, construir func() []byte, comprobar func() error) (bool, error) {
+	if largo > umbralBufferWISP {
+		return true, fmt.Errorf("%w: trama de salida de %d bytes con tope %d", ErrColaDesbordada, largo, umbralBufferWISP)
 	}
 	t.envioMu.Lock()
 	defer t.envioMu.Unlock()
@@ -299,10 +309,17 @@ func (t *transporteWebSocket) enviarComprobado(b []byte, comprobar func() error)
 		}
 		return comprobar()
 	}
-	if err := t.esperarDrenaje(len(b), estado); err != nil {
+	if err := t.esperarDrenaje(largo, estado); err != nil {
 		return true, err
 	}
-	arreglo := js.Global().Get("Uint8Array").New(len(b))
+	if err := estado(); err != nil {
+		return true, err
+	}
+	b := construir()
+	if len(b) != largo {
+		return true, errors.New("wisp: longitud de la trama diferida cambió")
+	}
+	arreglo := js.Global().Get("Uint8Array").New(largo)
 	js.CopyBytesToJS(arreglo, b)
 	if err := estado(); err != nil {
 		return true, err

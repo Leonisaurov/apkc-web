@@ -65,3 +65,22 @@ promete rendimiento superior en la transferencia sin rechazo.
 
 Evidencia local: logs base-red, focal, node, client-race, vet, relay-race,
 chromium-base-red y chromium en el banco de admisión del transporte.
+
+## Cierre CI del commit exacto 726f8a8 (2027-01-02 15:17 UTC)
+
+[WISP 53313060131](https://github.com/Leonisaurov/apkc-web/actions/runs/53313060131)
+ambas variantes al primer intento, 552/552 flujos, 144 ciclos de vida,
+24/24 subcasos nuevos y 1.604.473 ejecuciones fuzz, cero reservas/sesiones.
+[Gate 53313060111](https://github.com/Leonisaurov/apkc-web/actions/runs/53313060111)
+al primer intento: 288 checks Chromium, APK/AAB y recarga fría verificadas,
+WebKit Linux y Playwright WebKit macOS rc0; ART omitido KVM=no y publicación
+omitida. [Matriz 53313060113](https://github.com/Leonisaurov/apkc-web/actions/runs/53313060113)
+candidato aprobado al primer intento (31.888 native + 31.075 WASM =
+62.963, 347 skip, cero fallo); base histórica extra TestCheckTiempo WASM,
+reintento exacto sin cambios aprobado al reproducir los fallos esperados
+(1 native, 9 WASM), TestCheckTiempo PASS ambos targets. Base reintento
+artifact 18472048273 SHA256
+83792b6207e64881a49333c01868d909975a253ba04f151b11ef6df2fa0a2b4b.
+Candidato artifact 18471814511 SHA256
+78ae1ba95416b815f19f0ac2f8e62d0f4b63aab1aa0ee7fabd670e3f01dafc0b.
+CRC y SHA de artefactos verificados; sin merge ni despliegue.
