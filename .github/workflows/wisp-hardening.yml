@@ -54,6 +54,7 @@ jobs:
           GOMAXPROCS=2 APKC_WISP_CARGA_SESIONES=16 APKC_WISP_CARGA_RONDAS=128 go test -race -v -run '^TestCargaSostenidaWISP$' -count=1 . | tee "$EVIDENCIA/carga-sostenida.log"
           go test -run '^$' -fuzz '^FuzzDecodificarTramaWISP$' -fuzztime=30s -parallel=2 . | tee "$EVIDENCIA/fuzz.log"
           go test -run '^$' -fuzz '^FuzzCotaCoalescidosRelay$' -fuzztime=10s -parallel=2 . | tee "$EVIDENCIA/fuzz-coalescidos.log"
+          go test -run '^$' -fuzz '^FuzzConnectParidad$' -fuzztime=15s -parallel=2 . | tee "$EVIDENCIA/fuzz-connect-paridad.log"
           go test -run '^$' -fuzz '^FuzzEstadosRelay$' -fuzztime=20s -parallel=2 . | tee "$EVIDENCIA/fuzz-estados.log"
           APKC_WISP_SESION_LARGA=1 go test -race -v -run '^TestSesionLargaLatidosYExpiracion$' -count=1 . | tee "$EVIDENCIA/sesion-larga.log"
           go build -o "$EVIDENCIA/wispd" .

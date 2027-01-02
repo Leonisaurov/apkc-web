@@ -12,10 +12,10 @@ package main
 // los demás tipos tienen carga de longitud conocida y pueden ir coalescidos.
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -134,19 +134,25 @@ func decodificarConnect(carga []byte) (solicitudConnect, error) {
 	if len(carga) < 3 {
 		return solicitudConnect{}, errConnectCorto
 	}
-	sol := solicitudConnect{
-		tipoFlujo: carga[0],
-		puerto:    binary.LittleEndian.Uint16(carga[1:3]),
-		host:      string(carga[3:]),
-	}
-	if sol.tipoFlujo != tipoFlujoTCP && sol.tipoFlujo != tipoFlujoUDP {
+	// Validar la vista del mensaje antes de copiarla. Un CONNECT excesivo
+	// puede ocupar todo el límite WS, pero no debe asignar otro MiB al
+	// convertir un hostname que nunca usaremos en DNS.
+	tipo := carga[0]
+	if tipo != tipoFlujoTCP && tipo != tipoFlujoUDP {
 		return solicitudConnect{}, errFlujoDesconocido
 	}
-	if sol.host == "" || len(sol.host) > tamMaxHost || !utf8.ValidString(sol.host) ||
-		strings.ContainsRune(sol.host, 0) || strings.ContainsAny(sol.host, "\r\n") {
+	host := carga[3:]
+	if len(host) == 0 || len(host) > tamMaxHost || !utf8.Valid(host) ||
+		bytes.IndexAny(host, "\x00\r\n") >= 0 {
 		return solicitudConnect{}, errHostVacio
 	}
-	return sol, nil
+	// Solo la solicitud válida posee una copia, pues DNS se ejecuta de
+	// forma asíncrona y el búfer WebSocket se reutiliza.
+	return solicitudConnect{
+		tipoFlujo: tipo,
+		puerto:    binary.LittleEndian.Uint16(carga[1:3]),
+		host:      string(host),
+	}, nil
 }
 
 func creditoDe(p paquete) uint32 {
