@@ -1,0 +1,481 @@
+// El anfitrión nativo consume el contrato de apkc preview; no contiene intérprete.
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const maxAPK = 128 << 20
+
+type bitmap struct {
+	Ancho        int      `json:"ancho"`
+	Alto         int      `json:"alto"`
+	MuestraAncho int      `json:"muestraAncho,omitempty"`
+	MuestraAlto  int      `json:"muestraAlto,omitempty"`
+	Pixeles      []string `json:"pixeles"`
+}
+type icon struct {
+	Imagen *bitmap `json:"imagen"`
+}
+type rect struct{ X, Y, Ancho, Alto int }
+type node struct {
+	Tipo, ID, IDRef, Texto, TextoDinamico, Pista, Fondo, Color, TamTexto string
+	Visible, Oyente, Tactil                                              bool
+	Marcado                                                              *bool
+	Rect                                                                 rect
+	Imagen                                                               *bitmap
+	Hijos                                                                []*node
+}
+
+func (n *node) text() string {
+	if n.TextoDinamico != "" {
+		return n.TextoDinamico
+	}
+	return n.Texto
+}
+
+type offer struct {
+	ID, Nombre, Tipo, SHA256 string
+	Bytes                    int
+}
+type dialogButton struct{ Tipo, Texto string }
+type guestDialog struct {
+	Titulo, Mensaje, CancelarFuera string
+	Botones                        []dialogButton
+	Contenido                      *struct {
+		Ancho, Alto int
+		Raiz        *node
+	}
+}
+type model struct {
+	Paquete, Nombre, Actividad, Version string
+	VersionCode                         int
+	Pantalla                            rect
+	Icono                               *icon
+	Raiz                                *node
+	Dialogo                             *guestDialog
+	Ejecucion                           *struct {
+		Error             string
+		RelojPendiente    bool
+		ArchivoCompartido *offer
+	}
+	Error string
+}
+type appRecord struct {
+	Paquete     string `json:"paquete"`
+	Nombre      string `json:"nombre"`
+	Actividad   string `json:"actividad"`
+	Version     string `json:"version"`
+	VersionCode int    `json:"versionCode"`
+	SHA256      string `json:"sha256"`
+	Bytes       int    `json:"bytes"`
+	Icono       *icon  `json:"icono,omitempty"`
+}
+type registry struct {
+	root, bin string
+	lock      *os.File
+}
+
+var packagePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*(\.[A-Za-z_][A-Za-z_0-9]*)+$`)
+var hexPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func digest(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+func nonce() string {
+	var b [16]byte
+	if _, e := rand.Read(b[:]); e != nil {
+		panic(e)
+	}
+	return hex.EncodeToString(b[:])
+}
+func relative(a appRecord) string          { return a.Paquete + "/" + a.SHA256 + ".apk" }
+func (r *registry) installed() string      { return filepath.Join(r.root, "installed") }
+func (r *registry) apk(a appRecord) string { return filepath.Join(r.installed(), relative(a)) }
+func atomic(path string, b []byte) error {
+	f, e := os.CreateTemp(filepath.Dir(path), ".apkc-*")
+	if e != nil {
+		return e
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	if _, e = f.Write(b); e != nil {
+		f.Close()
+		return e
+	}
+	if e = f.Sync(); e != nil {
+		f.Close()
+		return e
+	}
+	if e = f.Close(); e != nil {
+		return e
+	}
+	return os.Rename(name, path)
+}
+func newRegistry(root, bin string) (*registry, error) {
+	root, e := filepath.Abs(root)
+	if e != nil {
+		return nil, e
+	}
+	bin, e = filepath.Abs(bin)
+	if e != nil {
+		return nil, e
+	}
+	if e = os.MkdirAll(filepath.Join(root, "installed"), 0700); e != nil {
+		return nil, e
+	}
+	f, e := os.OpenFile(filepath.Join(root, ".lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if e != nil {
+		return nil, e
+	}
+	if e = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
+		f.Close()
+		return nil, fmt.Errorf("registro en uso: %w", e)
+	}
+	return &registry{root: root, bin: bin, lock: f}, nil
+}
+func (r *registry) Close() { r.lock.Close() }
+func readBounded(f io.Reader, max int) ([]byte, error) {
+	b, e := io.ReadAll(io.LimitReader(f, int64(max)+1))
+	if e != nil {
+		return nil, e
+	}
+	if len(b) > max {
+		return nil, errors.New("archivo demasiado grande")
+	}
+	return b, nil
+}
+func (r *registry) validate(a appRecord) error {
+	if !packagePattern.MatchString(a.Paquete) || len(a.Paquete) > 240 || !hexPattern.MatchString(a.SHA256) || a.Nombre == "" || a.Bytes < 1 || a.Bytes > maxAPK {
+		return errors.New("registro inválido")
+	}
+	root, e := os.OpenRoot(r.installed())
+	if e != nil {
+		return e
+	}
+	defer root.Close()
+	f, e := root.Open(relative(a))
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	b, e := readBounded(f, maxAPK)
+	if e != nil {
+		return e
+	}
+	if len(b) != a.Bytes || digest(b) != a.SHA256 {
+		return fmt.Errorf("APK alterado: %s", a.Paquete)
+	}
+	return nil
+}
+func (r *registry) list() ([]appRecord, error) {
+	b, e := os.ReadFile(filepath.Join(r.root, "apps.json"))
+	if os.IsNotExist(e) {
+		return []appRecord{}, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	var rows []appRecord
+	if e = json.Unmarshal(b, &rows); e != nil {
+		return nil, e
+	}
+	seen := map[string]bool{}
+	for _, a := range rows {
+		if seen[a.Paquete] {
+			return nil, errors.New("paquete duplicado")
+		}
+		seen[a.Paquete] = true
+		if e = r.validate(a); e != nil {
+			return nil, e
+		}
+	}
+	return rows, nil
+}
+func (r *registry) install(source string) (appRecord, error) {
+	var a appRecord
+	f, e := os.Open(source)
+	if e != nil {
+		return a, e
+	}
+	defer f.Close()
+	b, e := readBounded(f, maxAPK)
+	if e != nil {
+		return a, e
+	}
+	t, e := os.CreateTemp(r.root, "import-*.apk")
+	if e != nil {
+		return a, e
+	}
+	tmp := t.Name()
+	defer os.Remove(tmp)
+	if _, e = t.Write(b); e != nil {
+		t.Close()
+		return a, e
+	}
+	if e = t.Close(); e != nil {
+		return a, e
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	output, e := exec.CommandContext(ctx, r.bin, "preview", "--sin-ejecutar", tmp).Output()
+	if e != nil {
+		return a, fmt.Errorf("metadata APK no válida: %w", e)
+	}
+	var m model
+	if e = json.Unmarshal(output, &m); e != nil {
+		return a, e
+	}
+	a = appRecord{m.Paquete, m.Nombre, m.Actividad, m.Version, m.VersionCode, digest(b), len(b), m.Icono}
+	if !packagePattern.MatchString(a.Paquete) || len(a.Paquete) > 240 || strings.TrimSpace(a.Nombre) == "" {
+		return a, errors.New("APK sin identidad válida")
+	}
+	rows, e := r.list()
+	if e != nil {
+		return a, e
+	}
+	var old *appRecord
+	for i, rec := range rows {
+		if rec.Paquete == a.Paquete {
+			if rec.SHA256 == a.SHA256 {
+				return rec, nil
+			}
+			copy := rec
+			old = &copy
+			rows[i] = a
+			break
+		}
+	}
+	if old == nil {
+		rows = append(rows, a)
+	}
+	if e = os.MkdirAll(filepath.Dir(r.apk(a)), 0700); e != nil {
+		return a, e
+	}
+	if e = atomic(r.apk(a), b); e != nil {
+		return a, e
+	}
+	if e = r.validate(a); e != nil {
+		return a, e
+	}
+	index, e := json.Marshal(rows)
+	if e != nil {
+		return a, e
+	}
+	if e = atomic(filepath.Join(r.root, "apps.json"), index); e != nil {
+		return a, e
+	}
+	if old != nil {
+		_ = os.Remove(r.apk(*old))
+	}
+	return a, nil
+}
+
+type session struct {
+	cmd    *exec.Cmd
+	in     io.WriteCloser
+	out    *bufio.Reader
+	serial uint64
+	cancel context.CancelFunc
+}
+
+func (r *registry) open(packageName string) (*session, *model, error) {
+	rows, e := r.list()
+	if e != nil {
+		return nil, nil, e
+	}
+	var selected *appRecord
+	romApps := make([]map[string]any, 0, len(rows))
+	for i, a := range rows {
+		if a.Paquete == packageName {
+			selected = &rows[i]
+		}
+		romApps = append(romApps, map[string]any{"paquete": a.Paquete, "etiqueta": a.Nombre, "actividad": a.Actividad, "version": a.Version, "versionCode": a.VersionCode, "sha256": a.SHA256, "ruta": "/sdk/instaladas/" + relative(a)})
+	}
+	if selected == nil {
+		return nil, nil, errors.New("APK no instalado")
+	}
+	rom, e := json.Marshal(map[string]any{"apps": romApps})
+	if e != nil {
+		return nil, nil, e
+	}
+	romFile := filepath.Join(r.root, "rom.json")
+	if e = atomic(romFile, rom); e != nil {
+		return nil, nil, e
+	}
+	id := nonce()
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, r.bin, "preview", "--sesion", id, "--rom", romFile, r.apk(*selected))
+	cmd.Env = append(os.Environ(), "APKC_SESION_ID="+id, "APKC_INSTALADAS_ROOT="+r.installed())
+	cmd.Stderr = io.Discard
+	in, e := cmd.StdinPipe()
+	if e != nil {
+		cancel()
+		return nil, nil, e
+	}
+	out, e := cmd.StdoutPipe()
+	if e != nil {
+		cancel()
+		return nil, nil, e
+	}
+	if e = cmd.Start(); e != nil {
+		cancel()
+		return nil, nil, e
+	}
+	s := &session{cmd: cmd, in: in, out: bufio.NewReaderSize(out, 64<<10), cancel: cancel}
+	m, e := s.event(nil)
+	if e != nil || m.Ejecucion == nil {
+		s.close()
+		if e == nil {
+			e = errors.New("sin ejecución guest")
+		}
+		return nil, nil, e
+	}
+	return s, m, nil
+}
+func (s *session) close() {
+	if s == nil {
+		return
+	}
+	s.in.Close()
+	s.cancel()
+	_ = s.cmd.Wait()
+}
+
+type sessionResponse struct {
+	ID     uint64
+	Codigo int
+	Modelo json.RawMessage
+}
+
+func (s *session) order(args []string) (json.RawMessage, error) {
+	s.serial++
+	id := s.serial
+	b, e := json.Marshal(map[string]any{"id": id, "argv": args})
+	if e != nil {
+		return nil, e
+	}
+	if _, e = s.in.Write(append(b, '\n')); e != nil {
+		return nil, e
+	}
+	type result struct {
+		line []byte
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		var line []byte
+		for {
+			part, prefix, err := s.out.ReadLine()
+			line = append(line, part...)
+			if len(line) > 32<<20 {
+				ch <- result{nil, errors.New("modelo demasiado grande")}
+				return
+			}
+			if err != nil || !prefix {
+				ch <- result{line, err}
+				return
+			}
+		}
+	}()
+	var r result
+	select {
+	case r = <-ch:
+	case <-time.After(30 * time.Second):
+		s.cancel()
+		return nil, errors.New("tiempo de sesión agotado")
+	}
+	if r.err != nil {
+		return nil, r.err
+	}
+	var response sessionResponse
+	if e = json.Unmarshal(r.line, &response); e != nil {
+		return nil, e
+	}
+	if response.ID != id {
+		return nil, errors.New("respuesta fuera de orden")
+	}
+	if response.Codigo != 0 {
+		var m model
+		_ = json.Unmarshal(response.Modelo, &m)
+		if m.Ejecucion != nil && m.Ejecucion.Error != "" {
+			return nil, errors.New(m.Ejecucion.Error)
+		}
+		return nil, fmt.Errorf("orden rechazada por el guest: %s", m.Error)
+	}
+	return response.Modelo, nil
+}
+func (s *session) event(args []string) (*model, error) {
+	b, e := s.order(args)
+	if e != nil {
+		return nil, e
+	}
+	var m model
+	e = json.Unmarshal(b, &m)
+	return &m, e
+}
+func (s *session) withdraw(id string) error {
+	_, e := s.order([]string{"--retirar-archivo-compartido", id})
+	return e
+}
+func (s *session) share(o *offer) ([]byte, error) {
+	if o == nil || o.Bytes < 0 || o.Bytes > maxAPK {
+		return nil, errors.New("oferta inválida")
+	}
+	var bytes []byte
+	expected := o.SHA256
+	for {
+		b, e := s.order([]string{"--leer-archivo-compartido", o.ID, fmt.Sprint(len(bytes))})
+		if e != nil {
+			return nil, e
+		}
+		var resp struct {
+			ArchivoCompartidoBloque struct {
+				ID, SHA256 string
+				Offset     int
+				Datos      []byte
+				Fin        bool
+			}
+		}
+		if e = json.Unmarshal(b, &resp); e != nil {
+			return nil, e
+		}
+		p := resp.ArchivoCompartidoBloque
+		if p.ID != o.ID || p.Offset != len(bytes) {
+			return nil, errors.New("bloque inválido")
+		}
+		if len(bytes) == 0 {
+			if expected != "" && expected != p.SHA256 {
+				return nil, errors.New("huella cambiada")
+			}
+			expected = p.SHA256
+		}
+		bytes = append(bytes, p.Datos...)
+		if len(bytes) > o.Bytes || (!p.Fin && len(p.Datos) == 0) || p.Fin != (len(bytes) == o.Bytes) {
+			return nil, errors.New("longitud inválida")
+		}
+		if p.Fin {
+			break
+		}
+	}
+	if !hexPattern.MatchString(expected) || digest(bytes) != expected {
+		return nil, errors.New("SHA-256 distinto")
+	}
+	if e := s.withdraw(o.ID); e != nil {
+		return nil, e
+	}
+	return bytes, nil
+}

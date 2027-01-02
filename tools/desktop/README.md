@@ -1,4 +1,6 @@
-# APKC Emulator para Linux (prototipo de revisión)
+# APKC Emulator para Linux (frontend web opcional de revisión)
+
+El lanzador por defecto ahora abre GTK nativo. Véase [desktop-native](../desktop-native/README.md).
  
 ## Arranque
 
@@ -8,7 +10,7 @@ No requiere Android SDK para abrir APK existentes, ni ejecuta WebAssembly.
 ```sh
 git clone --branch review/linux-native-apkc-20270102 --recurse-submodules https://github.com/Leonisaurov/apkc-web.git apkc-linux-review
 cd apkc-linux-review
-sh tools/desktop-linux.sh
+sh tools/desktop-linux.sh --web
 ```
 
 El proceso imprime una URL local con una capacidad aleatoria. Abrirla en una ventana:

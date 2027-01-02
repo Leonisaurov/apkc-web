@@ -1,0 +1,236 @@
+// Vinculación pequeña a GTK 3 mediante ABI nativa. No usa navegador ni servidor.
+package main
+
+import (
+	"fmt"
+	"github.com/ebitengine/purego"
+	"unsafe"
+)
+
+type widget = uintptr
+
+var eventBoxNew func() widget
+var fixedMove func(widget, widget, int32, int32)
+
+var (
+	initCheck            func(uintptr, uintptr) int32
+	mainLoop, mainQuit   func()
+	windowNew            func(int32) widget
+	windowTitle          func(widget, string)
+	windowSize           func(widget, int32, int32)
+	windowModal          func(widget, int32)
+	windowTransient      func(widget, widget)
+	windowPosition       func(widget, int32)
+	windowFocus          func(widget, widget)
+	boxNew               func(int32, int32) widget
+	boxPack              func(widget, widget, int32, int32, uint32)
+	fixedNew             func() widget
+	fixedPut             func(widget, widget, int32, int32)
+	containerAdd         func(widget, widget)
+	borderWidth          func(widget, uint32)
+	labelNew             func(string) widget
+	labelText            func(widget, string)
+	labelXAlign          func(widget, float32)
+	labelWrap            func(widget, int32)
+	labelEllipsize       func(widget, int32)
+	buttonNew            func() widget
+	buttonLabel          func(string) widget
+	entryNew             func() widget
+	entryText            func(widget, string)
+	entryGet             func(widget) string
+	entryHint            func(widget, string)
+	entryMax             func(widget, int32)
+	entryPosition        func(widget, int32)
+	entryGetPosition     func(widget) int32
+	entryWidth           func(widget, int32)
+	imageNew             func(uintptr) widget
+	pixbufFile           func(string, int32, int32, int32, uintptr) uintptr
+	unref                func(widget)
+	free                 func(*byte)
+	scrolledNew          func(uintptr, uintptr) widget
+	scrolledPolicy       func(widget, int32, int32)
+	widgetSize           func(widget, int32, int32)
+	widgetShowAll        func(widget)
+	widgetDestroy        func(widget)
+	widgetSensitive      func(widget, int32)
+	widgetName           func(widget, string)
+	widgetStyle          func(widget) uintptr
+	styleClass           func(uintptr, string)
+	widgetHAlign         func(widget, int32)
+	widgetVAlign         func(widget, int32)
+	widgetFocus          func(widget)
+	widgetHasFocus       func(widget) int32
+	checkNew             func(string) widget
+	checkActive          func(widget, int32)
+	checkGet             func(widget) int32
+	dialogNew            func() widget
+	dialogContent        func(widget) widget
+	dialogButtonNew      func(widget, string, int32) widget
+	dialogRun            func(widget) int32
+	nativeChooserNew     func(string, widget, int32, string, string) widget
+	nativeRun            func(widget) int32
+	nativeDestroy        func(widget)
+	chooserFilename      func(widget) *byte
+	chooserCurrentName   func(widget, string)
+	chooserOverwrite     func(widget, int32)
+	chooserFilterNew     func() widget
+	chooserFilterPattern func(widget, string)
+	chooserFilterName    func(widget, string)
+	chooserAddFilter     func(widget, widget)
+	cssNew               func() uintptr
+	cssLoad              func(uintptr, string, uintptr, uintptr) int32
+	screenDefault        func() uintptr
+	cssAdd               func(uintptr, uintptr, uint32)
+	signalConnect        func(widget, string, uintptr, uintptr, uintptr, int32) uint64
+	idleAdd              func(uintptr, uintptr) uint32
+	timeoutAdd           func(uint32, uintptr, uintptr) uint32
+)
+
+func setupGTK() error {
+	h, e := purego.Dlopen("libgtk-3.so.0", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	if e != nil {
+		return fmt.Errorf("GTK 3 no disponible: %w", e)
+	}
+	bindings := map[string]any{
+		"gtk_event_box_new": &eventBoxNew, "gtk_fixed_move": &fixedMove, "gtk_dialog_response": &dialogResponse, "gtk_init_check": &initCheck, "gtk_main": &mainLoop, "gtk_main_quit": &mainQuit,
+		"gtk_window_new": &windowNew, "gtk_window_set_title": &windowTitle, "gtk_window_set_default_size": &windowSize, "gtk_window_set_modal": &windowModal, "gtk_window_set_transient_for": &windowTransient, "gtk_window_set_position": &windowPosition, "gtk_window_set_focus": &windowFocus,
+		"gtk_box_new": &boxNew, "gtk_box_pack_start": &boxPack, "gtk_fixed_new": &fixedNew, "gtk_fixed_put": &fixedPut, "gtk_container_add": &containerAdd, "gtk_container_set_border_width": &borderWidth,
+		"gtk_label_new": &labelNew, "gtk_label_set_text": &labelText, "gtk_label_set_xalign": &labelXAlign, "gtk_label_set_line_wrap": &labelWrap, "gtk_label_set_ellipsize": &labelEllipsize,
+		"gtk_button_new": &buttonNew, "gtk_button_new_with_label": &buttonLabel, "gtk_entry_new": &entryNew, "gtk_entry_set_text": &entryText, "gtk_entry_get_text": &entryGet, "gtk_entry_set_placeholder_text": &entryHint, "gtk_entry_set_max_length": &entryMax, "gtk_editable_set_position": &entryPosition, "gtk_editable_get_position": &entryGetPosition, "gtk_entry_set_width_chars": &entryWidth,
+		"gtk_image_new_from_pixbuf": &imageNew, "gdk_pixbuf_new_from_file_at_scale": &pixbufFile, "g_object_unref": &unref, "g_free": &free,
+		"gtk_scrolled_window_new": &scrolledNew, "gtk_scrolled_window_set_policy": &scrolledPolicy, "gtk_widget_set_size_request": &widgetSize, "gtk_widget_show_all": &widgetShowAll, "gtk_widget_destroy": &widgetDestroy, "gtk_widget_set_sensitive": &widgetSensitive, "gtk_widget_set_name": &widgetName, "gtk_widget_get_style_context": &widgetStyle, "gtk_style_context_add_class": &styleClass, "gtk_widget_set_halign": &widgetHAlign, "gtk_widget_set_valign": &widgetVAlign, "gtk_widget_grab_focus": &widgetFocus, "gtk_widget_has_focus": &widgetHasFocus,
+		"gtk_check_button_new_with_label": &checkNew, "gtk_toggle_button_set_active": &checkActive, "gtk_toggle_button_get_active": &checkGet,
+		"gtk_dialog_new": &dialogNew, "gtk_dialog_get_content_area": &dialogContent, "gtk_dialog_add_button": &dialogButtonNew, "gtk_dialog_run": &dialogRun,
+		"gtk_file_chooser_native_new": &nativeChooserNew, "gtk_native_dialog_run": &nativeRun, "gtk_native_dialog_destroy": &nativeDestroy, "gtk_file_chooser_get_filename": &chooserFilename, "gtk_file_chooser_set_current_name": &chooserCurrentName, "gtk_file_chooser_set_do_overwrite_confirmation": &chooserOverwrite,
+		"gtk_file_filter_new": &chooserFilterNew, "gtk_file_filter_add_pattern": &chooserFilterPattern, "gtk_file_filter_set_name": &chooserFilterName, "gtk_file_chooser_add_filter": &chooserAddFilter,
+		"gtk_css_provider_new": &cssNew, "gtk_css_provider_load_from_data": &cssLoad, "gdk_screen_get_default": &screenDefault, "gtk_style_context_add_provider_for_screen": &cssAdd, "g_signal_connect_data": &signalConnect, "g_idle_add": &idleAdd, "g_timeout_add": &timeoutAdd,
+	}
+	for name, target := range bindings {
+		purego.RegisterLibFunc(target, h, name)
+	}
+	if initCheck(0, 0) == 0 {
+		return fmt.Errorf("sin pantalla X11/Wayland para GTK")
+	}
+	return nil
+}
+func cString(p *byte) string {
+	if p == nil {
+		return ""
+	}
+	// GTK devuelve una cadena poseída por el llamador para get_filename.
+	b := make([]byte, 0, 128)
+	for i := uintptr(0); i < 1<<20; i++ {
+		v := *(*byte)(unsafe.Add(unsafe.Pointer(p), i))
+		if v == 0 {
+			break
+		}
+		b = append(b, v)
+	}
+	return string(b)
+}
+func pick(parent widget, save bool, name string) string {
+	action := int32(0)
+	title := "Importar APK"
+	accept := "Instalar"
+	if save {
+		action = 1
+		title = "Guardar archivo ofrecido por el guest"
+		accept = "Guardar"
+	}
+	d := nativeChooserNew(title, parent, action, accept, "Cancelar")
+	defer func() { nativeDestroy(d); unref(d) }()
+	if save {
+		chooserCurrentName(d, name)
+		chooserOverwrite(d, 1)
+	} else {
+		filter := chooserFilterNew()
+		chooserFilterName(filter, "Paquetes APK")
+		chooserFilterPattern(filter, "*.apk")
+		chooserAddFilter(d, filter)
+	}
+	if nativeRun(d) != -3 {
+		return ""
+	}
+	p := chooserFilename(d)
+	if p == nil {
+		return ""
+	}
+	defer free(p)
+	return cString(p)
+}
+
+// Se registran trampolines una sola vez. El mapa Go se libera al destruir controles.
+var callbacks = map[uintptr]func(widget){}
+var destroyIDs = map[widget][]uintptr{}
+var nextID uintptr
+var clickCallback, cleanupCallback, idleCallback, timerCallback uintptr
+var timerFunc func()
+var tasks []func()
+var idleQueued bool
+
+func initSignals() {
+	clickCallback = purego.NewCallback(func(w, d uintptr) {
+		if f := callbacks[d]; f != nil {
+			f(w)
+		}
+	})
+	cleanupCallback = purego.NewCallback(func(w, d uintptr) {
+		for _, id := range destroyIDs[w] {
+			delete(callbacks, id)
+		}
+		delete(destroyIDs, w)
+	})
+	idleCallback = purego.NewCallback(func(_ uintptr) int32 {
+		idleQueued = false
+		q := tasks
+		tasks = nil
+		for _, f := range q {
+			f()
+		}
+		return 0
+	})
+	timerCallback = purego.NewCallback(func(_ uintptr) int32 {
+		if timerFunc != nil {
+			timerFunc()
+		}
+		return 1
+	})
+}
+func connect(w widget, signal string, f func(widget)) {
+	nextID++
+	id := nextID
+	callbacks[id] = f
+	if _, ok := destroyIDs[w]; !ok {
+		signalConnect(w, "destroy", cleanupCallback, 0, 0, 0)
+	}
+	destroyIDs[w] = append(destroyIDs[w], id)
+	signalConnect(w, signal, clickCallback, id, 0, 0)
+}
+func later(f func()) {
+	tasks = append(tasks, f)
+	if !idleQueued {
+		idleQueued = true
+		idleAdd(idleCallback, 0)
+	}
+}
+func style(w widget, class string) { styleClass(widgetStyle(w), class) }
+func box(vertical bool, spacing int32) widget {
+	axis := int32(0)
+	if vertical {
+		axis = 1
+	}
+	return boxNew(axis, spacing)
+}
+func pack(parent, child widget, expand bool) {
+	ex := int32(0)
+	if expand {
+		ex = 1
+	}
+	boxPack(parent, child, ex, ex, 0)
+}
+func label(s string) widget { w := labelNew(s); labelXAlign(w, 0); labelWrap(w, 1); return w }
+func button(s string, f func()) widget {
+	w := buttonLabel(s)
+	connect(w, "clicked", func(widget) { later(f) })
+	return w
+}
