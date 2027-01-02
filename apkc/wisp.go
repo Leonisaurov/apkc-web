@@ -350,9 +350,10 @@ func NuevoClienteWISP(transporte TransporteWISP) *ClienteWISP {
 		siguienteID: 1,
 		topeFlujo:   topeBytesFlujoWISP,
 		topeGlobal:  nuevoTopeBytes(topeBytesGlobalWISP),
-		avisos:      make(chan []byte, 8),
-		inicial:     make(chan struct{}),
-		cerrado:     make(chan struct{}),
+		// Al menos un CLOSE pendiente por cada flujo vivo permitido.
+		avisos:  make(chan []byte, topeFlujosActivosWISP),
+		inicial: make(chan struct{}),
+		cerrado: make(chan struct{}),
 	}
 	go c.bucleLectura()
 	go c.bombeoAvisos()

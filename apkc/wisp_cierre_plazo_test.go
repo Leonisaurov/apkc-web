@@ -243,7 +243,12 @@ func TestWISPControlSaturadoCierraSesion(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("otro flujo no empezó")
 	}
-	for i := 0; i < 10; i++ {
+	if cap(cliente.avisos) != topeFlujosActivosWISP {
+		t.Fatalf("cola control=%d, esperado %d", cap(cliente.avisos), topeFlujosActivosWISP)
+	}
+	// Un aviso puede estar ya en el bombeo esperando la puerta; el
+	// segundo adicional debe provocar el cierre por saturación.
+	for i := 0; i < topeFlujosActivosWISP+2; i++ {
 		cliente.avisarSinBloquear(paqueteClose(uint32(i+100), motivoCierreGenerico))
 	}
 	if cliente.Err() == nil {

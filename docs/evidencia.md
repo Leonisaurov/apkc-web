@@ -1356,3 +1356,5 @@ sigue bloqueada por `APK_FDROID`, `APKC_STUB_JAR` y el `preview-post.json` que e
 **WISP — cota de flujos vivos del cliente (incremento aislado)**: 256 aperturas vacías antes admitidas sin límite quedan en 128 activas, 128 rechazos tipados y recuperación de plazas; race y WASM focal 20/20, Chromium real 90/90 flujos. [Pruebas y límites](evidencia/327-wisp-flujos-activos-2027-01-02.md). CI exacta pendiente.
 
 **WISP — IDs únicos dentro de la sesión (incremento aislado)**: reproduce reutilización de ID cerrado con semilla determinista; secuencia sin repetición, agotamiento tipado y hermano sano tras CLOSE tardío. 40/40 race focal y Chromium 90/90 flujos. [Pruebas y límites](evidencia/328-wisp-id-no-reutilizado-2027-01-02.md). CI exacta pendiente.
+
+**WISP — ráfaga legítima de cierres (incremento aislado)**: 127 cierres ya no derriban al hermano durante DATA detenido; cola de control acotada a 128, saturación defensiva conservada. [Pruebas y límites](evidencia/329-wisp-rafaga-cierres-2027-01-02.md). CI exacta pendiente.
