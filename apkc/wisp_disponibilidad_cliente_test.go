@@ -164,6 +164,10 @@ func FuzzDecodificarClienteWISP(f *testing.F) {
 	f.Add(paqueteClose(0, 0x49))
 	f.Add(append(paqueteContinue(7, 42), paqueteData(9, []byte("datos"))...))
 	f.Add(bytes.Repeat(paqueteClose(3, motivoCierreVoluntario), 8))
+	// El caso que supera 1024 B entra al fuzz. Los bordes de
+	// 4095/4096 controles tienen pruebas deterministas: mutar
+	// semillas de 36 KiB reduce drásticamente el ritmo del fuzz.
+	f.Add(append(bytes.Repeat(paqueteContinue(7, 42), 115), paqueteData(9, nil)...))
 	f.Fuzz(func(t *testing.T, mensaje []byte) {
 		if len(mensaje) > 1<<16 {
 			return
@@ -203,7 +207,7 @@ func FuzzDecodificarClienteWISP(f *testing.F) {
 		}
 		// La clasificación de un prefijo como DATA aislable exige una
 		// cabecera real después de control completo y no inventa un ID.
-		prefix := mensaje[:min(len(mensaje), 1024)]
+		prefix := mensaje[:min(len(mensaje), topePrefijoTramaGrandeWISP)]
 		id, n, ok := prefijoTramaGrandeWISP(prefix)
 		if ok {
 			if id == 0 || n+cabeceraWISP > len(prefix) || prefix[n] != tipoWISPData || binary.LittleEndian.Uint32(prefix[n+1:n+cabeceraWISP]) != id {
@@ -213,6 +217,9 @@ func FuzzDecodificarClienteWISP(f *testing.F) {
 				control, e := decodificarPaquetes(prefix[:n])
 				if e != nil {
 					t.Fatal(e)
+				}
+				if len(control) >= topePaquetesMensajeWISP {
+					t.Fatal("prefijo más DATA supera cota de paquetes")
 				}
 				for _, p := range control {
 					if p.tipo != tipoWISPContinue && p.tipo != tipoWISPClose {

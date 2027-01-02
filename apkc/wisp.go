@@ -66,6 +66,10 @@ const cabeceraWISP = 5
 // millones de estructuras y bloquear el lector multiplexado.
 const topePaquetesMensajeWISP = 4096
 
+// El prefijo máximo válido contiene hasta N-1 CONTINUE (9 B cada
+// uno) más la cabecera DATA. No hace falta copiar la carga grande.
+const topePrefijoTramaGrandeWISP = (topePaquetesMensajeWISP-1)*(cabeceraWISP+4) + cabeceraWISP
+
 // tamMaxDatosWISP parte un Write grande en varios paquetes DATA. El límite es
 // conservador: el crédito se cuenta en paquetes y un mensaje demasiado grande
 // puede incomodar a relays con buffers pequeños.
@@ -262,7 +266,9 @@ func comprobarMensajeWISP(largo int) error {
 // precede, sin convertir su carga. Si no se demuestra una cabecera DATA no
 // nula tras control válido, se debe cerrar la sesión en vez de adivinar el ID.
 func prefijoTramaGrandeWISP(prefix []byte) (flujo uint32, control int, ok bool) {
-	for len(prefix) >= cabeceraWISP {
+	// DATA también cuenta como paquete. No aplicar controles
+	// de un mensaje que excede el contrato del decodificador.
+	for nPaquetes := 0; nPaquetes < topePaquetesMensajeWISP && len(prefix) >= cabeceraWISP; nPaquetes++ {
 		tipo := prefix[0]
 		id := binary.LittleEndian.Uint32(prefix[1:cabeceraWISP])
 		var n int

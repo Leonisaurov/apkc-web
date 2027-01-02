@@ -258,8 +258,10 @@ func (t *transporteWebSocket) enviarComprobado(b []byte, comprobar func() error)
 // cabeceraDe copia solo los primeros bytes del ArrayBuffer, para saber de qué
 // flujo era una trama que se descarta sin convertirla entera.
 func (t *transporteWebSocket) cabeceraDe(datos js.Value) []byte {
-	largo := int(min(datos.Get("byteLength").Float(), 1024))
-	arreglo := js.Global().Get("Uint8Array").New(datos.Call("slice", 0, largo))
+	largo := int(min(datos.Get("byteLength").Float(), topePrefijoTramaGrandeWISP))
+	// Vista sobre el ArrayBuffer original: sólo se copia el
+	// prefijo acotado a Go, sin crear otro ArrayBuffer.
+	arreglo := js.Global().Get("Uint8Array").New(datos, 0, largo)
 	copia := make([]byte, largo)
 	js.CopyBytesToGo(copia, arreglo)
 	return copia
