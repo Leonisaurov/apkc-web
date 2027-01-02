@@ -556,6 +556,8 @@ func trace(v any) {
 func (s *session) event(args []string) (*model, error) {
 	b, e := s.order(args)
 	if e != nil {
+		// Preserve real evidence of rejected runtime events for diagnosis.
+		trace(map[string]any{"argv": args, "errorOrden": e.Error()})
 		return nil, e
 	}
 	var m model

@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 )
 
 type frontend struct {
+	consoleFilter                                                                           string
 	requestSeen                                                                             map[string]bool
 	requestPending                                                                          bool
 	ephemeralGrants                                                                         []string
@@ -68,6 +70,14 @@ func img(b *bitmap, fallback string, w, h int) widget {
 		bw, bh := b.MuestraAncho, b.MuestraAlto
 		if bw <= 0 || bh <= 0 || bw*bh != len(b.Pixeles) {
 			bw, bh = b.Ancho, b.Alto
+		}
+		// Studio's imagenDePixeles preserves the true sample grid if the
+		// declared dp dimensions differ. Only perfect square arrays qualify.
+		if bw*bh != len(b.Pixeles) {
+			side := int(math.Round(math.Sqrt(float64(len(b.Pixeles)))))
+			if side > 0 && side*side == len(b.Pixeles) {
+				bw, bh = side, side
+			}
 		}
 		if bw > 0 && bh > 0 && bw <= 512 && bh <= 512 && bw*bh == len(b.Pixeles) {
 			im := image.NewNRGBA(image.Rect(0, 0, bw, bh))
@@ -124,8 +134,12 @@ func (a *frontend) refresh() {
 	if a.inventory != 0 {
 		widgetDestroy(a.inventory)
 	}
-	a.inventory = box(true, 4)
-	pack(a.sidebar, a.inventory, false)
+	a.inventory = scrolledNew(0, 0)
+	scrolledPolicy(a.inventory, 2, 1)
+	widgetSize(a.inventory, 260, 88)
+	rowsBox := box(true, 4)
+	containerAdd(a.inventory, rowsBox)
+	pack(a.sidebar, a.inventory, true)
 	a.appButtons = map[string]widget{}
 	for _, rec := range rows {
 		row := rec
@@ -141,10 +155,13 @@ func (a *frontend) refresh() {
 		}
 		pack(inner, img(bm, fallback, 36, 36), false)
 		name := label(row.Nombre + "\n" + row.Paquete)
+		labelMaxWidth(name, 26)
+		labelLineWrapMode(name, 2)
+		widgetTooltip(w, row.Nombre+" · "+row.Paquete)
 		pack(inner, name, true)
 		containerAdd(w, inner)
 		connect(w, "clicked", func(widget) { later(func() { a.open(row.Paquete) }) })
-		pack(a.inventory, w, false)
+		pack(rowsBox, w, false)
 		a.appButtons[row.Paquete] = w
 	}
 	widgetShowAll(a.inventory)
@@ -214,7 +231,8 @@ func (a *frontend) activateGuest(pkg string, s *session, m *model) {
 	widgetSensitive(a.importButton, 0)
 	a.say("Ejecutando " + pkg + " · Go nativo")
 	if m.Ejecucion != nil && m.Ejecucion.Error != "" {
-		a.say("Guest inició con error; consulta Consola: " + m.Ejecucion.Error)
+		fmt.Println("Error de inicio del guest:", m.Ejecucion.Error)
+		a.say("Guest inició con error; consulta Consola.")
 	}
 	a.render("", -1)
 	a.updateToast()
@@ -256,7 +274,8 @@ func (a *frontend) event(args []string, focus string, caret int32) {
 	changed := visualChanged(a.model, m)
 	a.model = m
 	if m.Ejecucion != nil && m.Ejecucion.Error != "" {
-		a.say("Error invitado: " + m.Ejecucion.Error)
+		fmt.Println("Error del guest:", m.Ejecucion.Error)
+		a.say("Error del guest; consulta Consola.")
 	}
 	if changed {
 		a.revision++
@@ -542,6 +561,7 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 		if len(n.Hijos) == 0 && (n.text() != "" || n.Imagen != nil || n.Oyente) {
 			l := label(n.text())
 			style(l, "guest-text")
+			nodeStyle(l, n)
 			if naturallyWide(n) {
 				labelWrap(l, 0)
 			}
@@ -563,7 +583,11 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 			}
 			if !inside && n.Oyente && id != "" && !n.Tactil {
 				w = buttonNew()
-				style(w, "guest-row")
+				if n.Imagen != nil || strings.HasPrefix(id, "id/list:") {
+					style(w, "guest-row")
+				} else {
+					style(w, "guest-click-text")
+				}
 				if n.InheritedDark {
 					style(w, "guest-row-dark")
 				}
@@ -633,8 +657,19 @@ func (a *frontend) render(focus string, caret int32) {
 	widgetSize(a.guest, int32(w), int32(contentH))
 	widgetSize(a.baseClip, int32(w), int32(h))
 	widgetSize(a.overlay, int32(w), int32(h))
+	// Paint the same icon-derived fallback as Studio (not app content).
+	if color := rootBackdrop(a.model); color != "" {
+		background := &node{Fondo: color, Rect: rect{0, 0, w, contentH}}
+		a.place(a.guest, backgroundNode(background), background.Rect, 0, 0)
+	}
 	if a.model != nil {
 		a.renderNode(a.guest, a.model.Raiz, 0, 0, false, nil)
+		// A failed guest may publish only empty container bounds. Studio
+		// shows schematic bars; here they are explicitly noninteractive.
+		if sketch := previewSketch(a.model); sketch != 0 {
+			a.place(a.guest, sketch, rect{0, 0, w, h}, 0, 0)
+			a.say("Vista aproximada, sin contenido real en contenedor; consulta Consola")
+		}
 	}
 	for id, w := range a.entries {
 		if !a.seenEntries[id] {
@@ -779,7 +814,7 @@ func main() {
 	}
 	initSignals()
 
-	css := `.guest-menu-block { background-color:transparent; } .guest-menu-panel { background-color:#ffffff; color:#30323a; } .guest-toast { background-color:#333333;color:#ffffff;border-radius:14px;padding:8px; } .guest-drawing { min-height:0;min-width:0;padding:0;border:0;box-shadow:none;background-image:none;background-color:transparent; } .guest-dim { background-color:rgba(0,0,0,0.32); } .guest-dialog { background-color:#ffffff; color:#202124; } .guest-screen { background-color:#ffffff; color:#202124; } .guest-text { color:#202124; font-size:14px; } .guest-text-dark {color:#eeeeee;} .guest-row-dark {color:#eeeeee;background-image:none;background-color:#333333;border-color:#555555;} .guest-row-dark:hover {background-color:#454545;} .guest-button { min-height:0; min-width:0; padding:0 5px; border-radius:2px; color:#202124; background-image:none; background-color:#d6d7d7; } .guest-row { min-height:0; min-width:0; padding:0; border-radius:0; border-width:0 0 1px 0; border-color:#e2e2e2; background-image:none; background-color:#ffffff; color:#202124; } .guest-row:hover { background-color:#e2eaf2; } .guest-image { min-height:0; min-width:0; padding:0; border:0; box-shadow:none; background-image:none; background-color:#ffffff; } .guest-entry { min-height:0; min-width:0; padding:0 3px; border-width:0 0 1px 0; border-radius:0; background-color:#ffffff; color:#202124; }`
+	css := `.guest-menu-block { background-color:transparent; } .guest-menu-panel { background-color:#ffffff; color:#30323a; } .guest-toast { background-color:#333333;color:#ffffff;border-radius:14px;padding:8px; } .guest-drawing { min-height:0;min-width:0;padding:0;border:0;box-shadow:none;background-image:none;background-color:transparent; } .guest-dim { background-color:rgba(0,0,0,0.32); } .guest-dialog { background-color:#ffffff; color:#202124; } .guest-screen { background-color:#ffffff; color:#202124; } .guest-text { color:#202124; font-size:14px; } .guest-text-dark {color:#eeeeee;} .guest-row.guest-row-dark {color:#eeeeee;background-image:none;background-color:#333333;border-color:#555555;} .guest-row.guest-row-dark:hover {background-color:#454545;} .guest-button { min-height:0; min-width:0; padding:0 5px; border-radius:2px; color:#202124; background-image:none; background-color:#d6d7d7; } .guest-row { min-height:0; min-width:0; padding:0; border-radius:0; border-width:0 0 1px 0; border-color:#e2e2e2; background-image:none; background-color:#ffffff; color:#202124; } .guest-row:hover { background-color:#e2eaf2; } .guest-image { min-height:0; min-width:0; padding:0; border:0; box-shadow:none; background-image:none; background-color:#ffffff; } .guest-click-text { min-height:0;min-width:0;padding:0;border:0;box-shadow:none;background-image:none;background-color:transparent; } .guest-entry { min-height:0; min-width:0; padding:0 3px; border-width:0 0 1px 0; border-radius:0; background-color:#ffffff; color:#202124; }`
 	provider := cssNew()
 	cssLoad(provider, css, uintptr(len(css)), 0)
 	cssAdd(screenDefault(), provider, 600)
@@ -811,6 +846,7 @@ func main() {
 	pack(a.sidebar, a.closeButton, false)
 	a.status = label("APK instalados")
 	labelLineWrapMode(a.status, 2)
+	labelMaxWidth(a.status, 30)
 	widgetSize(a.status, 260, -1)
 	pack(a.sidebar, a.status, false)
 	a.guestBox = box(true, 6)

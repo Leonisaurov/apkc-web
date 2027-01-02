@@ -75,3 +75,10 @@ F-Droid muestra la portada del modelo pero el núcleo informado no inicializa no
 El importador ahora conserva el diagnóstico del loader; una tabla de recursos estructuralmente válida sin paquetes (admitida por aapt2) no debe confundirse con ZIP corrupto. La APK de prueba del propietario pasa metadata y onCreate con 14 nodos sin error; no se incluye en Git.
 
 El control de texto wrap_content usa métricas Pango y conserva el centro de la caja; las filas custom del modelo con identidad y oyente son controles GTK pulsables, incluidos sus iconos reales. El diálogo programático reutiliza la misma proyección y RelativeLayout del núcleo, también para Web.
+
+## Seguimiento de las apps del propietario
+- El contador centrado se validó con fixture equivalente a Studio: 13 pulsaciones DEX y centro real de la tinta x=179 en una pantalla de 360; el cambio al framebuffer 411×823 conserva la misma sesión (14ª pulsación).
+- Comparación con el consumidor Canvas de Studio sobre el mismo modelo: recuperada la cuadrícula real de píxeles cuando no coincide con las medidas dp (F-Droid); el color dominante del icono es sólo fondo de la vista preliminar (Godot).
+- NewPipe muestra las barras de una vista aproximada no interactiva únicamente si el núcleo publica un error y contenedores sin datos. No son filas de vídeo ni reproducción. El error inicial se conserva en la consola. No se afirma ejecutar NewPipe ni Godot.
+- El inventario de APK se desplaza de verdad cuando crece: los controles del anfitrión siguen accesibles.
+- El inspector nativo filtra el registro por nivel, incluye capturas y pulsaciones, lista controles publicados y permite enviar una pulsación validada; la prueba del contador realizó la 15ª interacción real desde este panel. El botón de avance usa el mismo reloj lógico Go.

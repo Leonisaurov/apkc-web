@@ -8,22 +8,44 @@ import (
 	"strings"
 )
 
-func consoleText(m *model) string {
+func consoleText(m *model) string { return consoleFiltered(m, "TODO") }
+func consoleFiltered(m *model, filter string) string {
 	if m == nil || m.Ejecucion == nil {
 		return "No hay una aplicación ejecutándose."
 	}
 	e := m.Ejecucion
 	var s strings.Builder
 	fmt.Fprintf(&s, "%s\nActividad: %s\nMétodo: %s\nPasos: %d · Reloj lógico: %d ms\nDEX: %s\n", m.Paquete, e.Actividad, e.Metodo, e.Pasos, e.Reloj, strings.Join(m.DexCargados, ", "))
-	if e.Error != "" {
+	if e.Error != "" && (filter == "TODO" || filter == "ERROR") {
 		fmt.Fprintf(&s, "ERROR: %s\n", e.Error)
 	}
 	s.WriteString("\nConsola Android\n")
 	for _, l := range e.Consola {
+		level := "INFO"
+		origin := strings.ToLower(l.Origen)
+		if strings.Contains(origin, "log.w") {
+			level = "WARN"
+		} else if strings.Contains(origin, "log.e") || strings.Contains(origin, "log.wtf") {
+			level = "ERROR"
+		}
+		if filter != "TODO" && filter != level {
+			continue
+		}
 		fmt.Fprintf(&s, "%d [%s] %s\n", l.Secuencia, l.Origen, l.Texto)
 	}
 	for _, a := range e.Avisos {
+		if filter != "TODO" && filter != "WARN" {
+			continue
+		}
 		fmt.Fprintf(&s, "[Aviso] %s\n", a)
+	}
+	if filter == "TODO" || filter == "INFO" {
+		for _, c := range e.Capturas {
+			fmt.Fprintf(&s, "[Captura] %s %s: %s\n", c.Origen, c.ID, c.Texto)
+		}
+		for _, p := range e.Pulsaciones {
+			fmt.Fprintf(&s, "[Pulsación] %s\n", p)
+		}
 	}
 	for _, v := range []struct {
 		name  string
@@ -31,7 +53,7 @@ func consoleText(m *model) string {
 	}{
 		{"Diagnósticos", e.Diagnosticos}, {"Cortes", e.Cortes}, {"Intercambios", e.Intercambios}, {"Nativos", m.Nativos}, {"Intentos nativos", e.IntentosNativos}, {"Terminales", e.Terminales},
 	} {
-		if len(v.items) == 0 {
+		if len(v.items) == 0 || filter != "TODO" {
 			continue
 		}
 		fmt.Fprintf(&s, "\n%s\n", v.name)
@@ -43,7 +65,11 @@ func consoleText(m *model) string {
 }
 func (a *frontend) refreshConsole() {
 	if a.consoleBuffer != 0 {
-		textBufferSet(a.consoleBuffer, consoleText(a.model), -1)
+		filter := a.consoleFilter
+		if filter == "" {
+			filter = "TODO"
+		}
+		textBufferSet(a.consoleBuffer, consoleFiltered(a.model, filter), -1)
 	}
 }
 func (a *frontend) openConsole() {
@@ -64,7 +90,21 @@ func (a *frontend) openConsole() {
 	sc := scrolledNew(0, 0)
 	scrolledPolicy(sc, 1, 1)
 	containerAdd(sc, tv)
-	containerAdd(w, sc)
+	content := box(true, 4)
+	row := box(false, 4)
+	for _, name := range []string{"TODO", "INFO", "WARN", "ERROR"} {
+		label := name
+		pack(row, button(label, func() { a.consoleFilter = label; a.refreshConsole() }), false)
+	}
+	pack(row, button("Pulsar", a.openGuestActions), false)
+	pack(row, button("Avanzar 50 ms", func() {
+		if a.session != nil {
+			a.event([]string{"--avanzar", "50"}, "", -1)
+		}
+	}), false)
+	pack(content, row, false)
+	pack(content, sc, true)
+	containerAdd(w, content)
 	connect(w, "destroy", func(widget) { a.consoleWindow = 0; a.consoleBuffer = 0 })
 	a.refreshConsole()
 	widgetShowAll(w)

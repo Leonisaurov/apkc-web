@@ -51,6 +51,8 @@ var widgetTranslate func(widget, widget, int32, int32, *int32, *int32) int32
 var styleProvider func(uintptr, uintptr, uint32)
 var labelYAlign func(widget, float32)
 var labelLineWrapMode func(widget, int32)
+var labelMaxWidth func(widget, int32)
+var widgetTooltip func(widget, string)
 
 type gtkAllocation struct{ X, Y, Width, Height int32 }
 
@@ -109,6 +111,7 @@ var (
 	dialogContent        func(widget) widget
 	dialogButtonNew      func(widget, string, int32) widget
 	dialogRun            func(widget) int32
+	dialogResponse       func(widget, int32)
 	nativeChooserNew     func(string, widget, int32, string, string) widget
 	nativeRun            func(widget) int32
 	nativeDestroy        func(widget)
@@ -137,12 +140,12 @@ func setupGTK() error {
 		"gtk_event_box_new": &eventBoxNew, "gtk_scrolled_window_get_vadjustment": &scrollVAdjustment, "gtk_adjustment_get_value": &adjustmentGet, "gtk_adjustment_set_value": &adjustmentSet, "gtk_box_pack_end": &boxPackEnd, "gtk_text_view_new": &textViewNew, "gtk_text_view_get_buffer": &textViewBuffer, "gtk_text_buffer_set_text": &textBufferSet, "gtk_text_view_set_editable": &textViewEditable, "gtk_text_view_set_monospace": &textViewMonospace, "gtk_text_view_set_wrap_mode": &textViewWrap, "gtk_window_present": &windowPresent, "gtk_window_fullscreen": &windowFullscreen, "gtk_window_unfullscreen": &windowUnfullscreen, "gtk_radio_button_new_with_label": &radioNew, "gtk_radio_button_get_group": &radioGroup, "g_object_ref_sink": &refSink, "gtk_toggle_button_new_with_label": &toggleNew, "gtk_switch_new": &switchNew, "gtk_switch_set_active": &switchSet, "gtk_switch_get_active": &switchGet, "gtk_drag_dest_set": &dragDestSet, "gtk_drag_dest_add_uri_targets": &dragDestURIs, "gtk_selection_data_get_data_with_length": &selectionData, "gtk_drag_finish": &dragFinish, "gtk_event_box_set_above_child": &eventBoxAbove, "gtk_gesture_drag_new": &gestureDragNew, "gtk_gesture_single_set_button": &gestureSetButton, "gtk_event_controller_set_propagation_phase": &controllerPhase, "gtk_overlay_new": &overlayNew, "gtk_overlay_add_overlay": &overlayAdd, "gtk_overlay_set_overlay_pass_through": &overlayPass, "gtk_widget_add_events": &widgetEvents, "gtk_widget_set_can_focus": &widgetCanFocus, "gdk_event_get_keyval": &eventKeyval, "gdk_event_get_state": &eventState, "gtk_widget_get_allocation": &widgetGetAllocation, "gtk_widget_translate_coordinates": &widgetTranslate, "gtk_style_context_add_provider": &styleProvider, "gtk_label_set_yalign": &labelYAlign, "gtk_label_set_line_wrap_mode": &labelLineWrapMode, "gtk_fixed_move": &fixedMove, "gtk_init_check": &initCheck, "gtk_main": &mainLoop, "gtk_main_quit": &mainQuit,
 		"gtk_window_new": &windowNew, "gtk_window_set_title": &windowTitle, "gtk_window_set_default_size": &windowSize, "gtk_window_set_modal": &windowModal, "gtk_window_set_transient_for": &windowTransient, "gtk_window_set_position": &windowPosition, "gtk_window_set_focus": &windowFocus,
 		"gtk_box_new": &boxNew, "gtk_box_pack_start": &boxPack, "gtk_fixed_new": &fixedNew, "gtk_fixed_put": &fixedPut, "gtk_container_add": &containerAdd, "gtk_container_set_border_width": &borderWidth,
-		"gtk_label_new": &labelNew, "gtk_label_set_text": &labelText, "gtk_label_set_xalign": &labelXAlign, "gtk_label_set_line_wrap": &labelWrap, "gtk_label_set_ellipsize": &labelEllipsize,
+		"gtk_label_new": &labelNew, "gtk_label_set_text": &labelText, "gtk_label_set_xalign": &labelXAlign, "gtk_label_set_line_wrap": &labelWrap, "gtk_label_set_ellipsize": &labelEllipsize, "gtk_label_set_max_width_chars": &labelMaxWidth, "gtk_widget_set_tooltip_text": &widgetTooltip,
 		"gtk_button_new": &buttonNew, "gtk_button_new_with_label": &buttonLabel, "gtk_entry_new": &entryNew, "gtk_entry_set_text": &entryText, "gtk_entry_get_text": &entryGet, "gtk_entry_set_placeholder_text": &entryHint, "gtk_entry_set_max_length": &entryMax, "gtk_editable_set_position": &entryPosition, "gtk_editable_get_position": &entryGetPosition, "gtk_entry_set_width_chars": &entryWidth,
 		"gtk_image_new_from_pixbuf": &imageNew, "gdk_pixbuf_new_from_file_at_scale": &pixbufFile, "g_object_unref": &unref, "g_free": &free,
 		"gtk_scrolled_window_new": &scrolledNew, "gtk_scrolled_window_set_policy": &scrolledPolicy, "gtk_widget_set_size_request": &widgetSize, "gtk_widget_show_all": &widgetShowAll, "gtk_widget_destroy": &widgetDestroy, "gtk_widget_set_sensitive": &widgetSensitive, "gtk_widget_set_name": &widgetName, "gtk_widget_get_style_context": &widgetStyle, "gtk_style_context_add_class": &styleClass, "gtk_widget_set_halign": &widgetHAlign, "gtk_widget_set_valign": &widgetVAlign, "gtk_widget_grab_focus": &widgetFocus, "gtk_widget_has_focus": &widgetHasFocus,
 		"gtk_check_button_new_with_label": &checkNew, "gtk_toggle_button_set_active": &checkActive, "gtk_toggle_button_get_active": &checkGet,
-		"gtk_dialog_new": &dialogNew, "gtk_dialog_get_content_area": &dialogContent, "gtk_dialog_add_button": &dialogButtonNew, "gtk_dialog_run": &dialogRun,
+		"gtk_dialog_new": &dialogNew, "gtk_dialog_get_content_area": &dialogContent, "gtk_dialog_add_button": &dialogButtonNew, "gtk_dialog_run": &dialogRun, "gtk_dialog_response": &dialogResponse,
 		"gtk_file_chooser_native_new": &nativeChooserNew, "gtk_native_dialog_run": &nativeRun, "gtk_native_dialog_destroy": &nativeDestroy, "gtk_file_chooser_get_filename": &chooserFilename, "gtk_file_chooser_set_current_name": &chooserCurrentName, "gtk_file_chooser_set_do_overwrite_confirmation": &chooserOverwrite,
 		"gtk_file_filter_new": &chooserFilterNew, "gtk_file_filter_add_pattern": &chooserFilterPattern, "gtk_file_filter_set_name": &chooserFilterName, "gtk_file_chooser_add_filter": &chooserAddFilter,
 		"gtk_css_provider_new": &cssNew, "gtk_css_provider_load_from_data": &cssLoad, "gdk_screen_get_default": &screenDefault, "gtk_style_context_add_provider_for_screen": &cssAdd, "g_signal_connect_data": &signalConnect, "g_idle_add": &idleAdd, "g_timeout_add": &timeoutAdd,
