@@ -112,7 +112,7 @@ jobs:
       - name: Run exact Firefox UI checks and retain geometry samples
         env:
           FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
-          SITIO_DIR: sitio
+          SITIO_DIR: ${{ runner.temp }}/sitio
           APK_FIXTURE_INSTALLED_SELF: ${{ runner.temp }}/inventory/self.apk
           APK_FIXTURE_DUPLICATE_LABEL: ${{ runner.temp }}/inventory/twin.apk
           APK_FIXTURE_SHARE_A: ${{ runner.temp }}/share/alpha.apk
