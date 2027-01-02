@@ -1352,3 +1352,5 @@ sigue bloqueada por `APK_FDROID`, `APKC_STUB_JAR` y el `preview-post.json` que e
 **WISP — apertura CONNECT de entrega ambigua (incremento aislado)**: devuelve presupuesto inmediato y cancela el flujo remoto si el CONNECT pudo llegar; Chromium real falsó la base y aprobó tres correcciones con EOF TCP y TLS hermano íntegro. [Mediciones y límites](evidencia/325-wisp-connect-ambiguo-2027-01-02.md). CI exacta pendiente.
 
 **WISP — integridad de datagramas UDP (incremento aislado)**: preserva el datagrama vacío y rechaza una respuesta UDP superior a 8192 bytes sin entregarla truncada; sockets reales, regresión 40/40 con race y flujo TCP hermano sano. [Pruebas y límites](evidencia/326-wisp-datagramas-udp-2027-01-02.md). CI exacta pendiente.
+
+**WISP — cota de flujos vivos del cliente (incremento aislado)**: 256 aperturas vacías antes admitidas sin límite quedan en 128 activas, 128 rechazos tipados y recuperación de plazas; race y WASM focal 20/20, Chromium real 90/90 flujos. [Pruebas y límites](evidencia/327-wisp-flujos-activos-2027-01-02.md). CI exacta pendiente.

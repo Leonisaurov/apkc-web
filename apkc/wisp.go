@@ -106,12 +106,19 @@ const (
 	// También se acotan las cabeceras de slices y asignaciones pequeñas.
 	topeTrozosFlujoWISP  = 4096
 	topeTrozosGlobalWISP = 16384
+	// Incluso sin DATA, cada flujo vivo reserva canales, plazos y metadatos.
+	// La cota coincide con el máximo de flujos por sesión del relay propio.
+	topeFlujosActivosWISP = 128
 )
 
 // ErrColaDesbordada marca el cierre de un flujo porque su cola superó el tope de
 // bytes. El flujo se cierra con un CLOSE y el lector recibe este error en vez de
 // esperar a que la memoria crezca.
 var ErrColaDesbordada = errors.New("wisp: la cola del flujo superó su tope de bytes sin lector")
+
+// ErrFlujosWISPAgotados indica que esta sesión no admite otro flujo vivo.
+// No cierra el cliente ni afecta al crédito de los flujos existentes.
+var ErrFlujosWISPAgotados = errors.New("wisp: cupo de flujos activos agotado")
 
 // topeMensajeWISP es el mayor mensaje del WebSocket que puede ser legítimo: un
 // DATA del tamaño máximo de una cola, su cabecera y un margen para los
@@ -493,6 +500,14 @@ func (c *ClienteWISP) abrirTCPCrudo(host string, puerto uint16) (net.Conn, error
 		err := c.err
 		c.mu.Unlock()
 		return nil, err
+	}
+	// Reservar el hueco bajo el mismo mutex que el mapa antes de elegir el
+	// ID o crear canales/colas. Un relay que nunca manda CLOSE no puede
+	// provocar crecimiento de metadatos aun cuando el presupuesto de bytes
+	// permanezca en cero. Cerrar un flujo devuelve su hueco en olvidar.
+	if len(c.flujos) >= topeFlujosActivosWISP {
+		c.mu.Unlock()
+		return nil, ErrFlujosWISPAgotados
 	}
 	id := c.elegirID()
 	f := nuevoFlujoWISP(c, id, host, puerto, c.buffer)
