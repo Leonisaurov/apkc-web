@@ -29,6 +29,12 @@ cat > "$TESTROOT/commands/sudo" <<SUDO
 printf '%s\\n' 'sudo inesperado' > "$TESTROOT/sudo-called"
 exit 23
 SUDO
+cat > "$TESTROOT/commands/cmp" <<CMP
+#!/bin/sh
+printf '%s\\n' 'cmp inesperado' > "$TESTROOT/cmp-called"
+exit 127
+CMP
+chmod +x "$TESTROOT/commands/cmp"
 chmod +x "$TESTROOT/commands/sudo"
 SYSTEM_PATH=$TESTROOT/commands:/usr/bin:/bin
 EXPECTED=$TESTROOT/expected
@@ -45,6 +51,11 @@ select_home() {
 }
 install_apkc() { echo "Testing $STAGE: installation"; "$PKG/install.sh" --no-global > "$TESTROOT/install.log" 2>&1; }
 uninstall_apkc() { echo "Testing $STAGE: removal"; "$XDG_DATA_HOME/apkc-emulator/uninstall-apkc" --yes > "$TESTROOT/uninstall.log" 2>&1; }
+same_bytes() { python3 - "$1" "$2" <<'PYTHON'
+import pathlib, sys
+assert pathlib.Path(sys.argv[1]).read_bytes() == pathlib.Path(sys.argv[2]).read_bytes()
+PYTHON
+}
 verify_other() { grep -Fxq 'UNRELATED=preserve' "$OTHER"; }
 verify_absent() { if [ -e "$CONF" ] || [ -L "$CONF" ]; then echo "Unexpected PATH configuration: $CONF" >&2; return 1; fi; }
 select_home missing
@@ -53,7 +64,7 @@ select_home missing
 EARLY=$XDG_CONFIG_HOME/environment.d/99-environment.conf
 printf 'PATH="%s:/opt/fixture-tools"\n' "$PATH" > "$EARLY"
 install_apkc
-cmp -s "$EXPECTED" "$CONF"
+same_bytes "$EXPECTED" "$CONF"
 verify_other
 # El generador de entorno real de systemd debe interpretar el archivo.
 GEN=/usr/lib/systemd/user-environment-generators/30-systemd-environment-d-generator
@@ -85,7 +96,7 @@ export PATH="$HOME/.local/bin:$PATH"
 [ "$(command -v apkc-emulator)" = "$HOME/.local/bin/apkc-emulator" ]
 [ "$(apkc-emulator --version)" = "APKC Emulator Linux $(cat "$PKG/VERSION")" ]
 install_apkc # no duplica / no quita configuración gestionada si PATH presente
-cmp -s "$EXPECTED" "$CONF"
+same_bytes "$EXPECTED" "$CONF"
 mkdir -p "$XDG_DATA_HOME/apkc-emulator/installed"
 printf 'registry-preserved\n' > "$XDG_DATA_HOME/apkc-emulator/apps.json"
 uninstall_apkc
@@ -135,7 +146,7 @@ cp "$EXPECTED" "$OLD"
 # Incluso si la sesión heredó PATH del archivo anterior, debe migrar.
 export PATH="$HOME/.local/bin:$PATH"
 install_apkc
-cmp -s "$EXPECTED" "$CONF"
+same_bytes "$EXPECTED" "$CONF"
 [ ! -e "$OLD" ] && [ ! -L "$OLD" ] || exit 1
 uninstall_apkc
 verify_absent
@@ -155,7 +166,7 @@ select_home conflicting-new
 cp "$EXPECTED" "$OLD"
 printf 'PATH=/new/personal/path\n' > "$CONF"
 install_apkc
-cmp -s "$EXPECTED" "$OLD"
+same_bytes "$EXPECTED" "$OLD"
 grep -Fxq 'PATH=/new/personal/path' "$CONF"
 uninstall_apkc
 [ ! -e "$OLD" ] && [ ! -L "$OLD" ] || exit 1
@@ -167,9 +178,10 @@ select_home fallback
 unset XDG_CONFIG_HOME
 CONF=$HOME/.config/environment.d/99-zz-apkc-emulator-path.conf
 install_apkc
-cmp -s "$EXPECTED" "$CONF"
+same_bytes "$EXPECTED" "$CONF"
 uninstall_apkc
 verify_absent
 printf '%s\n' 'PASS HOME/.config por defecto.'
 [ ! -e "$TESTROOT/sudo-called" ]
-printf '%s\n' 'PASS no se llamó sudo.'
+[ ! -e "$TESTROOT/cmp-called" ]
+printf '%s\n' 'PASS no se llamó sudo ni se requirió cmp/diffutils.'

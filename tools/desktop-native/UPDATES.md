@@ -27,7 +27,8 @@ apkc-emulator
 
 La instalación normal es por usuario, sin sudo ni Git/Go. Si falta GTK 3 en
 Arch Linux, instala solamente el runtime con `sudo pacman -S gtk3 vte3`. El
-instalador verifica SHA256SUMS y la revisión del ELF, instala el launcher
+instalador verifica SHA256SUMS y la revisión del ELF (usa coreutils, sin
+requerir diffutils/cmp), instala el launcher
 estable `~/.local/bin/apkc-emulator`, un acceso `apkc-emulator.desktop`
 en XDG y el icono **studio/icons/icon-512.png** real del proyecto en hicolor
 512x512/apps. El Exec del .desktop es el camino absoluto del mismo launcher.

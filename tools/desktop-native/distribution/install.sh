@@ -48,10 +48,15 @@ trap 'rm -rf -- "$STAGE"' EXIT HUP INT TERM
 install -m 700 "$HERE/apkc" "$HERE/apkc-gtk" "$STAGE/"
 install -m 600 "$HERE/android-default-app-icon-api34.png" "$STAGE/"
 DIR=$ROOT/bootstrap/$REV
+# Coreutils sha256sum ya valida el paquete; no exigimos diffutils en Arch.
+# Entrada por stdin: la salida no depende de nombres, espacios ni escapes.
+same_bytes() {
+  sha_a=$(sha256sum < "$1") && sha_b=$(sha256sum < "$2") && [ "${sha_a%% *}" = "${sha_b%% *}" ]
+}
 if [ -e "$DIR" ] || [ -L "$DIR" ]; then
   [ -d "$DIR" ] && [ ! -L "$DIR" ] || { echo 'Versión existente no válida.' >&2; exit 1; }
   for name in apkc apkc-gtk android-default-app-icon-api34.png; do
-    [ -f "$DIR/$name" ] && [ ! -L "$DIR/$name" ] && cmp -s "$DIR/$name" "$STAGE/$name" || { echo 'Versión existente distinta; se conserva.' >&2; exit 1; }
+    [ -f "$DIR/$name" ] && [ ! -L "$DIR/$name" ] && same_bytes "$DIR/$name" "$STAGE/$name" || { echo 'Versión existente distinta; se conserva.' >&2; exit 1; }
   done
 else
   mv -T "$STAGE" "$DIR"
@@ -91,7 +96,8 @@ path_conf_content() {
   printf '%s\n' '# APKC Linux native review PATH v1' 'PATH=${HOME}/.local/bin${PATH:+:${PATH}}'
 }
 path_conf_owned() {
-  [ -f "$1" ] && [ ! -L "$1" ] && path_conf_content | cmp -s - "$1"
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  expected=$(path_conf_content | sha256sum) && actual=$(sha256sum < "$1") && [ "${expected%% *}" = "${actual%% *}" ]
 }
 CONFIG=${XDG_CONFIG_HOME:-"$HOME/.config"}
 case "$CONFIG" in /*) ;; *) CONFIG=$HOME/.config;; esac
@@ -150,7 +156,8 @@ case "$ANSWER" in s|S|si|SI|sí|Sí)
     cat > "$tmp"
     chmod 755 "$tmp"
     if [ -e "$dst" ] || [ -L "$dst" ]; then
-      [ -f "$dst" ] && [ ! -L "$dst" ] && cmp -s "$tmp" "$dst" || { echo "No se reemplazará un comando global existente." >&2; exit 1; }
+      [ -f "$dst" ] && [ ! -L "$dst" ] || { echo "No se reemplazará un comando global existente." >&2; exit 1; }
+      a=$(sha256sum < "$tmp") && b=$(sha256sum < "$dst") && [ "${a%% *}" = "${b%% *}" ] || { echo "No se reemplazará un comando global existente." >&2; exit 1; }
       exit 0
     fi
     mv -T "$tmp" "$dst"

@@ -32,7 +32,7 @@ ENV_DIR=$CONFIG/environment.d
 if [ ! -L "$CONFIG" ] && [ ! -L "$ENV_DIR" ]; then
   for ENV_FILE in "$ENV_DIR/99-zz-apkc-emulator-path.conf" "$ENV_DIR/90-apkc-emulator-path.conf"; do
     if [ -f "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ]; then
-      if printf '%s\n' '# APKC Linux native review PATH v1' 'PATH=${HOME}/.local/bin${PATH:+:${PATH}}' | cmp -s - "$ENV_FILE"; then
+      if expected=$(printf '%s\n' '# APKC Linux native review PATH v1' 'PATH=${HOME}/.local/bin${PATH:+:${PATH}}' | sha256sum) && actual=$(sha256sum < "$ENV_FILE") && [ "${expected%% *}" = "${actual%% *}" ]; then
         rm -f -- "$ENV_FILE"
         echo 'Integración PATH de GNOME eliminada; el entorno de esta sesión no cambia.'
       else
