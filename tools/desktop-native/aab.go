@@ -115,7 +115,7 @@ func (r *registry) aabPlan(path string, sdk int) (aabPlan, error) {
 	return plan, nil
 }
 func (a *frontend) chooseAABProfile(path string) (sdk int, include []string, ok bool) {
-	sdk = 34
+	sdk = 35
 	previous := map[string]bool{}
 	for {
 		plan, e := a.reg.aabPlan(path, sdk)

@@ -92,20 +92,23 @@ func (a *frontend) openConsole() {
 	containerAdd(sc, tv)
 	content := box(true, 4)
 	row := box(false, 4)
+	controls := map[string]widget{}
+	add := func(name string, f func()) { w := button(name, f); controls[name] = w; pack(row, w, false) }
 	for _, name := range []string{"TODO", "INFO", "WARN", "ERROR"} {
 		label := name
-		pack(row, button(label, func() { a.consoleFilter = label; a.refreshConsole() }), false)
+		add(label, func() { a.consoleFilter = label; a.refreshConsole() })
 	}
-	pack(row, button("Pulsar", a.openGuestActions), false)
-	pack(row, button("Avanzar 50 ms", func() {
+	add("Pulsar", a.openGuestActions)
+	add("Avanzar 50 ms", func() {
 		if a.session != nil {
 			a.event([]string{"--avanzar", "50"}, "", -1)
 		}
-	}), false)
+	})
 	pack(content, row, false)
 	pack(content, sc, true)
 	containerAdd(w, content)
 	connect(w, "destroy", func(widget) { a.consoleWindow = 0; a.consoleBuffer = 0 })
+	traceDialogControls(w, "consoleHost", controls)
 	a.refreshConsole()
 	widgetShowAll(w)
 	windowPresent(w)

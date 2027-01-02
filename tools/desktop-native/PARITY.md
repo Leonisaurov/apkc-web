@@ -29,15 +29,15 @@ fuera del alcance acordado originalmente.
 | Recrear actividad | Implementación; prueba completa pendiente | Acepta evento seguro del núcleo |
 | Gestos táctiles/arrastre interno del guest | PASS | X11 real entrega ACTION_UP al listener DEX |
 | Consentimiento, exportación y revocación de oferta | PASS previo | Gate vertical anterior, debe conservarse |
-| Canal de actualización binaria, consentimiento y compatibilidad GNOME Arch x86_64 | PASS local del instalador/cliente | ELF precompilado, PATH sin Git/Go, launcher GTK; publicación CI Arch y update real desde release por verificar |
+| Canal de actualización binaria, consentimiento y compatibilidad GNOME Arch x86_64 | PASS Arch CI en ee37 | ELF precompilado, PATH sin Git/Go, launcher GTK; actualización desde versión oficial anterior por verificar |
 | Permisos declarados, persistencia por identidad, solicitudes | PASS panel manual y helper explícito | GTK, manifiesto, denegar/conceder/revocar; Little File Explorer real Grant → helper → Download y leeme.txt, sin persistir permiso helper |
-| Importar y convertir AAB/perfil módulos | PASS base; selección multi-módulo por calificar con AAB real | XDND y selector de perfil; Go aab-plan/aab-apk |
+| Importar y convertir AAB/perfil módulos | PASS base y multi-módulo local | XDND y selector de perfil; Go aab-plan/aab-apk |
 | Hot swap DEX explícito y recursos | PASS | Selector GTK real, firma, DEX y recurso cambian; registro inalterado |
 | Diagnósticos, consola, diagnóstico de nativos, registro | PASS consola y registro | Canales del mismo modelo, error inicial visible |
 | Controles de reloj/pausa, reinicio, última APK, exportación | PASS | Device fixture, persistencia y exportación byte a byte |
 | Idioma y características virtuales | PASS | es-MX y hasSystemFeature(watch) en guest DEX |
 | Perfil Android y terminal PTY | PASS parcial equivalente al Web | Termux oficial ARM64 con libc Bionic API26, comando vía teclado GTK/VTE y resize real; error onGlobalLayout inicial permanece |
-| Framebuffer configurable/pantalla completa | IMPLEMENTADO; gate pendiente | Escala presentación, no métricas del guest |
+| Framebuffer configurable/pantalla completa | PASS escala 411×823 y estado conservado; fullscreen pendiente de gate | Escala presentación, no métricas del guest |
 | Navegación y gestos/superficies avanzadas, listas complejas | NOT TESTED | Se necesitan apps de referencia y casos adversariales |
 | Selector Android de aplicaciones (ResolverActivity) | NO IMPLEMENTADO en el núcleo | Puente de archivo no es ResolverActivity |
 | Fid. visual exacta, estilos/mediciones, decor del sistema | NOT TESTED de forma general | GTK nativo aproximado, no igualdad de píxeles |
@@ -82,3 +82,6 @@ El control de texto wrap_content usa métricas Pango y conserva el centro de la 
 - NewPipe muestra las barras de una vista aproximada no interactiva únicamente si el núcleo publica un error y contenedores sin datos. No son filas de vídeo ni reproducción. El error inicial se conserva en la consola. No se afirma ejecutar NewPipe ni Godot.
 - El inventario de APK se desplaza de verdad cuando crece: los controles del anfitrión siguen accesibles.
 - El inspector nativo filtra el registro por nivel, incluye capturas y pulsaciones, lista controles publicados y permite enviar una pulsación validada; la prueba del contador realizó la 15ª interacción real desde este panel. El botón de avance usa el mismo reloj lógico Go.
+
+- Gestión del inventario: selector GTK, cancelación y eliminación explícita de copias instaladas, con comprobación de identidad. Los APK originales permanecen intactos; prueba local y gate CI añadido.
+- Conversión AAB real multi-módulo: fixture público bundletool 1.18.3, módulos java e initialInstall seleccionados, salida idéntica al pipeline web (SHA-256 4ac3149eadf9650c004eda51f554efd0e8c59453e2b019603a9deda6764b9051). La conversión no demuestra ejecución de todos sus módulos.

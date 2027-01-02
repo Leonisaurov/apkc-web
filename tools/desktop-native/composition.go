@@ -126,14 +126,18 @@ func scaledNode(n *node, sw, sh, dw, dh int) *node {
 	return &c
 }
 
-func (a *frontend) geometry(w widget) rect {
-	if w == 0 {
+func (a *frontend) geometry(w widget) rect { return relativeGeometry(w, a.window) }
+
+func relativeGeometry(w, target widget) rect {
+	if w == 0 || target == 0 {
 		return rect{}
 	}
 	var al gtkAllocation
 	widgetGetAllocation(w, &al)
 	var x, y int32
-	widgetTranslate(w, a.window, 0, 0, &x, &y)
+	if widgetTranslate(w, target, 0, 0, &x, &y) == 0 {
+		return rect{}
+	}
 	return rect{int(x), int(y), int(al.Width), int(al.Height)}
 }
 func (a *frontend) traceAllocation() {
@@ -276,4 +280,25 @@ func visualChanged(a, b *model) bool {
 		bm = b.Ejecucion.Menu
 	}
 	return a.Pantalla != b.Pantalla || !reflect.DeepEqual(a.Raiz, b.Raiz) || !reflect.DeepEqual(a.Dialogo, b.Dialogo) || !reflect.DeepEqual(ao, bo) || !reflect.DeepEqual(am, bm)
+}
+
+// Real GTK allocations for opt-in UI test traces, never for guest IPC.
+func traceDialogControls(d widget, key string, controls map[string]widget) {
+	if traceFile == nil {
+		return
+	}
+	alive := true
+	connect(d, "destroy", func(widget) { alive = false })
+	connectWith(d, "size-allocate", func(widget) {
+		later(func() {
+			if !alive {
+				return
+			}
+			positions := map[string]rect{}
+			for name, w := range controls {
+				positions[name] = relativeGeometry(w, d)
+			}
+			trace(map[string]any{key: positions})
+		})
+	}, allocationCallback)
 }

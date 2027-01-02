@@ -22,6 +22,14 @@ def walk(n):
     yield n
     for h in n.get('hijos',[]):yield from walk(h)
 def node(key):return next(n for n in walk(model()['raiz']) if n.get('id')==key)
+def wait_value(key, field):
+    for _ in range(100):
+        for row in reversed(records()):
+            value=row.get(key,{}).get(field,{})
+            if value.get('Ancho',0)>1 and value.get('Alto',0)>1:return value
+        time.sleep(.05)
+    raise AssertionError((key,field))
+def click_rect(w,r):click(w,r['X']+r['Ancho']//2,r['Y']+r['Alto']//2)
 def shot(n):f=out/(n+'.png');sp.run(['import','-window','root',str(f)],check=True);return f
 with open(out/'gtk.log','w') as log:
     proc=sp.Popen([str(a.gtk.resolve()),'--apkc',str(a.core.resolve()),'--data',str(data),'--import',str(a.fixture.resolve()),'--default-icon',str(a.icon.resolve()),'--trace',str(trace),'--no-updates'],stdout=log,stderr=sp.STDOUT,cwd=out)
@@ -56,11 +64,15 @@ with open(out/'gtk.log','w') as log:
         c=geom()['host']['console'];click(w,c['X']+c['Ancho']//2,c['Y']+c['Alto']//2)
         cw=waitwin('APKC · Consola y diagnóstico del guest');shot('04-console')
         cg=geo(cw);print('console',cg,flush=True)
-        click(cw,337,18)
+        click_rect(cw,wait_value('consoleHost','Pulsar'))
         d=waitwin('APKC · Pulsar controles del guest');shot('05-action-list')
         dg=geo(d);print('actions',dg,flush=True)
-        click(d,dg['WIDTH']//2,64);time.sleep(.6)
-        assert any(c['texto']=='Pulsos: 15' for c in model()['ejecucion']['capturas'])
+        action_id=node('id/pulsar').get('idRef') or 'id/pulsar'
+        click_rect(d,wait_value('guestActionHost',action_id))
+        for i in range(100):
+            if any(c['texto']=='Pulsos: 15' for c in model()['ejecucion']['capturas']):break
+            time.sleep(.05)
+        else:raise AssertionError('Pulsos: 15')
         shot('06-action-callback')
         print('PASS host actions inspector delivers 15th real pulse')
         x('windowfocus',w,'key','ctrl+q');proc.wait(timeout=6);assert proc.returncode==0

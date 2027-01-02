@@ -91,9 +91,11 @@ func (a *frontend) openGuestActions() {
 	scrolledPolicy(sc, 2, 1)
 	widgetSize(sc, 420, 350)
 	inner := box(true, 4)
+	controls := map[string]widget{}
 	for i, act := range actions {
 		index := i + 1
 		w := button(act.Label+" · "+act.ID, func() { dialogResponse(d, int32(index)) })
+		controls[act.ID] = w
 		pack(inner, w, false)
 	}
 	containerAdd(sc, inner)
@@ -101,6 +103,7 @@ func (a *frontend) openGuestActions() {
 	dialogButtonNew(d, "Cerrar", -6)
 	epoch, rev := a.epoch, a.revision
 	a.saving = true
+	traceDialogControls(d, "guestActionHost", controls)
 	widgetShowAll(d)
 	chosen := dialogRun(d)
 	widgetDestroy(d)

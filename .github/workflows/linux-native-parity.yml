@@ -104,6 +104,7 @@ jobs:
           gate swap --apk "$RUNNER_TEMP/swap-ui/build/app.apk" --dex "$RUNNER_TEMP/swap-patched/build/classes.dex" --resources "$RUNNER_TEMP/swap-patched/build/app.apk"
           gate touch --fixture "$RUNNER_TEMP/touch-ui/build/app.apk"
           gate device --fixture "$RUNNER_TEMP/device-ui/build/app.apk"
+          gate manage --first "$RUNNER_TEMP/device-ui/build/app.apk" --second "$RUNNER_TEMP/centered-counter/build/app.apk"
           xvfb-run -a -s '-screen 0 1100x950x24' /usr/bin/python3 tools/desktop-native/center_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --icon "$ICON" --out "$OUT/center" --fixture "$RUNNER_TEMP/centered-counter/build/app.apk" | tee "$OUT/center.txt"
       - uses: actions/upload-artifact@v4
         if: always()

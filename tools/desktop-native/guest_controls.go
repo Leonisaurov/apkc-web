@@ -47,6 +47,7 @@ func (a *frontend) addGuestControls() {
 		}
 	})
 	a.hostControl(row4, "export", "Exportar", a.exportInstalled)
+	a.hostControl(row4, "manage", "Gestionar", a.manageInstalled)
 	boxPackEnd(a.sidebar, row4, 0, 0, 0)
 	row5 := box(false, 4)
 	a.hostControl(row5, "terminal", "Terminal", a.openTerminal)
