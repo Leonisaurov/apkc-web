@@ -1,5 +1,7 @@
 name: Source-matched BLE lamp hit diagnostic
 on:
+  push:
+    branches: ["clayton/integrate-chooser-lamp-20270102"]
   workflow_dispatch:
 permissions:
   contents: read
