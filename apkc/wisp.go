@@ -120,6 +120,9 @@ var ErrColaDesbordada = errors.New("wisp: la cola del flujo superó su tope de b
 // No cierra el cliente ni afecta al crédito de los flujos existentes.
 var ErrFlujosWISPAgotados = errors.New("wisp: cupo de flujos activos agotado")
 
+// ErrIDsWISPAgotados indica que no quedan IDs sin usar en esta sesión.
+var ErrIDsWISPAgotados = errors.New("wisp: espacio de stream IDs agotado")
+
 // topeMensajeWISP es el mayor mensaje del WebSocket que puede ser legítimo: un
 // DATA del tamaño máximo de una cola, su cabecera y un margen para los
 // CONTINUE/CLOSE que el relay pueda coalescer delante. El transporte del
@@ -318,6 +321,7 @@ type ClienteWISP struct {
 	mu           sync.Mutex
 	flujos       map[uint32]*flujoWISP
 	siguienteID  uint32
+	idsAsignados uint64
 	buffer       uint32
 	inicialListo bool
 	err          error
@@ -510,6 +514,10 @@ func (c *ClienteWISP) abrirTCPCrudo(host string, puerto uint16) (net.Conn, error
 		return nil, ErrFlujosWISPAgotados
 	}
 	id := c.elegirID()
+	if id == 0 {
+		c.mu.Unlock()
+		return nil, ErrIDsWISPAgotados
+	}
 	f := nuevoFlujoWISP(c, id, host, puerto, c.buffer)
 	c.flujos[id] = f
 	c.mu.Unlock()
@@ -710,26 +718,31 @@ func esperarDrenajeComprobadoWISP(pendiente func() (int, bool), umbral int, comp
 	}
 }
 
-// elegirID escoge el streamID de un flujo nuevo. Se llama con `c.mu` tomado.
-// Antes era un contador que al desbordar daba 0 (reservado para los CONTINUE de
-// control); ahora es aleatorio, con el contador como red de seguridad si
-// `crypto/rand` fallara, y nunca pisa un flujo vivo.
+// elegirID escoge cada ID no nulo una sola vez por sesión. Se llama bajo
+// c.mu. El inicio aleatorio separa sesiones; el contador no retiene un
+// historial creciente. Los paquetes CLOSE/DATA tardíos no pueden referir
+// a una conexión nueva que haya reutilizado el ID anterior.
 func (c *ClienteWISP) elegirID() uint32 {
-	var buf [4]byte
-	if _, err := rand.Read(buf[:]); err == nil {
-		if id := binary.LittleEndian.Uint32(buf[:]); id != 0 && c.flujos[id] == nil {
-			return id
-		}
+	const maxIDs = uint64(^uint32(0))
+	if c.idsAsignados >= maxIDs {
+		return 0
 	}
-	for {
+	if c.idsAsignados == 0 {
+		var buf [4]byte
+		if _, err := rand.Read(buf[:]); err == nil {
+			c.siguienteID = binary.LittleEndian.Uint32(buf[:])
+		}
+		if c.siguienteID == 0 {
+			c.siguienteID = 1
+		}
+	} else {
 		c.siguienteID++
 		if c.siguienteID == 0 {
 			c.siguienteID = 1
 		}
-		if c.flujos[c.siguienteID] == nil {
-			return c.siguienteID
-		}
 	}
+	c.idsAsignados++
+	return c.siguienteID
 }
 
 func (c *ClienteWISP) flujo(id uint32) *flujoWISP {
