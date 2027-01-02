@@ -214,3 +214,11 @@ ya encolados. La propiedad del permiso viaja con cada paquete hasta envío o
 aborto. Es una garantía entre sesiones, no una nueva ventana de crédito ni una
 garantía individual para cada flujo dentro de la misma sesión. Las políticas
 de destinos, TLS y Origin permanecen intactas.
+
+La entrada aplica el mismo aislamiento en bytes: 14 MiB comunes y 128 KiB
+privados por cada sesión admitida, dentro de los 16 MiB agregados existentes.
+Si una trama necesita más que la parte privada libre, se reserva el resto
+de la bolsa común; si no cabe se revierte la reserva completa y se limita
+sólo ese flujo, sin bloquear al lector WebSocket. La cuota privada garantiza
+espacio para tramas ordinarias, no una trama individual mayor que la cuota
+cuando la bolsa común está ocupada. Se conserva la ventana TCP y semántica UDP.

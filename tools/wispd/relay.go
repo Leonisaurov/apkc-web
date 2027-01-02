@@ -32,6 +32,8 @@ const (
 	cupoPrivadoSesion  = 8 // 128 KiB reservados para cada sesión admitida
 	cupoCompartido     = cupoGlobal - maxConexiones*cupoPrivadoSesion
 	topeEntradaGlobal  = 16 << 20
+	topeEntradaPrivada = cupoPrivadoSesion * tamMaxDatos
+	topeEntradaComun   = topeEntradaGlobal - maxConexiones*topeEntradaPrivada
 	topeFlujosConexion = 128
 	tamMaxMensaje      = (1 << 20) + 5
 	tamMaxDatagrama    = 8 << 10
@@ -60,12 +62,13 @@ type servidor struct {
 	dialer   func(context.Context, string, string) (net.Conn, error)
 
 	// Semaforos: se envia para tomar hueco y se recibe para liberarlo.
-	tokens       chan struct{}
-	compartidos  chan struct{}
-	conexiones   chan struct{}
-	rechazos     chan struct{}
-	bytesEntrada *atomic.Int64
-	metricas     *metricasRelay
+	tokens            chan struct{}
+	compartidos       chan struct{}
+	conexiones        chan struct{}
+	rechazos          chan struct{}
+	bytesEntrada      *atomic.Int64
+	bytesEntradaComun *atomic.Int64
+	metricas          *metricasRelay
 }
 
 func (s *servidor) lookupIP(ctx context.Context, host string) ([]net.IPAddr, error) {
@@ -106,6 +109,7 @@ func nuevoServidor(a *allowlist, credito uint32, maxFlujos int) *servidor {
 		conexiones:        make(chan struct{}, maxConexiones),
 		rechazos:          make(chan struct{}, maxRechazosUpgrade),
 		bytesEntrada:      &atomic.Int64{},
+		bytesEntradaComun: &atomic.Int64{},
 		metricas:          &metricasRelay{},
 	}
 }
@@ -224,10 +228,11 @@ func (s *servidor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type conexion struct {
-	srv      *servidor
-	ws       *websocket.Conn
-	done     chan struct{}
-	privados chan struct{} // parte del cupo global exclusiva de esta sesión
+	srv            *servidor
+	ws             *websocket.Conn
+	done           chan struct{}
+	privados       chan struct{} // parte del cupo global exclusiva de esta sesión
+	entradaPrivada atomic.Int64
 
 	mu         sync.Mutex
 	flujos     map[uint32]*flujo
@@ -247,7 +252,7 @@ type flujo struct {
 	tipo       byte
 	conn       net.Conn
 	salida     chan paqueteSalida
-	entrada    chan []byte
+	entrada    chan paqueteEntrada
 	redLista   chan struct{}
 	cancelDial context.CancelFunc
 	metricas   *metricasRelay
@@ -610,7 +615,7 @@ func (c *conexion) abrirFlujo(id uint32, carga []byte) {
 	c.conectos++
 	f := nuevoFlujo(id, sol.tipoFlujo)
 	f.creditoEntrada = c.srv.credito
-	f.entrada = make(chan []byte, c.srv.credito)
+	f.entrada = make(chan paqueteEntrada, c.srv.credito)
 	f.redLista = make(chan struct{})
 	ctx, cancel := context.WithTimeout(context.Background(), plazoDial)
 	f.cancelDial = cancel
@@ -701,6 +706,48 @@ func (s *servidor) reservarEntrada(n int) bool {
 	}
 }
 
+// Ambas cuotas son partes del mismo presupuesto global. Cada DATA puede
+// ocupar la parte privada libre y el resto común; se retiene la división
+// exacta hasta que el socket escribe o se descarta el paquete.
+type paqueteEntrada struct {
+	datos []byte
+	comun int64
+}
+
+func (c *conexion) reservarEntrada(n int) (int64, bool) {
+	var privada int64
+	for {
+		actual := c.entradaPrivada.Load()
+		privada = min(int64(n), topeEntradaPrivada-actual)
+		if c.entradaPrivada.CompareAndSwap(actual, actual+privada) {
+			break
+		}
+	}
+	comun := int64(n) - privada
+	for {
+		actual := c.srv.bytesEntradaComun.Load()
+		if comun > topeEntradaComun-actual {
+			c.entradaPrivada.Add(-privada)
+			return 0, false
+		}
+		if c.srv.bytesEntradaComun.CompareAndSwap(actual, actual+comun) {
+			break
+		}
+	}
+	if !c.srv.reservarEntrada(n) {
+		c.srv.bytesEntradaComun.Add(-comun)
+		c.entradaPrivada.Add(-privada)
+		return 0, false
+	}
+	return comun, true
+}
+func (c *conexion) liberarEntrada(p paqueteEntrada) {
+	n := int64(len(p.datos))
+	c.srv.bytesEntrada.Add(-n)
+	c.srv.bytesEntradaComun.Add(-p.comun)
+	c.entradaPrivada.Add(-(n - p.comun))
+}
+
 func (c *conexion) datosAlSocket(id uint32, datos []byte) {
 	c.mu.Lock()
 	f := c.flujos[id]
@@ -719,7 +766,13 @@ func (c *conexion) datosAlSocket(id uint32, datos []byte) {
 		f.cerrarRed(motivoInfoInvalida, true)
 		return
 	}
-	if (f.tipo == tipoFlujoTCP && f.creditoEntrada == 0) || len(f.entrada) == cap(f.entrada) || !c.srv.reservarEntrada(len(datos)) {
+	if (f.tipo == tipoFlujoTCP && f.creditoEntrada == 0) || len(f.entrada) == cap(f.entrada) {
+		f.mu.Unlock()
+		f.cerrarRed(motivoLimitado, true)
+		return
+	}
+	comun, ok := c.reservarEntrada(len(datos))
+	if !ok {
 		f.mu.Unlock()
 		f.cerrarRed(motivoLimitado, true)
 		return
@@ -729,7 +782,7 @@ func (c *conexion) datosAlSocket(id uint32, datos []byte) {
 	}
 	f.pendientesEntrada++
 	// Copiar solo la carga: no retener el mensaje WS con otros paquetes.
-	f.entrada <- append([]byte(nil), datos...)
+	f.entrada <- paqueteEntrada{datos: append([]byte(nil), datos...), comun: comun}
 	f.mu.Unlock()
 }
 
@@ -740,7 +793,7 @@ func (c *conexion) escribirColaEntrada(f *flujo) {
 		for {
 			select {
 			case datos := <-f.entrada:
-				c.srv.bytesEntrada.Add(-int64(len(datos)))
+				c.liberarEntrada(datos)
 			default:
 				return
 			}
@@ -756,8 +809,8 @@ func (c *conexion) escribirColaEntrada(f *flujo) {
 		case <-f.done:
 			return
 		case datos := <-f.entrada:
-			c.escribirEntrada(f, datos)
-			c.srv.bytesEntrada.Add(-int64(len(datos)))
+			c.escribirEntrada(f, datos.datos)
+			c.liberarEntrada(datos)
 			f.mu.Lock()
 			f.pendientesEntrada--
 			f.mu.Unlock()
