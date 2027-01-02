@@ -1350,3 +1350,5 @@ sigue bloqueada por `APK_FDROID`, `APKC_STUB_JAR` y el `preview-post.json` que e
 **WISP — rechazo CONNECT antes de copiar el nombre (incremento aislado)**: elimina la asignación adicional de 1 MiB del parser ante CONNECT excesivo; conserva motivo, límites y propiedad de la cadena válida. [Mediciones, carrera y fuzz de paridad](evidencia/324-wisp-rechazo-connect-2027-01-02.md). CI exacta pendiente.
 
 **WISP — apertura CONNECT de entrega ambigua (incremento aislado)**: devuelve presupuesto inmediato y cancela el flujo remoto si el CONNECT pudo llegar; Chromium real falsó la base y aprobó tres correcciones con EOF TCP y TLS hermano íntegro. [Mediciones y límites](evidencia/325-wisp-connect-ambiguo-2027-01-02.md). CI exacta pendiente.
+
+**WISP — integridad de datagramas UDP (incremento aislado)**: preserva el datagrama vacío y rechaza una respuesta UDP superior a 8192 bytes sin entregarla truncada; sockets reales, regresión 40/40 con race y flujo TCP hermano sano. [Pruebas y límites](evidencia/326-wisp-datagramas-udp-2027-01-02.md). CI exacta pendiente.

@@ -799,7 +799,9 @@ func (c *conexion) leerRed(f *flujo) {
 	defer close(f.salida)
 	tam := tamMaxDatos
 	if f.tipo == tipoFlujoUDP {
-		tam = tamMaxDatagrama
+		// Un byte de guarda distingue un datagrama de exactamente la cota
+		// de otro que Read truncaría silenciosamente al llenar el buffer.
+		tam = tamMaxDatagrama + 1
 	}
 	buf := make([]byte, tam)
 	for {
@@ -813,7 +815,13 @@ func (c *conexion) leerRed(f *flujo) {
 			f.cerrarRed(motivoErrorRed, true)
 			return
 		}
-		if n > 0 && !c.colaDatos(f, buf[:n]) {
+		if f.tipo == tipoFlujoUDP && n > tamMaxDatagrama {
+			// Misma política que al recibir DATA excesivo del cliente:
+			// cerrar únicamente este flujo, sin entregar contenido parcial.
+			f.cerrarRed(motivoInfoInvalida, true)
+			return
+		}
+		if (n > 0 || f.tipo == tipoFlujoUDP && err == nil) && !c.colaDatos(f, buf[:n]) {
 			return
 		}
 		if eof {
@@ -823,7 +831,9 @@ func (c *conexion) leerRed(f *flujo) {
 }
 
 func (c *conexion) colaDatos(f *flujo, datos []byte) bool {
-	for len(datos) > 0 {
+	// Un datagrama UDP de longitud cero sigue siendo un mensaje DATA.
+	// leerRed ya descartó los que exceden tamMaxDatagrama (<= tamMaxDatos).
+	for len(datos) > 0 || f.tipo == tipoFlujoUDP {
 		n := min(len(datos), tamMaxDatos)
 		// Esperar crédito antes de reservar un paquete global. Un flujo
 		// sin crédito no debe monopolizar memoria de los demás.
@@ -839,6 +849,9 @@ func (c *conexion) colaDatos(f *flujo, datos []byte) bool {
 		case <-c.done:
 			c.liberar()
 			return false
+		}
+		if f.tipo == tipoFlujoUDP {
+			return true
 		}
 		datos = datos[n:]
 	}
