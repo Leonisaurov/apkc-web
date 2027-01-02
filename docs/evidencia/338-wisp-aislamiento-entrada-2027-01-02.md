@@ -31,3 +31,19 @@ Ocho PASS, cero reservas al final. No se reclama aceleración ni equivalencia es
 ## Cliente y Chromium real
 
 Cliente sin modificación: `go test -race -count=2 -run 'WISP|Wisp|wisp|PuenteWisp' .` PASS 6,146 s, vet rc0, WASM `72c64a4bca881597e75adde540ac49f4ab011f3182e9e08dba4860136baf12d8` idéntico byte a byte al anterior, Node focal PASS. `TestNavegadorWISPReal` Chromium real con TLS y WASM, race count=2 PASS 15,098 s, 90/90 flujos terminados, 24 sesiones lifecycle y pruebas previas incluye heap/contrapresión/crédito, cero reservas y sesiones. CI exacta pendiente, no despliegue.
+
+## Cierre CI del commit exacto 810aa73 (2027-01-02 14:44 UTC)
+
+WISP [53308937567](https://github.com/Leonisaurov/apkc-web/actions/runs/53308937567)
+aprobó ambas variantes al primer intento: 552/552 flujos, 144 ciclos de
+vida, 1.290.314 ejecuciones fuzz, cero sesiones/reservas. Matriz
+[53308937625](https://github.com/Leonisaurov/apkc-web/actions/runs/53308937625)
+aprobó tras un reintento exacto de TestCheckTiempo (31.888 native, 31.072
+WASM, 347 skip y cero fallo); artefacto 18471880046 SHA256
+ccd22f628503b2de4b11d20ba7206611c5113cf0a845d4ecc0240b74d4ee623c.
+Gate [53308937574](https://github.com/Leonisaurov/apkc-web/actions/runs/53308937574)
+aprobó tras un reintento exacto de recarga fría: 288 comprobaciones Chromium,
+APK/AAB verificadas, recarga fría, WebKit Linux y Playwright WebKit macOS,
+verificador aprobado; ART explícitamente omitido KVM=no, publicación
+omitida. Artefactos verificados por CRC y SHA256. No se debilitó ninguna
+prueba ni se desplegó.

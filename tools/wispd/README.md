@@ -222,3 +222,12 @@ de la bolsa común; si no cabe se revierte la reserva completa y se limita
 sólo ese flujo, sin bloquear al lector WebSocket. La cuota privada garantiza
 espacio para tramas ordinarias, no una trama individual mayor que la cuota
 cuando la bolsa común está ocupada. Se conserva la ventana TCP y semántica UDP.
+
+### Admisión del transporte cliente antes de copiar
+
+El cliente WebSocket JS/WASM verifica los 32 MiB de carga y 4096 eventos
+pendientes antes de copiar un ArrayBuffer normal a Go. Rechaza una trama
+sin cupo sin asignar su carga en el heap Go; conserva los eventos
+previamente admitidos en orden. No altera el tratamiento de prefijos
+grandes, el crédito, los límites de flujo ni las políticas del relay.
+Véase [§339](../../docs/evidencia/339-wisp-admision-transporte-2027-01-02.md).

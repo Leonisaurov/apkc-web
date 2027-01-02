@@ -133,10 +133,7 @@ func AbrirWebSocketWISP(cfg ConfigWISP) (TransporteWISP, error) {
 			}
 			return nil
 		}
-		arreglo := js.Global().Get("Uint8Array").New(datos)
-		mensaje := make([]byte, arreglo.Get("length").Int())
-		js.CopyBytesToGo(mensaje, arreglo)
-		t.encolar(mensaje)
+		t.encolarArrayBuffer(datos, int(largo))
 		return nil
 	})
 	onCerrar := js.FuncOf(func(js.Value, []js.Value) any {
@@ -193,6 +190,47 @@ func abrirWebSocketJS(direccion string) (ws js.Value, err error) {
 		}
 	}()
 	return js.Global().Get("WebSocket").New(direccion), nil
+}
+
+// encolarArrayBuffer reserva el cupo de la cola ANTES de copiar al heap
+// Go. El ArrayBuffer del navegador ya existe, pero una trama adicional
+// que no cabe no debe sumar otros 16 MiB de asignaciones. La comprobación
+// y la publicación ocurren bajo el mismo mutex: no hay reserva huérfana
+// si Recibir o Cerrar compiten. No modifica el tratamiento de prefijos
+// grandes, cuyo coste ya está acotado independientemente.
+func (t *transporteWebSocket) encolarArrayBuffer(datos js.Value, largo int) {
+	if largo <= 0 {
+		t.cerrarCon(errors.New("wisp: mensaje WebSocket vacío"))
+		return
+	}
+	t.colaMu.Lock()
+	select {
+	case <-t.cerrada:
+		t.colaMu.Unlock()
+		return
+	default:
+	}
+	if largo > topeColaTransporteWISP-t.bytesCola || len(t.cola) >= topeEventosTransporteWISP {
+		t.colaMu.Unlock()
+		t.cerrarCon(fmt.Errorf("%w: cola de eventos WebSocket", ErrColaDesbordada))
+		return
+	}
+	// Una vista de Uint8Array sobre un ArrayBuffer no copia sus datos.
+	// La única copia viene después de verificar ambos presupuestos.
+	arreglo := js.Global().Get("Uint8Array").New(datos)
+	mensaje := make([]byte, largo)
+	if js.CopyBytesToGo(mensaje, arreglo) != largo {
+		t.colaMu.Unlock()
+		t.cerrarCon(errors.New("wisp: longitud de mensaje WebSocket cambió"))
+		return
+	}
+	t.cola = append(t.cola, eventoTransporteWISP{mensaje: mensaje})
+	t.bytesCola += largo
+	t.colaMu.Unlock()
+	select {
+	case t.aviso <- struct{}{}:
+	default:
+	}
 }
 
 func (t *transporteWebSocket) encolar(mensaje []byte) {
