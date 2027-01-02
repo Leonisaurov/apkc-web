@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -90,6 +91,13 @@ func (f *binaryFixture) counts() (int, int, int) {
 	defer f.mu.Unlock()
 	return f.apiRequests, f.metadataRequests, f.archiveRequests
 }
+func otherArch(arch string) string {
+	if arch == "arm64" {
+		return "amd64"
+	}
+	return "arm64"
+}
+
 func newBinaryFixture(t *testing.T) *binaryFixture {
 	t.Helper()
 	f := &binaryFixture{base: strings.Repeat("a", 40), target: strings.Repeat("b", 40), studio: strings.Repeat("c", 40), emulator: strings.Repeat("d", 40)}
@@ -130,7 +138,7 @@ func newBinaryFixture(t *testing.T) *binaryFixture {
 		t.Fatal(err)
 	}
 	f.archive = archive.Bytes()
-	f.manifest = releaseManifest{Schema: 1, Commit: f.target, Studio: f.studio, Emulator: f.emulator, OS: "linux", Arch: "amd64", ArchiveSHA256: digest(f.archive), ArchiveBytes: int64(len(f.archive)), Files: fileHashes}
+	f.manifest = releaseManifest{Schema: 1, Commit: f.target, Studio: f.studio, Emulator: f.emulator, OS: "linux", Arch: runtime.GOARCH, ArchiveSHA256: digest(f.archive), ArchiveBytes: int64(len(f.archive)), Files: fileHashes}
 	f.server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -144,10 +152,11 @@ func newBinaryFixture(t *testing.T) *binaryFixture {
 			manifest.Studio = strings.Repeat("e", 40)
 		}
 		if f.mode == "wrong-arch" {
-			manifest.Arch = "arm64"
+			manifest.Arch = otherArch(runtime.GOARCH)
 		}
 		metadata, _ := json.Marshal(manifest)
 		prefix := f.server.URL + "/download/" + tag
+		names, _ := namesForArchitecture(runtime.GOARCH)
 		jsonOut := func(v any) { w.Header().Set("Content-Type", "application/json"); _ = json.NewEncoder(w).Encode(v) }
 		switch path {
 		case "/web/git/ref/heads/" + updateBranch:
@@ -171,11 +180,24 @@ func newBinaryFixture(t *testing.T) *binaryFixture {
 			if f.mode == "wrong-digest" {
 				d = strings.Repeat("f", 64)
 			}
-			u := prefix + "/" + binaryArchive
+			u := prefix + "/" + names.archive
 			if f.mode == "bad-url" {
 				u = "https://untrusted.example.invalid/x.zip"
 			}
-			jsonOut(map[string]any{"tag_name": tag, "draft": false, "prerelease": true, "assets": []releaseAsset{{binaryArchive, u, "sha256:" + d, int64(len(f.archive))}, {binaryManifestName, prefix + "/" + binaryManifestName, "sha256:" + digest(metadata), int64(len(metadata))}}})
+			assets := []releaseAsset{{names.archive, u, "sha256:" + d, int64(len(f.archive))}, {names.manifest, prefix + "/" + names.manifest, "sha256:" + digest(metadata), int64(len(metadata))}}
+			foreign, _ := namesForArchitecture(otherArch(runtime.GOARCH))
+			foreignAssets := []releaseAsset{{foreign.archive, prefix + "/" + foreign.archive, "sha256:" + d, int64(len(f.archive))}, {foreign.manifest, prefix + "/" + foreign.manifest, "sha256:" + digest(metadata), int64(len(metadata))}}
+			switch f.mode {
+			case "both-architectures":
+				assets = append(assets, foreignAssets...)
+			case "foreign-only":
+				assets = foreignAssets
+			case "mixed-architecture":
+				assets = []releaseAsset{assets[0], foreignAssets[1]}
+			case "duplicate-native":
+				assets = append(assets, assets[0])
+			}
+			jsonOut(map[string]any{"tag_name": tag, "draft": false, "prerelease": true, "assets": assets})
 		case "/web/git/ref/tags/" + tag:
 			sha := f.target
 			if f.mode == "wrong-tag" {
@@ -196,10 +218,10 @@ func newBinaryFixture(t *testing.T) *binaryFixture {
 			jsonOut(map[string]any{"sha": f.studio, "tree": map[string]string{"sha": f.studio}})
 		case "/studio/git/trees/" + f.studio:
 			jsonOut(map[string]any{"sha": f.studio, "truncated": false, "tree": []map[string]string{{"path": "apkc-emulador", "mode": "160000", "type": "commit", "sha": f.emulator}}})
-		case "/download/" + tag + "/" + binaryManifestName:
+		case "/download/" + tag + "/" + names.manifest:
 			f.metadataRequests++
 			_, _ = w.Write(metadata)
-		case "/download/" + tag + "/" + binaryArchive:
+		case "/download/" + tag + "/" + names.archive:
 			f.archiveRequests++
 			b := f.archive
 			if f.mode == "tamper-download" {
@@ -258,7 +280,7 @@ func TestBinaryUpdateInstallWithoutGitOrGo(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(root, "apps.json")); err != nil || string(got) != "[]" {
 		t.Fatal("registro cambió")
 	}
-	staging, _ := filepath.Glob(filepath.Join(root, "updates", ".download-*"))
+	staging, _ := filepath.Glob(filepath.Join(updateRoot(root), ".download-*"))
 	if len(staging) > 0 {
 		t.Fatal("staging huérfano")
 	}
@@ -278,7 +300,7 @@ func TestBinaryUpdateRejectsWrongRelease(t *testing.T) {
 	f := newBinaryFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	for _, mode := range []string{"wrong-tag", "diverged", "bad-url", "wrong-pin", "wrong-digest", "wrong-arch"} {
+	for _, mode := range []string{"wrong-tag", "diverged", "bad-url", "wrong-pin", "wrong-digest", "wrong-arch", "mixed-architecture", "duplicate-native"} {
 		f.setMode(mode)
 		if _, o, e := discoverBinaryUpdate(ctx, f.channel, f.base); e == nil || o != nil {
 			t.Errorf("aceptó %s", mode)
@@ -298,7 +320,7 @@ func TestBinaryUpdateRejectsWrongRelease(t *testing.T) {
 	if _, e = installBinaryUpdate(ctx, f.channel, root, f.base, o); e == nil {
 		t.Fatal("aceptó descarga alterada")
 	}
-	if _, e = os.Stat(filepath.Join(root, "updates", "current")); !os.IsNotExist(e) {
+	if _, e = os.Stat(filepath.Join(updateRoot(root), "current")); !os.IsNotExist(e) {
 		t.Fatal("activó fallida")
 	}
 }
@@ -322,7 +344,7 @@ func TestBinaryUpdateRevalidatesMutableRelease(t *testing.T) {
 		t.Fatal("descargó antes de revalidar")
 	}
 	copyOffer := *o
-	copyOffer.Metadata.Arch = "arm64"
+	copyOffer.Metadata.Arch = otherArch(runtime.GOARCH)
 	if _, err = installBinaryUpdate(ctx, f.channel, root, f.base, &copyOffer); err == nil {
 		t.Fatal("oferta manipulada")
 	}
@@ -341,7 +363,7 @@ func TestBinaryUpdateRevalidatesMutableRelease(t *testing.T) {
 	if !errors.As(err, &limited) || !strings.Contains(err.Error(), "Límite temporal de GitHub") || !limited.retry.After(time.Now()) {
 		t.Fatalf("rate limit %v", err)
 	}
-	if _, err = os.Stat(filepath.Join(root, "updates", "current")); !os.IsNotExist(err) {
+	if _, err = os.Stat(filepath.Join(updateRoot(root), "current")); !os.IsNotExist(err) {
 		t.Fatal("activó fallida")
 	}
 }
@@ -366,7 +388,7 @@ func TestBinaryUpdateRejectZipTraversal(t *testing.T) {
 	if err = os.Mkdir(out, 0700); err != nil {
 		t.Fatal(err)
 	}
-	m := releaseManifest{Files: map[string]string{"../../outside": digest([]byte("x")), "apkc": digest([]byte("x")), "apkc-gtk": digest([]byte("x"))}}
+	m := releaseManifest{OS: "linux", Arch: runtime.GOARCH, Files: map[string]string{"../../outside": digest([]byte("x")), "apkc": digest([]byte("x")), "apkc-gtk": digest([]byte("x"))}}
 	if err = extractBinaryArchive(archive, out, m); err == nil {
 		t.Fatal("aceptó traversal")
 	}
@@ -421,5 +443,5 @@ func TestBinaryUpdateProductionOptIn(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(root, "apps.json")); err != nil || string(got) != "[]" {
 		t.Fatal("registro alterado")
 	}
-	t.Logf("PASS descarga release x86_64 y ELF --version %s, sin Git/Go en PATH", target)
+	t.Logf("PASS descarga release %s y ELF --version %s, sin Git/Go en PATH", runtime.GOARCH, target)
 }

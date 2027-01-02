@@ -2,7 +2,20 @@
 # Instalación por usuario. No necesita Go, Git ni sudo para la ruta normal.
 set -eu
 umask 077
-[ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || { echo 'Sólo Linux x86_64.' >&2; exit 1; }
+[ "$(uname -s)" = Linux ] || { echo 'Sólo Linux.' >&2; exit 1; }
+case "$(uname -m)" in
+  x86_64) ARCH=amd64; SUFFIX=; MACHINE=3e;;
+  aarch64) ARCH=arm64; SUFFIX=-arm64; MACHINE=b7;;
+  *) echo 'Sólo Linux x86_64 y aarch64.' >&2; exit 1;;
+esac
+# Coreutils od valida el encabezado de ambos ELF antes de ejecutar cualquiera.
+# Los archivos antiguos amd64 siguen usando su ruta bootstrap sin migración.
+same_arch_elf() (
+  set -- $(LC_ALL=C od -An -tx1 -N20 -- "$1")
+  [ "$#" -eq 20 ] && [ "$1 $2 $3 $4 $5 $6 $7" = '7f 45 4c 46 02 01 01' ] &&
+    { [ "${17}" = 02 ] || [ "${17}" = 03 ]; } &&
+    [ "${18} ${19} ${20}" = "00 $MACHINE 00" ]
+)
 [ "$(id -u)" -ne 0 ] || { echo 'Ejecuta install.sh sin sudo.' >&2; exit 1; }
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 case "${1:-}" in ''|--no-global) ;; *) echo 'Uso: ./install.sh [--no-global]' >&2; exit 2;; esac
@@ -20,7 +33,11 @@ DESKTOP=$XDG/applications/apkc-emulator.desktop
 ICONDIR=$XDG/icons/hicolor/512x512/apps
 ICON=$ICONDIR/apkc-emulator.png
 MARKER=$ROOT/install-managed-v1
+BOOTSTRAP=$ROOT/bootstrap$SUFFIX
+CURRENT=$ROOT/bootstrap-current$SUFFIX
 (cd "$HERE" && sha256sum -c SHA256SUMS)
+[ "$(cat "$HERE/ARCH")" = "$ARCH" ] || { echo 'Paquete de otra arquitectura.' >&2; exit 1; }
+same_arch_elf "$HERE/apkc" && same_arch_elf "$HERE/apkc-gtk" || { echo 'ELF de otra arquitectura o inválido.' >&2; exit 1; }
 REV=$(cat "$HERE/VERSION")
 printf '%s\n' "$REV" | grep -Eq '^[a-f0-9]{40}$' || { echo 'VERSION inválida.' >&2; exit 1; }
 [ "$("$HERE/apkc-gtk" --version)" = "APKC Emulator Linux $REV" ] || { echo 'ELF no coincide con VERSION.' >&2; exit 1; }
@@ -37,17 +54,17 @@ fi
 if [ -e "$MARKER" ] || [ -L "$MARKER" ]; then
   [ -f "$MARKER" ] && [ ! -L "$MARKER" ] && grep -Fxq 'APKC Linux native review install v1' "$MARKER" || { echo 'Marcador de instalación ajeno.' >&2; exit 1; }
 fi
-if [ -e "$ROOT/bootstrap" ] || [ -L "$ROOT/bootstrap" ]; then
-  [ -d "$ROOT/bootstrap" ] && [ ! -L "$ROOT/bootstrap" ] && [ -f "$MARKER" ] || { echo 'Directorio de programa existente no gestionado.' >&2; exit 1; }
+if [ -e "$BOOTSTRAP" ] || [ -L "$BOOTSTRAP" ]; then
+  [ -d "$BOOTSTRAP" ] && [ ! -L "$BOOTSTRAP" ] && [ -f "$MARKER" ] || { echo 'Directorio de programa existente no gestionado.' >&2; exit 1; }
 fi
-mkdir -p "$ROOT" "$ROOT/bootstrap" "$LOCALBIN" "$XDG/applications" "$ICONDIR"
-chmod 700 "$ROOT/bootstrap"
+mkdir -p "$ROOT" "$BOOTSTRAP" "$LOCALBIN" "$XDG/applications" "$ICONDIR"
+chmod 700 "$BOOTSTRAP"
 printf 'APKC Linux native review install v1\n' > "$MARKER"
-STAGE=$(mktemp -d "$ROOT/bootstrap/.install-XXXXXX")
+STAGE=$(mktemp -d "$BOOTSTRAP/.install-XXXXXX")
 trap 'rm -rf -- "$STAGE"' EXIT HUP INT TERM
 install -m 700 "$HERE/apkc" "$HERE/apkc-gtk" "$STAGE/"
 install -m 600 "$HERE/android-default-app-icon-api34.png" "$STAGE/"
-DIR=$ROOT/bootstrap/$REV
+DIR=$BOOTSTRAP/$REV
 # Coreutils sha256sum ya valida el paquete; no exigimos diffutils en Arch.
 # Entrada por stdin: la salida no depende de nombres, espacios ni escapes.
 same_bytes() {
@@ -70,7 +87,7 @@ atomic_install() {
 atomic_install "$HERE/launcher.sh" "$LAUNCHER" 700
 atomic_install "$HERE/uninstall.sh" "$ROOT/uninstall-apkc" 700
 atomic_install "$HERE/project-icon.png" "$ICON" 644
-TMP=$(mktemp "$ROOT/.apkc-current-XXXXXX"); printf '%s\n' "$REV" > "$TMP"; mv -fT "$TMP" "$ROOT/bootstrap-current"
+TMP=$(mktemp "$ROOT/.apkc-current-XXXXXX"); printf '%s\n' "$REV" > "$TMP"; mv -fT "$TMP" "$CURRENT"
 TMP=$(mktemp "$XDG/applications/.apkc-desktop-XXXXXX")
 cat > "$TMP" <<DESKTOP
 [Desktop Entry]

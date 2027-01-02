@@ -5,6 +5,12 @@ set -eu
 XDG=${XDG_DATA_HOME:-"$HOME/.local/share"}
 case "$HOME:$XDG" in /*:/*) ;; *) echo 'Ruta XDG no válida.' >&2; exit 1;; esac
 ROOT=$XDG/apkc-emulator
+[ "$(uname -s)" = Linux ] || { echo 'Sólo Linux.' >&2; exit 1; }
+case "$(uname -m)" in
+  x86_64) SUFFIX=; OTHER=-arm64;;
+  aarch64) SUFFIX=-arm64; OTHER=;;
+  *) echo 'Arquitectura no admitida.' >&2; exit 1;;
+esac
 MARKER=$ROOT/install-managed-v1
 [ -f "$MARKER" ] && [ ! -L "$MARKER" ] && grep -Fxq 'APKC Linux native review install v1' "$MARKER" || { echo 'Instalación gestionada no encontrada.' >&2; exit 1; }
 # Rechaza retirar ejecutables mientras el propio registro está en uso.
@@ -17,6 +23,15 @@ if [ -e "$ROOT/.lock" ] || [ -L "$ROOT/.lock" ]; then
 fi
 case "${1:-}" in --yes) ANSWER=s;; '') printf '¿Desinstalar APKC Emulator de tu usuario? Se conservan APK y registro. [s/N] '; IFS= read -r ANSWER || ANSWER=n;; *) echo 'Uso: uninstall-apkc [--yes]' >&2; exit 2;; esac
 case "$ANSWER" in s|S|si|SI|sí|Sí) ;; *) echo 'Cancelado.'; exit 0;; esac
+# Se elimina sólo la instalación de esta arquitectura. Si HOME también
+# aloja otra arquitectura, conservamos los launchers, icono, PATH y marcador.
+rm -rf -- "$ROOT/bootstrap$SUFFIX" "$ROOT/updates$SUFFIX"
+rm -f -- "$ROOT/bootstrap-current$SUFFIX"
+if [ -e "$ROOT/bootstrap-current$OTHER" ] || [ -L "$ROOT/bootstrap-current$OTHER" ]; then
+  printf 'Desinstalada esta arquitectura. Se conservan el registro y la otra instalación.
+'
+  exit 0
+fi
 LAUNCHER=$HOME/.local/bin/apkc-emulator
 DESKTOP=$XDG/applications/apkc-emulator.desktop
 if [ -f "$LAUNCHER" ] && [ ! -L "$LAUNCHER" ] && grep -Fxq '# APKC-LINUX-REVIEW-MANAGED-LAUNCHER-v1' "$LAUNCHER"; then rm -f -- "$LAUNCHER"; fi
@@ -42,8 +57,7 @@ if [ ! -L "$CONFIG" ] && [ ! -L "$ENV_DIR" ]; then
   done
 fi
 # Sólo almacenamiento de programa; installed/ y apps.json no se tocan.
-rm -rf -- "$ROOT/bootstrap" "$ROOT/updates"
-rm -f -- "$ROOT/bootstrap-current" "$MARKER" "$ROOT/uninstall-apkc"
+rm -f -- "$MARKER" "$ROOT/uninstall-apkc"
 if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$XDG/applications" || true; fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -f -t "$XDG/icons/hicolor" || true; fi
 printf 'Desinstalado. Las APK/registro se conservan en %s\n' "$ROOT"

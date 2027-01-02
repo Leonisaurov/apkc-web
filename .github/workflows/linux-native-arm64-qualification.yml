@@ -1,0 +1,270 @@
+name: Linux ARM64 native qualification (review only)
+on:
+  push:
+    branches: [review/linux-native-arm64-20270102]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixture:
+    if: github.ref == 'refs/heads/review/linux-native-arm64-20270102'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache: false
+      - name: GTK and X11
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-0t64 libvte-2.91-0 weston unzip curl binutils xvfb xdotool xauth x11-utils x11-xserver-utils openbox imagemagick python3-gi python3-pil gir1.2-gtk-3.0
+      - name: Native Java for synthetic fixture and Android SDK client
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Native ARM64 host and job-private SDK platform
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          test "$(dpkg --print-architecture)" = arm64
+          test "$(go env GOHOSTOS)" = linux
+          test "$(go env GOHOSTARCH)" = arm64
+          mkdir -p "$RUNNER_TEMP/linux-native"
+          OUT="$RUNNER_TEMP/linux-native"
+          { uname -a; go version; java -version; dpkg-query -W libgtk-3-0t64 libvte-2.91-0 weston; } 2>&1 | tee "$OUT/native-host.txt"
+          # Official command-line tools, pinned with the published SHA-256.
+          # Only sdkmanager's Java client and the API 34 Java platform are
+          # needed; no Android host aapt2, d8, adb or emulator executables.
+          SDK="$RUNNER_TEMP/android-sdk-private"
+          mkdir -p "$SDK/cmdline-tools"
+          ZIP="$RUNNER_TEMP/android-cmdline-tools.zip"
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+            -o "$ZIP" https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip
+          printf '%s  %s\n' 4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583 "$ZIP" | sha256sum -c -
+          unzip -q "$ZIP" -d "$SDK/cmdline-tools"
+          mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          rm "$ZIP"
+          SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          # Same SDK-license setup as the existing repository's Android CI.
+          (set +o pipefail; yes | "$SDKM" --sdk_root="$SDK" --licenses) >"$RUNNER_TEMP/sdk-licenses-private.txt"
+          "$SDKM" --sdk_root="$SDK" --install 'platforms;android-34'
+          JAR="$SDK/platforms/android-34/android.jar"
+          test -s "$JAR"
+          sha256sum "$JAR" | tee "$OUT/sdk-platform-digest.txt"
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$SDK" "$SDK" >>"$GITHUB_ENV"
+      - name: Build and run shared-core gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CGO_ENABLED=0 GOOS=linux GOARCH=arm64
+          export APKC_ANDROID_JAR="${ANDROID_HOME}/platforms/android-34/android.jar"
+          test -f "$APKC_ANDROID_JAR"
+          sh tools/materializar-emulador.sh "$PWD"
+          mkdir -p "$RUNNER_TEMP/linux-native"
+          OUT="$RUNNER_TEMP/linux-native"
+          go test -C apkc -run 'Test(SesionIntercambia(MetodoExacto|SoloMetodoExacto)|InventarioMetodosExactosNative|Dialogo(Fuera|Atras)|PuenteCompartir|ExternalFilesDirRespeta|LeeSourceDirPropio|OrdenNativaEventosDeParidad|IntercambioNativoConfinado|ExtraeOrdenesPTY|LeeTablaSinPaquetesValidada|SolicitudesPermisos|LaSesionPublicaErrorInicialUnaVez|LaSesionNoPegaElErrorDeUnaOrdenMala|ElPreviewAbreElMenuDeOpciones|ElPreviewPulsaUnItemDelMenu)' -v . | tee "$OUT/core-tests.txt"
+          go test -C tools/desktop-native -v . | tee "$OUT/frontend-tests.txt"
+          go vet -C tools/desktop-native .
+          go build -C apkc -o "$OUT/apkc" .
+          GOOS=js GOARCH=wasm go build -C apkc -o "$OUT/apkc-shared.wasm" .
+          file "$OUT/apkc-shared.wasm" | tee "$OUT/wasm-build.txt"
+          go build -C tools/desktop-native -ldflags "-X main.releaseCommit=$(git rev-parse HEAD)" -o "$OUT/apkc-gtk" .
+          # Reject wrong platform/ABI using ELF ident and e_machine (183).
+          python3 - "$OUT/apkc" "$OUT/apkc-gtk" <<'PYELF'
+          import pathlib,struct,sys
+          for name in sys.argv[1:]:
+              with pathlib.Path(name).open("rb") as f:
+                  header=f.read(64)
+              assert header[:6]==b"\x7fELF\x02\x01", name
+              assert struct.unpack_from("<H",header,18)[0]==183, name
+              print("PASS ELF64 little-endian AArch64:", name)
+          PYELF
+          for executable in "$OUT/apkc" "$OUT/apkc-gtk"; do
+            go version -m "$executable" | tee -a "$OUT/go-buildinfo.txt"
+            go version -m "$executable" | grep -q 'GOARCH=arm64'
+            go version -m "$executable" | grep -q 'GOOS=linux'
+          done
+          test "$("$OUT/apkc-gtk" --version)" = "APKC Emulator Linux $GITHUB_SHA"
+          { git rev-parse HEAD; git submodule status --recursive; go version; dpkg-query -W libgtk-3-0t64; file "$OUT/apkc" "$OUT/apkc-gtk"; readelf -h "$OUT/apkc"; readelf -h "$OUT/apkc-gtk"; sha256sum "$OUT/apkc" "$OUT/apkc-gtk"; } > "$OUT/build.txt"
+      - name: Build signed synthetic fixture, no owner APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/linux-native"
+          cp -r tools/desktop-native/fixtures/dialogs "$RUNNER_TEMP/fixture"
+          keytool -genkeypair -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 30 -storetype PKCS12 -keystore "$RUNNER_TEMP/fixture.p12" -storepass android -keypass android -dname 'CN=Temporary CI Fixture'
+          cd "$RUNNER_TEMP/fixture"
+          "$OUT/apkc" build --linker go --compiler go --signer go --android-jar "$ANDROID_HOME/platforms/android-34/android.jar" --sdk-version 34 --keystore "$RUNNER_TEMP/fixture.p12" --keyalias androiddebugkey --storepass android
+          sha256sum build/app.apk >>"$OUT/build.txt"
+          cd "$GITHUB_WORKSPACE"
+          cp -r tools/desktop-native/fixtures/parity-ui "$RUNNER_TEMP/parity-ui"
+          cd "$RUNNER_TEMP/parity-ui"
+          "$OUT/apkc" build --linker go --compiler go --signer go --android-jar "$ANDROID_HOME/platforms/android-34/android.jar" --sdk-version 34 --keystore "$RUNNER_TEMP/fixture.p12" --keyalias androiddebugkey --storepass android
+          sha256sum build/app.apk >>"$OUT/build.txt"
+      - name: Build additional review fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/linux-native"
+          build_fixture() {
+            (cd "$1"; "$OUT/apkc" build --linker go --compiler go --signer go --android-jar "$ANDROID_HOME/platforms/android-34/android.jar" --sdk-version 34 --keystore "$RUNNER_TEMP/fixture.p12" --keyalias androiddebugkey --storepass android "${@:2}")
+          }
+          for f in permissions-ui touch-ui device-ui swap-ui centered-counter nested-actions editor-input; do
+            cp -r "tools/desktop-native/fixtures/$f" "$RUNNER_TEMP/$f"
+            build_fixture "$RUNNER_TEMP/$f"
+          done
+          cp -r "$RUNNER_TEMP/permissions-ui" "$RUNNER_TEMP/aab-ui"
+          rm -rf "$RUNNER_TEMP/aab-ui/build"
+          build_fixture "$RUNNER_TEMP/aab-ui" --aab
+          cp -r "tools/desktop-native/fixtures/swap-ui" "$RUNNER_TEMP/swap-patched"
+          cp "$RUNNER_TEMP/swap-patched/variant/MainActivity.java" "$RUNNER_TEMP/swap-patched/src/org/apkc/review/swap/MainActivity.java"
+          cp "$RUNNER_TEMP/swap-patched/variant/main.xml" "$RUNNER_TEMP/swap-patched/res/layout/main.xml"
+          build_fixture "$RUNNER_TEMP/swap-patched"
+      - name: Real native UI, without browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/linux-native"
+          export APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory
+          xvfb-run -a -s '-screen 0 1100x950x24 -noreset' python3 tools/desktop-native/native_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --fixture "$RUNNER_TEMP/fixture/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/ui" | tee "$OUT/ui.txt"
+      - name: Real GTK XDND import
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/linux-native"
+          export APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory
+          xvfb-run -a -s '-screen 0 1100x950x24 -noreset' python3 tools/desktop-native/drop_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --apk "$RUNNER_TEMP/fixture/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/drop" | tee "$OUT/drop.txt"
+      - name: Real GTK guest parity
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/linux-native"
+          export APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory
+          xvfb-run -a -s '-screen 0 1100x950x24 -noreset' python3 tools/desktop-native/parity_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --fixture "$RUNNER_TEMP/parity-ui/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/parity" | tee "$OUT/parity.txt"
+      - name: Guest permissions, AAB, DEX/resources, touch and device
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/linux-native"
+          ICON=studio/apkc-emulador/assets/android-default-app-icon-api34.png
+          export APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory
+          gate() { xvfb-run -a -s '-screen 0 1100x950x24 -noreset' python3 "tools/desktop-native/${1}_ui_gate.py" --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --icon "$ICON" --out "$OUT/$1" "${@:2}" | tee "$OUT/$1.txt"; }
+          gate permissions --fixture "$RUNNER_TEMP/permissions-ui/build/app.apk"
+          gate aab --aab "$RUNNER_TEMP/aab-ui/build/app.aab"
+          gate swap --apk "$RUNNER_TEMP/swap-ui/build/app.apk" --dex "$RUNNER_TEMP/swap-patched/build/classes.dex" --resources "$RUNNER_TEMP/swap-patched/build/app.apk"
+          gate exact_swap --apk "$RUNNER_TEMP/swap-ui/build/app.apk" --dex "$RUNNER_TEMP/swap-patched/build/classes.dex"
+          gate touch --fixture "$RUNNER_TEMP/touch-ui/build/app.apk"
+          gate device --fixture "$RUNNER_TEMP/device-ui/build/app.apk"
+          gate editor_input --fixture "$RUNNER_TEMP/editor-input/build/app.apk"
+          gate nested --fixture "$RUNNER_TEMP/nested-actions/build/app.apk"
+          gate manage --first "$RUNNER_TEMP/device-ui/build/app.apk" --second "$RUNNER_TEMP/centered-counter/build/app.apk"
+          xvfb-run -a -s '-screen 0 1100x950x24 -noreset' /usr/bin/python3 tools/desktop-native/center_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --icon "$ICON" --out "$OUT/center" --fixture "$RUNNER_TEMP/centered-counter/build/app.apk" | tee "$OUT/center.txt"
+      - name: Real window manager fullscreen and retained guest state
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/linux-native"
+          xvfb-run -a -s '-screen 0 1100x950x24 -noreset' python3 tools/desktop-native/fullscreen_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --fixture "$RUNNER_TEMP/centered-counter/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/fullscreen" | tee "$OUT/fullscreen.txt"
+      - name: Native GTK Wayland in software compositor (not physical GNOME)
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/linux-native"
+          RUNTIME=$(mktemp -d "$RUNNER_TEMP/wayland.XXXXXX")
+          export XDG_RUNTIME_DIR="$RUNTIME" WAYLAND_DISPLAY=apkc-arm64-test
+          export APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory
+          unset DISPLAY
+          weston --backend=headless --renderer=pixman --shell=kiosk --socket="$WAYLAND_DISPLAY" --width=1100 --height=950 --no-config >"$OUT/wayland-weston.log" 2>&1 &
+          compositor=$!
+          pid=""
+          cleanup() {
+            if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+            kill "$compositor" 2>/dev/null || true
+            wait "$compositor" 2>/dev/null || true
+            rm -rf "$RUNTIME"
+          }
+          trap cleanup EXIT
+          for i in $(seq 1 100); do
+            [ -S "$RUNTIME/$WAYLAND_DISPLAY" ] && break
+            kill -0 "$compositor" || { cat "$OUT/wayland-weston.log"; exit 1; }
+            sleep .1
+          done
+          test -S "$RUNTIME/$WAYLAND_DISPLAY"
+          GDK_BACKEND=wayland WAYLAND_DEBUG=client "$OUT/apkc-gtk" --apkc "$OUT/apkc" --data "$RUNNER_TEMP/wayland-data" --default-icon "$GITHUB_WORKSPACE/studio/apkc-emulador/assets/android-default-app-icon-api34.png" --no-updates >"$OUT/wayland-gtk.log" 2>&1 &
+          pid=$!
+          for i in $(seq 1 200); do
+            if grep -Eq 'xdg_toplevel.*set_app_id\("apkc-emulator"\)' "$OUT/wayland-gtk.log" && grep -Eq 'wl_surface.*attach\(wl_buffer' "$OUT/wayland-gtk.log"; then break; fi
+            kill -0 "$pid" || { cat "$OUT/wayland-gtk.log"; exit 1; }
+            sleep .1
+          done
+          grep -Eq 'xdg_toplevel.*set_app_id\("apkc-emulator"\)' "$OUT/wayland-gtk.log"
+          grep -Eq 'wl_surface.*attach\(wl_buffer' "$OUT/wayland-gtk.log"
+          kill -0 "$pid"
+          echo "PASS native ARM64 GTK Wayland xdg_toplevel app-id and surface buffer" | tee "$OUT/wayland.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-arm64-qualification-fixture-evidence
+          path: |
+            ${{ runner.temp }}/linux-native/*.txt
+            ${{ runner.temp }}/linux-native/*.log
+            ${{ runner.temp }}/linux-native/*/*.png
+            ${{ runner.temp }}/linux-native/*/*.jsonl
+            ${{ runner.temp }}/linux-native/*/*.log
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Package native ARM64 and verify installer and architecture isolation
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/linux-native"
+          PKG="$RUNNER_TEMP/arm64-package"
+          python3 tools/desktop-native/distribution/package_release.py --arch arm64 \
+            --repo "$PWD" --core "$OUT/apkc" --gtk "$OUT/apkc-gtk" --out "$PKG" \
+            --commit "$(git rev-parse HEAD)" --studio "$(git -C studio rev-parse HEAD)" \
+            --emulator "$(git -C studio/apkc-emulador rev-parse HEAD)"
+          mkdir "$RUNNER_TEMP/arm64-extracted"
+          tar -xzf "$PKG/apkc-linux-aarch64.tar.gz" -C "$RUNNER_TEMP/arm64-extracted"
+          DIR="$RUNNER_TEMP/arm64-extracted/apkc-linux-arm64"
+          sh tools/desktop-native/distribution/path_integration_test.sh "$DIR" | tee "$OUT/path-test.txt"
+          sh tools/desktop-native/distribution/architecture_integration_test.sh "$DIR" | tee "$OUT/architecture-test.txt"
+          HOME_DIR=$(mktemp -d "$RUNNER_TEMP/arm64-home.XXXXXX")
+          export HOME="$HOME_DIR" XDG_DATA_HOME="$HOME_DIR/data" XDG_CONFIG_HOME="$HOME_DIR/config" XDG_CACHE_HOME="$HOME_DIR/cache"
+          export APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory
+          "$DIR/install.sh" --no-global
+          test "$("$HOME/.local/bin/apkc-emulator" --version)" = "APKC Emulator Linux $GITHUB_SHA"
+          xvfb-run -a -s '-screen 0 1100x950x24 -noreset' sh -ec '
+            "$HOME/.local/bin/apkc-emulator" --no-updates &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            win=$(timeout 30s xdotool search --sync --onlyvisible --name "^APKC Emulator · Linux nativo GTK$" | tail -1)
+            test -n "$win"
+            xdotool windowfocus --sync "$win" key ctrl+q
+            wait "$pid"
+          '
+          "$XDG_DATA_HOME/apkc-emulator/uninstall-apkc" --yes
+          test ! -e "$HOME/.local/bin/apkc-emulator"
+          echo "PASS native ARM64 install launch close and uninstall" | tee "$OUT/arm-install.txt"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: linux-arm64-qualification-binaries
+          path: ${{ runner.temp }}/arm64-package/*
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-arm64-qualification-package-evidence
+          path: |
+            ${{ runner.temp }}/linux-native/path-test.txt
+            ${{ runner.temp }}/linux-native/architecture-test.txt
+            ${{ runner.temp }}/linux-native/arm-install.txt
+          if-no-files-found: warn
+      # This independent review branch produces qualification evidence only;
+      # it cannot publish a public prerelease or alter the amd64 channel.

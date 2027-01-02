@@ -133,6 +133,7 @@ func updateClient() *http.Client {
 }
 
 type updateManifest struct {
+	Arch     string            `json:"arch,omitempty"`
 	Commit   string            `json:"commit"`
 	From     string            `json:"from"`
 	Studio   string            `json:"studio"`
@@ -161,24 +162,51 @@ func hashUpdateFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func verifyELF(path string) error {
+func verifyELF(path string) error { return verifyELFForArch(path, runtime.GOARCH) }
+func verifyELFForArch(path, arch string) error {
 	f, err := elf.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	want := map[string]elf.Machine{"amd64": elf.EM_X86_64}[runtime.GOARCH]
-	if want == 0 || f.Machine != want || (f.Type != elf.ET_EXEC && f.Type != elf.ET_DYN) {
+	want := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[arch]
+	if want == 0 || f.Class != elf.ELFCLASS64 || f.Data != elf.ELFDATA2LSB || f.Machine != want || (f.Type != elf.ET_EXEC && f.Type != elf.ET_DYN) {
 		return errors.New("ELF inesperado para esta arquitectura")
 	}
 	// Evita instalar un artefacto que ni siquiera es un ejecutable Go.
-	if _, err := buildinfo.ReadFile(path); err != nil {
+	info, err := buildinfo.ReadFile(path)
+	if err != nil {
 		return fmt.Errorf("faltan metadatos Go en ELF: %w", err)
+	}
+	settings := map[string]string{}
+	for _, setting := range info.Settings {
+		settings[setting.Key] = setting.Value
+	}
+	if settings["GOOS"] != "linux" || settings["GOARCH"] != arch {
+		return errors.New("metadatos Go de plataforma incompatibles")
 	}
 	return nil
 }
 
-func updateDir(root, sha string) string { return filepath.Join(root, "updates", "versions", sha) }
+// Preserve the legacy amd64 location; an ARM host sharing HOME with amd64
+// uses a separate chain, stages and pointer. Registry remains rooted at root.
+func updateRootForArch(root, arch string) string {
+	switch arch {
+	case "amd64":
+		return filepath.Join(root, "updates")
+	case "arm64":
+		return filepath.Join(root, "updates-arm64")
+	default:
+		return ""
+	}
+}
+func updateRoot(root string) string     { return updateRootForArch(root, runtime.GOARCH) }
+func updateDir(root, sha string) string { return filepath.Join(updateRoot(root), "versions", sha) }
+
+func installedManifestArchValid(m updateManifest, arch string) bool {
+	// Legacy local amd64 manifests do not have an arch field.
+	return (arch == "amd64" && m.Arch == "") || ((arch == "amd64" || arch == "arm64") && m.Arch == arch)
+}
 func readSmallRegular(path string, max int) ([]byte, error) {
 	st, err := os.Lstat(path)
 	if err != nil {
@@ -197,8 +225,8 @@ func readSmallRegular(path string, max int) ([]byte, error) {
 
 func readUpdateManifest(root, sha string) (updateManifest, error) {
 	var m updateManifest
-	if !updateSHA.MatchString(sha) {
-		return m, errors.New("SHA inválido")
+	if updateRoot(root) == "" || !updateSHA.MatchString(sha) {
+		return m, errors.New("SHA o arquitectura inválidos")
 	}
 	dir := updateDir(root, sha)
 	st, err := os.Lstat(dir)
@@ -212,7 +240,7 @@ func readUpdateManifest(root, sha string) (updateManifest, error) {
 	if err = json.Unmarshal(raw, &m); err != nil {
 		return m, err
 	}
-	if m.Commit != sha || !updateSHA.MatchString(m.From) || m.From == m.Commit ||
+	if !installedManifestArchValid(m, runtime.GOARCH) || m.Commit != sha || !updateSHA.MatchString(m.From) || m.From == m.Commit ||
 		!updateSHA.MatchString(m.Studio) || !updateSHA.MatchString(m.Emulator) || len(m.Files) != len(updateFiles) {
 		return m, errors.New("manifiesto de actualización incoherente")
 	}
@@ -222,17 +250,17 @@ func readUpdateManifest(root, sha string) (updateManifest, error) {
 // La versión descargada sólo se selecciona si pertenece a la cadena consentida
 // que parte de la versión actual. No se degrada una instalación manual más nueva.
 func selectInstalledUpdate(root, from string) (string, error) {
-	if !updateSHA.MatchString(from) {
+	if updateRoot(root) == "" || !updateSHA.MatchString(from) {
 		return "", nil
 	}
-	data, err := readSmallRegular(filepath.Join(root, "updates", "current"), 128)
+	data, err := readSmallRegular(filepath.Join(updateRoot(root), "current"), 128)
 	if os.IsNotExist(err) {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	for _, path := range []string{filepath.Join(root, "updates"), filepath.Join(root, "updates", "versions")} {
+	for _, path := range []string{updateRoot(root), filepath.Join(updateRoot(root), "versions")} {
 		st, e := os.Lstat(path)
 		if e != nil || !st.IsDir() || st.Mode().Perm()&0077 != 0 {
 			return "", errors.New("almacén de actualizaciones no privado")
@@ -264,6 +292,11 @@ func selectInstalledUpdate(root, from string) (string, error) {
 				h, err := hashUpdateFile(filepath.Join(dir, name))
 				if err != nil || h != target.Files[name] {
 					return "", errors.New("artefacto de actualización alterado: " + name)
+				}
+			}
+			for _, name := range updateFiles[:2] {
+				if err := verifyELF(filepath.Join(dir, name)); err != nil {
+					return "", err
 				}
 			}
 			return dir, nil
@@ -408,7 +441,8 @@ func (u *updaterUI) clicked(root string) {
 	windowModal(d, 1)
 	contents := dialogContent(d)
 	borderWidth(contents, 12)
-	message := label(fmt.Sprintf("Nueva revisión %s.\n\nPaquete compilado Linux x86_64 (%d MiB).\nSe verificará SHA-256 y procedencia.\nNo necesitas Git ni Go.\nLas APK instaladas se conservan.\n\n¿Descargar e instalar ahora?", target.Commit[:12], (target.Archive.Size+(1<<20)-1)>>20))
+	names, _ := namesForArchitecture(runtime.GOARCH)
+	message := label(fmt.Sprintf("Nueva revisión %s.\n\nPaquete compilado Linux %s (%d MiB).\nSe verificará SHA-256 y procedencia.\nNo necesitas Git ni Go.\nLas APK instaladas se conservan.\n\n¿Descargar e instalar ahora?", target.Commit[:12], names.display, (target.Archive.Size+(1<<20)-1)>>20))
 	widgetSize(message, 390, -1)
 	labelLineWrapMode(message, 2)
 	pack(contents, message, false)

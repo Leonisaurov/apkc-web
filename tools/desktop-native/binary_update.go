@@ -182,7 +182,28 @@ func fetchVerifiedAsset(ctx context.Context, c *http.Client, a releaseAsset, w i
 	return nil
 }
 
+type releaseNames struct{ archive, manifest, installer, display string }
+
+func namesForArchitecture(arch string) (releaseNames, bool) {
+	switch arch {
+	case "amd64":
+		return releaseNames{binaryArchive, binaryManifestName, binaryInstallArchive, "x86_64"}, true
+	case "arm64":
+		return releaseNames{"apkc-linux-aarch64.zip", "apkc-linux-aarch64.json", "apkc-linux-aarch64.tar.gz", "aarch64"}, true
+	default:
+		return releaseNames{}, false
+	}
+}
+
 func loadReleaseAssets(ctx context.Context, c binaryChannel, target string) (*binaryOffer, error) {
+	return loadReleaseAssetsForArch(ctx, c, target, runtime.GOARCH)
+}
+
+func loadReleaseAssetsForArch(ctx context.Context, c binaryChannel, target, arch string) (*binaryOffer, error) {
+	names, supported := namesForArchitecture(arch)
+	if !supported {
+		return nil, errors.New("arquitectura del canal no admitida")
+	}
 	tag := binaryTagPrefix + target
 	var release struct {
 		Tag        string `json:"tag_name"`
@@ -203,23 +224,28 @@ func loadReleaseAssets(ctx context.Context, c binaryChannel, target string) (*bi
 	o := &binaryOffer{Commit: target}
 	for _, a := range release.Assets {
 		switch a.Name {
-		case binaryArchive:
+		case names.archive:
 			if o.Archive.Name != "" {
 				return nil, errors.New("asset duplicado")
 			}
 			o.Archive = a
-		case binaryManifestName:
+		case names.manifest:
 			if o.Manifest.Name != "" {
 				return nil, errors.New("manifiesto duplicado")
 			}
 			o.Manifest = a
 		}
 	}
+	// Existing amd64 incomplete release semantics are preserved. An ARM
+	// client encountering a release with no ARM assets waits for publication.
+	if arch == "arm64" && o.Archive.Name == "" && o.Manifest.Name == "" {
+		return nil, nil
+	}
 	prefix := c.download + "/" + tag
-	if err = validateAsset(o.Archive, binaryArchive, prefix, maxBinaryArchive); err != nil {
+	if err = validateAsset(o.Archive, names.archive, prefix, maxBinaryArchive); err != nil {
 		return nil, err
 	}
-	if err = validateAsset(o.Manifest, binaryManifestName, prefix, 32<<10); err != nil {
+	if err = validateAsset(o.Manifest, names.manifest, prefix, 32<<10); err != nil {
 		return nil, err
 	}
 	return o, nil
@@ -243,8 +269,8 @@ func verifyReleaseTag(ctx context.Context, c binaryChannel, target string) error
 // Descubrir sólo obtiene metadata pública, no el ZIP. Si HEAD aún no tiene
 // release publicado, no se ofrece ninguna actualización (nunca compila).
 func discoverBinaryUpdate(ctx context.Context, c binaryChannel, from string) (string, *binaryOffer, error) {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		return "", nil, errors.New("canal disponible sólo para Linux x86_64")
+	if _, supported := namesForArchitecture(runtime.GOARCH); runtime.GOOS != "linux" || !supported {
+		return "", nil, errors.New("canal disponible sólo para Linux x86_64 y aarch64")
 	}
 	if !updateSHA.MatchString(from) {
 		return "", nil, errors.New("base de actualización no válida")
@@ -280,7 +306,7 @@ func discoverBinaryUpdate(ctx context.Context, c binaryChannel, from string) (st
 		return "", nil, err
 	}
 	m := o.Metadata
-	if m.Schema != 1 || m.Commit != target || m.OS != "linux" || m.Arch != "amd64" ||
+	if m.Schema != 1 || m.Commit != target || m.OS != "linux" || m.Arch != runtime.GOARCH ||
 		!updateSHA.MatchString(m.Studio) || !updateSHA.MatchString(m.Emulator) ||
 		m.ArchiveSHA256 != strings.TrimPrefix(o.Archive.Digest, "sha256:") || m.ArchiveBytes != o.Archive.Size || len(m.Files) != len(updateFiles) {
 		return "", nil, errors.New("manifiesto incompatible con el release")
@@ -306,6 +332,12 @@ func discoverBinaryUpdate(ctx context.Context, c binaryChannel, from string) (st
 	return target, o, nil
 }
 func extractBinaryArchive(path, out string, m releaseManifest) error {
+	return extractBinaryArchiveForArch(path, out, m, runtime.GOARCH)
+}
+func extractBinaryArchiveForArch(path, out string, m releaseManifest, arch string) error {
+	if _, ok := namesForArchitecture(arch); !ok || m.OS != "linux" || m.Arch != arch {
+		return errors.New("manifiesto ZIP incompatible con arquitectura")
+	}
 	z, err := zip.OpenReader(path)
 	if err != nil {
 		return err
@@ -349,7 +381,7 @@ func extractBinaryArchive(path, out string, m releaseManifest) error {
 			return fmt.Errorf("fichero de ZIP alterado (%s): bytes %d/%d; escritura %v; sync %v; cierre %v; hash coincide %t", name, n, entry.UncompressedSize64, err, syncErr, closeErr, hex.EncodeToString(h.Sum(nil)) == m.Files[name])
 		}
 		if name == "apkc" || name == "apkc-gtk" {
-			if err = verifyELF(filepath.Join(out, name)); err != nil {
+			if err = verifyELFForArch(filepath.Join(out, name), arch); err != nil {
 				return err
 			}
 		}
@@ -363,7 +395,7 @@ func extractBinaryArchive(path, out string, m releaseManifest) error {
 	return err
 }
 func installBinaryUpdate(ctx context.Context, c binaryChannel, root, from string, approved *binaryOffer) (string, error) {
-	if !approved.valid(from, time.Now()) {
+	if !approved.valid(from, time.Now()) || approved.Metadata.Arch != runtime.GOARCH || approved.Metadata.OS != "linux" {
 		return "", errors.New("oferta de actualización caducada o inválida; vuelve a comprobar")
 	}
 	// Sólo revalidamos refs mutables y assets. Ascendencia y árboles Git
@@ -386,7 +418,7 @@ func installBinaryUpdate(ctx context.Context, c binaryChannel, root, from string
 		return "", errors.New("release cambió desde el consentimiento; vuelve a comprobar")
 	}
 	fresh := approved
-	dir := filepath.Join(root, "updates")
+	dir := updateRoot(root)
 	if err = privateDirectory(dir); err != nil {
 		return "", err
 	}
@@ -419,7 +451,7 @@ func installBinaryUpdate(ctx context.Context, c binaryChannel, root, from string
 	if err = extractBinaryArchive(archive, out, fresh.Metadata); err != nil {
 		return "", err
 	}
-	m := updateManifest{Commit: target, From: from, Studio: fresh.Metadata.Studio, Emulator: fresh.Metadata.Emulator, Files: fresh.Metadata.Files}
+	m := updateManifest{Arch: runtime.GOARCH, Commit: target, From: from, Studio: fresh.Metadata.Studio, Emulator: fresh.Metadata.Emulator, Files: fresh.Metadata.Files}
 	raw, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return "", err
