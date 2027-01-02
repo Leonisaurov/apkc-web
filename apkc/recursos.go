@@ -443,9 +443,9 @@ func leeTabla(b []byte) (*tablaRecursos, error) {
 		return nil, fmt.Errorf("the table declares %d bytes and the file has %d", size, len(b))
 	}
 	cuentaPaquetes := u32re(b, 8)
-	if cuentaPaquetes == 0 {
-		return nil, fmt.Errorf("the resource table declares zero packages")
-	}
+	// Android also accepts a resource-free APK with a valid empty global pool
+	// and zero package chunks. The loop and count check below still reject
+	// any package or unexpected chunk when the declared count is zero.
 	tr := &tablaRecursos{tamaño: size}
 	idsPaquete := map[uint32]bool{}
 	off := 12

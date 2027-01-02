@@ -1,10 +1,9 @@
 // Actualizador del anfitrión, separado del guest. Sólo consulta un canal de revisión
-// fijo por HTTPS. La instalación es una compilación desde un commit consentido;
+// fijo por HTTPS. Instala exclusivamente binarios publicados y consentidos;
 // ninguna APK ni estado del emulador entra en la operación.
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"debug/buildinfo"
@@ -13,12 +12,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image/png"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -30,9 +27,6 @@ import (
 )
 
 const updateBranch = "review/linux-native-parity-20270102"
-const updateRepository = "https://github.com/Leonisaurov/apkc-web.git"
-const updateStudio = "https://github.com/Leonisaurov/apkc-studio.git"
-const updateEmulator = "https://github.com/Leonisaurov/apkc-emulador.git"
 const updateEndpoint = "https://api.github.com/repos/Leonisaurov/apkc-web/git/ref/heads/" + updateBranch
 
 var releaseCommit string // -ldflags "-X main.releaseCommit=<sha>"
@@ -95,29 +89,6 @@ func updateProxy(req *http.Request) (*url.URL, error) {
 	}
 	return p, nil
 }
-func safeUpdateProxyEnv() []string {
-	var result []string
-	for _, name := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"} {
-		val, ok := os.LookupEnv(name)
-		if !ok || val == "" {
-			continue
-		}
-		if strings.EqualFold(name, "no_proxy") {
-			result = append(result, name+"="+val)
-			continue
-		}
-		normalized := val
-		if !strings.Contains(normalized, "://") {
-			normalized = "http://" + normalized
-		}
-		p, err := url.Parse(normalized)
-		if err == nil && validUpdateProxy(p) {
-			result = append(result, name+"="+val)
-		}
-	}
-	return result
-}
-
 func updateClient() *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = updateProxy
@@ -161,7 +132,7 @@ func verifyELF(path string) error {
 		return err
 	}
 	defer f.Close()
-	want := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[runtime.GOARCH]
+	want := map[string]elf.Machine{"amd64": elf.EM_X86_64}[runtime.GOARCH]
 	if want == 0 || f.Machine != want || (f.Type != elf.ET_EXEC && f.Type != elf.ET_DYN) {
 		return errors.New("ELF inesperado para esta arquitectura")
 	}
@@ -301,224 +272,6 @@ func privateDirectory(path string) error {
 	return nil
 }
 
-type updateSource struct{ repo, studio, emulator, branch string }
-
-var productionUpdateSource = updateSource{updateRepository, updateStudio, updateEmulator, updateBranch}
-
-// La única configuración reemplazable es usada por pruebas locales internas.
-// La GUI siempre usa productionUpdateSource, nunca acepta URLs de un Intent/guest.
-func prepareUpdate(ctx context.Context, root, from, target string) (string, error) {
-	return prepareUpdateFrom(ctx, root, from, target, productionUpdateSource)
-}
-
-func prepareUpdateFrom(ctx context.Context, root, from, target string, src updateSource) (string, error) {
-	if !updateSHA.MatchString(from) || !updateSHA.MatchString(target) || from == target {
-		return "", errors.New("revisión de actualización no válida")
-	}
-	git, err := exec.LookPath("git")
-	if err != nil {
-		return "", errors.New("instala Git para aplicar la actualización desde fuentes")
-	}
-	goexe, err := exec.LookPath("go")
-	if err != nil {
-		return "", errors.New("instala Go >= 1.24 para aplicar la actualización desde fuentes")
-	}
-	dir := filepath.Join(root, "updates")
-	if err = privateDirectory(dir); err != nil {
-		return "", err
-	}
-	if err = privateDirectory(filepath.Join(dir, "versions")); err != nil {
-		return "", err
-	}
-	stage, err := os.MkdirTemp(dir, ".build-")
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = cleanupUpdateStage(stage) }()
-	home := filepath.Join(stage, "home")
-	if err = os.Mkdir(home, 0700); err != nil {
-		return "", err
-	}
-	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "LANG=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/bin/false", "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "CGO_ENABLED=0", "GOOS=linux", "GOARCH=" + runtime.GOARCH, "GOPROXY=https://proxy.golang.org", "GOSUMDB=sum.golang.org"}
-	env = append(env, safeUpdateProxyEnv()...)
-	// Nunca se pasa el entorno completo ni el registro al compilador.
-	run := func(work, bin string, args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, bin, args...)
-		cmd.Dir, cmd.Env = work, env
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-		var out bytes.Buffer
-		cmd.Stdout = &boundedOutput{buf: &out, max: 32 << 10}
-		cmd.Stderr = cmd.Stdout
-		if err := cmd.Run(); err != nil {
-			return "", fmt.Errorf("%s: %w: %s", filepath.Base(bin), err, strings.TrimSpace(out.String()))
-		}
-		return strings.TrimSpace(out.String()), nil
-	}
-	if _, err = run(stage, goexe, "version"); err != nil {
-		return "", fmt.Errorf("Go >= 1.24 requerido: %w", err)
-	}
-	g := func(work string, args ...string) (string, error) {
-		flags := []string{"-c", "core.hooksPath=/dev/null", "-c", "http.followRedirects=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always"}
-		// Únicamente para pruebas internas con repositorios de fixture locales.
-		if src.repo != updateRepository {
-			flags = append(flags, "-c", "protocol.file.allow=always")
-		}
-		return run(work, git, append(flags, args...)...)
-	}
-	fetch := func(path, url, ref, expect string, shallow bool) error {
-		if err := os.Mkdir(path, 0700); err != nil {
-			return err
-		}
-		if _, err := g(path, "init", "--quiet", "--template="); err != nil {
-			return err
-		}
-		args := []string{"fetch", "--quiet", "--no-tags", "--no-recurse-submodules"}
-		if shallow {
-			args = append(args, "--depth=1")
-		}
-		args = append(args, url, ref)
-		if _, err := g(path, args...); err != nil {
-			return err
-		}
-		got, err := g(path, "rev-parse", "FETCH_HEAD")
-		if err != nil || got != expect {
-			return errors.New("la revisión cambió durante la descarga; vuelve a comprobar")
-		}
-		if _, err = g(path, "checkout", "--quiet", "--detach", expect); err != nil {
-			return err
-		}
-		return nil
-	}
-	rootSrc := filepath.Join(stage, "source")
-	if err = fetch(rootSrc, src.repo, "refs/heads/"+src.branch, target, false); err != nil {
-		return "", err
-	}
-	if _, err = g(rootSrc, "merge-base", "--is-ancestor", from, target); err != nil {
-		return "", errors.New("la actualización no desciende de la revisión instalada")
-	}
-	pin := func(work, path string) (string, error) {
-		s, err := g(work, "ls-tree", "HEAD", "--", path)
-		if err != nil {
-			return "", err
-		}
-		fields := strings.Fields(s)
-		if len(fields) != 4 || fields[0] != "160000" || fields[1] != "commit" || !updateSHA.MatchString(fields[2]) || fields[3] != path {
-			return "", errors.New("submódulo esperado no está fijado: " + path)
-		}
-		return fields[2], nil
-	}
-	studio, err := pin(rootSrc, "studio")
-	if err != nil {
-		return "", err
-	}
-	studioPath := filepath.Join(rootSrc, "studio")
-	// Git checkout deja un directorio gitlink vacío.
-	if err = os.Remove(studioPath); err != nil && !os.IsNotExist(err) {
-		return "", err
-	}
-	if err = fetch(studioPath, src.studio, studio, studio, true); err != nil {
-		return "", err
-	}
-	emulator, err := pin(studioPath, "apkc-emulador")
-	if err != nil {
-		return "", err
-	}
-	emuPath := filepath.Join(studioPath, "apkc-emulador")
-	if err = os.Remove(emuPath); err != nil && !os.IsNotExist(err) {
-		return "", err
-	}
-	if err = fetch(emuPath, src.emulator, emulator, emulator, true); err != nil {
-		return "", err
-	}
-	if _, err = run(rootSrc, "/bin/sh", filepath.Join(rootSrc, "tools/materializar-emulador.sh"), rootSrc); err != nil {
-		return "", err
-	}
-	out := filepath.Join(stage, "artifacts")
-	if err = os.Mkdir(out, 0700); err != nil {
-		return "", err
-	}
-	for _, item := range []struct{ dir, name string }{{"apkc", "apkc"}, {"tools/desktop-native", "apkc-gtk"}} {
-		args := []string{"build", "-mod=readonly", "-modcacherw", "-buildvcs=false", "-trimpath", "-o", filepath.Join(out, item.name)}
-		if item.name == "apkc-gtk" {
-			args = append(args, "-ldflags", "-X main.releaseCommit="+target)
-		}
-		args = append(args, ".")
-		if _, err = run(filepath.Join(rootSrc, item.dir), goexe, args...); err != nil {
-			return "", err
-		}
-		if err = verifyELF(filepath.Join(out, item.name)); err != nil {
-			return "", err
-		}
-	}
-	iconPath := filepath.Join(emuPath, "assets", updateFiles[2])
-	f, err := os.Open(iconPath)
-	if err != nil {
-		return "", err
-	}
-	iconData, err := readBounded(f, 8<<20)
-	f.Close()
-	if err != nil {
-		return "", err
-	}
-	if _, err = png.DecodeConfig(bytes.NewReader(iconData)); err != nil {
-		return "", err
-	}
-	if err = atomic(filepath.Join(out, updateFiles[2]), iconData); err != nil {
-		return "", err
-	}
-	m := updateManifest{Commit: target, From: from, Studio: studio, Emulator: emulator, Files: map[string]string{}}
-	for _, name := range updateFiles {
-		if m.Files[name], err = hashUpdateFile(filepath.Join(out, name)); err != nil {
-			return "", err
-		}
-	}
-	raw, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return "", err
-	}
-	if err = atomic(filepath.Join(out, "manifest.json"), raw); err != nil {
-		return "", err
-	}
-	if err = ctx.Err(); err != nil {
-		return "", err
-	}
-	destination := updateDir(root, target)
-	if err = os.Rename(out, destination); err != nil {
-		return "", fmt.Errorf("versión ya existe o no se pudo instalar: %w", err)
-	}
-	if err = cleanupUpdateStage(stage); err != nil {
-		_ = os.RemoveAll(destination)
-		return "", fmt.Errorf("limpieza de actualización: %w", err)
-	}
-	if err = ctx.Err(); err != nil {
-		_ = os.RemoveAll(destination)
-		return "", err
-	}
-	if err = atomic(filepath.Join(dir, "current"), []byte(target+"\n")); err != nil {
-		_ = os.RemoveAll(destination)
-		return "", err
-	}
-	return destination, nil
-}
-
-type boundedOutput struct {
-	buf *bytes.Buffer
-	max int
-}
-
-func (w *boundedOutput) Write(p []byte) (int, error) {
-	n := len(p)
-	remain := w.max - w.buf.Len()
-	if remain > 0 {
-		if len(p) > remain {
-			p = p[:remain]
-		}
-		_, _ = w.buf.Write(p)
-	}
-	return n, nil
-}
-
 func execUpdate(dir, data string, args []string) error {
 	selected, err := selectInstalledUpdate(data, runningCommit())
 	if err != nil {
@@ -535,19 +288,21 @@ func execUpdate(dir, data string, args []string) error {
 }
 
 type updateResult struct {
-	sha, dir string
-	err      error
-	build    bool
+	sha, dir  string
+	err       error
+	installed bool
+	offer     *binaryOffer
 }
 type updaterUI struct {
-	setButton                   func(widget, string)
-	parent, button, status      widget
-	current, available, restart string
-	busy, disabled              bool
-	next                        time.Time
-	results                     chan updateResult
-	cancel                      context.CancelFunc
-	ctx                         context.Context
+	setButton              func(widget, string)
+	parent, button, status widget
+	current, restart       string
+	available              *binaryOffer
+	busy, disabled         bool
+	next                   time.Time
+	results                chan updateResult
+	cancel                 context.CancelFunc
+	ctx                    context.Context
 }
 
 func createUpdaterUI(a *frontend, disabled bool) *updaterUI {
@@ -583,16 +338,16 @@ func (u *updaterUI) check() {
 		return
 	}
 	u.busy = true
-	u.available = ""
+	u.available = nil
 	u.next = time.Now().Add(6 * time.Hour)
 	labelText(u.status, "Buscando actualización…")
 	u.setButton(u.button, "Comprobar actualización")
 	widgetSensitive(u.button, 0)
 	go func() {
-		ctx, cancel := context.WithTimeout(u.ctx, 15*time.Second)
+		ctx, cancel := context.WithTimeout(u.ctx, 40*time.Second)
 		defer cancel()
-		sha, err := checkUpdate(ctx, updateClient(), updateEndpoint, updateBranch)
-		u.results <- updateResult{sha: sha, err: err}
+		sha, offer, err := discoverBinaryUpdate(ctx, productionBinaryChannel(), u.current)
+		u.results <- updateResult{sha: sha, offer: offer, err: err}
 	}()
 }
 
@@ -606,7 +361,7 @@ func (u *updaterUI) clicked(root string) {
 		mainQuit()
 		return
 	}
-	if u.available == "" {
+	if u.available == nil {
 		u.check()
 		return
 	}
@@ -616,12 +371,12 @@ func (u *updaterUI) clicked(root string) {
 	windowModal(d, 1)
 	contents := dialogContent(d)
 	borderWidth(contents, 12)
-	message := label("Nueva revisión " + u.available[:12] + ".\n\nSe descargará el canal de revisión y sus\ndos submódulos fijados. Git y Go 1.24+\ncompilarán localmente (puede tardar).\nLas APK instaladas se conservan.\n\n¿Instalar ahora?")
+	message := label(fmt.Sprintf("Nueva revisión %s.\n\nPaquete compilado Linux x86_64 (%d MiB).\nSe verificará SHA-256 y procedencia.\nNo necesitas Git ni Go.\nLas APK instaladas se conservan.\n\n¿Descargar e instalar ahora?", u.available.Commit[:12], (u.available.Archive.Size+(1<<20)-1)>>20))
 	widgetSize(message, 390, -1)
 	labelLineWrapMode(message, 2)
 	pack(contents, message, false)
 	dialogButtonNew(d, "Cancelar", 0)
-	dialogButtonNew(d, "Compilar e instalar", 1)
+	dialogButtonNew(d, "Descargar e instalar", 1)
 	widgetShowAll(d)
 	answer := dialogRun(d)
 	widgetDestroy(d)
@@ -630,13 +385,13 @@ func (u *updaterUI) clicked(root string) {
 	}
 	u.busy = true
 	widgetSensitive(u.button, 0)
-	labelText(u.status, "Descargando y compilando revisión…")
+	labelText(u.status, "Descargando binarios de revisión…")
 	target := u.available
 	go func() {
-		ctx, cancel := context.WithTimeout(u.ctx, 12*time.Minute)
+		ctx, cancel := context.WithTimeout(u.ctx, 5*time.Minute)
 		defer cancel()
-		dir, err := prepareUpdate(ctx, root, u.current, target)
-		u.results <- updateResult{sha: target, dir: dir, err: err, build: true}
+		dir, err := installBinaryUpdate(ctx, productionBinaryChannel(), root, u.current, target)
+		u.results <- updateResult{sha: target.Commit, dir: dir, err: err, installed: true}
 	}()
 }
 
@@ -657,20 +412,24 @@ func (u *updaterUI) tick() {
 			}
 			labelText(u.status, "Actualización: "+msg)
 			u.setButton(u.button, "Comprobar actualización")
-			u.available = ""
-			if r.build {
+			u.available = nil
+			if r.installed {
 				u.next = time.Now().Add(6 * time.Hour)
 			}
-		case r.build:
+		case r.installed:
 			u.restart = r.dir
 			labelText(u.status, "Actualización instalada. APK conservadas al reiniciar.")
 			u.setButton(u.button, "Reiniciar APKC")
 		case r.sha == u.current:
 			labelText(u.status, "Última revisión · "+u.current[:12])
 			u.setButton(u.button, "Comprobar actualización")
-			u.available = ""
+			u.available = nil
+		case r.offer == nil:
+			u.available = nil
+			labelText(u.status, "Revisión nueva: binarios aún no publicados.")
+			u.setButton(u.button, "Comprobar actualización")
 		default:
-			u.available = r.sha
+			u.available = r.offer
 			labelText(u.status, "Nueva revisión "+r.sha[:12]+" disponible.")
 			u.setButton(u.button, "Instalar actualización")
 		}

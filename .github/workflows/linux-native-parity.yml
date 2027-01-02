@@ -19,7 +19,7 @@ jobs:
           go-version: '1.24.0'
           cache: false
       - name: GTK and X11
-        run: sudo apt-get update && sudo apt-get install -y libgtk-3-0t64 xvfb xdotool xauth imagemagick python3-gi gir1.2-gtk-3.0
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-0t64 libvte-2.91-0 xvfb xdotool xauth imagemagick python3-gi gir1.2-gtk-3.0
       - name: Build and run shared-core gates
         shell: bash
         run: |
@@ -30,7 +30,7 @@ jobs:
           sh tools/materializar-emulador.sh "$PWD"
           mkdir -p "$RUNNER_TEMP/linux-native"
           OUT="$RUNNER_TEMP/linux-native"
-          go test -C apkc -run 'Test(Dialogo(Fuera|Atras)|PuenteCompartir|ExternalFilesDirRespeta|LeeSourceDirPropio|OrdenNativaEventosDeParidad|ElPreviewAbreElMenuDeOpciones|ElPreviewPulsaUnItemDelMenu)' -v . | tee "$OUT/core-tests.txt"
+          go test -C apkc -run 'Test(Dialogo(Fuera|Atras)|PuenteCompartir|ExternalFilesDirRespeta|LeeSourceDirPropio|OrdenNativaEventosDeParidad|IntercambioNativoConfinado|ExtraeOrdenesPTY|LeeTablaSinPaquetesValidada|SolicitudesPermisos|ElPreviewAbreElMenuDeOpciones|ElPreviewPulsaUnItemDelMenu)' -v . | tee "$OUT/core-tests.txt"
           go test -C tools/desktop-native -v . | tee "$OUT/frontend-tests.txt"
           go vet -C tools/desktop-native .
           go build -C apkc -o "$OUT/apkc" .
@@ -51,6 +51,25 @@ jobs:
           cd "$RUNNER_TEMP/parity-ui"
           "$OUT/apkc" build --linker go --compiler go --signer go --android-jar "$ANDROID_HOME/platforms/android-34/android.jar" --sdk-version 34 --keystore "$RUNNER_TEMP/fixture.p12" --keyalias androiddebugkey --storepass android
           sha256sum build/app.apk >>"$OUT/build.txt"
+      - name: Build additional review fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/linux-native"
+          build_fixture() {
+            (cd "$1"; "$OUT/apkc" build --linker go --compiler go --signer go --android-jar "$ANDROID_HOME/platforms/android-34/android.jar" --sdk-version 34 --keystore "$RUNNER_TEMP/fixture.p12" --keyalias androiddebugkey --storepass android "${@:2}")
+          }
+          for f in permissions-ui touch-ui device-ui swap-ui; do
+            cp -r "tools/desktop-native/fixtures/$f" "$RUNNER_TEMP/$f"
+            build_fixture "$RUNNER_TEMP/$f"
+          done
+          cp -r "$RUNNER_TEMP/permissions-ui" "$RUNNER_TEMP/aab-ui"
+          rm -rf "$RUNNER_TEMP/aab-ui/build"
+          build_fixture "$RUNNER_TEMP/aab-ui" --aab
+          cp -r "tools/desktop-native/fixtures/swap-ui" "$RUNNER_TEMP/swap-patched"
+          cp "$RUNNER_TEMP/swap-patched/variant/MainActivity.java" "$RUNNER_TEMP/swap-patched/src/org/apkc/review/swap/MainActivity.java"
+          cp "$RUNNER_TEMP/swap-patched/variant/main.xml" "$RUNNER_TEMP/swap-patched/res/layout/main.xml"
+          build_fixture "$RUNNER_TEMP/swap-patched"
       - name: Real native UI, without browser
         shell: bash
         run: |
@@ -72,19 +91,139 @@ jobs:
           OUT="$RUNNER_TEMP/linux-native"
           export APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory
           xvfb-run -a -s '-screen 0 1100x950x24' python3 tools/desktop-native/parity_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --fixture "$RUNNER_TEMP/parity-ui/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/parity" | tee "$OUT/parity.txt"
+      - name: Guest permissions, AAB, DEX/resources, touch and device
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/linux-native"
+          ICON=studio/apkc-emulador/assets/android-default-app-icon-api34.png
+          export APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory
+          gate() { xvfb-run -a -s '-screen 0 1100x950x24' python3 "tools/desktop-native/${1}_ui_gate.py" --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --icon "$ICON" --out "$OUT/$1" "${@:2}" | tee "$OUT/$1.txt"; }
+          gate permissions --fixture "$RUNNER_TEMP/permissions-ui/build/app.apk"
+          gate aab --aab "$RUNNER_TEMP/aab-ui/build/app.aab"
+          gate swap --apk "$RUNNER_TEMP/swap-ui/build/app.apk" --dex "$RUNNER_TEMP/swap-patched/build/classes.dex" --resources "$RUNNER_TEMP/swap-patched/build/app.apk"
+          gate touch --fixture "$RUNNER_TEMP/touch-ui/build/app.apk"
+          gate device --fixture "$RUNNER_TEMP/device-ui/build/app.apk"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: linux-native-parity-fixture-evidence
           path: |
             ${{ runner.temp }}/linux-native/*.txt
-            ${{ runner.temp }}/linux-native/ui/*.png
-            ${{ runner.temp }}/linux-native/ui/*.jsonl
-            ${{ runner.temp }}/linux-native/ui/*.log
-            ${{ runner.temp }}/linux-native/drop/*.png
-            ${{ runner.temp }}/linux-native/drop/*.jsonl
-            ${{ runner.temp }}/linux-native/drop/*.log
-            ${{ runner.temp }}/linux-native/parity/*.png
-            ${{ runner.temp }}/linux-native/parity/*.jsonl
-            ${{ runner.temp }}/linux-native/parity/*.log
+            ${{ runner.temp }}/linux-native/*/*.png
+            ${{ runner.temp }}/linux-native/*/*.jsonl
+            ${{ runner.temp }}/linux-native/*/*.log
           if-no-files-found: warn
+      # Se empaquetan sólo los ELF que acaban de pasar todas las puertas de UI.
+      - name: Package Linux x86_64 prebuilt review release
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/review/linux-native-parity-20270102
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 tools/desktop-native/distribution/package_release.py \
+            --repo "$GITHUB_WORKSPACE" --core "$RUNNER_TEMP/linux-native/apkc" \
+            --gtk "$RUNNER_TEMP/linux-native/apkc-gtk" --out "$RUNNER_TEMP/binary-release" \
+            --commit "$GITHUB_SHA" --studio "$(git -C studio rev-parse HEAD)" \
+            --emulator "$(git -C studio/apkc-emulador rev-parse HEAD)"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: linux-x86_64-review-release
+          path: ${{ runner.temp }}/binary-release/*
+          if-no-files-found: error
+  arch-linux-smoke:
+    needs: fixture
+    if: github.ref == 'refs/heads/review/linux-native-parity-20270102'
+    runs-on: ubuntu-24.04
+    container: archlinux:base
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - name: Arch Linux runtime only (no Go or Git)
+        run: |
+          pacman -Syu --noconfirm --needed gtk3 vte3 xorg-server-xvfb xorg-xauth xdotool desktop-file-utils
+          useradd -m apkctest
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x86_64-review-release
+          path: /tmp/apkc-release
+      - name: Install GNOME desktop launcher and run GTK as user
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd /tmp/apkc-release
+          tar -xzf apkc-linux-x86_64.tar.gz
+          chmod a+rx /tmp/apkc-release /tmp/apkc-release/apkc-linux-amd64
+          runuser -u apkctest -- env HOME=/home/apkctest XDG_DATA_HOME=/home/apkctest/data APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory /tmp/apkc-release/apkc-linux-amd64/install.sh --no-global
+          test -x /home/apkctest/.local/bin/apkc-emulator
+          desktop-file-validate /home/apkctest/data/applications/apkc-emulator.desktop
+          test -f /home/apkctest/data/icons/hicolor/512x512/apps/apkc-emulator.png
+          test "$(runuser -u apkctest -- env HOME=/home/apkctest XDG_DATA_HOME=/home/apkctest/data APKC_DESKTOP_OFFLINE=1 /home/apkctest/.local/bin/apkc-emulator --version)" = "APKC Emulator Linux $GITHUB_SHA"
+          runuser -u apkctest -- env HOME=/home/apkctest XDG_DATA_HOME=/home/apkctest/data APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory xvfb-run -a sh -ec '
+            /home/apkctest/.local/bin/apkc-emulator &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            win=$(timeout 30s xdotool search --sync --onlyvisible --name "APKC Emulator" | tail -1)
+            test -n "$win"
+            xdotool windowfocus "$win" key ctrl+q
+            wait "$pid"
+          '
+          runuser -u apkctest -- sh -c 'mkdir -p "$HOME/data/apkc-emulator/installed"; printf "[]\n" > "$HOME/data/apkc-emulator/apps.json"; env XDG_DATA_HOME="$HOME/data" "$HOME/data/apkc-emulator/uninstall-apkc" --yes'
+          test ! -e /home/apkctest/.local/bin/apkc-emulator
+          test ! -e /home/apkctest/data/applications/apkc-emulator.desktop
+          test -d /home/apkctest/data/apkc-emulator/installed
+          test "$(cat /home/apkctest/data/apkc-emulator/apps.json)" = "[]"
+  publish-review-binary:
+    needs: [fixture, arch-linux-smoke]
+    if: github.ref == 'refs/heads/review/linux-native-parity-20270102'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x86_64-review-release
+          path: binary-release
+      - name: Publish immutable review prerelease (never latest stable)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/review/linux-native-parity-20270102
+          test "$GITHUB_REPOSITORY" = Leonisaurov/apkc-web
+          TAG="apkc-linux-review-$GITHUB_SHA"
+          # Nunca publica un commit obsoleto si la rama avanzó durante CI.
+          HEAD_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/review/linux-native-parity-20270102" --jq .object.sha)
+          test "$HEAD_SHA" = "$GITHUB_SHA"
+          cd binary-release
+          python3 - <<'PYVERIFY'
+          import hashlib,json,os,pathlib
+          p=pathlib.Path("apkc-linux-x86_64.json");m=json.loads(p.read_text())
+          assert m["schema"]==1 and m["commit"]==os.environ["GITHUB_SHA"] and m["os"]=="linux" and m["arch"]=="amd64"
+          for name,key in (("apkc-linux-x86_64.zip","archive"),("apkc-linux-x86_64.tar.gz","installer")):
+            f=pathlib.Path(name)
+            assert f.stat().st_size==m[key+"_bytes"]
+            assert hashlib.sha256(f.read_bytes()).hexdigest()==m[key+"_sha256"]
+          PYVERIFY
+          # Ref ligera, exacta e inmutable: no force-push, no tags estables.
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/tmp/apkc-tag.json 2>/dev/null; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.type)" = commit
+          # No se pisa un prerelease ya publicado ni se marca latest.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "El prerelease ya existe: se conserva sin sobreescribir." >&2
+            exit 1
+          fi
+          gh release create "$TAG" apkc-linux-x86_64.zip apkc-linux-x86_64.json apkc-linux-x86_64.tar.gz \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --verify-tag --draft --prerelease --latest=false \
+            --title "APKC Emulator Linux x86_64 — revisión $GITHUB_SHA" \
+            --notes "Canal de revisión Linux nativo GTK; binarios precompilados para Linux x86_64, validados en Arch Linux (X11 virtual). No contiene APK ni claves."
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false

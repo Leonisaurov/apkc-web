@@ -1,0 +1,122 @@
+#!/bin/sh
+# Instalación por usuario. No necesita Go, Git ni sudo para la ruta normal.
+set -eu
+umask 077
+[ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || { echo 'Sólo Linux x86_64.' >&2; exit 1; }
+[ "$(id -u)" -ne 0 ] || { echo 'Ejecuta install.sh sin sudo.' >&2; exit 1; }
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+case "${1:-}" in ''|--no-global) ;; *) echo 'Uso: ./install.sh [--no-global]' >&2; exit 2;; esac
+[ -n "${HOME:-}" ] || { echo 'HOME no definido' >&2; exit 1; }
+XDG=${XDG_DATA_HOME:-"$HOME/.local/share"}
+case "$HOME:$XDG" in /*:/*) ;; *) echo 'HOME/XDG_DATA_HOME deben ser absolutos.' >&2; exit 1;; esac
+LOCALBIN=$HOME/.local/bin
+LAUNCHER=$LOCALBIN/apkc-emulator
+# Evita escapes ambiguos del campo Exec de desktop-entry. Se admiten espacios.
+if printf '%s' "$LAUNCHER" | LC_ALL=C grep -q '[[:cntrl:]"\%$`]' ; then
+  echo 'Ruta HOME contiene caracteres no admitidos para Desktop Exec.' >&2; exit 1
+fi
+ROOT=$XDG/apkc-emulator
+DESKTOP=$XDG/applications/apkc-emulator.desktop
+ICONDIR=$XDG/icons/hicolor/512x512/apps
+ICON=$ICONDIR/apkc-emulator.png
+MARKER=$ROOT/install-managed-v1
+(cd "$HERE" && sha256sum -c SHA256SUMS)
+REV=$(cat "$HERE/VERSION")
+printf '%s\n' "$REV" | grep -Eq '^[a-f0-9]{40}$' || { echo 'VERSION inválida.' >&2; exit 1; }
+[ "$("$HERE/apkc-gtk" --version)" = "APKC Emulator Linux $REV" ] || { echo 'ELF no coincide con VERSION.' >&2; exit 1; }
+if [ -e "$LAUNCHER" ] || [ -L "$LAUNCHER" ]; then
+  [ -f "$LAUNCHER" ] && [ ! -L "$LAUNCHER" ] && grep -Fxq '# APKC-LINUX-REVIEW-MANAGED-LAUNCHER-v1' "$LAUNCHER" || { echo "No se reemplazará lanzador ajeno: $LAUNCHER" >&2; exit 1; }
+fi
+if [ -e "$DESKTOP" ] || [ -L "$DESKTOP" ]; then
+  [ -f "$DESKTOP" ] && [ ! -L "$DESKTOP" ] && grep -Fxq 'X-APKC-Managed=true' "$DESKTOP" || { echo "No se reemplazará desktop ajeno: $DESKTOP" >&2; exit 1; }
+fi
+if [ -e "$ICON" ] || [ -L "$ICON" ]; then
+  [ -f "$ICON" ] && [ ! -L "$ICON" ] && [ -f "$MARKER" ] || { echo "No se reemplazará icono ajeno: $ICON" >&2; exit 1; }
+fi
+[ ! -L "$ROOT" ] || { echo 'Directorio de datos no puede ser enlace simbólico.' >&2; exit 1; }
+if [ -e "$MARKER" ] || [ -L "$MARKER" ]; then
+  [ -f "$MARKER" ] && [ ! -L "$MARKER" ] && grep -Fxq 'APKC Linux native review install v1' "$MARKER" || { echo 'Marcador de instalación ajeno.' >&2; exit 1; }
+fi
+if [ -e "$ROOT/bootstrap" ] || [ -L "$ROOT/bootstrap" ]; then
+  [ -d "$ROOT/bootstrap" ] && [ ! -L "$ROOT/bootstrap" ] && [ -f "$MARKER" ] || { echo 'Directorio de programa existente no gestionado.' >&2; exit 1; }
+fi
+mkdir -p "$ROOT" "$ROOT/bootstrap" "$LOCALBIN" "$XDG/applications" "$ICONDIR"
+chmod 700 "$ROOT/bootstrap"
+printf 'APKC Linux native review install v1\n' > "$MARKER"
+STAGE=$(mktemp -d "$ROOT/bootstrap/.install-XXXXXX")
+trap 'rm -rf -- "$STAGE"' EXIT HUP INT TERM
+install -m 700 "$HERE/apkc" "$HERE/apkc-gtk" "$STAGE/"
+install -m 600 "$HERE/android-default-app-icon-api34.png" "$STAGE/"
+DIR=$ROOT/bootstrap/$REV
+if [ -e "$DIR" ] || [ -L "$DIR" ]; then
+  [ -d "$DIR" ] && [ ! -L "$DIR" ] || { echo 'Versión existente no válida.' >&2; exit 1; }
+  for name in apkc apkc-gtk android-default-app-icon-api34.png; do
+    [ -f "$DIR/$name" ] && [ ! -L "$DIR/$name" ] && cmp -s "$DIR/$name" "$STAGE/$name" || { echo 'Versión existente distinta; se conserva.' >&2; exit 1; }
+  done
+else
+  mv -T "$STAGE" "$DIR"
+fi
+# Instala desde ficheros propios; no reemplaza un programa de otro proyecto.
+atomic_install() {
+  source=$1 dest=$2 mode=$3
+  tmp=$(mktemp "$(dirname "$dest")/.apkc-XXXXXX")
+  if install -m "$mode" "$source" "$tmp"; then mv -fT "$tmp" "$dest"; else rm -f "$tmp"; return 1; fi
+}
+atomic_install "$HERE/launcher.sh" "$LAUNCHER" 700
+atomic_install "$HERE/uninstall.sh" "$ROOT/uninstall-apkc" 700
+atomic_install "$HERE/project-icon.png" "$ICON" 644
+TMP=$(mktemp "$ROOT/.apkc-current-XXXXXX"); printf '%s\n' "$REV" > "$TMP"; mv -fT "$TMP" "$ROOT/bootstrap-current"
+TMP=$(mktemp "$XDG/applications/.apkc-desktop-XXXXXX")
+cat > "$TMP" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=APKC Emulator
+Comment=Ejecuta aplicaciones Android con APKC Emulator nativo
+Exec="$LAUNCHER"
+Icon=apkc-emulator
+Terminal=false
+Categories=Development;
+StartupNotify=true
+StartupWMClass=apkc-gtk
+X-APKC-Managed=true
+DESKTOP
+chmod 644 "$TMP"; mv -fT "$TMP" "$DESKTOP"
+if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$XDG/applications" || echo 'Aviso: no se pudo refrescar desktop cache.' >&2; fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -f -t "$XDG/icons/hicolor" || echo 'Aviso: no se pudo refrescar icon cache.' >&2; fi
+printf 'Instalado: %s\nMenú GNOME: APKC Emulator\nDesinstalar: %s\n' "$LAUNCHER" "$ROOT/uninstall-apkc"
+case ":$PATH:" in *":$LOCALBIN:"*) ;; *) echo 'Añade ~/.local/bin a PATH para usar apkc-emulator desde terminal.';; esac
+# Sólo previa respuesta afirmativa interactiva; no hay sudo por defecto.
+ANSWER=n
+if [ "${1:-}" != --no-global ] && [ -t 0 ]; then
+  printf '¿Instalar wrapper global /usr/local/bin/apkc-emulator con sudo? [s/N] '
+  IFS= read -r ANSWER || ANSWER=n
+fi
+case "$ANSWER" in s|S|si|SI|sí|Sí)
+  command -v sudo >/dev/null 2>&1 || { echo 'sudo no disponible; se mantiene la instalación de usuario.'; exit 0; }
+  # El código root es estático y entra por stdin; no enlaza/copia un ELF mutable
+  # del usuario. Un global wrapper nunca ejecuta el emulador como root.
+  if sudo sh -c '
+    set -eu
+    umask 022
+    dst=/usr/local/bin/apkc-emulator
+    tmp=$(mktemp /usr/local/bin/.apkc-global-XXXXXX)
+    trap "rm -f -- \"$tmp\"" EXIT HUP INT TERM
+    cat > "$tmp"
+    chmod 755 "$tmp"
+    if [ -e "$dst" ] || [ -L "$dst" ]; then
+      [ -f "$dst" ] && [ ! -L "$dst" ] && cmp -s "$tmp" "$dst" || { echo "No se reemplazará un comando global existente." >&2; exit 1; }
+      exit 0
+    fi
+    mv -T "$tmp" "$dst"
+  ' <<'GLOBAL'
+#!/bin/sh
+# APKC-LINUX-REVIEW-MANAGED-GLOBAL-v1
+[ "$(id -u)" -ne 0 ] || { echo 'No ejecutes APKC Emulator como root.' >&2; exit 1; }
+[ -n "${HOME:-}" ] || exit 1
+LAUNCHER=$HOME/.local/bin/apkc-emulator
+[ -x "$LAUNCHER" ] || { echo 'Instala APKC Emulator para tu propio usuario.' >&2; exit 1; }
+exec "$LAUNCHER" "$@"
+GLOBAL
+  then echo 'Wrapper global instalado.'; else echo 'No se instaló el wrapper global; la instalación del usuario permanece.' >&2; fi
+  ;;
+esac

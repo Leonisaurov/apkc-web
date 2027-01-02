@@ -13,33 +13,63 @@ por gesto y se informa si había más, como en Studio. No acepta URI de red.
 El gate `drop_ui_gate.py` genera eventos XDND GTK reales a través de X11, no importa
 mediante una llamada interna.
 
-## Actualizador
+## Canal de instalación Linux x86_64 (GNOME/Arch)
 
-Un binario distribuido debe llevar el SHA exacto de su checkout, mediante
-`-ldflags "-X main.releaseCommit=$SHA"`. Al abrir, consulta el ref GitHub fijo del canal
-de revisión mediante HTTPS (host, no guest) y vuelve a consultar periódicamente.
-Muestra la revisión remota si es distinta; no instala sin pulsar y confirmar.
+Las revisiones calificadas de la rama independiente se distribuyen como
+binarios precompilados. Descarga el archivo **apkc-linux-x86_64.tar.gz** de
+su prerelease `apkc-linux-review-<SHA>`. Es el paquete de usuario, no el ZIP
+interno de actualización. Desde la carpeta extraída:
 
-La aplicación de la actualización requiere Git y Go 1.24 o posterior disponibles
-en PATH, y acceso a GitHub y la caché de módulos Go. No necesita navegador,
-entorno Android, WASM ni un servidor. El host clona en un directorio privado los
-repos autorizados por nombre fijo, comprueba el commit exacto y los dos gitlinks
-y exige que el objetivo descienda de la versión actual. Compila los dos ELF
-nativos, valida arquitectura, comprueba los hashes y cambia un puntero atómico;
-mantiene las versiones anteriores. Se pide reiniciar explícitamente. La base de
-APK instaladas se conserva; ninguna APK o clave se incluye en la descarga.
-El lanzamiento anterior consulta el puntero de versiones locales y sólo arranca la
-cadena instalada con consentimiento, previa verificación de hashes.
+```sh
+./install.sh
+apkc-emulator
+```
 
-`--no-updates` o `APKC_DESKTOP_OFFLINE=1` desactivan las consultas y selección de
-actualizaciones. La ruta del guest sigue sin red X/HTTP de control: el acceso
-HTTPS es únicamente del nuevo servicio host de actualizaciones autorizado.
-No se prometen actualizaciones binarias descargables desde GitHub Releases;
-mientras este canal sea de revisión la actualización se compila desde fuentes.
-El paquete inicial precompilado puede ejecutarse sin Go, pero aplicarla desde
-fuentes sí lo necesita.
+La instalación normal es por usuario, sin sudo ni Git/Go. Si falta GTK 3 en
+Arch Linux, instala solamente el runtime con `sudo pacman -S gtk3 vte3`. El
+instalador verifica SHA256SUMS y la revisión del ELF, instala el launcher
+estable `~/.local/bin/apkc-emulator`, un acceso `apkc-emulator.desktop`
+en XDG y el icono **studio/icons/icon-512.png** real del proyecto en hicolor
+512x512/apps. El Exec del .desktop es el camino absoluto del mismo launcher.
+Refresca update-desktop-database y gtk-update-icon-cache si existen. Si
+~/.local/bin no está en PATH, el instalador avisa; el acceso del menú sigue
+funcionando. La pregunta opcional de wrapper global en /usr/local/bin tiene
+respuesta predeterminada **No**; sólo tras responder afirmativamente usa
+sudo, instala un wrapper root-owned que delega al launcher del usuario actual,
+y nunca ejecuta APKC como root. No enlaza un binario de otro usuario.
+`./install.sh --no-global` es la variante sin pregunta; `./run.sh` prueba el
+paquete sin instalar.
 
-Pruebas: `go test -C tools/desktop-native -run 'Test(Update|DroppedAPK)' -v .`;
-`APKC_UPDATE_LIVE_CHECK=1 go test -C tools/desktop-native -run TestUpdateProductionCheckOptIn -v .`.
-El gate de instalación real desde el canal se activa con APKC_UPDATE_LIVE_BASE y
-APKC_UPDATE_LIVE_TARGET para dos commits verificados y ascendentes del canal.
+Para desinstalar, cierra el emulador y ejecuta
+`~/.local/share/apkc-emulator/uninstall-apkc` (o la ubicación XDG anunciada).
+Pide confirmación, conserva apps.json y installed/, elimina los binarios del
+programa, launcher, icono y desktop, y por defecto conserva cualquier wrapper
+global (su retirada afecta también a otros usuarios). Para automatización
+explícita existe `--yes`. No toca paquetes de Android de otras instalaciones.
+
+### Actualizar sin compilar
+
+Tras arrancar, el host comprueba el SHA de la rama de revisión y ofrece
+solamente el prerelease de ese SHA con binarios publicados, descendiente de la
+revisión instalada. Si CI todavía no ha publicado el binario, informa
+«Revisión nueva: binarios aún no publicados»; no intenta compilar nada.
+El botón **Instalar actualización** muestra el SHA y tamaño; sólo después del
+consentimiento descarga el ZIP precompilado. Verifica tag ligera exacta,
+ascendencia GitHub, digest SHA-256 de ambos assets, manifiesto/arquitectura,
+gitlinks Studio/Emulador, inventario ZIP de tres ficheros planos y hashes/ELF.
+Rechaza redirecciones fuera de hosts GitHub autorizados, paths/ZIP peligrosos,
+release cambiado, fallo de integridad o commit no descendiente. Nunca ejecuta
+Git, Go, compiladores locales ni instaladores del ZIP. La descarga se prepara
+en staging privado, se borra y el puntero se cambia atómicamente sólo después
+de todas las verificaciones; un error preserva la versión anterior. Reiniciar
+se hace al pulsar **Reiniciar APKC** y revalida los hashes; --no-updates
+desactiva consultas y permite arrancar la base anterior conservada. No sube
+APK, estado ni credenciales.
+
+El release se publica **sólo** si las puertas de CI de revisión y la prueba
+Arch Linux container pasan, nunca como latest estable. El test Arch utiliza
+GTK/X11 virtual y la instalación no root; no equivale a una prueba de GNOME
+Wayland en hardware físico del propietario. Sólo se distribuye Linux x86_64.
+
+
+Validación de desarrollo: `go test -C tools/desktop-native .`. El usuario final no compila nada.

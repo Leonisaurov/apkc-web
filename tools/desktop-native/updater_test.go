@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -18,7 +20,6 @@ import (
 
 func TestUpdateHTTPSRef(t *testing.T) {
 	sha := strings.Repeat("a", 40)
-	// TLS real, no lectura de un servidor del usuario ni de datos privados.
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.Header.Get("User-Agent") != "APKC-Emulator-Linux-review" {
 			t.Error("consulta no autorizada")
@@ -54,109 +55,172 @@ func TestUpdateHTTPSRef(t *testing.T) {
 	}
 }
 
-// No usa APK ni código del usuario: tres repositorios Git temporales con
-// gitlinks reales y dos programas Go mínimos. El instalador NO es un mock.
-func TestUpdateBuildPinnedGitAndGo(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
+type binaryFixture struct {
+	channel                        binaryChannel
+	server                         *httptest.Server
+	base, target, studio, emulator string
+	manifest                       releaseManifest
+	archive                        []byte
+	mode                           string
+	archiveRequests                int
+}
+
+func newBinaryFixture(t *testing.T) *binaryFixture {
+	t.Helper()
+	f := &binaryFixture{base: strings.Repeat("a", 40), target: strings.Repeat("b", 40), studio: strings.Repeat("c", 40), emulator: strings.Repeat("d", 40)}
+	// Dos ELF Go de fixture ya compilados (el binario de prueba); no compila
+	// ni ejecuta herramientas el instalador. El gate live usa APKC real.
+	exe, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := exec.LookPath("go"); err != nil {
+	b, err := os.ReadFile(exe)
+	if err != nil {
 		t.Fatal(err)
 	}
-	root := t.TempDir()
-	createDir := func(path string) {
-		t.Helper()
-		if err := os.MkdirAll(path, 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write := func(path, content string) {
-		t.Helper()
-		createDir(filepath.Dir(path))
-		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	git := func(dir string, args ...string) string {
-		t.Helper()
-		c := exec.Command("git", append([]string{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "core.hooksPath=/dev/null"}, args...)...)
-		c.Dir = dir
-		o, err := c.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %s %v", args, o, err)
-		}
-		return strings.TrimSpace(string(o))
-	}
-	initRepo := func(name string) string {
-		dir := filepath.Join(root, name)
-		createDir(dir)
-		git(dir, "init", "--quiet", "--initial-branch=fixture")
-		return dir
-	}
-	commit := func(dir, msg string) string {
-		git(dir, "commit", "--quiet", "-m", msg)
-		return git(dir, "rev-parse", "HEAD")
-	}
-	emu := initRepo("emu")
 	icon, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR0cAAAAASUVORK5CYII=")
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(filepath.Join(emu, "assets", updateFiles[2]), string(icon))
-	git(emu, "add", ".")
-	emuSHA := commit(emu, "fixture emulator")
-	studio := initRepo("studio")
-	git(studio, "update-index", "--add", "--cacheinfo", "160000,"+emuSHA+",apkc-emulador")
-	studioSHA := commit(studio, "pin emulator")
-	repo := initRepo("repo")
-	for _, d := range []string{"apkc", "tools/desktop-native"} {
-		write(filepath.Join(repo, d, "go.mod"), "module fixture/"+filepath.Base(d)+"\n\ngo 1.24\n")
-		write(filepath.Join(repo, d, "main.go"), "package main\nvar releaseCommit string\nfunc main(){println(releaseCommit)}\n")
+	var archive bytes.Buffer
+	z := zip.NewWriter(&archive)
+	fileHashes := map[string]string{}
+	for _, name := range updateFiles {
+		data := b
+		if name == updateFiles[2] {
+			data = icon
+		}
+		h := &zip.FileHeader{Name: name, Method: zip.Deflate}
+		h.SetMode(0600)
+		w, err := z.CreateHeader(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+		fileHashes[name] = digest(data)
 	}
-	write(filepath.Join(repo, "tools/materializar-emulador.sh"), "#!/bin/sh\nset -eu\ntest -f \"$1/studio/apkc-emulador/assets/android-default-app-icon-api34.png\"\n")
-	git(repo, "add", ".")
-	git(repo, "update-index", "--add", "--cacheinfo", "160000,"+studioSHA+",studio")
-	from := commit(repo, "old")
-	write(filepath.Join(repo, "version.txt"), "new")
-	git(repo, "add", "version.txt")
-	target := commit(repo, "new")
-	data := filepath.Join(root, "data")
-	createDir(data)
-	write(filepath.Join(data, "apps.json"), "[]")
-	source := updateSource{repo, studio, emu, "fixture"}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	if err = z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.archive = archive.Bytes()
+	f.manifest = releaseManifest{Schema: 1, Commit: f.target, Studio: f.studio, Emulator: f.emulator, OS: "linux", Arch: "amd64", ArchiveSHA256: digest(f.archive), ArchiveBytes: int64(len(f.archive)), Files: fileHashes}
+	f.server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		tag := binaryTagPrefix + f.target
+		manifest := f.manifest
+		if f.mode == "wrong-pin" {
+			manifest.Studio = strings.Repeat("e", 40)
+		}
+		if f.mode == "wrong-arch" {
+			manifest.Arch = "arm64"
+		}
+		metadata, _ := json.Marshal(manifest)
+		prefix := f.server.URL + "/download/" + tag
+		jsonOut := func(v any) { w.Header().Set("Content-Type", "application/json"); _ = json.NewEncoder(w).Encode(v) }
+		switch path {
+		case "/web/git/ref/heads/" + updateBranch:
+			jsonOut(map[string]any{"ref": "refs/heads/" + updateBranch, "object": map[string]string{"sha": f.target, "type": "commit"}})
+		case "/web/releases/tags/" + tag:
+			if f.mode == "missing" {
+				http.NotFound(w, r)
+				return
+			}
+			d := digest(f.archive)
+			if f.mode == "wrong-digest" {
+				d = strings.Repeat("f", 64)
+			}
+			u := prefix + "/" + binaryArchive
+			if f.mode == "bad-url" {
+				u = "https://untrusted.example.invalid/x.zip"
+			}
+			jsonOut(map[string]any{"tag_name": tag, "draft": false, "prerelease": true, "assets": []releaseAsset{{binaryArchive, u, "sha256:" + d, int64(len(f.archive))}, {binaryManifestName, prefix + "/" + binaryManifestName, "sha256:" + digest(metadata), int64(len(metadata))}}})
+		case "/web/git/ref/tags/" + tag:
+			sha := f.target
+			if f.mode == "wrong-tag" {
+				sha = f.base
+			}
+			jsonOut(map[string]any{"ref": "refs/tags/" + tag, "object": map[string]string{"sha": sha, "type": "commit"}})
+		case "/web/compare/" + f.base + "..." + f.target:
+			status := "ahead"
+			if f.mode == "diverged" {
+				status = "diverged"
+			}
+			jsonOut(map[string]any{"status": status, "merge_base_commit": map[string]string{"sha": f.base}})
+		case "/web/git/commits/" + f.target:
+			jsonOut(map[string]any{"sha": f.target, "tree": map[string]string{"sha": f.target}})
+		case "/web/git/trees/" + f.target:
+			jsonOut(map[string]any{"sha": f.target, "truncated": false, "tree": []map[string]string{{"path": "studio", "mode": "160000", "type": "commit", "sha": f.studio}}})
+		case "/studio/git/commits/" + f.studio:
+			jsonOut(map[string]any{"sha": f.studio, "tree": map[string]string{"sha": f.studio}})
+		case "/studio/git/trees/" + f.studio:
+			jsonOut(map[string]any{"sha": f.studio, "truncated": false, "tree": []map[string]string{{"path": "apkc-emulador", "mode": "160000", "type": "commit", "sha": f.emulator}}})
+		case "/download/" + tag + "/" + binaryManifestName:
+			_, _ = w.Write(metadata)
+		case "/download/" + tag + "/" + binaryArchive:
+			f.archiveRequests++
+			b := f.archive
+			if f.mode == "tamper-download" {
+				b = append([]byte(nil), b...)
+				b[0] ^= 1
+			}
+			_, _ = w.Write(b)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(f.server.Close)
+	c := f.server.Client()
+	f.channel = binaryChannel{f.server.URL + "/web", f.server.URL + "/studio", f.server.URL + "/download", c, c}
+	return f
+}
+func TestBinaryUpdateInstallWithoutGitOrGo(t *testing.T) {
+	f := newBinaryFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	if _, err := prepareUpdateFrom(ctx, data, from, strings.Repeat("f", 40), source); err == nil {
-		t.Fatal("aceptó SHA distinto al HEAD")
+	sha, offer, err := discoverBinaryUpdate(ctx, f.channel, f.base)
+	if err != nil || sha != f.target || offer == nil {
+		t.Fatalf("oferta %q %v", sha, err)
 	}
-	if _, err := os.Stat(filepath.Join(data, "updates", "current")); !os.IsNotExist(err) {
-		t.Fatal("cambió puntero por rechazo", err)
+	if f.archiveRequests != 0 {
+		t.Fatal("descargó ejecutables antes del consentimiento")
 	}
-	dir, err := prepareUpdateFrom(ctx, data, from, target, source)
+	root := t.TempDir()
+	if err = os.WriteFile(filepath.Join(root, "apps.json"), []byte("[]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Join(root, "empty-PATH"))
+	for _, bin := range []string{"git", "go"} {
+		if _, err := exec.LookPath(bin); err == nil {
+			t.Fatalf("PATH no vacío: %s", bin)
+		}
+	}
+	dir, err := installBinaryUpdate(ctx, f.channel, root, f.base, offer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	selected, err := selectInstalledUpdate(data, from)
+	if f.archiveRequests != 1 {
+		t.Fatalf("descargas: %d", f.archiveRequests)
+	}
+	selected, err := selectInstalledUpdate(root, f.base)
 	if err != nil || selected != dir {
-		t.Fatalf("selección de actualización %q %v", selected, err)
+		t.Fatalf("selección %q %v", selected, err)
 	}
-	if selected, err := selectInstalledUpdate(data, target); err != nil || selected != "" {
-		t.Fatalf("bucle de arranque: %q %v", selected, err)
+	if selected, err := selectInstalledUpdate(root, f.target); err != nil || selected != "" {
+		t.Fatalf("bucle %q %v", selected, err)
 	}
-	m, err := readUpdateManifest(data, target)
-	if err != nil || m.Studio != studioSHA || m.Emulator != emuSHA {
-		t.Fatalf("pins no conservados: %+v %v", m, err)
+	m, err := readUpdateManifest(root, f.target)
+	if err != nil || m.Studio != f.studio || m.Emulator != f.emulator {
+		t.Fatalf("pins %+v %v", m, err)
 	}
-	// Ejecutable compilado, no simplemente un fichero prefabricado.
-	out, err := exec.Command(filepath.Join(dir, "apkc-gtk")).CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) != target {
-		t.Fatalf("ELF no ejecutó SHA: %q %v", out, err)
+	if got, err := os.ReadFile(filepath.Join(root, "apps.json")); err != nil || string(got) != "[]" {
+		t.Fatal("registro cambió")
 	}
-	raw, err := os.ReadFile(filepath.Join(data, "apps.json"))
-	if err != nil || string(raw) != "[]" {
-		t.Fatal("el registro cambió", err)
+	staging, _ := filepath.Glob(filepath.Join(root, "updates", ".download-*"))
+	if len(staging) > 0 {
+		t.Fatal("staging huérfano")
 	}
-	// Alteración local del artefacto, no se selecciona ni ejecuta.
 	path := filepath.Join(dir, "apkc-gtk")
 	old, err := os.ReadFile(path)
 	if err != nil {
@@ -165,89 +229,69 @@ func TestUpdateBuildPinnedGitAndGo(t *testing.T) {
 	if err = atomic(path, append(old, []byte("tamper")...)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := selectInstalledUpdate(data, from); err == nil {
-		t.Fatal("seleccionó ELF alterado")
+	if _, err := selectInstalledUpdate(root, f.base); err == nil {
+		t.Fatal("activó ELF alterado")
 	}
 }
-
-func TestUpdateRejectsUnrelatedVersion(t *testing.T) {
-	root := t.TempDir()
-	sha, from, unrelated := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
-	dir := updateDir(root, sha)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	m := updateManifest{Commit: sha, From: from, Studio: from, Emulator: from, Files: map[string]string{"apkc": "a", "apkc-gtk": "b", updateFiles[2]: "c"}}
-	b, _ := json.Marshal(m)
-	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), b, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "updates", "current"), []byte(sha), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := selectInstalledUpdate(root, unrelated); err == nil || got != "" {
-		t.Fatalf("seleccionó rama ajena: %q %v", got, err)
-	}
-}
-
-// Gate opt-in del canal autorizado. Descarga y compila el SHA real de GitHub
-// y comprueba el pin/ELF/selección. No usa el registro real ni instala APK.
-func TestUpdateProductionOptIn(t *testing.T) {
-	from := os.Getenv("APKC_UPDATE_LIVE_BASE")
-	if from == "" {
-		t.Skip("APKC_UPDATE_LIVE_BASE no indicado: sin consulta externa")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
+func TestBinaryUpdateRejectsWrongRelease(t *testing.T) {
+	f := newBinaryFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	target, err := checkUpdate(ctx, updateClient(), updateEndpoint, updateBranch)
-	if err != nil {
-		t.Fatal(err)
+	for _, mode := range []string{"wrong-tag", "diverged", "bad-url", "wrong-pin", "wrong-digest", "wrong-arch"} {
+		f.mode = mode
+		if _, o, e := discoverBinaryUpdate(ctx, f.channel, f.base); e == nil || o != nil {
+			t.Errorf("aceptó %s", mode)
+		}
 	}
-	if expected := os.Getenv("APKC_UPDATE_LIVE_TARGET"); expected != "" && expected != target {
-		t.Fatalf("HEAD cambió: %s != %s", target, expected)
+	f.mode = "missing"
+	if sha, o, e := discoverBinaryUpdate(ctx, f.channel, f.base); e != nil || o != nil || sha != f.target {
+		t.Fatalf("release pendiente %s %v %v", sha, o, e)
+	}
+	f.mode = ""
+	_, o, e := discoverBinaryUpdate(ctx, f.channel, f.base)
+	if e != nil {
+		t.Fatal(e)
 	}
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "apps.json"), []byte("[]"), 0600); err != nil {
-		t.Fatal(err)
+	f.mode = "tamper-download"
+	if _, e = installBinaryUpdate(ctx, f.channel, root, f.base, o); e == nil {
+		t.Fatal("aceptó descarga alterada")
 	}
-	t.Logf("GitHub HTTPS: canal %s HEAD=%s; base=%s", updateBranch, target, from)
-	dir, err := prepareUpdate(ctx, root, from, target)
-	if err != nil {
-		t.Fatal(err)
+	if _, e = os.Stat(filepath.Join(root, "updates", "current")); !os.IsNotExist(e) {
+		t.Fatal("activó fallida")
 	}
-	selected, err := selectInstalledUpdate(root, from)
-	if err != nil || selected != dir {
-		t.Fatalf("selección %q: %v", selected, err)
-	}
-	manifest, err := readUpdateManifest(root, target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("pins studio=%s emulator=%s", manifest.Studio, manifest.Emulator)
-	for _, name := range updateFiles {
-		t.Logf("SHA256 %s %s", name, manifest.Files[name])
-	}
-	exe := filepath.Join(dir, "apkc-gtk")
-	out, err := exec.Command(exe, "--version").CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) != "APKC Emulator Linux "+target {
-		t.Fatalf("ELF --version: %s %v; esperado %s", out, err, target)
-	}
-	t.Logf("ELF ejecutado: %s", strings.TrimSpace(string(out)))
-	if got, err := os.ReadFile(filepath.Join(root, "apps.json")); err != nil || string(got) != "[]" {
-		t.Fatal("registro alterado")
-	}
-	stale, err := filepath.Glob(filepath.Join(root, "updates", ".build-*"))
-	if err != nil || len(stale) != 0 {
-		t.Fatalf("staging no eliminado: %v %v", stale, err)
-	}
-	t.Log("PASS: actualización real descargada, compilada y seleccionada; registro intacto")
 }
-
+func TestBinaryUpdateRejectZipTraversal(t *testing.T) {
+	root := t.TempDir()
+	archive := filepath.Join(root, "bad.zip")
+	file, err := os.Create(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := zip.NewWriter(file)
+	for _, name := range []string{"../../outside", "apkc", "apkc-gtk"} {
+		p, err := w.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = p.Write([]byte("x"))
+	}
+	_ = w.Close()
+	_ = file.Close()
+	out := filepath.Join(root, "out")
+	if err = os.Mkdir(out, 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := releaseManifest{Files: map[string]string{"../../outside": digest([]byte("x")), "apkc": digest([]byte("x")), "apkc-gtk": digest([]byte("x"))}}
+	if err = extractBinaryArchive(archive, out, m); err == nil {
+		t.Fatal("aceptó traversal")
+	}
+}
 func TestUpdateProxyWithoutCredentials(t *testing.T) {
 	for _, raw := range []string{"http://proxy.example.invalid:3128", "https://proxy.example.invalid"} {
 		u, err := url.Parse(raw)
 		if err != nil || !validUpdateProxy(u) {
-			t.Fatal("rechazó proxy HTTPS/HTTP no autenticado")
+			t.Fatal("rechazó proxy válido")
 		}
 	}
 	for _, raw := range []string{"https://user:secret@example.invalid", "https://example.invalid?secret=token", "https://example.invalid/secret", "socks5://example.invalid", "file:///tmp/socket"} {
@@ -257,35 +301,41 @@ func TestUpdateProxyWithoutCredentials(t *testing.T) {
 		}
 	}
 }
-func TestUpdateProductionCheckOptIn(t *testing.T) {
-	if os.Getenv("APKC_UPDATE_LIVE_CHECK") != "1" {
+
+// Gate live opt-in: consume el prerelease real publicado, sin Git ni Go en PATH.
+func TestBinaryUpdateProductionOptIn(t *testing.T) {
+	from := os.Getenv("APKC_UPDATE_LIVE_BASE")
+	if from == "" {
 		t.Skip("sin consulta externa")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	target, err := checkUpdate(ctx, updateClient(), updateEndpoint, updateBranch)
+	target, offer, err := discoverBinaryUpdate(ctx, productionBinaryChannel(), from)
+	if err != nil || offer == nil {
+		t.Fatalf("oferta %s %v", target, err)
+	}
+	if expect := os.Getenv("APKC_UPDATE_LIVE_TARGET"); expect != "" && expect != target {
+		t.Fatalf("HEAD cambió %s", target)
+	}
+	root := t.TempDir()
+	if err = os.WriteFile(filepath.Join(root, "apps.json"), []byte("[]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Join(root, "empty-PATH"))
+	dir, err := installBinaryUpdate(ctx, productionBinaryChannel(), root, from, offer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("PASS consulta HTTPS real del canal autorizado: %s", target)
-}
-
-func TestUpdateRemovesReadOnlyModuleCache(t *testing.T) {
-	stage := filepath.Join(t.TempDir(), ".build-fixture")
-	dir := filepath.Join(stage, "home", "go", "pkg", "mod", "fixture")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
+	selected, err := selectInstalledUpdate(root, from)
+	if err != nil || selected != dir {
+		t.Fatalf("selección %q %v", selected, err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "readonly.go"), []byte("fixture"), 0400); err != nil {
-		t.Fatal(err)
+	out, err := exec.Command(filepath.Join(dir, "apkc-gtk"), "--version").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "APKC Emulator Linux "+target {
+		t.Fatalf("ELF --version: %s %v", out, err)
 	}
-	if err := os.Chmod(dir, 0500); err != nil {
-		t.Fatal(err)
+	if got, err := os.ReadFile(filepath.Join(root, "apps.json")); err != nil || string(got) != "[]" {
+		t.Fatal("registro alterado")
 	}
-	if err := cleanupUpdateStage(stage); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(stage); !os.IsNotExist(err) {
-		t.Fatalf("staging no retirado: %v", err)
-	}
+	t.Logf("PASS descarga release x86_64 y ELF --version %s, sin Git/Go en PATH", target)
 }

@@ -34,6 +34,10 @@ type icon struct {
 }
 type rect struct{ X, Y, Ancho, Alto int }
 type node struct {
+	InheritedDark                                                                                                               bool `json:"-"`
+	Ancho, Alto, Estilo                                                                                                         string
+	TextCenter                                                                                                                  bool    `json:"-"`
+	ScaleX, ScaleY                                                                                                              float64 `json:"-"`
 	Tipo, ID, IDRef, Texto, Pista, Fondo, Color, ColorTexto, TamTexto, Gravity, EstiloTexto, Visibilidad, Recurso, ImagenAjuste string
 	TextoDinamico                                                                                                               *string
 	Padding                                                                                                                     struct{ Izq, Arr, Der, Aba int }
@@ -68,15 +72,21 @@ type consoleLine struct {
 	Secuencia     int
 }
 type execution struct {
-	Error             string
-	RelojPendiente    bool
-	ArchivoCompartido *offer
-	Capturas          []textCapture
-	Dialogos          []guestDialog
-	Dialogo           *guestDialog
-	Menu              *guestMenu
-	Toast             string
-	Consola           []consoleLine
+	SolicitudesPermisos                                             []permissionRequest
+	Error                                                           string
+	RelojPendiente                                                  bool
+	ArchivoCompartido                                               *offer
+	Capturas                                                        []textCapture
+	Dialogos                                                        []guestDialog
+	Dialogo                                                         *guestDialog
+	Menu                                                            *guestMenu
+	Toast                                                           string
+	Consola                                                         []consoleLine
+	Actividad, Metodo                                               string
+	Pasos, Reloj                                                    int64
+	Avisos                                                          []string
+	Pulsaciones                                                     []string
+	Diagnosticos, Cortes, Intercambios, IntentosNativos, Terminales []json.RawMessage
 }
 type offer struct {
 	ID, Nombre, Tipo, SHA256 string
@@ -95,12 +105,15 @@ type guestDialog struct {
 type model struct {
 	Paquete, Nombre, Actividad, Version string
 	VersionCode                         int
+	PermisosDeclarados                  []string
 	Pantalla                            rect
 	Icono                               *icon
 	Raiz                                *node
 	Dialogo                             *guestDialog
 	Ejecucion                           *execution
 	Error                               string
+	DexCargados                         []string
+	Nativos                             []json.RawMessage
 }
 type appRecord struct {
 	Paquete     string `json:"paquete"`
@@ -267,6 +280,15 @@ func (r *registry) install(source string) (appRecord, error) {
 	defer cancel()
 	output, e := exec.CommandContext(ctx, r.bin, "preview", "--sin-ejecutar", tmp).Output()
 	if e != nil {
+		var exit *exec.ExitError
+		if errors.As(e, &exit) && len(exit.Stderr) > 0 {
+			detail := strings.TrimSpace(string(exit.Stderr))
+			detail = strings.ReplaceAll(detail, tmp, "APK")
+			if len(detail) > 600 {
+				detail = detail[:600]
+			}
+			return a, fmt.Errorf("metadata APK no válida: %s", detail)
+		}
 		return a, fmt.Errorf("metadata APK no válida: %w", e)
 	}
 	var m model
@@ -319,14 +341,18 @@ func (r *registry) install(source string) (appRecord, error) {
 }
 
 type session struct {
-	cmd    *exec.Cmd
-	in     io.WriteCloser
-	out    *bufio.Reader
-	serial uint64
-	cancel context.CancelFunc
+	cmd      *exec.Cmd
+	in       io.WriteCloser
+	out      *bufio.Reader
+	serial   uint64
+	cancel   context.CancelFunc
+	swapRoot string
 }
 
 func (r *registry) open(packageName string) (*session, *model, error) {
+	return r.openWithPermissions(packageName, nil, false)
+}
+func (r *registry) openWithPermissions(packageName string, proposed []string, explicit bool) (*session, *model, error) {
 	rows, e := r.list()
 	if e != nil {
 		return nil, nil, e
@@ -351,10 +377,65 @@ func (r *registry) open(packageName string) (*session, *model, error) {
 		return nil, nil, e
 	}
 	id := nonce()
+	swaps, e := os.MkdirTemp(r.root, "swap-")
+	if e != nil {
+		return nil, nil, e
+	}
+	opened := false
+	defer func() {
+		if !opened {
+			os.RemoveAll(swaps)
+		}
+	}()
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, r.bin, "preview", "--sesion", id, "--rom", romFile, r.apk(*selected))
+	grants := proposed
+	if !explicit {
+		grants, e = r.permissionDecision(*selected)
+		if e != nil {
+			cancel()
+			return nil, nil, e
+		}
+	}
+	if len(grants) > 0 {
+		declared, err := r.declaredPermissions(*selected)
+		if err != nil {
+			cancel()
+			return nil, nil, err
+		}
+		if !validGranted(grants, declared) {
+			cancel()
+			return nil, nil, errors.New("decisión de permisos no coincide con el manifiesto")
+		}
+	}
+	argv := []string{"preview", "--sesion", id, "--rom", romFile}
+	config, err := r.deviceSettings()
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	if config.Locale != "" {
+		argv = append(argv, "--locale", config.Locale)
+	}
+	for _, feature := range config.Features {
+		argv = append(argv, "--caracteristica", feature)
+	}
+	if info, err := os.Lstat(r.profilePath()); err == nil {
+		if !info.Mode().IsRegular() || info.Size() > maxSystemProfile {
+			cancel()
+			return nil, nil, errors.New("perfil de sistema no válido")
+		}
+		argv = append(argv, "--perfil-sistema", r.profilePath())
+	} else if !os.IsNotExist(err) {
+		cancel()
+		return nil, nil, err
+	}
+	for _, permission := range grants {
+		argv = append(argv, "--permiso", permission)
+	}
+	argv = append(argv, r.apk(*selected))
+	cmd := exec.CommandContext(ctx, r.bin, argv...)
 	// El invitado no hereda credenciales, proxies, HOME ni variables del host.
-	cmd.Env = []string{"APKC_SESION_ID=" + id, "APKC_INSTALADAS_ROOT=" + r.installed(), "LANG=C.UTF-8", "TZ=UTC"}
+	cmd.Env = []string{"APKC_SESION_ID=" + id, "APKC_INSTALADAS_ROOT=" + r.installed(), "APKC_INTERCAMBIOS_ROOT=" + swaps, "LANG=C.UTF-8", "TZ=UTC"}
 	cmd.Dir = r.root
 	// Además del EOF y Wait del cierre normal, el núcleo se termina si cae
 	// el proceso/hilo anfitrión que creó sus tuberías.
@@ -374,7 +455,7 @@ func (r *registry) open(packageName string) (*session, *model, error) {
 		cancel()
 		return nil, nil, e
 	}
-	s := &session{cmd: cmd, in: in, out: bufio.NewReaderSize(out, 64<<10), cancel: cancel}
+	s := &session{cmd: cmd, in: in, out: bufio.NewReaderSize(out, 64<<10), cancel: cancel, swapRoot: swaps}
 	m, e := s.event(nil)
 	if e != nil || m.Ejecucion == nil {
 		s.close()
@@ -383,6 +464,7 @@ func (r *registry) open(packageName string) (*session, *model, error) {
 		}
 		return nil, nil, e
 	}
+	opened = true
 	return s, m, nil
 }
 func (s *session) close() {
@@ -392,6 +474,9 @@ func (s *session) close() {
 	s.in.Close()
 	s.cancel()
 	_ = s.cmd.Wait()
+	if s.swapRoot != "" {
+		_ = os.RemoveAll(s.swapRoot)
+	}
 }
 
 type sessionResponse struct {

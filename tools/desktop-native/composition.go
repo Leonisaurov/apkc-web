@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -17,6 +16,9 @@ func nodeStyle(w widget, n *node) {
 	txt := n.ColorTexto
 	if txt == "" {
 		txt = n.Color
+	}
+	if txt == "" && n.InheritedDark && !strings.Contains(simpleType(n.Tipo), "Button") && !strings.Contains(simpleType(n.Tipo), "EditText") {
+		txt = "#eeeeee"
 	}
 	if r, g, b, _, ok := guestRGBA(txt, false); ok {
 		declarations += fmt.Sprintf("color:rgb(%d,%d,%d);", int(r*255+.5), int(g*255+.5), int(b*255+.5))
@@ -30,10 +32,12 @@ func nodeStyle(w widget, n *node) {
 	if r, g, b, _, ok := guestRGBA(n.Fondo, false); ok {
 		declarations += fmt.Sprintf("background-image:none;background-color:rgb(%d,%d,%d);", int(r*255+.5), int(g*255+.5), int(b*255+.5))
 	}
-	if strings.HasSuffix(n.TamTexto, "sp") || strings.HasSuffix(n.TamTexto, "dp") {
-		if size, e := strconv.ParseFloat(n.TamTexto[:len(n.TamTexto)-2], 64); e == nil && size >= 1 && size <= 96 {
-			declarations += fmt.Sprintf("font-size:%.2fpx;", size)
+	if n.text() != "" || n.Pista != "" {
+		size := textDP(n)
+		if n.ScaleX > 0 {
+			size *= n.ScaleX
 		}
+		declarations += fmt.Sprintf("font-size:%.2fpx;", size)
 	}
 	if declarations == "" {
 		return
@@ -145,7 +149,11 @@ func (a *frontend) traceAllocation() {
 		if v.Ancho < 2 || v.Alto < 2 || a.modal != 0 && (d.Ancho < 2 || d.Alto < 2 || b.Ancho < 2 || b.Alto < 2) {
 			return
 		}
-		trace(map[string]any{"gtkAsignacion": map[string]any{"viewport": v, "dialogo": d, "dimming": b}})
+		host := map[string]rect{}
+		for name, w := range a.hostControls {
+			host[name] = a.geometry(w)
+		}
+		trace(map[string]any{"gtkAsignacion": map[string]any{"viewport": v, "dialogo": d, "dimming": b, "host": host}})
 	})
 }
 func (a *frontend) composeDialog(w, h int) {

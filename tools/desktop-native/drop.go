@@ -33,8 +33,8 @@ func droppedAPK(raw string) (path string, ignored int, err error) {
 		return "", 0, errors.New("no se soltó ningún APK")
 	}
 	u, e := url.Parse(uris[0])
-	if e != nil || u.Scheme != "file" || u.Opaque != "" || u.User != nil || (u.Host != "" && !strings.EqualFold(u.Host, "localhost")) || u.RawQuery != "" || u.Fragment != "" || !filepath.IsAbs(u.Path) || strings.ContainsRune(u.Path, 0) || !strings.EqualFold(filepath.Ext(u.Path), ".apk") {
-		return "", len(uris) - 1, errors.New("suelta un archivo APK local")
+	if e != nil || u.Scheme != "file" || u.Opaque != "" || u.User != nil || (u.Host != "" && !strings.EqualFold(u.Host, "localhost")) || u.RawQuery != "" || u.Fragment != "" || !filepath.IsAbs(u.Path) || strings.ContainsRune(u.Path, 0) || !(strings.EqualFold(filepath.Ext(u.Path), ".apk") || strings.EqualFold(filepath.Ext(u.Path), ".aab") || strings.EqualFold(filepath.Ext(u.Path), ".dex")) {
+		return "", len(uris) - 1, errors.New("suelta un archivo APK, AAB o DEX local")
 	}
 	return u.Path, len(uris) - 1, nil
 }
@@ -51,6 +51,12 @@ func (a *frontend) openDropped(raw string) bool {
 	}
 	// El APK inválido no debe destruir una sesión que ya estaba abierta.
 	// La instalación atómica valida bytes e identidad antes de abrir la nueva.
+	if strings.EqualFold(filepath.Ext(path), ".aab") {
+		return a.convertAAB(path, true)
+	}
+	if strings.EqualFold(filepath.Ext(path), ".dex") {
+		return a.openDexSwap(path)
+	}
 	rec, e := a.reg.install(path)
 	if e != nil {
 		a.err(e)
@@ -80,7 +86,16 @@ func (a *frontend) enableAPKDrop(w widget) {
 			raw := string(unsafe.Slice(ptr, int(n)))
 			// GtkSelectionData puede incluir terminador C. Sólo se retira
 			// uno final, los NUL internos son rechazados por droppedAPK.
-			ok = a.openDropped(strings.TrimSuffix(raw, "\x00"))
+			raw = strings.TrimSuffix(raw, "\x00")
+			path, _, err := droppedAPK(raw)
+			if err == nil && (strings.EqualFold(filepath.Ext(path), ".aab") || strings.EqualFold(filepath.Ext(path), ".dex")) {
+				// La transferencia XDND se acepta antes de abrir el selector
+				// modal del perfil; la instalación sólo se confirma después.
+				dragFinish(ctx, 1, 0, time)
+				later(func() { a.openDropped(raw) })
+				return
+			}
+			ok = a.openDropped(raw)
 		} else {
 			a.say("Arrastre vacío o demasiado grande")
 		}

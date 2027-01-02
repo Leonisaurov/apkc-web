@@ -280,3 +280,22 @@ func TestD4ArrayPosicionalSinNombre(t *testing.T) {
 		t.Fatal("Res_value truncado aceptado")
 	}
 }
+
+// A resource-free APK may contain an empty but structurally valid table.
+func TestLeeTablaSinPaquetesValidada(t *testing.T) {
+	b := []byte{0x02, 0, 0x0c, 0, 0x28, 0, 0, 0, 0, 0, 0, 0, 0x01, 0, 0x1c, 0, 0x1c, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0x1c, 0, 0, 0, 0, 0, 0, 0}
+	tr, e := leeTabla(b)
+	if e != nil || tr == nil || len(tr.paquetes) != 0 || len(tr.bloques) != 0 {
+		t.Fatal(tr, e)
+	}
+	corrupt := append([]byte(nil), b...)
+	corrupt[8] = 1
+	if _, e := leeTabla(corrupt); e == nil {
+		t.Fatal("declared but absent package accepted")
+	}
+	corrupt = append([]byte(nil), b...)
+	corrupt[16] = 0xff
+	if _, e := leeTabla(corrupt); e == nil {
+		t.Fatal("invalid global pool accepted")
+	}
+}

@@ -1,0 +1,4 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="12dp">
+ <TextView android:id="@+id/result" android:layout_width="match_parent" android:layout_height="48dp" android:text="Ready"/>
+ <View android:id="@+id/touch" android:layout_width="match_parent" android:layout_height="180dp" android:background="#64B5F6"/>
+</LinearLayout>

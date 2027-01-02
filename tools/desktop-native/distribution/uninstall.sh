@@ -1,0 +1,43 @@
+#!/bin/sh
+set -eu
+[ "$(id -u)" -ne 0 ] || { echo 'Ejecuta uninstall-apkc sin sudo.' >&2; exit 1; }
+[ -n "${HOME:-}" ] || exit 1
+XDG=${XDG_DATA_HOME:-"$HOME/.local/share"}
+case "$HOME:$XDG" in /*:/*) ;; *) echo 'Ruta XDG no válida.' >&2; exit 1;; esac
+ROOT=$XDG/apkc-emulator
+MARKER=$ROOT/install-managed-v1
+[ -f "$MARKER" ] && [ ! -L "$MARKER" ] && grep -Fxq 'APKC Linux native review install v1' "$MARKER" || { echo 'Instalación gestionada no encontrada.' >&2; exit 1; }
+# Rechaza retirar ejecutables mientras el propio registro está en uso.
+if [ -e "$ROOT/.lock" ] || [ -L "$ROOT/.lock" ]; then
+  [ -f "$ROOT/.lock" ] && [ ! -L "$ROOT/.lock" ] || { echo 'Bloqueo de registro no válido.' >&2; exit 1; }
+  if command -v flock >/dev/null 2>&1; then
+    exec 9< "$ROOT/.lock"
+    flock -n 9 || { echo 'Cierra APKC Emulator antes de desinstalar.' >&2; exit 1; }
+  fi
+fi
+case "${1:-}" in --yes) ANSWER=s;; '') printf '¿Desinstalar APKC Emulator de tu usuario? Se conservan APK y registro. [s/N] '; IFS= read -r ANSWER || ANSWER=n;; *) echo 'Uso: uninstall-apkc [--yes]' >&2; exit 2;; esac
+case "$ANSWER" in s|S|si|SI|sí|Sí) ;; *) echo 'Cancelado.'; exit 0;; esac
+LAUNCHER=$HOME/.local/bin/apkc-emulator
+DESKTOP=$XDG/applications/apkc-emulator.desktop
+if [ -f "$LAUNCHER" ] && [ ! -L "$LAUNCHER" ] && grep -Fxq '# APKC-LINUX-REVIEW-MANAGED-LAUNCHER-v1' "$LAUNCHER"; then rm -f -- "$LAUNCHER"; fi
+if [ -f "$DESKTOP" ] && [ ! -L "$DESKTOP" ] && grep -Fxq 'X-APKC-Managed=true' "$DESKTOP"; then
+  rm -f -- "$DESKTOP"
+  rm -f -- "$XDG/icons/hicolor/512x512/apps/apkc-emulator.png"
+fi
+# Sólo almacenamiento de programa; installed/ y apps.json no se tocan.
+rm -rf -- "$ROOT/bootstrap" "$ROOT/updates"
+rm -f -- "$ROOT/bootstrap-current" "$MARKER" "$ROOT/uninstall-apkc"
+if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$XDG/applications" || true; fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -f -t "$XDG/icons/hicolor" || true; fi
+printf 'Desinstalado. Las APK/registro se conservan en %s\n' "$ROOT"
+ANSWER=n
+if [ -t 0 ] && [ -f /usr/local/bin/apkc-emulator ]; then
+  printf '¿Retirar también el wrapper global (afecta a otros usuarios)? [s/N] '
+  IFS= read -r ANSWER || ANSWER=n
+fi
+case "$ANSWER" in s|S|si|SI|sí|Sí)
+  sudo sh -c '
+    dst=/usr/local/bin/apkc-emulator
+    if [ -f "$dst" ] && [ ! -L "$dst" ] && grep -Fxq "# APKC-LINUX-REVIEW-MANAGED-GLOBAL-v1" "$dst"; then rm -f -- "$dst"; else echo "Wrapper global ajeno; se conserva." >&2; fi'
+  ;;
+esac

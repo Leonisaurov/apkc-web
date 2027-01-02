@@ -15,6 +15,14 @@ var scrollVAdjustment func(widget) uintptr
 var adjustmentGet func(uintptr) float64
 var adjustmentSet func(uintptr, float64)
 var boxPackEnd func(widget, widget, int32, int32, uint32)
+var textViewNew func() widget
+var textViewBuffer func(widget) widget
+var textBufferSet func(widget, string, int32)
+var textViewEditable func(widget, int32)
+var textViewMonospace func(widget, int32)
+var textViewWrap func(widget, int32)
+var windowPresent func(widget)
+var windowFullscreen, windowUnfullscreen func(widget)
 var radioNew func(uintptr, string) widget
 var radioGroup func(widget) uintptr
 var refSink func(widget) widget
@@ -31,6 +39,9 @@ var overlayNew func() widget
 var overlayAdd func(widget, widget)
 var overlayPass func(widget, widget, int32)
 var eventBoxAbove func(widget, int32)
+var gestureDragNew func(widget) uintptr
+var gestureSetButton func(uintptr, uint32)
+var controllerPhase func(uintptr, int32)
 var widgetEvents func(widget, int32)
 var widgetCanFocus func(widget, int32)
 var eventKeyval func(uintptr, *uint32) int32
@@ -123,7 +134,7 @@ func setupGTK() error {
 		return fmt.Errorf("GTK 3 no disponible: %w", e)
 	}
 	bindings := map[string]any{
-		"gtk_event_box_new": &eventBoxNew, "gtk_scrolled_window_get_vadjustment": &scrollVAdjustment, "gtk_adjustment_get_value": &adjustmentGet, "gtk_adjustment_set_value": &adjustmentSet, "gtk_box_pack_end": &boxPackEnd, "gtk_radio_button_new_with_label": &radioNew, "gtk_radio_button_get_group": &radioGroup, "g_object_ref_sink": &refSink, "gtk_toggle_button_new_with_label": &toggleNew, "gtk_switch_new": &switchNew, "gtk_switch_set_active": &switchSet, "gtk_switch_get_active": &switchGet, "gtk_drag_dest_set": &dragDestSet, "gtk_drag_dest_add_uri_targets": &dragDestURIs, "gtk_selection_data_get_data_with_length": &selectionData, "gtk_drag_finish": &dragFinish, "gtk_event_box_set_above_child": &eventBoxAbove, "gtk_overlay_new": &overlayNew, "gtk_overlay_add_overlay": &overlayAdd, "gtk_overlay_set_overlay_pass_through": &overlayPass, "gtk_widget_add_events": &widgetEvents, "gtk_widget_set_can_focus": &widgetCanFocus, "gdk_event_get_keyval": &eventKeyval, "gdk_event_get_state": &eventState, "gtk_widget_get_allocation": &widgetGetAllocation, "gtk_widget_translate_coordinates": &widgetTranslate, "gtk_style_context_add_provider": &styleProvider, "gtk_label_set_yalign": &labelYAlign, "gtk_label_set_line_wrap_mode": &labelLineWrapMode, "gtk_fixed_move": &fixedMove, "gtk_init_check": &initCheck, "gtk_main": &mainLoop, "gtk_main_quit": &mainQuit,
+		"gtk_event_box_new": &eventBoxNew, "gtk_scrolled_window_get_vadjustment": &scrollVAdjustment, "gtk_adjustment_get_value": &adjustmentGet, "gtk_adjustment_set_value": &adjustmentSet, "gtk_box_pack_end": &boxPackEnd, "gtk_text_view_new": &textViewNew, "gtk_text_view_get_buffer": &textViewBuffer, "gtk_text_buffer_set_text": &textBufferSet, "gtk_text_view_set_editable": &textViewEditable, "gtk_text_view_set_monospace": &textViewMonospace, "gtk_text_view_set_wrap_mode": &textViewWrap, "gtk_window_present": &windowPresent, "gtk_window_fullscreen": &windowFullscreen, "gtk_window_unfullscreen": &windowUnfullscreen, "gtk_radio_button_new_with_label": &radioNew, "gtk_radio_button_get_group": &radioGroup, "g_object_ref_sink": &refSink, "gtk_toggle_button_new_with_label": &toggleNew, "gtk_switch_new": &switchNew, "gtk_switch_set_active": &switchSet, "gtk_switch_get_active": &switchGet, "gtk_drag_dest_set": &dragDestSet, "gtk_drag_dest_add_uri_targets": &dragDestURIs, "gtk_selection_data_get_data_with_length": &selectionData, "gtk_drag_finish": &dragFinish, "gtk_event_box_set_above_child": &eventBoxAbove, "gtk_gesture_drag_new": &gestureDragNew, "gtk_gesture_single_set_button": &gestureSetButton, "gtk_event_controller_set_propagation_phase": &controllerPhase, "gtk_overlay_new": &overlayNew, "gtk_overlay_add_overlay": &overlayAdd, "gtk_overlay_set_overlay_pass_through": &overlayPass, "gtk_widget_add_events": &widgetEvents, "gtk_widget_set_can_focus": &widgetCanFocus, "gdk_event_get_keyval": &eventKeyval, "gdk_event_get_state": &eventState, "gtk_widget_get_allocation": &widgetGetAllocation, "gtk_widget_translate_coordinates": &widgetTranslate, "gtk_style_context_add_provider": &styleProvider, "gtk_label_set_yalign": &labelYAlign, "gtk_label_set_line_wrap_mode": &labelLineWrapMode, "gtk_fixed_move": &fixedMove, "gtk_init_check": &initCheck, "gtk_main": &mainLoop, "gtk_main_quit": &mainQuit,
 		"gtk_window_new": &windowNew, "gtk_window_set_title": &windowTitle, "gtk_window_set_default_size": &windowSize, "gtk_window_set_modal": &windowModal, "gtk_window_set_transient_for": &windowTransient, "gtk_window_set_position": &windowPosition, "gtk_window_set_focus": &windowFocus,
 		"gtk_box_new": &boxNew, "gtk_box_pack_start": &boxPack, "gtk_fixed_new": &fixedNew, "gtk_fixed_put": &fixedPut, "gtk_container_add": &containerAdd, "gtk_container_set_border_width": &borderWidth,
 		"gtk_label_new": &labelNew, "gtk_label_set_text": &labelText, "gtk_label_set_xalign": &labelXAlign, "gtk_label_set_line_wrap": &labelWrap, "gtk_label_set_ellipsize": &labelEllipsize,
@@ -162,7 +173,7 @@ func cString(p *byte) string {
 }
 func pick(parent widget, save bool, name string) string {
 	action := int32(0)
-	title := "Importar APK"
+	title := "Importar APK o AAB"
 	accept := "Instalar"
 	if save {
 		action = 1
@@ -176,8 +187,9 @@ func pick(parent widget, save bool, name string) string {
 		chooserOverwrite(d, 1)
 	} else {
 		filter := chooserFilterNew()
-		chooserFilterName(filter, "Paquetes APK")
+		chooserFilterName(filter, "Paquetes APK/AAB")
 		chooserFilterPattern(filter, "*.apk")
+		chooserFilterPattern(filter, "*.aab")
 		chooserAddFilter(d, filter)
 	}
 	if nativeRun(d) != -3 {
@@ -223,6 +235,7 @@ func initSignals() {
 		}
 		delete(destroyIDs, w)
 		delete(drawFns, w)
+		cleanupGesture(w)
 		if hidden := radioSentinel[w]; hidden != 0 {
 			delete(radioSentinel, w)
 			widgetDestroy(hidden)
@@ -239,6 +252,7 @@ func initSignals() {
 		return 0
 	})
 	initDrawingSignals()
+	initGestureSignals()
 	timerCallback = purego.NewCallback(func(_ uintptr) int32 {
 		if timerFunc != nil {
 			timerFunc()
@@ -254,11 +268,17 @@ func connectWith(w widget, signal string, f func(widget), trampoline uintptr) {
 	nextID++
 	id := nextID
 	callbacks[id] = f
+	if signal == "destroy" {
+		// Destroy handlers must execute before cleanup erases their callback.
+		signalConnect(w, signal, trampoline, id, 0, 0)
+	}
 	if _, ok := destroyIDs[w]; !ok {
 		signalConnect(w, "destroy", cleanupCallback, 0, 0, 0)
 	}
 	destroyIDs[w] = append(destroyIDs[w], id)
-	signalConnect(w, signal, trampoline, id, 0, 0)
+	if signal != "destroy" {
+		signalConnect(w, signal, trampoline, id, 0, 0)
+	}
 }
 func later(f func()) {
 	tasks = append(tasks, f)

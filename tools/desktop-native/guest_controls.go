@@ -10,15 +10,53 @@ var menuToken = regexp.MustCompile(`^menu/[0-9]+$`)
 
 // Controles host como el panel de Studio. Los datos y acciones del menú son
 // exclusivamente los publicados después de ejecutar onCreateOptionsMenu.
+func (a *frontend) hostControl(row widget, id, title string, fn func()) {
+	if a.hostControls == nil {
+		a.hostControls = map[string]widget{}
+	}
+	b := button(title, fn)
+	a.hostControls[id] = b
+	pack(row, b, true)
+}
 func (a *frontend) addGuestControls() {
 	row := box(false, 4)
-	pack(row, button("Menú (F10)", a.toggleMenu), true)
-	pack(row, button("Recrear", func() {
+	a.hostControl(row, "menu", "Menú (F10)", a.toggleMenu)
+	a.hostControl(row, "recreate", "Recrear", func() {
 		if a.session != nil {
 			a.event([]string{"--recrear"}, "", -1)
 		}
-	}), true)
+	})
 	boxPackEnd(a.sidebar, row, 0, 0, 0)
+	row2 := box(false, 4)
+	a.hostControl(row2, "permissions", "Permisos", a.openPermissions)
+	a.hostControl(row2, "console", "Consola", a.openConsole)
+	boxPackEnd(a.sidebar, row2, 0, 0, 0)
+	row3 := box(false, 4)
+	a.hostControl(row3, "dex", "DEX swap", func() {
+		if f := pickKind(a.window, "DEX para intercambio", "*.dex"); f != "" {
+			a.openDexSwap(f)
+		}
+	})
+	a.hostControl(row3, "resources", "Recursos", a.swapResources)
+	boxPackEnd(a.sidebar, row3, 0, 0, 0)
+	row4 := box(false, 4)
+	a.hostControl(row4, "last", "Última APK", a.openLast)
+	a.hostControl(row4, "restart", "Reiniciar", func() {
+		if a.session != nil {
+			a.open(a.running)
+		}
+	})
+	a.hostControl(row4, "export", "Exportar", a.exportInstalled)
+	boxPackEnd(a.sidebar, row4, 0, 0, 0)
+	row5 := box(false, 4)
+	a.hostControl(row5, "terminal", "Terminal", a.openTerminal)
+	a.hostControl(row5, "profile", "Perfil sistema", a.openSystemProfile)
+	boxPackEnd(a.sidebar, row5, 0, 0, 0)
+	row6 := box(false, 4)
+	a.hostControl(row6, "device", "Dispositivo", a.openDeviceSettings)
+	a.hostControl(row6, "pause", "Reloj", a.togglePause)
+	a.hostControl(row6, "screen", "Pantalla", a.openScreen)
+	boxPackEnd(a.sidebar, row6, 0, 0, 0)
 }
 func (a *frontend) toggleMenu() {
 	if a.session == nil || a.model == nil || a.model.Dialogo != nil {

@@ -16,6 +16,12 @@ import (
 )
 
 type frontend struct {
+	requestSeen                                                                             map[string]bool
+	requestPending                                                                          bool
+	ephemeralGrants                                                                         []string
+	rawModel                                                                                *model
+	screen                                                                                  screenSize
+	paused, fullscreen                                                                      bool
 	consentID                                                                               string
 	saving                                                                                  bool
 	guestFrame                                                                              widget
@@ -23,6 +29,7 @@ type frontend struct {
 	seenEntries                                                                             map[string]bool
 	syncingEntry                                                                            bool
 	rendering                                                                               bool
+	touchActive                                                                             bool
 	reg                                                                                     *registry
 	fallback                                                                                string
 	window, sidebar, inventory, status, guestBox, guest, closeButton, importButton, consent widget
@@ -41,6 +48,9 @@ type frontend struct {
 	toastUntil                                                                              time.Time
 	dialogEntries                                                                           map[string]widget
 	dialogIdentity                                                                          string
+	consoleWindow, consoleBuffer                                                            widget
+	hostControls                                                                            map[string]widget
+	terminal                                                                                *terminalPanel
 }
 
 func (a *frontend) say(s string) { labelText(a.status, s); fmt.Println(s) }
@@ -151,6 +161,7 @@ func (a *frontend) closeGuest() {
 	}
 	a.session = nil
 	a.model = nil
+	a.rawModel = nil
 	if a.guestFrame != 0 {
 		widgetDestroy(a.guestFrame)
 		a.guestFrame = 0
@@ -166,13 +177,20 @@ func (a *frontend) closeGuest() {
 	}
 	a.running = ""
 	a.pendingText = map[string]string{}
+	a.touchActive = false
+	a.paused = false
 
 	a.render("", -1)
 	widgetSensitive(a.closeButton, 0)
 	widgetSensitive(a.importButton, 1)
 	a.say("Aplicación cerrada; APK conservado")
+	a.refreshConsole()
+	a.refreshTerminal()
+	a.queuePermissionRequest()
 }
 func (a *frontend) open(pkg string) {
+	a.requestSeen = map[string]bool{}
+	a.ephemeralGrants = nil
 	if a.session != nil {
 		a.closeGuest()
 	}
@@ -182,18 +200,35 @@ func (a *frontend) open(pkg string) {
 		a.err(e)
 		return
 	}
+	a.activateGuest(pkg, s, m)
+}
+func (a *frontend) activateGuest(pkg string, s *session, m *model) {
 	a.session = s
-	a.model = m
+	a.rawModel = m
+	a.model = a.presentation(m)
 	a.running = pkg
+	if e := a.reg.saveLast(pkg); e != nil {
+		fmt.Println("Última APK:", e)
+	}
 	widgetSensitive(a.closeButton, 1)
 	widgetSensitive(a.importButton, 0)
 	a.say("Ejecutando " + pkg + " · Go nativo")
+	if m.Ejecucion != nil && m.Ejecucion.Error != "" {
+		a.say("Guest inició con error; consulta Consola: " + m.Ejecucion.Error)
+	}
 	a.render("", -1)
 	a.updateToast()
+	a.refreshConsole()
+	a.refreshTerminal()
+	a.queuePermissionRequest()
 }
 func (a *frontend) install(path string) {
 	if a.session != nil {
 		a.say("Cierra la aplicación antes de importar")
+		return
+	}
+	if strings.EqualFold(filepath.Ext(path), ".aab") {
+		a.convertAAB(path, false)
 		return
 	}
 	rec, e := a.reg.install(path)
@@ -216,6 +251,8 @@ func (a *frontend) event(args []string, focus string, caret int32) {
 	// El reloj lógico puede publicar nuevos pasos sin cambiar la pantalla.
 	// No destruir controles GTK en ese caso: un click X11 entre press y
 	// release perdería su destino, aunque el árbol del guest sea idéntico.
+	a.rawModel = m
+	m = a.presentation(m)
 	changed := visualChanged(a.model, m)
 	a.model = m
 	if m.Ejecucion != nil && m.Ejecucion.Error != "" {
@@ -226,6 +263,9 @@ func (a *frontend) event(args []string, focus string, caret int32) {
 		a.render(focus, caret)
 	}
 	a.updateToast()
+	a.refreshConsole()
+	a.refreshTerminal()
+	a.queuePermissionRequest()
 }
 func (a *frontend) guestEvent(args []string) {
 	epoch, revision := a.epoch, a.revision
@@ -288,12 +328,15 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 	}
 	if n.Dibujo != nil && len(n.Dibujo.Operaciones) > 0 {
 		area := drawingNode(n)
-		if !inside && n.Oyente && id != "" {
+		if !inside && n.Oyente && id != "" && !n.Tactil {
 			b := buttonNew()
 			style(b, "guest-drawing")
 			containerAdd(b, area)
 			connect(b, "clicked", func(widget) { press() })
 			area = b
+		}
+		if n.Tactil && id != "" && !inside {
+			area = a.gestureNode(area, n, id)
 		}
 		a.place(parent, area, n.Rect, ox, oy)
 		for _, child := range n.Hijos {
@@ -312,7 +355,11 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 			a.renderNode(f, child, n.Rect.X, n.Rect.Y, true, dialog)
 		}
 		containerAdd(w, f)
-		connect(w, "clicked", func(widget) { press() })
+		if n.Tactil {
+			w = a.gestureNode(w, n, id)
+		} else {
+			connect(w, "clicked", func(widget) { press() })
+		}
 		a.place(parent, w, n.Rect, ox, oy)
 		return
 	}
@@ -379,17 +426,20 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 			w = buttonLabel(displayText(n))
 		}
 		style(w, "guest-button")
-		if !inside && id != "" && n.Oyente {
+		if !inside && id != "" && n.Oyente && !n.Tactil {
 			connect(w, "clicked", func(widget) { press() })
 		} else {
 			widgetSensitive(w, 0)
 		}
 	case typ == "ImageView" || typ == "AppCompatImageView":
 		if n.Imagen == nil {
-			return
+			if n.Tactil {
+				w = paintArea(func(uintptr) {})
+			}
+			break
 		}
 		im := imageNode(n)
-		if !inside && n.Oyente && id != "" {
+		if !inside && n.Oyente && id != "" && !n.Tactil {
 			w = buttonNew()
 			style(w, "guest-image")
 			containerAdd(w, im)
@@ -398,15 +448,17 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 			w = im
 		}
 	case typ == "TextView" || typ == "AppCompatTextView" || typ == "MaterialTextView" || (typ == "CheckedTextView" && n.Marcado == nil):
-		if !inside && n.Oyente && id != "" {
+		if !inside && n.Oyente && id != "" && !n.Tactil {
 			w = buttonLabel(n.text())
 			style(w, "guest-row")
 			connect(w, "clicked", func(widget) { press() })
 		} else {
 			w = label(n.text())
-			labelEllipsize(w, 3)
+			if naturallyWide(n) {
+				labelWrap(w, 0)
+			}
 			style(w, "guest-text")
-			if strings.Contains(n.Gravity, "center_horizontal") || n.Gravity == "center" {
+			if n.TextCenter || strings.Contains(n.Gravity, "center_horizontal") || n.Gravity == "center" {
 				labelXAlign(w, 0.5)
 			} else if strings.Contains(n.Gravity, "right") || strings.Contains(n.Gravity, "end") {
 				labelXAlign(w, 1)
@@ -484,12 +536,56 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 		}
 
 	default:
-		if len(n.Hijos) == 0 && n.text() != "" {
-			w = label(n.text())
+		// Custom View/Compose leaves and adapter rows carry the same real
+		// model identity and listener as named Android widgets. Never make
+		// a clickable model leaf an inert text label merely due to its class.
+		if len(n.Hijos) == 0 && (n.text() != "" || n.Imagen != nil || n.Oyente) {
+			l := label(n.text())
+			style(l, "guest-text")
+			if naturallyWide(n) {
+				labelWrap(l, 0)
+			}
+			if n.TextCenter {
+				labelXAlign(l, .5)
+			}
+			if n.InheritedDark {
+				style(l, "guest-text-dark")
+			}
+			content := l
+			if n.Imagen != nil && n.text() != "" {
+				row := box(false, 8)
+				size := max(1, min(32, n.Rect.Alto-4))
+				pack(row, img(n.Imagen, "", size, size), false)
+				pack(row, l, true)
+				content = row
+			} else if n.Imagen != nil {
+				content = imageNode(n)
+			}
+			if !inside && n.Oyente && id != "" && !n.Tactil {
+				w = buttonNew()
+				style(w, "guest-row")
+				if n.InheritedDark {
+					style(w, "guest-row-dark")
+				}
+				containerAdd(w, content)
+				connect(w, "clicked", func(widget) { press() })
+			} else {
+				w = content
+			}
+		}
+	}
+	if w == 0 && len(n.Hijos) == 0 {
+		if _, _, _, _, ok := guestRGBA(n.Fondo, false); ok {
+			w = backgroundNode(n)
+		} else if n.Tactil && id != "" {
+			w = paintArea(func(uintptr) {})
 		}
 	}
 	if w != 0 {
 		nodeStyle(w, n)
+		if n.Tactil && id != "" && !inside {
+			w = a.gestureNode(w, n, id)
+		}
 		a.place(parent, w, n.Rect, ox, oy)
 	}
 	for _, c := range n.Hijos {
@@ -525,7 +621,8 @@ func (a *frontend) render(focus string, caret int32) {
 		a.transient = nil
 	}
 	a.seenEntries = map[string]bool{}
-	w, h := 360, 640
+	d := a.screen.effective()
+	w, h := d.Width, d.Height
 	if a.model != nil && a.model.Pantalla.Ancho > 0 && a.model.Pantalla.Alto > 0 {
 		w, h = a.model.Pantalla.Ancho, a.model.Pantalla.Alto
 	}
@@ -682,12 +779,15 @@ func main() {
 	}
 	initSignals()
 
-	css := `.guest-menu-block { background-color:transparent; } .guest-menu-panel { background-color:#ffffff; color:#30323a; } .guest-toast { background-color:#333333;color:#ffffff;border-radius:14px;padding:8px; } .guest-drawing { min-height:0;min-width:0;padding:0;border:0;box-shadow:none;background-image:none;background-color:transparent; } .guest-dim { background-color:rgba(0,0,0,0.32); } .guest-dialog { background-color:#ffffff; color:#202124; } .guest-screen { background-color:#ffffff; color:#202124; } .guest-text { color:#202124; font-size:14px; } .guest-button { min-height:0; min-width:0; padding:0 5px; border-radius:2px; color:#202124; background-image:none; background-color:#d6d7d7; } .guest-row { min-height:0; min-width:0; padding:0; border-radius:0; border-width:0 0 1px 0; border-color:#e2e2e2; background-image:none; background-color:#ffffff; color:#202124; } .guest-row:hover { background-color:#e2eaf2; } .guest-image { min-height:0; min-width:0; padding:0; border:0; box-shadow:none; background-image:none; background-color:#ffffff; } .guest-entry { min-height:0; min-width:0; padding:0 3px; border-width:0 0 1px 0; border-radius:0; background-color:#ffffff; color:#202124; }`
+	css := `.guest-menu-block { background-color:transparent; } .guest-menu-panel { background-color:#ffffff; color:#30323a; } .guest-toast { background-color:#333333;color:#ffffff;border-radius:14px;padding:8px; } .guest-drawing { min-height:0;min-width:0;padding:0;border:0;box-shadow:none;background-image:none;background-color:transparent; } .guest-dim { background-color:rgba(0,0,0,0.32); } .guest-dialog { background-color:#ffffff; color:#202124; } .guest-screen { background-color:#ffffff; color:#202124; } .guest-text { color:#202124; font-size:14px; } .guest-text-dark {color:#eeeeee;} .guest-row-dark {color:#eeeeee;background-image:none;background-color:#333333;border-color:#555555;} .guest-row-dark:hover {background-color:#454545;} .guest-button { min-height:0; min-width:0; padding:0 5px; border-radius:2px; color:#202124; background-image:none; background-color:#d6d7d7; } .guest-row { min-height:0; min-width:0; padding:0; border-radius:0; border-width:0 0 1px 0; border-color:#e2e2e2; background-image:none; background-color:#ffffff; color:#202124; } .guest-row:hover { background-color:#e2eaf2; } .guest-image { min-height:0; min-width:0; padding:0; border:0; box-shadow:none; background-image:none; background-color:#ffffff; } .guest-entry { min-height:0; min-width:0; padding:0 3px; border-width:0 0 1px 0; border-radius:0; background-color:#ffffff; color:#202124; }`
 	provider := cssNew()
 	cssLoad(provider, css, uintptr(len(css)), 0)
 	cssAdd(screenDefault(), provider, 600)
 	unref(provider)
 	a := &frontend{reg: reg, fallback: *fallback, pendingText: map[string]string{}}
+	if c, e := reg.deviceSettings(); e == nil {
+		a.screen = c.Screen
+	}
 	a.window = windowNew(0)
 	windowTitle(a.window, "APKC Emulator · Linux nativo GTK")
 	windowSize(a.window, 800, 710)
@@ -731,6 +831,14 @@ func main() {
 			later(func() { widgetDestroy(a.window) })
 			return 1
 		}
+		if key == 0xffc9 {
+			later(a.openScreen)
+			return 1
+		} // F12
+		if key == 0xffc8 {
+			later(a.toggleFullscreen)
+			return 1
+		} // F11
 		if key == 0xffc7 {
 			later(a.toggleMenu)
 			return 1
@@ -751,7 +859,8 @@ func main() {
 	timerFunc = func() {
 		updates.tick()
 		a.tickToast()
-		if a.session != nil && !a.saving && a.model != nil && a.model.Ejecucion != nil && a.model.Ejecucion.RelojPendiente {
+		a.resizeTerminal()
+		if a.session != nil && !a.saving && !a.touchActive && !a.paused && !hasLivePTY(a.model) && a.model != nil && a.model.Ejecucion != nil && a.model.Ejecucion.RelojPendiente {
 			a.event([]string{"--avanzar", "50"}, "", -1)
 		}
 	}

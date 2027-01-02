@@ -27,14 +27,17 @@ fuera del alcance acordado originalmente.
 | Diálogo editable, cursor y acción de aceptación | PASS para fixture | Escribir Dialog123 mediante teclado y callback real |
 | Scroll vertical y clic en botón fuera de primera pantalla | PASS para fixture | Rueda X11 y botón inferior ejecutado |
 | Recrear actividad | Implementación; prueba completa pendiente | Acepta evento seguro del núcleo |
-| Gestos táctiles/arrastre interno del guest | NOT TESTED | Adaptador permite evento seguro; falta entrada GTK |
+| Gestos táctiles/arrastre interno del guest | PASS | X11 real entrega ACTION_UP al listener DEX |
 | Consentimiento, exportación y revocación de oferta | PASS previo | Gate vertical anterior, debe conservarse |
-| Instalar update de revisión, descubrir y consentir | PASS parcial | Primera entrega, consulta HTTPS y tests Git/Go; gate entre commits reales en curso |
-| Permisos declarados, persistencia por identidad, solicitudes | PENDIENTE | Studio tiene panel de permisos |
-| Importar y convertir AAB/perfil módulos | PENDIENTE | Studio usa aab-plan y aab-apk |
-| Hot swap DEX explícito y recursos | PENDIENTE | Studio usa órdenes verificadas de intercambio; no abrir rutas arbitrarias host |
-| Diagnósticos, consola, diagnóstico de nativos, registro | PENDIENTE | Studio presenta canales del modelo |
-| Controles de reloj/pausa, reinicio y ciclo de vida | PENDIENTE de cobertura | Bombeo automático existente y recreación |
+| Canal de actualización binaria, consentimiento y compatibilidad GNOME Arch x86_64 | PASS local del instalador/cliente | ELF precompilado, PATH sin Git/Go, launcher GTK; publicación CI Arch y update real desde release por verificar |
+| Permisos declarados, persistencia por identidad, solicitudes | PASS panel manual y helper explícito | GTK, manifiesto, denegar/conceder/revocar; Little File Explorer real Grant → helper → Download y leeme.txt, sin persistir permiso helper |
+| Importar y convertir AAB/perfil módulos | PASS base; selección multi-módulo por calificar con AAB real | XDND y selector de perfil; Go aab-plan/aab-apk |
+| Hot swap DEX explícito y recursos | PASS | Selector GTK real, firma, DEX y recurso cambian; registro inalterado |
+| Diagnósticos, consola, diagnóstico de nativos, registro | PASS consola y registro | Canales del mismo modelo, error inicial visible |
+| Controles de reloj/pausa, reinicio, última APK, exportación | PASS | Device fixture, persistencia y exportación byte a byte |
+| Idioma y características virtuales | PASS | es-MX y hasSystemFeature(watch) en guest DEX |
+| Perfil Android y terminal PTY | PASS parcial equivalente al Web | Termux oficial ARM64 con libc Bionic API26, comando vía teclado GTK/VTE y resize real; error onGlobalLayout inicial permanece |
+| Framebuffer configurable/pantalla completa | IMPLEMENTADO; gate pendiente | Escala presentación, no métricas del guest |
 | Navegación y gestos/superficies avanzadas, listas complejas | NOT TESTED | Se necesitan apps de referencia y casos adversariales |
 | Selector Android de aplicaciones (ResolverActivity) | NO IMPLEMENTADO en el núcleo | Puente de archivo no es ResolverActivity |
 | Fid. visual exacta, estilos/mediciones, decor del sistema | NOT TESTED de forma general | GTK nativo aproximado, no igualdad de píxeles |
@@ -64,3 +67,11 @@ sin acceso a rutas host; las órdenes peligrosas siguen rechazadas. La prueba
 unitaria y el gate visual son ambos necesarios. No se suben APK privadas.
 
 CI usa solo fixtures sintéticas, no la APK del propietario.
+
+## APK de regresión y límites compartidos
+
+La APK de ApkShare del propietario volvió a pasar instalación, búsqueda, diálogo, cierre y exportación SHA-256 idéntica (archivo y huella exclusivamente privados).
+F-Droid muestra la portada del modelo pero el núcleo informado no inicializa notificationManager; NewPipe falla en su inicializador Java; Libre Memory Game llega a GodotActivity y se corta en ArrayList.addAll, sin ejecutar las DSO del juego. Estas fronteras no son funciones falsas del frontend.
+El importador ahora conserva el diagnóstico del loader; una tabla de recursos estructuralmente válida sin paquetes (admitida por aapt2) no debe confundirse con ZIP corrupto. La APK de prueba del propietario pasa metadata y onCreate con 14 nodos sin error; no se incluye en Git.
+
+El control de texto wrap_content usa métricas Pango y conserva el centro de la caja; las filas custom del modelo con identidad y oyente son controles GTK pulsables, incluidos sus iconos reales. El diálogo programático reutiliza la misma proyección y RelativeLayout del núcleo, también para Web.

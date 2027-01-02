@@ -20,12 +20,16 @@ type drawOperation struct {
 }
 
 var drawingAreaNew func() widget
+var widgetPangoLayout func(widget, string) uintptr
+var pangoPixelSize func(uintptr, *int32, *int32)
+var pangoWeight func(uintptr, int32)
 var widgetHasWindowSet func(widget, int32)
 var (
 	cairoSave, cairoRestore, cairoNew, cairoClip, cairoFill, cairoStroke func(uintptr)
 	cairoRect                                                            func(uintptr, float64, float64, float64, float64)
 	cairoColor                                                           func(uintptr, float64, float64, float64, float64)
 	cairoWidth                                                           func(uintptr, float64)
+	cairoScale                                                           func(uintptr, float64, float64)
 	cairoMove, cairoLine                                                 func(uintptr, float64, float64)
 	cairoArc                                                             func(uintptr, float64, float64, float64, float64, float64)
 	pangoLayout                                                          func(uintptr) uintptr
@@ -43,6 +47,7 @@ var drawTrampoline uintptr
 
 func setupDrawing(h uintptr) {
 	purego.RegisterLibFunc(&drawingAreaNew, h, "gtk_drawing_area_new")
+	purego.RegisterLibFunc(&widgetPangoLayout, h, "gtk_widget_create_pango_layout")
 	purego.RegisterLibFunc(&widgetHasWindowSet, h, "gtk_widget_set_has_window")
 	c, e := purego.Dlopen("libcairo.so.2", purego.RTLD_NOW|purego.RTLD_GLOBAL)
 	if e != nil {
@@ -52,7 +57,7 @@ func setupDrawing(h uintptr) {
 		"cairo_save": &cairoSave, "cairo_restore": &cairoRestore, "cairo_new_path": &cairoNew,
 		"cairo_clip": &cairoClip, "cairo_fill": &cairoFill, "cairo_stroke": &cairoStroke,
 		"cairo_rectangle": &cairoRect, "cairo_set_source_rgba": &cairoColor, "cairo_set_line_width": &cairoWidth,
-		"cairo_move_to": &cairoMove, "cairo_line_to": &cairoLine, "cairo_arc": &cairoArc,
+		"cairo_scale": &cairoScale, "cairo_move_to": &cairoMove, "cairo_line_to": &cairoLine, "cairo_arc": &cairoArc,
 	} {
 		purego.RegisterLibFunc(f, c, name)
 	}
@@ -64,7 +69,7 @@ func setupDrawing(h uintptr) {
 		"pango_cairo_create_layout": &pangoLayout, "pango_layout_set_text": &pangoText,
 		"pango_font_description_new": &pangoDesc, "pango_font_description_set_family": &pangoFamily,
 		"pango_font_description_set_absolute_size": &pangoSize, "pango_layout_set_font_description": &pangoLayoutDesc,
-		"pango_layout_get_baseline": &pangoBaseline, "pango_cairo_show_layout": &pangoShow, "pango_font_description_free": &pangoFree,
+		"pango_layout_get_baseline": &pangoBaseline, "pango_layout_get_pixel_size": &pangoPixelSize, "pango_font_description_set_weight": &pangoWeight, "pango_cairo_show_layout": &pangoShow, "pango_font_description_free": &pangoFree,
 	} {
 		purego.RegisterLibFunc(f, p, name)
 	}
@@ -124,6 +129,12 @@ func drawOps(cr uintptr, n *node) int {
 	defer cairoRestore(cr)
 	cairoRect(cr, 0, 0, float64(n.Rect.Ancho), float64(n.Rect.Alto))
 	cairoClip(cr)
+	w, h := float64(n.Rect.Ancho), float64(n.Rect.Alto)
+	if n.ScaleX > 0 && n.ScaleY > 0 {
+		cairoScale(cr, n.ScaleX, n.ScaleY)
+		w /= n.ScaleX
+		h /= n.ScaleY
+	}
 	count := 0
 	for i, op := range n.Dibujo.Operaciones {
 		if i >= 512 {
@@ -144,7 +155,7 @@ func drawOps(cr uintptr, n *node) int {
 		cairoNew(cr)
 		switch op.Operacion {
 		case "color":
-			cairoRect(cr, 0, 0, float64(n.Rect.Ancho), float64(n.Rect.Alto))
+			cairoRect(cr, 0, 0, w, h)
 			cairoFill(cr)
 		case "linea":
 			cairoMove(cr, op.X1, op.Y1)

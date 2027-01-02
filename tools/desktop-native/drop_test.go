@@ -14,6 +14,7 @@ func TestDroppedAPK(t *testing.T) {
 		{"file://remote/tmp/foo.apk", "", 0, false},
 		{"file:///tmp/foo.apk?x=1", "", 0, false},
 		{"file:///tmp/foo.txt", "", 0, false},
+		{"file:///tmp/app.aab", "/tmp/app.aab", 0, true},
 		{"file:relative.apk", "", 0, false},
 		{"file:///tmp/foo%00.apk", "", 0, false},
 	} {

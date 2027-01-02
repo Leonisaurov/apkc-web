@@ -1,6 +1,6 @@
 # APKC Emulator: frontend GTK nativo de Linux
 
-El lanzador de escritorio predeterminado compila **dos ELF Go**: el APKC existente
+El paquete de escritorio contiene **dos ELF Go precompilados**: el APKC existente
 y un frontend GTK 3 escrito en Go (purego v0.9.1, licencia Apache-2.0). No abre
 Chrome, no arranca Node, no usa HTML/Wasm ni sirve HTTP. GTK es la biblioteca
 nativa del sistema: widgets, foco, caret, teclado, ventana y selector de archivos.
@@ -8,28 +8,68 @@ No se duplica ni reescribe el intérprete. Esta revisión añade al contrato com
 Los dos procesos se comunican solamente por las tuberías privadas stdin/stdout de
 `apkc preview --sesion`; es el mismo núcleo fijado y materializado para Wasm.
 
-## Arranque
+## Canal de instalación Linux x86_64 (GNOME/Arch)
 
-Linux amd64; arm64 es un target de purego pero no está calificado aquí.
-Go 1.24.0 y runtime GTK 3 (en Debian: libgtk-3-0t64 o libgtk-3-0 según versión),
-servidor X11 o sesión Wayland. No requiere SDK Android para ejecutar APK.
+Las revisiones calificadas de la rama independiente se distribuyen como
+binarios precompilados. Descarga el archivo **apkc-linux-x86_64.tar.gz** de
+su prerelease `apkc-linux-review-<SHA>`. Es el paquete de usuario, no el ZIP
+interno de actualización. Desde la carpeta extraída:
 
 ```sh
-git clone --branch review/linux-native-composition-20270102 --recurse-submodules \
-    https://github.com/Leonisaurov/apkc-web.git apkc-linux-review
-cd apkc-linux-review
-sh tools/desktop-linux.sh
+./install.sh
+apkc-emulator
 ```
 
-Usar **Importar e instalar APK**; después pulsar su ficha para ejecutar.
-También se admite `sh tools/desktop-linux.sh --import /ruta/app.apk` (repetible), que instala
-pero no ejecuta automáticamente. El registro permanece en
-`$XDG_DATA_HOME/apkc-emulator` (por defecto ~/.local/share/apkc-emulator);
-`APKC_DESKTOP_DATA` y `APKC_DESKTOP_CACHE` permiten separar pruebas.
-El registro tiene una sola ficha por paquete y verifica bytes/SHA-256 antes
-de iniciar. Se conserva el formato del frontend web, con bloqueo flock común.
-El launcher anterior queda accesible con `sh tools/desktop-linux.sh --web`.
-No se publican ni versionan APK, claves, datos, capturas o digests propietarios.
+La instalación normal es por usuario, sin sudo ni Git/Go. Si falta GTK 3 en
+Arch Linux, instala solamente el runtime con `sudo pacman -S gtk3 vte3`. El
+instalador verifica SHA256SUMS y la revisión del ELF, instala el launcher
+estable `~/.local/bin/apkc-emulator`, un acceso `apkc-emulator.desktop`
+en XDG y el icono **studio/icons/icon-512.png** real del proyecto en hicolor
+512x512/apps. El Exec del .desktop es el camino absoluto del mismo launcher.
+Refresca update-desktop-database y gtk-update-icon-cache si existen. Si
+~/.local/bin no está en PATH, el instalador avisa; el acceso del menú sigue
+funcionando. La pregunta opcional de wrapper global en /usr/local/bin tiene
+respuesta predeterminada **No**; sólo tras responder afirmativamente usa
+sudo, instala un wrapper root-owned que delega al launcher del usuario actual,
+y nunca ejecuta APKC como root. No enlaza un binario de otro usuario.
+`./install.sh --no-global` es la variante sin pregunta; `./run.sh` prueba el
+paquete sin instalar.
+
+Para desinstalar, cierra el emulador y ejecuta
+`~/.local/share/apkc-emulator/uninstall-apkc` (o la ubicación XDG anunciada).
+Pide confirmación, conserva apps.json y installed/, elimina los binarios del
+programa, launcher, icono y desktop, y por defecto conserva cualquier wrapper
+global (su retirada afecta también a otros usuarios). Para automatización
+explícita existe `--yes`. No toca paquetes de Android de otras instalaciones.
+
+### Actualizar sin compilar
+
+Tras arrancar, el host comprueba el SHA de la rama de revisión y ofrece
+solamente el prerelease de ese SHA con binarios publicados, descendiente de la
+revisión instalada. Si CI todavía no ha publicado el binario, informa
+«Revisión nueva: binarios aún no publicados»; no intenta compilar nada.
+El botón **Instalar actualización** muestra el SHA y tamaño; sólo después del
+consentimiento descarga el ZIP precompilado. Verifica tag ligera exacta,
+ascendencia GitHub, digest SHA-256 de ambos assets, manifiesto/arquitectura,
+gitlinks Studio/Emulador, inventario ZIP de tres ficheros planos y hashes/ELF.
+Rechaza redirecciones fuera de hosts GitHub autorizados, paths/ZIP peligrosos,
+release cambiado, fallo de integridad o commit no descendiente. Nunca ejecuta
+Git, Go, compiladores locales ni instaladores del ZIP. La descarga se prepara
+en staging privado, se borra y el puntero se cambia atómicamente sólo después
+de todas las verificaciones; un error preserva la versión anterior. Reiniciar
+se hace al pulsar **Reiniciar APKC** y revalida los hashes; --no-updates
+desactiva consultas y permite arrancar la base anterior conservada. No sube
+APK, estado ni credenciales.
+
+El release se publica **sólo** si las puertas de CI de revisión y la prueba
+Arch Linux container pasan, nunca como latest estable. El test Arch utiliza
+GTK/X11 virtual y la instalación no root; no equivale a una prueba de GNOME
+Wayland en hardware físico del propietario. Sólo se distribuye Linux x86_64.
+
+
+## Uso del guest
+
+Importa APK/AAB o arrástralo, instala y abre desde su ficha. Se conserva el registro XDG; no se suben APK, claves ni datos del usuario. Terminal requiere VTE3.
 
 ## Qué se ejecuta
 
