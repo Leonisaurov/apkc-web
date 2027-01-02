@@ -17,27 +17,28 @@ jobs:
       - name: Require exact test harness pin
         run: |
           set -euo pipefail
-          test "$(git -C studio rev-parse HEAD)" = 565a1383684df0d38167b262f11411fc6e0a689a
+          test "$(git -C studio rev-parse HEAD)" = 28fc925f088a8da51d00dbb9c02a4aeb2b10ab53
           echo "Studio geometry harness: $(git -C studio rev-parse HEAD)"
-      - name: Verify staged site and fixture artifacts from the original run
+      - name: Verify staged site and fixtures from the exact combined gate
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53231529158 > "$RUNNER_TEMP/producer.json"
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53231529158/artifacts > "$RUNNER_TEMP/artifacts.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53242565632 > "$RUNNER_TEMP/producer.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53242565632/artifacts > "$RUNNER_TEMP/artifacts.json"
           python3 - "$RUNNER_TEMP/producer.json" "$RUNNER_TEMP/artifacts.json" <<'PY'
           import json,sys
           run=json.load(open(sys.argv[1])); arts=json.load(open(sys.argv[2]))["artifacts"]
-          assert run["head_sha"] == "82e3113044801f9902b1e70ca4c5b4e192ea00bc", run["head_sha"]
-          expected={"sitio":(18439331525,"sha256:482c596a4ce03130f1817bce053dde1e337bb173d2ab0869617553cfeb140b97"),
-                    "inventory-lifecycle-fixtures":(18439481086,"sha256:75a03c1388d518dd80362c33ceea948735ed0ccc4787bb6d30995a9ff7bd7b1d"),
-                    "apk-share-synthetic-fixtures":(18438724252,"sha256:adae84e36d14b12244ccce4fb7c1b22691ba38f519d67e1a1d5ab340798dfef8")}
+          assert run["head_sha"] == "8046f10de08f4262b8fac16871c1c70138524b8c", run["head_sha"]
+          assert run["conclusion"] == "success", run["conclusion"]
+          expected={"sitio":(18444105404,"sha256:814ccef736ff42e1a509a39560d2bc54b8cf576314f51e6e35d168a14d735819"),
+                    "inventory-lifecycle-fixtures":(18442858488,"sha256:c23a49abbc81ac5f8e1a927f6d6409f10c0d67ea13367a48fc709b4ae595f98d"),
+                    "apk-share-synthetic-fixtures":(18443551721,"sha256:113af405be47e810569486c139c0ba9645201a639d790c0aabc382036176adcd")}
           by_name={a["name"]:a for a in arts}
           for name,(ident,digest) in expected.items():
               a=by_name[name]
               assert a["id"]==ident and a["digest"]==digest and not a["expired"], (name,a)
-          print("Original staged site and all four Firefox synthetic APK fixtures verified by artifact ID/digest")
+          print("Exact combined-gate site and four Firefox synthetic APK fixtures verified by artifact ID/digest")
           PY
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -100,14 +101,14 @@ jobs:
           name: inventory-lifecycle-fixtures
           path: ${{ runner.temp }}/inventory
           repository: Leonisaurov/apkc-web
-          run-id: 53231529158
+          run-id: 53242565632
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: apk-share-synthetic-fixtures
           path: ${{ runner.temp }}/share
           repository: Leonisaurov/apkc-web
-          run-id: 53231529158
+          run-id: 53242565632
           github-token: ${{ github.token }}
       - name: Run exact Firefox UI checks and retain geometry samples
         env:
