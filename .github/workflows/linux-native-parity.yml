@@ -59,7 +59,7 @@ jobs:
           build_fixture() {
             (cd "$1"; "$OUT/apkc" build --linker go --compiler go --signer go --android-jar "$ANDROID_HOME/platforms/android-34/android.jar" --sdk-version 34 --keystore "$RUNNER_TEMP/fixture.p12" --keyalias androiddebugkey --storepass android "${@:2}")
           }
-          for f in permissions-ui touch-ui device-ui swap-ui centered-counter; do
+          for f in permissions-ui touch-ui device-ui swap-ui centered-counter nested-actions; do
             cp -r "tools/desktop-native/fixtures/$f" "$RUNNER_TEMP/$f"
             build_fixture "$RUNNER_TEMP/$f"
           done
@@ -104,6 +104,7 @@ jobs:
           gate swap --apk "$RUNNER_TEMP/swap-ui/build/app.apk" --dex "$RUNNER_TEMP/swap-patched/build/classes.dex" --resources "$RUNNER_TEMP/swap-patched/build/app.apk"
           gate touch --fixture "$RUNNER_TEMP/touch-ui/build/app.apk"
           gate device --fixture "$RUNNER_TEMP/device-ui/build/app.apk"
+          gate nested --fixture "$RUNNER_TEMP/nested-actions/build/app.apk"
           gate manage --first "$RUNNER_TEMP/device-ui/build/app.apk" --second "$RUNNER_TEMP/centered-counter/build/app.apk"
           xvfb-run -a -s '-screen 0 1100x950x24' /usr/bin/python3 tools/desktop-native/center_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --icon "$ICON" --out "$OUT/center" --fixture "$RUNNER_TEMP/centered-counter/build/app.apk" | tee "$OUT/center.txt"
       - name: Real window manager fullscreen and retained guest state
@@ -153,7 +154,7 @@ jobs:
     steps:
       - name: Arch Linux runtime only (no Go or Git)
         run: |
-          pacman -Syu --noconfirm --needed gtk3 vte3 xorg-server-xvfb xorg-xauth xdotool desktop-file-utils
+          pacman -Syu --noconfirm --needed gtk3 vte3 weston xorg-server-xvfb xorg-xauth xdotool desktop-file-utils
           useradd -m apkctest
       - uses: actions/download-artifact@v4
         with:
@@ -175,10 +176,37 @@ jobs:
             /home/apkctest/.local/bin/apkc-emulator &
             pid=$!
             trap "kill $pid 2>/dev/null || true" EXIT
-            win=$(timeout 30s xdotool search --sync --onlyvisible --name "APKC Emulator" | tail -1)
+            win=$(timeout 30s xdotool search --sync --onlyvisible --name "^APKC Emulator · Linux nativo GTK$" | tail -1)
             test -n "$win"
             xdotool windowfocus "$win" key ctrl+q
             wait "$pid"
+          '
+          # Compositor Wayland real sin GPU/XWayland. Verifica que GTK mapea
+          # una superficie y publica el app-id del launcher, no la paridad de
+          # entradas físicas o GNOME Shell.
+          runuser -u apkctest -- env HOME=/home/apkctest XDG_DATA_HOME=/home/apkctest/data APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory sh -ec '
+            runtime=$(mktemp -d)
+            export XDG_RUNTIME_DIR="$runtime" WAYLAND_DISPLAY=apkc-test
+            unset DISPLAY
+            weston --backend=headless --renderer=pixman --shell=kiosk --socket="$WAYLAND_DISPLAY" --width=1100 --height=950 --no-config >"$runtime/weston.log" 2>&1 &
+            compositor=$!
+            pid=""
+            cleanup() { if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi; kill "$compositor" 2>/dev/null || true; rm -rf "$runtime"; }
+            trap cleanup EXIT
+            for i in $(seq 1 100); do [ -S "$runtime/$WAYLAND_DISPLAY" ] && break; kill -0 "$compositor" || { cat "$runtime/weston.log"; exit 1; }; sleep .1; done
+            test -S "$runtime/$WAYLAND_DISPLAY"
+            GDK_BACKEND=wayland WAYLAND_DEBUG=client /home/apkctest/.local/bin/apkc-emulator >"$runtime/gtk.log" 2>&1 &
+            pid=$!
+            for i in $(seq 1 200); do
+              if grep -Eq "xdg_toplevel.*set_app_id\(\"apkc-emulator\"\)" "$runtime/gtk.log" && grep -Eq "wl_surface.*attach\(wl_buffer" "$runtime/gtk.log"; then break; fi
+              kill -0 "$pid" || { cat "$runtime/gtk.log"; exit 1; }
+              sleep .1
+            done
+            grep -E "xdg_toplevel.*set_app_id|wl_surface.*attach\(wl_buffer" "$runtime/gtk.log" | head -20
+            if ! grep -Eq "xdg_toplevel.*set_app_id\(\"apkc-emulator\"\)" "$runtime/gtk.log" || ! grep -Eq "wl_surface.*attach\(wl_buffer" "$runtime/gtk.log"; then tail -80 "$runtime/gtk.log"; cat "$runtime/weston.log"; exit 1; fi
+            kill -0 "$pid"
+            kill "$pid"; wait "$pid" || true; pid=""
+            echo "PASS Arch Linux native GTK Wayland xdg_toplevel app-id and surface buffer"
           '
           runuser -u apkctest -- sh -c 'mkdir -p "$HOME/data/apkc-emulator/installed"; printf "[]\n" > "$HOME/data/apkc-emulator/apps.json"; env XDG_DATA_HOME="$HOME/data" "$HOME/data/apkc-emulator/uninstall-apkc" --yes'
           test ! -e /home/apkctest/.local/bin/apkc-emulator

@@ -25,3 +25,22 @@ func TestContentSize(t *testing.T) {
 		t.Fatal(h)
 	}
 }
+
+func TestNestedGuestTargetPrioritizesIndependentControl(t *testing.T) {
+	cases := []struct {
+		n    *node
+		want bool
+	}{
+		{&node{ID: "id/row", Visible: true, Oyente: true}, true},
+		{&node{ID: "id/child", Visible: true, Tactil: true}, true},
+		{&node{ID: "id/edit", Visible: true, Tipo: "android.widget.EditText"}, true},
+		{&node{ID: "id/label", Visible: true, Tipo: "android.widget.TextView"}, false},
+		{&node{ID: "id/hidden", Visible: true, Visibilidad: "gone", Oyente: true}, false},
+		{&node{Visible: true, Oyente: true}, false},
+	}
+	for _, c := range cases {
+		if got := nestedGuestTarget(c.n); got != c.want {
+			t.Errorf("target %v want %v got %v", c.n.ID, c.want, got)
+		}
+	}
+}

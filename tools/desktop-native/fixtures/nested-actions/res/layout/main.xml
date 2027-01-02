@@ -1,0 +1,7 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="match_parent">
+ <TextView android:id="@+id/result" android:layout_width="match_parent" android:layout_height="40dp" android:text="Parent: 0; Child: 0"/>
+ <LinearLayout android:id="@+id/parent" android:orientation="vertical" android:layout_width="match_parent" android:layout_height="160dp" android:onClick="parentClick" android:background="#DDEEFF">
+  <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="40dp" android:text="Clickable parent"/>
+  <Button android:id="@+id/child" android:layout_width="160dp" android:layout_height="48dp" android:onClick="childClick" android:text="Child action"/>
+ </LinearLayout>
+</LinearLayout>

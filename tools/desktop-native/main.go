@@ -315,8 +315,20 @@ func (a *frontend) place(parent, w widget, r rect, originX, originY int) {
 		}
 	}
 }
+func (a *frontend) renderNestedTargets(parent widget, n *node, ox, oy int, dialog *guestDialog) {
+	if !guestVisible(n) {
+		return
+	}
+	if nestedGuestTarget(n) {
+		a.renderNode(parent, n, ox, oy, false, dialog)
+		return
+	}
+	for _, c := range n.Hijos {
+		a.renderNestedTargets(parent, c, ox, oy, dialog)
+	}
+}
 func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, dialog *guestDialog) {
-	if !guestVisible(n) || n.Rect.Ancho <= 0 || n.Rect.Alto <= 0 {
+	if !guestVisible(n) || n.Rect.Ancho <= 0 || n.Rect.Alto <= 0 || (inside && nestedGuestTarget(n)) {
 		return
 	}
 	id := guestKey(n)
@@ -366,10 +378,13 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 		return
 	}
 	// Las filas conservan todos los hijos reales (icono y textos); un solo
-	// GtkButton recibe el click con el id de fila publicado por Go.
+	// GtkButton recibe el click con el id de fila publicado por Go. Los
+	// controles descendientes independientes se colocan encima, nunca se
+	// convierten en una parte inerte del botón del padre.
 	if n.Oyente && id != "" && len(n.Hijos) > 0 && !inside {
 		w := buttonNew()
 		style(w, "guest-row")
+		nodeStyle(w, n)
 		f := fixedNew()
 		widgetSize(f, int32(n.Rect.Ancho), int32(n.Rect.Alto))
 		for _, child := range n.Hijos {
@@ -382,6 +397,9 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 			connect(w, "clicked", func(widget) { press() })
 		}
 		a.place(parent, w, n.Rect, ox, oy)
+		for _, child := range n.Hijos {
+			a.renderNestedTargets(parent, child, ox, oy, dialog)
+		}
 		return
 	}
 	var w widget

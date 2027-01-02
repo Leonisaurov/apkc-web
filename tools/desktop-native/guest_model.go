@@ -133,3 +133,19 @@ func displayText(n *node) string {
 	}
 	return n.text()
 }
+
+// Nested Android controls take precedence over an enclosing clickable row.
+// This matches Studio's deepest-target hit test and keeps editors interactive.
+func nestedGuestTarget(n *node) bool {
+	if !guestVisible(n) || guestKey(n) == "" {
+		return false
+	}
+	if n.Oyente || n.Tactil || n.Marcado != nil {
+		return true
+	}
+	switch simpleType(n.Tipo) {
+	case "EditText", "AutoCompleteTextView", "MultiAutoCompleteTextView", "TextInputEditText":
+		return true
+	}
+	return false
+}
