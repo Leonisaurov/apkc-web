@@ -39,7 +39,7 @@ func relayDirecto(t *testing.T) (*conexion, *clientePrueba) {
 	case <-time.After(time.Second):
 		t.Fatal("upgrade timeout")
 	}
-	c := &conexion{srv: nuevoServidor(nil, 64, 8), ws: ws, done: make(chan struct{}), flujos: make(map[uint32]*flujo)}
+	c := &conexion{srv: nuevoServidor(nil, 64, 8), ws: ws, done: make(chan struct{}), flujos: make(map[uint32]*flujo), privados: make(chan struct{}, cupoPrivadoSesion)}
 	t.Cleanup(c.terminar)
 	return c, &clientePrueba{t: t, ws: client}
 }

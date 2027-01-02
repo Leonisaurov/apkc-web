@@ -29,6 +29,8 @@ const (
 	maxRechazosUpgrade = 2
 	cupoPorFlujo       = 64
 	cupoGlobal         = (16 << 20) / tamMaxDatos
+	cupoPrivadoSesion  = 8 // 128 KiB reservados para cada sesión admitida
+	cupoCompartido     = cupoGlobal - maxConexiones*cupoPrivadoSesion
 	topeEntradaGlobal  = 16 << 20
 	topeFlujosConexion = 128
 	tamMaxMensaje      = (1 << 20) + 5
@@ -59,6 +61,7 @@ type servidor struct {
 
 	// Semaforos: se envia para tomar hueco y se recibe para liberarlo.
 	tokens       chan struct{}
+	compartidos  chan struct{}
 	conexiones   chan struct{}
 	rechazos     chan struct{}
 	bytesEntrada *atomic.Int64
@@ -99,6 +102,7 @@ func nuevoServidor(a *allowlist, credito uint32, maxFlujos int) *servidor {
 		maxFlujos:         maxFlujos,
 		generalHabilitado: false,
 		tokens:            make(chan struct{}, cupoGlobal),
+		compartidos:       make(chan struct{}, cupoCompartido),
 		conexiones:        make(chan struct{}, maxConexiones),
 		rechazos:          make(chan struct{}, maxRechazosUpgrade),
 		bytesEntrada:      &atomic.Int64{},
@@ -210,18 +214,20 @@ func (s *servidor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.metricas.sesionesAdmitidas.Add(1)
 
 	c := &conexion{
-		srv:    srv,
-		ws:     ws,
-		done:   make(chan struct{}),
-		flujos: make(map[uint32]*flujo),
+		srv:      srv,
+		ws:       ws,
+		done:     make(chan struct{}),
+		flujos:   make(map[uint32]*flujo),
+		privados: make(chan struct{}, cupoPrivadoSesion),
 	}
 	c.atender()
 }
 
 type conexion struct {
-	srv  *servidor
-	ws   *websocket.Conn
-	done chan struct{}
+	srv      *servidor
+	ws       *websocket.Conn
+	done     chan struct{}
+	privados chan struct{} // parte del cupo global exclusiva de esta sesión
 
 	mu         sync.Mutex
 	flujos     map[uint32]*flujo
@@ -240,7 +246,7 @@ type flujo struct {
 	id         uint32
 	tipo       byte
 	conn       net.Conn
-	salida     chan []byte
+	salida     chan paqueteSalida
 	entrada    chan []byte
 	redLista   chan struct{}
 	cancelDial context.CancelFunc
@@ -267,7 +273,7 @@ func nuevoFlujo(id uint32, tipo byte) *flujo {
 	f := &flujo{
 		id:            id,
 		tipo:          tipo,
-		salida:        make(chan []byte, cupoPorFlujo),
+		salida:        make(chan paqueteSalida, cupoPorFlujo),
 		done:          make(chan struct{}),
 		creditoSalida: math.MaxInt64,
 	}
@@ -886,20 +892,21 @@ func (c *conexion) colaDatos(f *flujo, datos []byte) bool {
 		if !f.tomarSalida() {
 			return false
 		}
-		if !c.tomar(f.done) {
+		reserva, ok := c.tomar(f.done)
+		if !ok {
 			f.soltarReservaSalida()
 			return false
 		}
-		pkt := codificarPaquete(tipoData, f.id, datos[:n])
+		pkt := paqueteSalida{datos: codificarPaquete(tipoData, f.id, datos[:n]), reserva: reserva}
 		select {
 		case f.salida <- pkt:
 		case <-f.done:
 			f.soltarReservaSalida()
-			c.liberar()
+			c.liberar(pkt.reserva)
 			return false
 		case <-c.done:
 			f.soltarReservaSalida()
-			c.liberar()
+			c.liberar(pkt.reserva)
 			return false
 		}
 		if f.tipo == tipoFlujoUDP {
@@ -930,7 +937,7 @@ func (c *conexion) escribirRed(f *flujo) {
 			default:
 				if f.consumirReservaSalida() {
 					consumida, listo = true, true
-					err = c.escribirMensaje(pkt)
+					err = c.escribirMensaje(pkt.datos)
 				}
 			}
 			c.escribe.Unlock()
@@ -941,7 +948,7 @@ func (c *conexion) escribirRed(f *flujo) {
 		if !consumida {
 			f.soltarReservaSalida()
 		}
-		c.liberar()
+		c.liberar(pkt.reserva)
 		if err != nil {
 			c.terminar()
 		}
@@ -1001,19 +1008,45 @@ func (c *conexion) terminar() {
 	})
 }
 
-func (c *conexion) tomar(done <-chan struct{}) bool {
+// La reserva viaja con el paquete para liberar exactamente el cupo que
+// adquirió. Cada sesión puede usar su parte privada o la bolsa compartida;
+// la suma de todas las partes privadas y compartida no excede tokens.
+type paqueteSalida struct {
+	datos   []byte
+	reserva chan struct{}
+}
+
+func (c *conexion) tomar(done <-chan struct{}) (chan struct{}, bool) {
+	var reserva chan struct{}
+	// Preferir el cupo privado para dejar la bolsa común a otros flujos.
+	select {
+	case c.privados <- struct{}{}:
+		reserva = c.privados
+	default:
+		select {
+		case c.privados <- struct{}{}:
+			reserva = c.privados
+		case c.srv.compartidos <- struct{}{}:
+			reserva = c.srv.compartidos
+		case <-done:
+			return nil, false
+		case <-c.done:
+			return nil, false
+		}
+	}
 	select {
 	case c.srv.tokens <- struct{}{}:
 		maxObservado(&c.srv.metricas.picoSalidaPaquetes, uint64(len(c.srv.tokens)))
-		return true
+		return reserva, true
 	case <-done:
 	case <-c.done:
 	}
-	return false
+	<-reserva
+	return nil, false
 }
 
-func (c *conexion) liberar() {
-	// La reserva se adquiere una sola vez: antes de entregar a salida
-	// pertenece al productor; después, al consumidor.
+func (c *conexion) liberar(reserva chan struct{}) {
+	// Liberar el contador global antes de devolver el cupo privado/común.
 	<-c.srv.tokens
+	<-reserva
 }

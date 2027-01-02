@@ -202,3 +202,15 @@ y liberación de sesiones/flujos. Un destino tiene retraso controlado de
 15 ms y luego se recupera sin cerrar los flujos. Los procesos cliente, relay
 y destinos comparten el proceso Go: heap/RSS no representan solo al relay;
 el retraso de aplicación no equivale a pérdida de paquetes ni a WAN.
+
+
+### Aislamiento del presupuesto de salida entre WebSockets
+
+Los 1024 paquetes globales de salida se distribuyen en 896 compartidos y
+8 privados por cada una de las 16 sesiones admitidas. No se aumenta su cota:
+un WebSocket puede ocupar como máximo 904 (su parte más toda la bolsa común);
+los demás conservan su parte incluso cuando se revoca el crédito de los DATA
+ya encolados. La propiedad del permiso viaja con cada paquete hasta envío o
+aborto. Es una garantía entre sesiones, no una nueva ventana de crédito ni una
+garantía individual para cada flujo dentro de la misma sesión. Las políticas
+de destinos, TLS y Origin permanecen intactas.
