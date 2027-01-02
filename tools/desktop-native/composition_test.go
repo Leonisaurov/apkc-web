@@ -29,3 +29,15 @@ func TestExplicitButtonsOnly(t *testing.T) {
 		t.Fatal("token confuso")
 	}
 }
+
+func TestRelojNoInvalidaControlesSinCambioVisual(t *testing.T) {
+	a := &model{Pantalla: rect{0, 0, 360, 640}, Raiz: &node{Tipo: "Button", Texto: "Search", Visible: true}}
+	b := *a
+	if visualChanged(a, &b) {
+		t.Fatal("el pulso sin cambio invalida el click")
+	}
+	b.Raiz = &node{Tipo: "Button", Texto: "Otro", Visible: true}
+	if !visualChanged(a, &b) {
+		t.Fatal("cambio visual ignorado")
+	}
+}

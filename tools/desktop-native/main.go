@@ -199,13 +199,18 @@ func (a *frontend) event(args []string, focus string, caret int32) {
 		a.err(e)
 		return
 	}
+	// El reloj lógico puede publicar nuevos pasos sin cambiar la pantalla.
+	// No destruir controles GTK en ese caso: un click X11 entre press y
+	// release perdería su destino, aunque el árbol del guest sea idéntico.
+	changed := visualChanged(a.model, m)
 	a.model = m
-	a.revision++
 	if m.Ejecucion != nil && m.Ejecucion.Error != "" {
 		a.say("Error invitado: " + m.Ejecucion.Error)
 	}
-	a.render(focus, caret)
-
+	if changed {
+		a.revision++
+		a.render(focus, caret)
+	}
 }
 func (a *frontend) guestEvent(args []string) {
 	epoch, revision := a.epoch, a.revision

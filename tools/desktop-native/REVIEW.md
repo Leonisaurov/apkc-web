@@ -21,13 +21,22 @@ clave, digest propietario, modelo privado o captura del propietario se versiona.
 | Comparación con Studio | PASS parcial | Mismo APK y registro, modelo 360×640/160 dpi; renderer `studio/vista-previa.js` fijado (frontend web previo usado sólo como oráculo), canvas 360×640/dpr 1, caja relativa (30,280,300,80) y control (274,300,40,40) iguales. No es el sitio publicado ni Android físico; no se afirma igualdad de píxeles. |
 | Consentimiento/guardar y revocar | PASS | Oferta real del guest; host cancela y no escribe APK; prueba de capacidad retirada rechaza lectura; guardar selecciona ruta con GTK y compara bytes de salida con APK original. No es ResolverActivity. |
 | FileProvider y protección de ruta | PASS acotado | Tests del núcleo de raíces propias, capacidad y enlaces; DEX del fixture intenta abrir /proc/self/status y captura IOException. El host no hereda entorno al guest y limita lectura de APK al registro mediante OpenRoot. No se certifica sandbox OS frente a una explotación del intérprete. |
-| Cierre y reinicio | PASS | Cierre de actividad y ventana con Ctrl+Q, Wait del proceso hijo, segundo arranque conserva únicamente los dos instalados. Pdeathsig adicional para fallo del host; prueba de muerte abrupta pendiente. |
+| Cierre y reinicio | PASS | Cierre de actividad y ventana con Ctrl+Q, Wait del proceso hijo, segundo arranque conserva únicamente los dos instalados. Pdeathsig adicional comprobado: al matar el host, el proceso hijo ya no estaba en /proc. |
 | Tamaño y densidad | PASS parcial | Se redimensionó la ventana host; viewport y clipping siguen acotados. Test de geometría para tres tamaños lógicos. El núcleo de este perfil publica 360×640, 160 dpi; no ofrece cambio de resolución o densidad guest en la sesión. `--recrear` recrea ciclo de actividad, no prueba rotación física ni geometría de landscape. |
 | Red y dependencias | PASS parcial | Dos ELF Go, proceso hijo `apkc preview --sesion`, descriptores y mapas observados; socket de X11 del host, tuberías privadas, no navegador/renderer web en ejecución GTK. strace bloqueado por ptrace; no se afirma auditoría exhaustiva de syscalls/red. |
 | Selector Android del sistema (ResolverActivity) | NO IMPLEMENTADO | Se conserva Intent.createChooser → oferta real del puente; no se simulan destinatarios. Selección de ruta y consentimiento son UI host. |
-| Importador por selector GTK | NOT TESTED | Importación repetible `--import` y registro comprobados. No se califica selección por picker sólo por abrirlo. |
+| Importador por selector GTK | PASS fixture | Selección real del APK sintético en el selector GTK, pulsación Instalar y registro del package real. Las primeras automatizaciones teclearon mal la ruta; se verificó seleccionando el archivo en la lista. La APK del propietario se importó mediante `--import`. |
 | Fidelidad general Android | NOT TESTED | Gravedad centrada y dim de 32% siguen la política del renderer Studio porque el núcleo no publica Window.LayoutParams, dimAmount ni decor exactos. Controles nativos/tema aproximados; listas complejas, clipping individual, campos de diálogo, rotación, ART, Wayland físico y arm64 no calificados. |
 | CI | NOT TESTED al preparar este reporte | Workflow restringido a esta rama; usa únicamente fixture sintético. El estado del run debe consultarse, no inferirse del YAML. |
+
+## Falsación adicional del reloj
+
+El primer gate desde el clon nuevo descubrió un fallo intermitente: Search
+no llegó al guest porque `--avanzar 50` reemplazaba todos los widgets incluso
+cuando el árbol de vistas no cambiaba. Se compara ahora exclusivamente el
+estado visual (raíz, diálogo, viewport y oferta); los pulsos lógicos siguen
+llegando al núcleo y a la traza, pero no destruyen el botón entre press/release.
+Prueba unitaria `TestRelojNoInvalidaControlesSinCambioVisual`.
 
 ## Reproducción
 

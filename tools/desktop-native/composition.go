@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -210,4 +211,20 @@ func (a *frontend) composeDialog(w, h int) {
 	widgetFocus(a.modal)
 	trace(map[string]any{"composicion": map[string]any{"viewport": rect{0, 0, w, h}, "dialogo": l.Box, "botones": d.Botones, "fuera": d.CancelarFuera, "atras": d.CancelarAtras}})
 	fmt.Printf("Composición guest: viewport=%dx%d dialogo=%+v\n", w, h, l.Box)
+}
+
+// Sólo las diferencias que pinta el frontend invalidan los widgets. El
+// resultado de ejecución (reloj, pasos, capturas) sigue vivo en el modelo.
+func visualChanged(a, b *model) bool {
+	if a == nil || b == nil {
+		return a != b
+	}
+	var ao, bo *offer
+	if a.Ejecucion != nil {
+		ao = a.Ejecucion.ArchivoCompartido
+	}
+	if b.Ejecucion != nil {
+		bo = b.Ejecucion.ArchivoCompartido
+	}
+	return a.Pantalla != b.Pantalla || !reflect.DeepEqual(a.Raiz, b.Raiz) || !reflect.DeepEqual(a.Dialogo, b.Dialogo) || !reflect.DeepEqual(ao, bo)
 }
