@@ -204,49 +204,80 @@ func paqueteClose(flujo uint32, motivo byte) []byte {
 	return codificarPaquete(tipoWISPClose, flujo, []byte{motivo})
 }
 
-// decodificarPaquetes separa todos los paquetes de un mensaje del WebSocket. DATA
-// se lleva el resto del mensaje, así que si va acompañada tiene que ser la última.
-// Un mensaje truncado o con un tipo desconocido es un error de protocolo.
-func decodificarPaquetes(mensaje []byte) ([]paqueteWISP, error) {
-	if len(mensaje) == 0 {
-		return nil, errors.New("wisp: mensaje WebSocket vacío")
+// decodificarPaqueteWISP separa un paquete sin asignar estructuras.
+// DATA y CONNECT ocupan todo el resto; los controles tienen longitud fija.
+func decodificarPaqueteWISP(mensaje []byte) (paqueteWISP, []byte, error) {
+	if len(mensaje) < cabeceraWISP {
+		return paqueteWISP{}, nil, fmt.Errorf("wisp: mensaje truncado: %d bytes sin cabecera", len(mensaje))
 	}
-	paquetes := []paqueteWISP{}
-	for len(mensaje) > 0 {
-		if len(paquetes) >= topePaquetesMensajeWISP {
-			return nil, fmt.Errorf("%w: más de %d paquetes coalescidos", ErrColaDesbordada, topePaquetesMensajeWISP)
+	p := paqueteWISP{tipo: mensaje[0], flujo: binary.LittleEndian.Uint32(mensaje[1:cabeceraWISP])}
+	carga := mensaje[cabeceraWISP:]
+	switch p.tipo {
+	case tipoWISPData:
+		p.carga = carga
+		return p, nil, nil
+	case tipoWISPConnect:
+		if len(carga) < 3 {
+			return paqueteWISP{}, nil, fmt.Errorf("wisp: CONNECT truncado: %d bytes", len(carga))
 		}
-		if len(mensaje) < cabeceraWISP {
-			return nil, fmt.Errorf("wisp: mensaje truncado: %d bytes sin cabecera", len(mensaje))
+		p.carga = carga
+		return p, nil, nil
+	case tipoWISPContinue:
+		if len(carga) < 4 {
+			return paqueteWISP{}, nil, fmt.Errorf("wisp: CONTINUE truncado: %d bytes", len(carga))
 		}
-		tipo := mensaje[0]
-		flujo := binary.LittleEndian.Uint32(mensaje[1:cabeceraWISP])
-		carga := mensaje[cabeceraWISP:]
-		switch tipo {
-		case tipoWISPData:
-			paquetes = append(paquetes, paqueteWISP{tipo: tipo, flujo: flujo, carga: carga})
-			mensaje = nil
-		case tipoWISPConnect:
-			if len(carga) < 3 {
-				return nil, fmt.Errorf("wisp: CONNECT truncado: %d bytes", len(carga))
-			}
-			paquetes = append(paquetes, paqueteWISP{tipo: tipo, flujo: flujo, carga: carga})
-			mensaje = nil
-		case tipoWISPContinue:
-			if len(carga) < 4 {
-				return nil, fmt.Errorf("wisp: CONTINUE truncado: %d bytes", len(carga))
-			}
-			paquetes = append(paquetes, paqueteWISP{tipo: tipo, flujo: flujo, carga: carga[:4]})
-			mensaje = carga[4:]
-		case tipoWISPClose:
-			if len(carga) < 1 {
-				return nil, fmt.Errorf("wisp: CLOSE sin motivo")
-			}
-			paquetes = append(paquetes, paqueteWISP{tipo: tipo, flujo: flujo, carga: carga[:1]})
-			mensaje = carga[1:]
-		default:
-			return nil, fmt.Errorf("wisp: tipo de paquete 0x%02x desconocido", tipo)
+		p.carga = carga[:4]
+		return p, carga[4:], nil
+	case tipoWISPClose:
+		if len(carga) < 1 {
+			return paqueteWISP{}, nil, fmt.Errorf("wisp: CLOSE sin motivo")
 		}
+		p.carga = carga[:1]
+		return p, carga[1:], nil
+	default:
+		return paqueteWISP{}, nil, fmt.Errorf("wisp: tipo de paquete 0x%02x desconocido", p.tipo)
+	}
+}
+
+func errorTopePaquetesWISP() error {
+	return fmt.Errorf("%w: más de %d paquetes coalescidos", ErrColaDesbordada, topePaquetesMensajeWISP)
+}
+
+// Validar antes de entregar el primer control. Solo los mensajes coalescidos
+// requieren una segunda pasada, que no asigna un vector de metadatos.
+func validarMensajeWISP(mensaje []byte) (paqueteWISP, []byte, error) {
+	if len(mensaje) == 0 {
+		return paqueteWISP{}, nil, errors.New("wisp: mensaje WebSocket vacío")
+	}
+	primero, resto, err := decodificarPaqueteWISP(mensaje)
+	if err != nil {
+		return paqueteWISP{}, nil, err
+	}
+	for n, pendiente := 1, resto; len(pendiente) > 0; n++ {
+		if n >= topePaquetesMensajeWISP {
+			return paqueteWISP{}, nil, errorTopePaquetesWISP()
+		}
+		_, siguiente, err := decodificarPaqueteWISP(pendiente)
+		if err != nil {
+			return paqueteWISP{}, nil, err
+		}
+		pendiente = siguiente
+	}
+	return primero, resto, nil
+}
+
+// decodificarPaquetes es la variante que materializa los paquetes para
+// inspección y pruebas. El lector de producción usa validarMensajeWISP.
+func decodificarPaquetes(mensaje []byte) ([]paqueteWISP, error) {
+	p, resto, err := validarMensajeWISP(mensaje)
+	if err != nil {
+		return nil, err
+	}
+	paquetes := []paqueteWISP{p}
+	for len(resto) > 0 {
+		p, siguiente, _ := decodificarPaqueteWISP(resto)
+		paquetes = append(paquetes, p)
+		resto = siguiente
 	}
 	return paquetes, nil
 }
@@ -410,15 +441,22 @@ func (c *ClienteWISP) bucleLectura() {
 				mensaje[cabeceraWISP:], cap(mensaje))
 			continue
 		}
-		paquetes, err := decodificarPaquetes(mensaje)
+		p, resto, err := validarMensajeWISP(mensaje)
 		if err != nil {
 			c.fallar(err)
 			return
 		}
-		for _, p := range paquetes {
+		// Recorrer la vista inmutable del mensaje ya validado. Al
+		// terminar Recibir puede reutilizar el array, por lo que DATA
+		// mantiene aquí su copia defensiva y no retiene los controles.
+		for {
 			if !c.despachar(p) {
 				return
 			}
+			if len(resto) == 0 {
+				break
+			}
+			p, resto, _ = decodificarPaqueteWISP(resto)
 		}
 	}
 }

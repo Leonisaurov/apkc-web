@@ -1368,3 +1368,5 @@ sigue bloqueada por `APK_FDROID`, `APKC_STUB_JAR` y el `preview-post.json` que e
 **WISP — crédito absoluto antes de DATA (incremento aislado)**: CONTINUE/0 recibido durante espera de puerta o drenaje ya invalida la reserva anterior; 20/20 focal WASM, hermano sano y nueva ventana exacta. [Pruebas y límites](evidencia/333-wisp-credito-generacion-2027-01-02.md). CI exacta pendiente.
 
 **WISP — ventana absoluta en salida relay (incremento aislado)**: revalida crédito antes de entregar DATA, escritor FIFO sin bloqueo global y drenaje de reservas al abortar; 40/40 race, cuatro cargas pareadas 2,06 GB verificados. [Pruebas y límites](evidencia/334-wisp-credito-salida-2027-01-02.md). CI exacta pendiente.
+
+**WISP — despacho coalescido sin vector de metadatos (incremento aislado)**: el lector real asignaba 422.464 B por mensaje de 4096 CLOSE; ahora 0 B/op en el banco de IDs ausentes, mantiene validación atómica y límite. [Pruebas y límites](evidencia/335-wisp-despacho-coalescido-2027-01-02.md). CI exacta pendiente.
