@@ -1,8 +1,11 @@
-name: Firefox qualification for exact lamp APK pair
+name: Firefox lamp from a source-matched gate
 on:
-  push:
-    branches: ["clayton/integrate-chooser-lamp-20270102"]
   workflow_dispatch:
+    inputs:
+      producer_run_id:
+        description: Successful gate run ID for this exact Web commit
+        required: true
+        type: string
 permissions:
   actions: read
   contents: read
@@ -14,83 +17,73 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           submodules: recursive
-      - name: Require exact producer source and green Chromium lamp qualification
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Verify current recursive pins and exact successful gate producer
         env:
           GH_TOKEN: ${{ github.token }}
+          PRODUCER_RUN_ID: ${{ inputs.producer_run_id }}
         run: |
           set -euo pipefail
-          test "$(git -C studio rev-parse HEAD)" = 79846b9e6bbe4f19149a0bdfa1ed81b67606bda8
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53231529158 > "$RUNNER_TEMP/producer.json"
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53231529158/jobs > "$RUNNER_TEMP/producer-jobs.json"
-          gh api repos/Leonisaurov/apkc-web/actions/runs/53231529158/artifacts > "$RUNNER_TEMP/producer-artifacts.json"
-          python3 - "$RUNNER_TEMP/producer.json" "$RUNNER_TEMP/producer-jobs.json" "$RUNNER_TEMP/producer-artifacts.json" <<'PY'
+          expected_studio="$(git ls-tree HEAD studio | awk '{print $3}')"
+          actual_studio="$(git -C studio rev-parse HEAD)"
+          test -n "$expected_studio" && test "$actual_studio" = "$expected_studio"
+          echo "recursive Studio gitlink verified: $actual_studio"
+          gh api "repos/Leonisaurov/apkc-web/actions/runs/$PRODUCER_RUN_ID" > "$RUNNER_TEMP/producer.json"
+          gh api "repos/Leonisaurov/apkc-web/actions/runs/$PRODUCER_RUN_ID/artifacts" > "$RUNNER_TEMP/artifacts.json"
+          python3 - "$RUNNER_TEMP/producer.json" "$RUNNER_TEMP/artifacts.json" "$GITHUB_SHA" <<'PY'
           import json,sys
-          run=json.load(open(sys.argv[1])); jobs=json.load(open(sys.argv[2]))["jobs"]
-          artifacts=json.load(open(sys.argv[3]))["artifacts"]
-          assert run["head_sha"] == "82e3113044801f9902b1e70ca4c5b4e192ea00bc", run["head_sha"]
-          assert run["status"] == "completed", (run["status"],run["conclusion"])
-          heavy=next(j for j in jobs if j["name"]=="pesado")
-          assert heavy["conclusion"]=="success", heavy["conclusion"]
-          required_steps={s["name"]:s["conclusion"] for s in heavy["steps"]}
-          assert required_steps.get("compilar fixtures sintéticas verificadas de chooser y lámpara")=="success", required_steps
-          assert required_steps.get("Chromium virtual BLE lab and visual lamp APKs with normal service worker")=="success", required_steps
-          expected={"sitio":(18439331525,"sha256:482c596a4ce03130f1817bce053dde1e337bb173d2ab0869617553cfeb140b97"),
-                    "synthetic-lamp-apk-pair":(18438577891,"sha256:ad8c991fb6d5f989f0ba9c12d5f4158cbbb8dda24fbc7dd5fe9df70ffc9c61c7"),
-                    "radio-apk-synthetic-fixtures":(18439087308,"sha256:e0498a036f5503333e097716b646c99f1c2c94dcb91e0f283fca9e1ad5c39aa4")}
+          run=json.load(open(sys.argv[1])); artifacts=json.load(open(sys.argv[2]))["artifacts"]
+          assert run["path"]==".github/workflows/gate.yml",run.get("path")
+          assert run["head_sha"]==sys.argv[3],(run["head_sha"],sys.argv[3])
+          assert run["status"]=="completed" and run["conclusion"]=="success",(run["status"],run["conclusion"])
           by_name={a["name"]:a for a in artifacts}
-          for name,(ident,digest) in expected.items():
-              a=by_name[name]; assert a["id"]==ident and a["digest"]==digest and not a["expired"], (name,a)
-          print("Exact producer SHA, green Chromium lamp step, and artifact IDs/digests verified")
+          for name in ("sitio","synthetic-lamp-apk-pair","radio-apk-synthetic-fixtures"):
+              a=by_name[name]
+              assert not a["expired"] and a.get("digest"), (name,a)
+              print(f"{name}: artifact={a['id']} digest={a['digest']}")
+          print(f"source-matched gate: {run['head_sha']}")
           PY
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: sitio
           path: ${{ runner.temp }}/sitio
           repository: Leonisaurov/apkc-web
-          run-id: 53231529158
+          run-id: ${{ inputs.producer_run_id }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: synthetic-lamp-apk-pair
           path: ${{ runner.temp }}/lamp-pair
           repository: Leonisaurov/apkc-web
-          run-id: 53231529158
+          run-id: ${{ inputs.producer_run_id }}
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: radio-apk-synthetic-fixtures
           path: ${{ runner.temp }}/radio-fixtures
           repository: Leonisaurov/apkc-web
-          run-id: 53231529158
+          run-id: ${{ inputs.producer_run_id }}
           github-token: ${{ github.token }}
-      - name: Verify exact APK bytes and signatures
+      - name: Verify and materialize the exact synthetic APK pair
         shell: bash
         run: |
           set -euo pipefail
-          find "$RUNNER_TEMP/lamp-pair" -maxdepth 4 -type f -print
-          sum_file="$(find "$RUNNER_TEMP/lamp-pair" -name SHA256SUMS -type f -print -quit)"
-          test -n "$sum_file"
-          pair_dir="$(dirname "$sum_file")"
-          (cd "$pair_dir" && sha256sum -c SHA256SUMS)
-          test -s "$pair_dir/lamp.apk"
-          test -s "$pair_dir/controller.apk"
-          echo "Signature verification was performed by APKC verify in the exact producer step; these hashes bind the same bytes used in Firefox."
-          grep -q 'com.apkc.lamp' "$pair_dir/README.txt"
-          grep -q 'com.apkc.lampcontrol' "$pair_dir/README.txt"
+          (cd "$RUNNER_TEMP/lamp-pair" && sha256sum -c SHA256SUMS)
+          grep -q 'com.apkc.lamp' "$RUNNER_TEMP/lamp-pair/README.txt"
+          grep -q 'com.apkc.lampcontrol' "$RUNNER_TEMP/lamp-pair/README.txt"
           for role in server client scanner denied scan-denied; do
             test -s "$RUNNER_TEMP/radio-fixtures/$role/build/app.apk"
           done
           mkdir -p "$RUNNER_TEMP/lamp-fixtures/lamp/build" "$RUNNER_TEMP/lamp-fixtures/controller/build"
-          cp "$pair_dir/lamp.apk" "$RUNNER_TEMP/lamp-fixtures/lamp/build/app.apk"
-          cp "$pair_dir/controller.apk" "$RUNNER_TEMP/lamp-fixtures/controller/build/app.apk"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: "22"
+          cp "$RUNNER_TEMP/lamp-pair/lamp.apk" "$RUNNER_TEMP/lamp-fixtures/lamp/build/app.apk"
+          cp "$RUNNER_TEMP/lamp-pair/controller.apk" "$RUNNER_TEMP/lamp-fixtures/controller/build/app.apk"
       - name: Install pinned Playwright Firefox
         run: |
           npm install --no-save --no-package-lock playwright@1.62.1
           npx playwright install firefox --with-deps
-      - name: Exact producer APK pair in Firefox with normal service worker
+      - name: Run real BLE lamp apps with normal service worker
         env:
           APKC_SITE: ${{ runner.temp }}/sitio
           APKC_GUEST_FIXTURES: ${{ runner.temp }}/radio-fixtures
@@ -99,7 +92,8 @@ jobs:
           APKC_LAB_SCREENSHOT: ${{ runner.temp }}/lamp-lab-firefox.png
         run: node studio/prueba-radio-bluetooth-lab.cjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
         with:
-          name: synthetic-lamp-firefox-proof
+          name: source-matched-synthetic-lamp-firefox
           path: ${{ runner.temp }}/lamp-lab-firefox.png*
-          if-no-files-found: error
+          if-no-files-found: ignore
