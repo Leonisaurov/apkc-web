@@ -90,35 +90,47 @@ printf 'Instalado: %s\nMenú GNOME: APKC Emulator\nDesinstalar: %s\n' "$LAUNCHER
 path_conf_content() {
   printf '%s\n' '# APKC Linux native review PATH v1' 'PATH=${HOME}/.local/bin${PATH:+:${PATH}}'
 }
-case ":${PATH:-}:" in
-  *":$LOCALBIN:"*) ;;
-  *)
-    CONFIG=${XDG_CONFIG_HOME:-"$HOME/.config"}
-    case "$CONFIG" in /*) ;; *) CONFIG=$HOME/.config;; esac
-    ENV_DIR=$CONFIG/environment.d
-    ENV_FILE=$ENV_DIR/90-apkc-emulator-path.conf
-    if [ -L "$CONFIG" ] || [ -L "$ENV_DIR" ]; then
-      echo 'Aviso: configuración de entorno enlazada; no se modifica.' >&2
-    elif [ -e "$ENV_FILE" ] || [ -L "$ENV_FILE" ]; then
-      if [ -f "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ] && path_conf_content | cmp -s - "$ENV_FILE"; then
-        echo 'Integración PATH de GNOME ya instalada; se conserva.'
-      else
-        echo "Aviso: no se reemplaza la configuración existente: $ENV_FILE" >&2
-      fi
-    elif mkdir -p "$ENV_DIR" && TMP_ENV=$(mktemp "$ENV_DIR/.apkc-path-XXXXXX"); then
-      # link crea el destino sólo si no existe, incluso si aparece justo ahora.
-      if path_conf_content > "$TMP_ENV" && ln -T "$TMP_ENV" "$ENV_FILE"; then
-        echo "PATH GNOME/systemd configurado en $ENV_FILE. Cierra sesión y vuelve a entrar."
-      else
-        echo 'Aviso: no se pudo integrar PATH; no se reemplazó la configuración.' >&2
-      fi
-      rm -f -- "$TMP_ENV"
+path_conf_owned() {
+  [ -f "$1" ] && [ ! -L "$1" ] && path_conf_content | cmp -s - "$1"
+}
+CONFIG=${XDG_CONFIG_HOME:-"$HOME/.config"}
+case "$CONFIG" in /*) ;; *) CONFIG=$HOME/.config;; esac
+ENV_DIR=$CONFIG/environment.d
+# systemd incluye /etc/environment como 99-environment.conf. Procesamos
+# después de esa compatibilidad y conservamos un override posterior del usuario.
+ENV_FILE=$ENV_DIR/99-zz-apkc-emulator-path.conf
+ENV_OLD=$ENV_DIR/90-apkc-emulator-path.conf
+NEED_PATH=1
+case ":${PATH:-}:" in *":$LOCALBIN:"*) NEED_PATH=0;; esac
+if [ -L "$CONFIG" ] || [ -L "$ENV_DIR" ]; then
+  [ "$NEED_PATH" = 0 ] || echo 'Aviso: configuración de entorno enlazada; no se modifica.' >&2
+elif [ -e "$ENV_FILE" ] || [ -L "$ENV_FILE" ]; then
+  if path_conf_owned "$ENV_FILE"; then
+    echo 'Integración PATH de GNOME ya instalada; se conserva.'
+    if path_conf_owned "$ENV_OLD"; then rm -f -- "$ENV_OLD"; fi
+  else
+    echo "Aviso: no se reemplaza la configuración existente: $ENV_FILE" >&2
+  fi
+elif { [ -e "$ENV_OLD" ] || [ -L "$ENV_OLD" ]; } && ! path_conf_owned "$ENV_OLD"; then
+  echo "Aviso: configuración PATH anterior modificada; no se crea otro archivo: $ENV_OLD" >&2
+elif [ "$NEED_PATH" = 1 ] || path_conf_owned "$ENV_OLD"; then
+  if mkdir -p "$ENV_DIR" && TMP_ENV=$(mktemp "$ENV_DIR/.apkc-path-XXXXXX"); then
+    # link crea el destino sólo si no existe, incluso si aparece justo ahora.
+    if path_conf_content > "$TMP_ENV" && ln -T "$TMP_ENV" "$ENV_FILE"; then
+      # La migración sólo borra el anterior archivo exacto tras crear el nuevo.
+      if path_conf_owned "$ENV_OLD"; then rm -f -- "$ENV_OLD"; fi
+      echo "PATH GNOME/systemd configurado en $ENV_FILE. Cierra sesión y vuelve a entrar."
     else
-      echo 'Aviso: no se pudo crear integración PATH; el lanzador sigue disponible.' >&2
+      echo 'Aviso: no se pudo integrar PATH; no se reemplazó la configuración.' >&2
     fi
-    printf '%s\n' 'Para usar el comando en esta terminal (Bash/Zsh):' '  export PATH="$HOME/.local/bin:$PATH"' 'En Fish: set -gx PATH "$HOME/.local/bin" $PATH' 'También puedes ejecutar ~/.local/bin/apkc-emulator directamente.'
-    ;;
-esac
+    rm -f -- "$TMP_ENV"
+  else
+    echo 'Aviso: no se pudo crear integración PATH; el lanzador sigue disponible.' >&2
+  fi
+fi
+if [ "$NEED_PATH" = 1 ]; then
+  printf '%s\n' 'Para usar el comando en esta terminal (Bash/Zsh):' '  export PATH="$HOME/.local/bin:$PATH"' 'En Fish: set -gx PATH "$HOME/.local/bin" $PATH' 'También puedes ejecutar ~/.local/bin/apkc-emulator directamente.'
+fi
 # Sólo previa respuesta afirmativa interactiva; no hay sudo por defecto.
 ANSWER=n
 if [ "${1:-}" != --no-global ] && [ -t 0 ]; then

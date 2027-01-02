@@ -104,3 +104,5 @@ El control de texto wrap_content usa métricas Pango y conserva el centro de la 
 
 - Los permisos virtuales declarados admiten selección individual, Cancelar, Aplicar, Conceder todos y Denegar todos, con consentimiento por APK/huella y reinicio del guest; no conceden permisos del host. Gate GTK comprueba decisiones y persistencia reales.
 - Los gates Unicode fijan una tecla física eacute en un Xvfb desechable con -noreset; la CI anterior reiniciaba el mapa entre llamadas a xmodmap antes de abrir la aplicación. Se conserva la aserción de la asignación y la entrada real al guest.
+
+- CI de 2cfb2eb aprobó todas las puertas de GTK, núcleo y compilación WASM, incluido fullscreen y teclado Unicode, y generó el paquete. No se publicó porque el gate adicional PATH de Ubuntu terminó sin diagnóstico. Esta revisión califica PATH y el generador systemd real dentro del entorno Arch objetivo, con migración del archivo gestionado antiguo 90 al nombre posterior 99-zz (sin sustituir configuraciones ajenas y respetando overrides posteriores). Las pruebas locales del instalador con ELF real aprobaron diez criterios. Wayland y publicación continúan condicionadas al resultado CI.

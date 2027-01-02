@@ -4,7 +4,25 @@ set -eu
 [ "$(id -u)" -ne 0 ] || { echo 'Ejecuta como usuario.' >&2; exit 1; }
 PKG=$(CDPATH= cd -- "${1:?ruta al paquete extraído}" && pwd)
 TESTROOT=$(mktemp -d "${TMPDIR:-/tmp}/apkc-path-test.XXXXXX")
-trap 'rm -rf -- "$TESTROOT"' EXIT HUP INT TERM
+STAGE=setup
+cleanup() {
+  rc=$?
+  trap - EXIT HUP INT TERM
+  if [ "$rc" -ne 0 ]; then
+    printf 'FAIL PATH test stage: %s (exit %s)\n' "$STAGE" "$rc" >&2
+    for log in install.log uninstall.log; do
+      if [ -f "$TESTROOT/$log" ]; then printf '\n--- %s ---\n' "$log" >&2; cat "$TESTROOT/$log" >&2; fi
+    done
+    if [ -f "$TESTROOT/generated.env" ]; then
+      printf '\n--- systemd PATH / fixture variable ---\n' >&2
+      grep -E '^(PATH|UNRELATED)=' "$TESTROOT/generated.env" >&2 || true
+    fi
+  fi
+  rm -rf -- "$TESTROOT"
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
 mkdir "$TESTROOT/commands"
 cat > "$TESTROOT/commands/sudo" <<SUDO
 #!/bin/sh
@@ -16,17 +34,24 @@ SYSTEM_PATH=$TESTROOT/commands:/usr/bin:/bin
 EXPECTED=$TESTROOT/expected
 printf '%s\n' '# APKC Linux native review PATH v1' 'PATH=${HOME}/.local/bin${PATH:+:${PATH}}' > "$EXPECTED"
 select_home() {
+  STAGE=$1
   export HOME="$TESTROOT/$1 home" XDG_DATA_HOME="$TESTROOT/$1 data" XDG_CONFIG_HOME="$TESTROOT/$1 config" XDG_CACHE_HOME="$TESTROOT/$1 cache"
   export PATH=$SYSTEM_PATH
   mkdir -p "$HOME" "$XDG_CONFIG_HOME/environment.d"
-  CONF=$XDG_CONFIG_HOME/environment.d/90-apkc-emulator-path.conf
+  CONF=$XDG_CONFIG_HOME/environment.d/99-zz-apkc-emulator-path.conf
+  OLD=$XDG_CONFIG_HOME/environment.d/90-apkc-emulator-path.conf
   OTHER=$XDG_CONFIG_HOME/environment.d/30-own.conf
   printf 'UNRELATED=preserve\n' > "$OTHER"
 }
-install_apkc() { "$PKG/install.sh" --no-global > "$TESTROOT/install.log" 2>&1; }
-uninstall_apkc() { "$XDG_DATA_HOME/apkc-emulator/uninstall-apkc" --yes > "$TESTROOT/uninstall.log" 2>&1; }
+install_apkc() { echo "Testing $STAGE: installation"; "$PKG/install.sh" --no-global > "$TESTROOT/install.log" 2>&1; }
+uninstall_apkc() { echo "Testing $STAGE: removal"; "$XDG_DATA_HOME/apkc-emulator/uninstall-apkc" --yes > "$TESTROOT/uninstall.log" 2>&1; }
 verify_other() { grep -Fxq 'UNRELATED=preserve' "$OTHER"; }
+verify_absent() { if [ -e "$CONF" ] || [ -L "$CONF" ]; then echo "Unexpected PATH configuration: $CONF" >&2; return 1; fi; }
 select_home missing
+# Simula el archivo de compatibilidad del sistema /etc/environment que se
+# procesa tarde; el launcher debe conservar su PATH efectivo, no sobreescribirlo.
+EARLY=$XDG_CONFIG_HOME/environment.d/99-environment.conf
+printf 'PATH="%s:/opt/fixture-tools"\n' "$PATH" > "$EARLY"
 install_apkc
 cmp -s "$EXPECTED" "$CONF"
 verify_other
@@ -34,8 +59,23 @@ verify_other
 GEN=/usr/lib/systemd/user-environment-generators/30-systemd-environment-d-generator
 if [ -x "$GEN" ]; then
   "$GEN" > "$TESTROOT/generated.env"
-  grep -Fxq "PATH=\"$HOME/.local/bin:$PATH\"" "$TESTROOT/generated.env"
-  grep -Fxq 'UNRELATED=preserve' "$TESTROOT/generated.env"
+  # systemd versions quote conservatively or omit quotes for simple values.
+  # Parse just the two expected assignments, never execute generated shell.
+  python3 - "$TESTROOT/generated.env" "$HOME/.local/bin:$PATH:/opt/fixture-tools" <<'PYTHON'
+import pathlib, shlex, sys
+values = {}
+for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+    key, sep, raw = line.partition('=')
+    if sep and key in ('PATH', 'UNRELATED'):
+        if key in values:
+            raise AssertionError(f'duplicate systemd assignment: {key}')
+        tokens = shlex.split(raw, posix=True)
+        if len(tokens) != 1:
+            raise AssertionError(f'invalid systemd output for {key}: {raw!r}')
+        values[key] = tokens[0]
+assert values.get('PATH') == sys.argv[2], (values.get('PATH'), sys.argv[2])
+assert values.get('UNRELATED') == 'preserve', values.get('UNRELATED')
+PYTHON
 else
   echo 'SKIP generador systemd no presente; se verifica contenido exacto.'
 fi
@@ -49,16 +89,17 @@ cmp -s "$EXPECTED" "$CONF"
 mkdir -p "$XDG_DATA_HOME/apkc-emulator/installed"
 printf 'registry-preserved\n' > "$XDG_DATA_HOME/apkc-emulator/apps.json"
 uninstall_apkc
-[ ! -e "$CONF" ] && [ ! -L "$CONF" ]
+verify_absent
 [ -d "$XDG_DATA_HOME/apkc-emulator/installed" ]
 grep -Fxq 'registry-preserved' "$XDG_DATA_HOME/apkc-emulator/apps.json"
 verify_other
+grep -Fxq "PATH=\"$SYSTEM_PATH:/opt/fixture-tools\"" "$EARLY"
 printf '%s\n' 'PASS PATH ausente: integración, generador, comando, reinstalación y desinstalación.'
 
 select_home present
 export PATH="$HOME/.local/bin:$PATH"
 install_apkc
-[ ! -e "$CONF" ] && [ ! -L "$CONF" ]
+verify_absent
 uninstall_apkc
 verify_other
 printf '%s\n' 'PASS PATH presente: no se añade archivo redundante.'
@@ -84,17 +125,51 @@ printf 'PATH=/custom\n' > "$TESTROOT/target"
 ln -s "$TESTROOT/target" "$CONF"
 install_apkc
 uninstall_apkc
-[ -L "$CONF" ] && grep -Fxq 'PATH=/custom' "$TESTROOT/target"
+[ -L "$CONF" ]
+grep -Fxq 'PATH=/custom' "$TESTROOT/target"
 verify_other
 printf '%s\n' 'PASS enlace simbólico ajeno: se conserva.'
 
+select_home migrate
+cp "$EXPECTED" "$OLD"
+# Incluso si la sesión heredó PATH del archivo anterior, debe migrar.
+export PATH="$HOME/.local/bin:$PATH"
+install_apkc
+cmp -s "$EXPECTED" "$CONF"
+[ ! -e "$OLD" ] && [ ! -L "$OLD" ] || exit 1
+uninstall_apkc
+verify_absent
+verify_other
+printf '%s\n' 'PASS migración de archivo antiguo exacto sin duplicar.'
+
+select_home old-edited
+printf 'PATH=/old/personal/path\n' > "$OLD"
+install_apkc
+verify_absent
+uninstall_apkc
+grep -Fxq 'PATH=/old/personal/path' "$OLD"
+verify_other
+printf '%s\n' 'PASS archivo antiguo modificado: no crea override ni lo borra.'
+
+select_home conflicting-new
+cp "$EXPECTED" "$OLD"
+printf 'PATH=/new/personal/path\n' > "$CONF"
+install_apkc
+cmp -s "$EXPECTED" "$OLD"
+grep -Fxq 'PATH=/new/personal/path' "$CONF"
+uninstall_apkc
+[ ! -e "$OLD" ] && [ ! -L "$OLD" ] || exit 1
+grep -Fxq 'PATH=/new/personal/path' "$CONF"
+verify_other
+printf '%s\n' 'PASS conflicto nuevo: preserva ambos al instalar y elimina sólo anterior propio al desinstalar.'
+
 select_home fallback
 unset XDG_CONFIG_HOME
-CONF=$HOME/.config/environment.d/90-apkc-emulator-path.conf
+CONF=$HOME/.config/environment.d/99-zz-apkc-emulator-path.conf
 install_apkc
 cmp -s "$EXPECTED" "$CONF"
 uninstall_apkc
-[ ! -e "$CONF" ]
+verify_absent
 printf '%s\n' 'PASS HOME/.config por defecto.'
 [ ! -e "$TESTROOT/sudo-called" ]
 printf '%s\n' 'PASS no se llamó sudo.'

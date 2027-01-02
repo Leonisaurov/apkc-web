@@ -33,8 +33,10 @@ en XDG y el icono **studio/icons/icon-512.png** real del proyecto en hicolor
 512x512/apps. El Exec del .desktop es el camino absoluto del mismo launcher.
 Refresca update-desktop-database y gtk-update-icon-cache si existen. Si
 `~/.local/bin` no está en PATH, crea sólo su archivo dedicado y gestionado
-`$XDG_CONFIG_HOME/environment.d/90-apkc-emulator-path.conf` (por defecto
-`~/.config/...`), sin tocar perfiles de shell ni configuraciones existentes.
+`$XDG_CONFIG_HOME/environment.d/99-zz-apkc-emulator-path.conf` (por defecto
+`~/.config/...`), sin tocar perfiles de shell ni configuraciones existentes. El archivo se
+procesa después de la compatibilidad con `/etc/environment`; sólo migra el
+archivo anterior `90-apkc-emulator-path.conf` si conserva su contenido exacto.
 GNOME/systemd lo importa al iniciar una sesión nueva; el instalador imprime
 `export PATH="$HOME/.local/bin:$PATH"` para Bash/Zsh y el equivalente Fish
 para la terminal actual. No puede cambiar el entorno de un shell padre. Si
