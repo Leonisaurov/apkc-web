@@ -1366,3 +1366,5 @@ sigue bloqueada por `APK_FDROID`, `APKC_STUB_JAR` y el `preview-post.json` que e
 **WISP — admisión atómica y memoria de prefijo (incremento aislado)**: una trama que requiere dos eventos ya no deja control parcial; 128 prefijos cortos pasan de ~5,28 MB a ~35,5 KB retenidos en heap Go. [Pruebas y límites](evidencia/332-wisp-admision-prefijo-2027-01-02.md). CI exacta pendiente.
 
 **WISP — crédito absoluto antes de DATA (incremento aislado)**: CONTINUE/0 recibido durante espera de puerta o drenaje ya invalida la reserva anterior; 20/20 focal WASM, hermano sano y nueva ventana exacta. [Pruebas y límites](evidencia/333-wisp-credito-generacion-2027-01-02.md). CI exacta pendiente.
+
+**WISP — ventana absoluta en salida relay (incremento aislado)**: revalida crédito antes de entregar DATA, escritor FIFO sin bloqueo global y drenaje de reservas al abortar; 40/40 race, cuatro cargas pareadas 2,06 GB verificados. [Pruebas y límites](evidencia/334-wisp-credito-salida-2027-01-02.md). CI exacta pendiente.

@@ -255,7 +255,8 @@ type flujo struct {
 	cond              *sync.Cond
 	creditoEntrada    uint32 // paquetes que el cliente aún puede enviar
 	pendientesEntrada uint32 // incluidos los que se están escribiendo
-	creditoSalida     int64  // paquetes que el relay aún puede enviar al cliente
+	creditoSalida     int64  // ventana absoluta que aún permite entregar DATA
+	pendientesSalida  int64  // reservas FIFO: productor, cola y escritor
 	cerrado           bool   // aborto o cierre final; done se cierra una sola vez
 	finLectura        bool   // EOF TCP: no se admite más DATA del cliente
 	motivoCierre      byte
@@ -333,9 +334,29 @@ func (f *flujo) recargarSalida(restantes uint32) {
 	f.cond.Broadcast()
 }
 
-// tomarSalida reserva un paquete del credito que el cliente concedió. Si se
-// agota, espera a un CONTINUE nuevo o al cierre del flujo.
+// tomarSalida reserva un paquete pendiente, sin gastar la ventana
+// hasta entregar DATA. No reservar tokens globales adicionales si
+// los pendientes ya cubren el crédito actual.
 func (f *flujo) tomarSalida() bool {
+	if f.tipo == tipoFlujoUDP {
+		return true
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for f.creditoSalida <= f.pendientesSalida && !f.cerrado {
+		f.cond.Wait()
+	}
+	if f.cerrado {
+		return false
+	}
+	f.pendientesSalida++
+	return true
+}
+
+// Un CONTINUE absoluto también afecta a los DATA ya encolados que
+// todavía no han llegado al WebSocket. El consumidor FIFO espera
+// sin retener el mutex global de escritura.
+func (f *flujo) esperarSalida() bool {
 	if f.tipo == tipoFlujoUDP {
 		return true
 	}
@@ -344,11 +365,36 @@ func (f *flujo) tomarSalida() bool {
 	for f.creditoSalida <= 0 && !f.cerrado {
 		f.cond.Wait()
 	}
+	return !f.cerrado
+}
+
+// Revalidar y gastar el crédito del elemento FIFO justo antes de
+// entregar DATA. El productor no puede adelantarse al escritor
+// al renovar una ventana mientras queden reservas pendientes.
+func (f *flujo) consumirReservaSalida() bool {
+	if f.tipo == tipoFlujoUDP {
+		return true
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.cerrado || f.creditoSalida <= 0 {
 		return false
 	}
 	f.creditoSalida--
+	f.pendientesSalida--
 	return true
+}
+
+// Una reserva abortada que no se entregó se descuenta de pendientes,
+// sin gastar crédito ni devolver un crédito de otra ventana.
+func (f *flujo) soltarReservaSalida() {
+	if f.tipo == tipoFlujoUDP {
+		return
+	}
+	f.mu.Lock()
+	f.pendientesSalida--
+	f.mu.Unlock()
+	f.cond.Broadcast()
 }
 
 func (c *conexion) atender() {
@@ -837,16 +883,22 @@ func (c *conexion) colaDatos(f *flujo, datos []byte) bool {
 		n := min(len(datos), tamMaxDatos)
 		// Esperar crédito antes de reservar un paquete global. Un flujo
 		// sin crédito no debe monopolizar memoria de los demás.
-		if !f.tomarSalida() || !c.tomar(f.done) {
+		if !f.tomarSalida() {
+			return false
+		}
+		if !c.tomar(f.done) {
+			f.soltarReservaSalida()
 			return false
 		}
 		pkt := codificarPaquete(tipoData, f.id, datos[:n])
 		select {
 		case f.salida <- pkt:
 		case <-f.done:
+			f.soltarReservaSalida()
 			c.liberar()
 			return false
 		case <-c.done:
+			f.soltarReservaSalida()
 			c.liberar()
 			return false
 		}
@@ -863,25 +915,32 @@ func (c *conexion) colaDatos(f *flujo, datos []byte) bool {
 // por ello no queda ningún token huérfano aunque un envío compita con done.
 func (c *conexion) escribirRed(f *flujo) {
 	for pkt := range f.salida {
-		// Si ya se abortó, no ocupar el mutex de otro flujo para descartar.
-		select {
-		case <-f.done:
-			c.liberar()
-			continue
-		case <-c.done:
-			c.liberar()
-			continue
-		default:
-		}
-		c.escribe.Lock()
 		var err error
-		select {
-		case <-f.done:
-		case <-c.done:
-		default:
-			err = c.escribirMensaje(pkt)
+		consumida := false
+		for f.esperarSalida() {
+			// No esperar crédito con escribe tomado. Revalidar después
+			// de adquirirlo: un CONTINUE pudo cambiar la ventana.
+			c.escribe.Lock()
+			listo := false
+			select {
+			case <-f.done:
+				listo = true
+			case <-c.done:
+				listo = true
+			default:
+				if f.consumirReservaSalida() {
+					consumida, listo = true, true
+					err = c.escribirMensaje(pkt)
+				}
+			}
+			c.escribe.Unlock()
+			if listo {
+				break
+			}
 		}
-		c.escribe.Unlock()
+		if !consumida {
+			f.soltarReservaSalida()
+		}
 		c.liberar()
 		if err != nil {
 			c.terminar()
