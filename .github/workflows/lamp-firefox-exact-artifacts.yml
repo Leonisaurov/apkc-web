@@ -31,7 +31,9 @@ jobs:
           assert run["status"] == "completed", (run["status"],run["conclusion"])
           heavy=next(j for j in jobs if j["name"]=="pesado")
           assert heavy["conclusion"]=="success", heavy["conclusion"]
-          assert any(s["name"]=="Chromium virtual BLE lab and visual lamp APKs with normal service worker" and s["conclusion"]=="success" for s in heavy["steps"])
+          required_steps={s["name"]:s["conclusion"] for s in heavy["steps"]}
+          assert required_steps.get("compilar fixtures sintéticas verificadas de chooser y lámpara")=="success", required_steps
+          assert required_steps.get("Chromium virtual BLE lab and visual lamp APKs with normal service worker")=="success", required_steps
           expected={"sitio":(18439331525,"sha256:482c596a4ce03130f1817bce053dde1e337bb173d2ab0869617553cfeb140b97"),
                     "synthetic-lamp-apk-pair":(18438577891,"sha256:ad8c991fb6d5f989f0ba9c12d5f4158cbbb8dda24fbc7dd5fe9df70ffc9c61c7"),
                     "radio-apk-synthetic-fixtures":(18439087308,"sha256:e0498a036f5503333e097716b646c99f1c2c94dcb91e0f283fca9e1ad5c39aa4")}
@@ -61,10 +63,6 @@ jobs:
           repository: Leonisaurov/apkc-web
           run-id: 53231529158
           github-token: ${{ github.token }}
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
-        with:
-          distribution: temurin
-          java-version: "17"
       - name: Verify exact APK bytes and signatures
         shell: bash
         run: |
@@ -72,8 +70,7 @@ jobs:
           (cd "$RUNNER_TEMP/lamp-pair" && sha256sum -c SHA256SUMS)
           test -s "$RUNNER_TEMP/lamp-pair/lamp.apk"
           test -s "$RUNNER_TEMP/lamp-pair/controller.apk"
-          jarsigner -verify "$RUNNER_TEMP/lamp-pair/lamp.apk"
-          jarsigner -verify "$RUNNER_TEMP/lamp-pair/controller.apk"
+          echo "Signature verification was performed by APKC verify in the exact producer step; this job checks the producer artifact's internal APK digests before Firefox use."
           grep -q 'com.apkc.lamp' "$RUNNER_TEMP/lamp-pair/README.txt"
           grep -q 'com.apkc.lampcontrol' "$RUNNER_TEMP/lamp-pair/README.txt"
           for role in server client scanner denied scan-denied; do
