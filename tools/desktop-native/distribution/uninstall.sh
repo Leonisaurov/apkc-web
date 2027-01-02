@@ -24,6 +24,20 @@ if [ -f "$DESKTOP" ] && [ ! -L "$DESKTOP" ] && grep -Fxq 'X-APKC-Managed=true' "
   rm -f -- "$DESKTOP"
   rm -f -- "$XDG/icons/hicolor/512x512/apps/apkc-emulator.png"
 fi
+# Sólo se retira nuestro archivo environment.d exacto, no el directorio ni
+# una configuración que el usuario haya modificado. No altera la sesión actual.
+CONFIG=${XDG_CONFIG_HOME:-"$HOME/.config"}
+case "$CONFIG" in /*) ;; *) CONFIG=$HOME/.config;; esac
+ENV_DIR=$CONFIG/environment.d
+ENV_FILE=$ENV_DIR/90-apkc-emulator-path.conf
+if [ ! -L "$CONFIG" ] && [ ! -L "$ENV_DIR" ] && [ -f "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ]; then
+  if printf '%s\n' '# APKC Linux native review PATH v1' 'PATH=${HOME}/.local/bin${PATH:+:${PATH}}' | cmp -s - "$ENV_FILE"; then
+    rm -f -- "$ENV_FILE"
+    echo 'Integración PATH de GNOME eliminada; el entorno de esta sesión no cambia.'
+  else
+    echo "Configuración PATH modificada, se conserva: $ENV_FILE"
+  fi
+fi
 # Sólo almacenamiento de programa; installed/ y apps.json no se tocan.
 rm -rf -- "$ROOT/bootstrap" "$ROOT/updates"
 rm -f -- "$ROOT/bootstrap-current" "$MARKER" "$ROOT/uninstall-apkc"

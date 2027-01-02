@@ -153,13 +153,14 @@ func (a *frontend) openPermissions() {
 		a.err(e)
 		return
 	}
+	epoch := a.epoch
 	d := dialogNew()
 	windowTitle(d, "Permisos Android virtuales")
 	windowTransient(d, a.window)
 	windowModal(d, 1)
 	content := dialogContent(d)
 	borderWidth(content, 12)
-	pack(content, label(fmt.Sprintf("%s\n%s · %s\nPermisos del manifiesto; no son permisos del Linux anfitrión.\nAplicar reinicia esta actividad.", rec.Nombre, rec.Paquete, rec.SHA256[:12])), false)
+	pack(content, label(fmt.Sprintf("%s\n%s · %s\nPermisos del manifiesto; no son permisos del Linux anfitrión.\nAplicar, conceder todos o denegar todos reinician esta actividad.", rec.Nombre, rec.Paquete, rec.SHA256[:12])), false)
 	inner := box(true, 4)
 	scroll := scrolledNew(0, 0)
 	scrolledPolicy(scroll, 2, 1)
@@ -167,6 +168,7 @@ func (a *frontend) openPermissions() {
 	containerAdd(scroll, inner)
 	pack(content, scroll, true)
 	checks := map[string]widget{}
+	controls := map[string]widget{}
 	for _, p := range declared {
 		w := checkNew(p)
 		if slices.Contains(prev, p) {
@@ -174,26 +176,63 @@ func (a *frontend) openPermissions() {
 		}
 		pack(inner, w, false)
 		checks[p] = w
+		controls[p] = w
 	}
 	if len(declared) == 0 {
 		pack(inner, label("La APK no declara permisos."), false)
 	}
-	dialogButtonNew(d, "Cancelar", 0)
-	dialogButtonNew(d, "Aplicar", 1)
+	const (
+		applySelected = 1
+		grantAll      = 2
+		denyAll       = 3
+	)
+	controls["cancel"] = dialogButtonNew(d, "Cancelar", 0)
+	controls["apply"] = dialogButtonNew(d, "Aplicar", applySelected)
+	controls["grantAll"] = dialogButtonNew(d, "Conceder todos", grantAll)
+	controls["denyAll"] = dialogButtonNew(d, "Denegar todos", denyAll)
+	if len(declared) == 0 {
+		widgetSensitive(controls["grantAll"], 0)
+		widgetSensitive(controls["denyAll"], 0)
+	}
+	traceDialogControls(d, "permisosDialogHost", controls)
 	a.saving = true
 	widgetShowAll(d)
 	answer := dialogRun(d)
-	a.saving = false
 	proposed := []string{}
-	if answer == 1 {
+	switch answer {
+	case applySelected:
 		for _, p := range declared {
 			if checkGet(checks[p]) != 0 {
 				proposed = append(proposed, p)
 			}
 		}
+	case grantAll:
+		// La acción explícita concede únicamente la lista validada del
+		// manifiesto de esta copia APK, no permisos adicionales del host.
+		proposed = append(proposed, declared...)
+	case denyAll:
+		// La propuesta vacía revoca todos los permisos virtuales.
 	}
 	widgetDestroy(d)
-	if answer != 1 {
+	a.saving = false
+	if answer != applySelected && answer != grantAll && answer != denyAll {
+		return
+	}
+	// El consentimiento corresponde a la identidad que mostró el diálogo.
+	if a.session == nil || a.epoch != epoch || a.running != rec.Paquete {
+		return
+	}
+	actual, e := a.reg.findRecord(rec.Paquete)
+	if e != nil {
+		a.err(e)
+		return
+	}
+	if actual.SHA256 != rec.SHA256 {
+		a.say("Permisos no aplicados: cambió la identidad del APK")
+		return
+	}
+	if e = a.reg.validate(actual); e != nil {
+		a.err(e)
 		return
 	}
 	sorted := slices.Clone(prev)

@@ -37,11 +37,14 @@ with tempfile.TemporaryDirectory() as t:
  shutil.copyfile(repo/'studio/icons/icon-512.png',pkg/'project-icon.png')
  (pkg/'VERSION').write_text(a.commit+'\n')
  (pkg/'LEEME.txt').write_text(f'''APKC Emulator native Linux x86_64 — revisión {a.commit}
-Arch Linux/GNOME: instala GTK 3 si falta (sudo pacman -S gtk3 vte3).
+Arch Linux/GNOME: instala GTK 3 si falta (sudo pacman -S gtk3 vte3 desktop-file-utils).
 NO necesita Go ni Git, ni para ejecutar ni para actualizar.
 Para instalar por usuario: ./install.sh
 o ./install.sh --no-global para omitir pregunta opcional sudo.
-Comando: ~/.local/bin/apkc-emulator (añade ~/.local/bin a PATH si falta).
+Comando: apkc-emulator (instalación en ~/.local/bin).
+Si falta en PATH, el instalador configura nuevas sesiones GNOME/systemd.
+En la terminal actual: export PATH="$HOME/.local/bin:$PATH".
+También puedes ejecutar ~/.local/bin/apkc-emulator directamente.
 Menú GNOME: APKC Emulator. Para probar sin instalar: ./run.sh.
 Actualizaciones: revisiones de GitHub publicadas como binarios verificados,
 con consentimiento y reinicio manual; --no-updates para desactivar el canal.

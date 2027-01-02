@@ -78,21 +78,21 @@ jobs:
           set -euo pipefail
           OUT="$RUNNER_TEMP/linux-native"
           export APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory
-          xvfb-run -a -s '-screen 0 1100x950x24' python3 tools/desktop-native/native_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --fixture "$RUNNER_TEMP/fixture/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/ui" | tee "$OUT/ui.txt"
+          xvfb-run -a -s '-screen 0 1100x950x24 -noreset' python3 tools/desktop-native/native_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --fixture "$RUNNER_TEMP/fixture/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/ui" | tee "$OUT/ui.txt"
       - name: Real GTK XDND import
         shell: bash
         run: |
           set -euo pipefail
           OUT="$RUNNER_TEMP/linux-native"
           export APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory
-          xvfb-run -a -s '-screen 0 1100x950x24' python3 tools/desktop-native/drop_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --apk "$RUNNER_TEMP/fixture/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/drop" | tee "$OUT/drop.txt"
+          xvfb-run -a -s '-screen 0 1100x950x24 -noreset' python3 tools/desktop-native/drop_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --apk "$RUNNER_TEMP/fixture/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/drop" | tee "$OUT/drop.txt"
       - name: Real GTK guest parity
         shell: bash
         run: |
           set -euo pipefail
           OUT="$RUNNER_TEMP/linux-native"
           export APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory
-          xvfb-run -a -s '-screen 0 1100x950x24' python3 tools/desktop-native/parity_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --fixture "$RUNNER_TEMP/parity-ui/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/parity" | tee "$OUT/parity.txt"
+          xvfb-run -a -s '-screen 0 1100x950x24 -noreset' python3 tools/desktop-native/parity_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --fixture "$RUNNER_TEMP/parity-ui/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/parity" | tee "$OUT/parity.txt"
       - name: Guest permissions, AAB, DEX/resources, touch and device
         shell: bash
         run: |
@@ -100,7 +100,7 @@ jobs:
           OUT="$RUNNER_TEMP/linux-native"
           ICON=studio/apkc-emulador/assets/android-default-app-icon-api34.png
           export APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory
-          gate() { xvfb-run -a -s '-screen 0 1100x950x24' python3 "tools/desktop-native/${1}_ui_gate.py" --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --icon "$ICON" --out "$OUT/$1" "${@:2}" | tee "$OUT/$1.txt"; }
+          gate() { xvfb-run -a -s '-screen 0 1100x950x24 -noreset' python3 "tools/desktop-native/${1}_ui_gate.py" --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --icon "$ICON" --out "$OUT/$1" "${@:2}" | tee "$OUT/$1.txt"; }
           gate permissions --fixture "$RUNNER_TEMP/permissions-ui/build/app.apk"
           gate aab --aab "$RUNNER_TEMP/aab-ui/build/app.aab"
           gate swap --apk "$RUNNER_TEMP/swap-ui/build/app.apk" --dex "$RUNNER_TEMP/swap-patched/build/classes.dex" --resources "$RUNNER_TEMP/swap-patched/build/app.apk"
@@ -110,13 +110,13 @@ jobs:
           gate editor_input --fixture "$RUNNER_TEMP/editor-input/build/app.apk"
           gate nested --fixture "$RUNNER_TEMP/nested-actions/build/app.apk"
           gate manage --first "$RUNNER_TEMP/device-ui/build/app.apk" --second "$RUNNER_TEMP/centered-counter/build/app.apk"
-          xvfb-run -a -s '-screen 0 1100x950x24' /usr/bin/python3 tools/desktop-native/center_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --icon "$ICON" --out "$OUT/center" --fixture "$RUNNER_TEMP/centered-counter/build/app.apk" | tee "$OUT/center.txt"
+          xvfb-run -a -s '-screen 0 1100x950x24 -noreset' /usr/bin/python3 tools/desktop-native/center_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --icon "$ICON" --out "$OUT/center" --fixture "$RUNNER_TEMP/centered-counter/build/app.apk" | tee "$OUT/center.txt"
       - name: Real window manager fullscreen and retained guest state
         shell: bash
         run: |
           set -euo pipefail
           OUT="$RUNNER_TEMP/linux-native"
-          xvfb-run -a -s '-screen 0 1100x950x24' python3 tools/desktop-native/fullscreen_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --fixture "$RUNNER_TEMP/centered-counter/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/fullscreen" | tee "$OUT/fullscreen.txt"
+          xvfb-run -a -s '-screen 0 1100x950x24 -noreset' python3 tools/desktop-native/fullscreen_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --fixture "$RUNNER_TEMP/centered-counter/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/fullscreen" | tee "$OUT/fullscreen.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -141,6 +141,14 @@ jobs:
             --gtk "$RUNNER_TEMP/linux-native/apkc-gtk" --out "$RUNNER_TEMP/binary-release" \
             --commit "$GITHUB_SHA" --studio "$(git -C studio rev-parse HEAD)" \
             --emulator "$(git -C studio/apkc-emulador rev-parse HEAD)"
+      - name: Verify user PATH integration and safe uninstall
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/path-test-package"
+          tar -xzf "$RUNNER_TEMP/binary-release/apkc-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/path-test-package"
+          sh tools/desktop-native/distribution/path_integration_test.sh "$RUNNER_TEMP/path-test-package/apkc-linux-amd64"
       - uses: actions/upload-artifact@v4
         if: success()
         with:

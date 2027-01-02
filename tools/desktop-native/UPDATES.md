@@ -32,8 +32,14 @@ estable `~/.local/bin/apkc-emulator`, un acceso `apkc-emulator.desktop`
 en XDG y el icono **studio/icons/icon-512.png** real del proyecto en hicolor
 512x512/apps. El Exec del .desktop es el camino absoluto del mismo launcher.
 Refresca update-desktop-database y gtk-update-icon-cache si existen. Si
-~/.local/bin no está en PATH, el instalador avisa; el acceso del menú sigue
-funcionando. La pregunta opcional de wrapper global en /usr/local/bin tiene
+`~/.local/bin` no está en PATH, crea sólo su archivo dedicado y gestionado
+`$XDG_CONFIG_HOME/environment.d/90-apkc-emulator-path.conf` (por defecto
+`~/.config/...`), sin tocar perfiles de shell ni configuraciones existentes.
+GNOME/systemd lo importa al iniciar una sesión nueva; el instalador imprime
+`export PATH="$HOME/.local/bin:$PATH"` para Bash/Zsh y el equivalente Fish
+para la terminal actual. No puede cambiar el entorno de un shell padre. Si
+una configuración del usuario posterior redefine PATH, se respeta; la ruta
+absoluta y el acceso del menú funcionan. La pregunta opcional de wrapper global en /usr/local/bin tiene
 respuesta predeterminada **No**; sólo tras responder afirmativamente usa
 sudo, instala un wrapper root-owned que delega al launcher del usuario actual,
 y nunca ejecuta APKC como root. No enlaza un binario de otro usuario.
@@ -43,7 +49,8 @@ paquete sin instalar.
 Para desinstalar, cierra el emulador y ejecuta
 `~/.local/share/apkc-emulator/uninstall-apkc` (o la ubicación XDG anunciada).
 Pide confirmación, conserva apps.json y installed/, elimina los binarios del
-programa, launcher, icono y desktop, y por defecto conserva cualquier wrapper
+programa, launcher, icono y desktop y sólo el archivo PATH gestionado si
+conserva su contenido exacto. Por defecto conserva cualquier wrapper
 global (su retirada afecta también a otros usuarios). Para automatización
 explícita existe `--yes`. No toca paquetes de Android de otras instalaciones.
 

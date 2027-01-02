@@ -101,3 +101,6 @@ El control de texto wrap_content usa métricas Pango y conserva el centro de la 
 - Las barras de diagnóstico de contenedores no resueltos siguen la decoración genérica medida en Studio, sin añadir vistas, datos ni oyentes. NewPipe conserva el mismo error. Comparación de viewport 360×640: 99.35% píxeles idénticos frente al renderer web real.
 
 - Método exacto de Studio: inventario y búsqueda de firmas DEX del paquete activo mediante el lector Go existente, consentimiento de DEX propio, cambio solo del cuerpo en la sesión y deshacer exacto. Gate GTK real Original→Updated→Original sin modificar el registro ni reiniciar. Canal local acotado 2 MiB DEX bruto, sin lectura de rutas ni volcado del DEX a traza.
+
+- Los permisos virtuales declarados admiten selección individual, Cancelar, Aplicar, Conceder todos y Denegar todos, con consentimiento por APK/huella y reinicio del guest; no conceden permisos del host. Gate GTK comprueba decisiones y persistencia reales.
+- Los gates Unicode fijan una tecla física eacute en un Xvfb desechable con -noreset; la CI anterior reiniciaba el mapa entre llamadas a xmodmap antes de abrir la aplicación. Se conserva la aserción de la asignación y la entrada real al guest.

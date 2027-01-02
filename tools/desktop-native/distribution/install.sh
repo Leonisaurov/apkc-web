@@ -84,7 +84,41 @@ chmod 644 "$TMP"; mv -fT "$TMP" "$DESKTOP"
 if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$XDG/applications" || echo 'Aviso: no se pudo refrescar desktop cache.' >&2; fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -f -t "$XDG/icons/hicolor" || echo 'Aviso: no se pudo refrescar icon cache.' >&2; fi
 printf 'Instalado: %s\nMenú GNOME: APKC Emulator\nDesinstalar: %s\n' "$LAUNCHER" "$ROOT/uninstall-apkc"
-case ":$PATH:" in *":$LOCALBIN:"*) ;; *) echo 'Añade ~/.local/bin a PATH para usar apkc-emulator desde terminal.';; esac
+# GNOME/systemd importa environment.d al iniciar sesión. No se toca el perfil
+# del shell, /etc/environment ni el entorno del proceso padre. Un archivo
+# dedicado, sólo si falta PATH, nunca sobreescribe configuración del usuario.
+path_conf_content() {
+  printf '%s\n' '# APKC Linux native review PATH v1' 'PATH=${HOME}/.local/bin${PATH:+:${PATH}}'
+}
+case ":${PATH:-}:" in
+  *":$LOCALBIN:"*) ;;
+  *)
+    CONFIG=${XDG_CONFIG_HOME:-"$HOME/.config"}
+    case "$CONFIG" in /*) ;; *) CONFIG=$HOME/.config;; esac
+    ENV_DIR=$CONFIG/environment.d
+    ENV_FILE=$ENV_DIR/90-apkc-emulator-path.conf
+    if [ -L "$CONFIG" ] || [ -L "$ENV_DIR" ]; then
+      echo 'Aviso: configuración de entorno enlazada; no se modifica.' >&2
+    elif [ -e "$ENV_FILE" ] || [ -L "$ENV_FILE" ]; then
+      if [ -f "$ENV_FILE" ] && [ ! -L "$ENV_FILE" ] && path_conf_content | cmp -s - "$ENV_FILE"; then
+        echo 'Integración PATH de GNOME ya instalada; se conserva.'
+      else
+        echo "Aviso: no se reemplaza la configuración existente: $ENV_FILE" >&2
+      fi
+    elif mkdir -p "$ENV_DIR" && TMP_ENV=$(mktemp "$ENV_DIR/.apkc-path-XXXXXX"); then
+      # link crea el destino sólo si no existe, incluso si aparece justo ahora.
+      if path_conf_content > "$TMP_ENV" && ln -T "$TMP_ENV" "$ENV_FILE"; then
+        echo "PATH GNOME/systemd configurado en $ENV_FILE. Cierra sesión y vuelve a entrar."
+      else
+        echo 'Aviso: no se pudo integrar PATH; no se reemplazó la configuración.' >&2
+      fi
+      rm -f -- "$TMP_ENV"
+    else
+      echo 'Aviso: no se pudo crear integración PATH; el lanzador sigue disponible.' >&2
+    fi
+    printf '%s\n' 'Para usar el comando en esta terminal (Bash/Zsh):' '  export PATH="$HOME/.local/bin:$PATH"' 'En Fish: set -gx PATH "$HOME/.local/bin" $PATH' 'También puedes ejecutar ~/.local/bin/apkc-emulator directamente.'
+    ;;
+esac
 # Sólo previa respuesta afirmativa interactiva; no hay sudo por defecto.
 ANSWER=n
 if [ "${1:-}" != --no-global ] && [ -t 0 ]; then
