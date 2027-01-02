@@ -187,7 +187,7 @@ jobs:
           APKC: ${{ runner.temp }}/apkc-gate
           APKC_TEST_KEYSTORE: ${{ runner.temp }}/synthetic-test.keystore
           APK_SHARE_FIXTURE_DIR: ${{ runner.temp }}/apk-share-fixtures
-          APKC_ANDROID_JAR: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-34/android.jar
+          ANDROID_JAR: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-34/android.jar
         run: |
           set -euo pipefail
           keytool -genkeypair -keystore "$APKC_TEST_KEYSTORE" \
@@ -195,24 +195,37 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 30 \
             -dname "CN=APKC Synthetic Test Only,O=APKC,C=US"
           node studio/preparar-fixtures-apk-share.mjs | tee "$RUNNER_TEMP/synthetic-apks.log"
-          mkdir -p "$RUNNER_TEMP/gatt-fixtures"
-          cp -R studio/prueba-radio-gatt-guest-fixtures/server studio/prueba-radio-gatt-guest-fixtures/client "$RUNNER_TEMP/gatt-fixtures/"
-          for role in server client; do
-            (cd "$RUNNER_TEMP/gatt-fixtures/$role" \
-              "$APKC" build --compiler go --linker go --signer go --android-jar "$APKC_ANDROID_JAR" \
-                --sdk-version 34 --codename 14 --keystore "$APKC_TEST_KEYSTORE" \
-                --storepass android --keyalias androiddebugkey \
-              && "$APKC" verify build/app.apk)
-          done
+          APKC_NATIVE="$APKC" APKC_ANDROID_JAR="$ANDROID_JAR" \
+            sh studio/prueba-radio-bluetooth-guest-fixtures.sh "$RUNNER_TEMP/radio-fixtures"
+          build_pair() {
+            source_dir="$1"; out_dir="$2"; role_a="$3"; role_b="$4"
+            mkdir -p "$out_dir"
+            cp -R "$source_dir/$role_a" "$source_dir/$role_b" "$out_dir/"
+            for role in "$role_a" "$role_b"; do
+              (cd "$out_dir/$role" && \
+                "$APKC" build --compiler go --linker go --signer go --android-jar "$ANDROID_JAR" \
+                  --sdk-version 34 --codename 14 --keystore "$APKC_TEST_KEYSTORE" \
+                  --storepass android --keyalias androiddebugkey && \
+                "$APKC" verify build/app.apk)
+            done
+          }
+          build_pair studio/prueba-radio-gatt-guest-fixtures "$RUNNER_TEMP/gatt-fixtures" server client
+          build_pair studio/prueba-radio-lamp-fixtures "$RUNNER_TEMP/lamp-fixtures" lamp controller
           mkdir -p "$RUNNER_TEMP/lamp-pair"
-          cp "$RUNNER_TEMP/gatt-fixtures/server/build/app.apk" "$RUNNER_TEMP/lamp-pair/lamp.apk"
-          cp "$RUNNER_TEMP/gatt-fixtures/client/build/app.apk" "$RUNNER_TEMP/lamp-pair/controller.apk"
+          cp "$RUNNER_TEMP/lamp-fixtures/lamp/build/app.apk" "$RUNNER_TEMP/lamp-pair/lamp.apk"
+          cp "$RUNNER_TEMP/lamp-fixtures/controller/build/app.apk" "$RUNNER_TEMP/lamp-pair/controller.apk"
           sha256sum "$RUNNER_TEMP/lamp-pair/"*.apk | tee "$RUNNER_TEMP/lamp-pair/SHA256SUMS"
           printf '%s\n' 'Synthetic API34 BLE lamp pair. lamp.apk is the GATT server; controller.apk is the GATT client. Built and verified by APKC in this workflow with a disposable test-only key. No signing key is included. These are test fixtures, not production apps.' > "$RUNNER_TEMP/lamp-pair/README.txt"
-      - name: Chromium virtual GATT lamp UI with normal service worker
+      - name: Install pinned Playwright Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright@1.62.1
+          npx playwright install chromium --with-deps
+      - name: Chromium virtual BLE lab and visual lamp APKs with normal service worker
         env:
           APKC_SITE: ${{ runner.temp }}/sitio
+          APKC_GUEST_FIXTURES: ${{ runner.temp }}/radio-fixtures
           APKC_GATT_FIXTURES: ${{ runner.temp }}/gatt-fixtures
+          APKC_LAMP_FIXTURES: ${{ runner.temp }}/lamp-fixtures
           APKC_BROWSER: chromium
           APKC_CHROME: ${{ steps.chrome.outputs.chrome-path }}
           APKC_LAB_SCREENSHOT: ${{ runner.temp }}/lamp-lab.png
@@ -223,13 +236,13 @@ jobs:
           path: ${{ runner.temp }}/apk-share-fixtures/*.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
-        if: always()
         with:
           name: synthetic-lamp-apk-pair
           path: |
             ${{ runner.temp }}/lamp-pair/*.apk
             ${{ runner.temp }}/lamp-pair/README.txt
             ${{ runner.temp }}/lamp-pair/SHA256SUMS
+            ${{ runner.temp }}/lamp-lab.png*
           if-no-files-found: error
       - name: inventario PackageManager y última APK con service worker de producción
         env:
