@@ -238,3 +238,42 @@ func TestWISPTransporteGrandePreservaControlAnterior(t *testing.T) {
 		t.Fatalf("cierre remoto perdió DATA: %x %v", b, e)
 	}
 }
+
+// El umbral se aplica a la suma pendiente + trama, no solo al valor
+// anterior a send. Un rechazo antes de send no consume crédito.
+func TestWISPTransporteCotaProspectiva(t *testing.T) {
+	ws := js.Global().Get("Object").New()
+	ws.Set("readyState", 1)
+	enviados := 0
+	envio := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		enviados++
+		ws.Set("bufferedAmount", ws.Get("bufferedAmount").Int()+args[0].Get("byteLength").Int())
+		return nil
+	})
+	defer envio.Release()
+	ws.Set("send", envio)
+	tr := &transporteWebSocket{ws: ws, cerrada: make(chan struct{}), aviso: make(chan struct{}, 1)}
+	trama := make([]byte, tamMaxDatosWISP+cabeceraWISP)
+	ws.Set("bufferedAmount", umbralBufferWISP-len(trama))
+	if previo, e := tr.enviarComprobado(trama, func() error { return nil }); previo || e != nil || enviados != 1 || ws.Get("bufferedAmount").Int() != umbralBufferWISP {
+		t.Fatalf("frontera exacta: %t %v, envíos=%d", previo, e, enviados)
+	}
+	ws.Set("bufferedAmount", umbralBufferWISP-len(trama)+1)
+	plazo := time.Now().Add(20 * time.Millisecond)
+	comprobar := func() error {
+		if !time.Now().Before(plazo) {
+			return os.ErrDeadlineExceeded
+		}
+		return nil
+	}
+	if previo, e := tr.enviarComprobado(trama, comprobar); !previo || !errors.Is(e, os.ErrDeadlineExceeded) || enviados != 1 {
+		t.Fatalf("exceso de un byte: %t %v, envíos=%d", previo, e, enviados)
+	}
+	ws.Set("bufferedAmount", 0)
+	if previo, e := tr.enviarComprobado(make([]byte, umbralBufferWISP+1), func() error { return nil }); !previo || !errors.Is(e, ErrColaDesbordada) || enviados != 1 {
+		t.Fatalf("trama intrínsecamente excesiva: %t %v envíos=%d", previo, e, enviados)
+	}
+	if e := tr.Enviar(trama); e != nil || enviados != 2 {
+		t.Fatalf("recuperación: %v envíos=%d", e, enviados)
+	}
+}

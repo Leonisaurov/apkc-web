@@ -19,8 +19,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func TestNavegadorWISPReal(t *testing.T) {
@@ -54,6 +57,36 @@ func TestNavegadorWISPReal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Socket TCP local real: el receptor de subida no lee hasta que
+	// el navegador complete una petición HTTPS independiente.
+	receptor, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer receptor.Close()
+	reanudar := make(chan struct{})
+	var unaVez sync.Once
+	liberar := func() { unaVez.Do(func() { close(reanudar) }) }
+	defer liberar()
+	subidaFin := make(chan error, 1)
+	go func() {
+		conn, e := receptor.AcceptTCP()
+		if e != nil {
+			subidaFin <- e
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetReadBuffer(32 << 10)
+		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+		<-reanudar
+		h := sha256.New()
+		if n, e := io.CopyN(h, conn, 8<<20); e != nil || n != 8<<20 {
+			subidaFin <- fmt.Errorf("subida incompleta %d: %v", n, e)
+			return
+		}
+		_, e = conn.Write(h.Sum(nil))
+		subidaFin <- e
+	}()
 	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/carga", "/atascado":
@@ -81,6 +114,9 @@ func TestNavegadorWISPReal(t *testing.T) {
 			w.Header().Set("Connection", "close")
 			_, _ = w.Write(maven)
 			return
+		case "/reanudar-subida":
+			liberar()
+			fallthrough
 		case "/largo", "/truncado":
 			w.Header().Set("Content-Length", fmt.Sprint(len(body)))
 		case "/chunked":
@@ -108,14 +144,51 @@ func TestNavegadorWISPReal(t *testing.T) {
 	allow, _ := nuevaAllowlist(false, nil, nil)
 	srv := nuevoServidor(allow, 64, 8)
 	srv.generalHabilitado = true
-	srv.resolver = resolverFijo("93.184.216.34")
+	srv.resolver = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		if host == "subida.fixture.test" {
+			return resolverFijo("1.1.1.1")(ctx, host)
+		}
+		return resolverFijo("93.184.216.34")(ctx, host)
+	}
 	srv.dialer = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "tcp", upstream.Listener.Addr().String())
+		destino := upstream.Listener.Addr().String()
+		if addr == "1.1.1.1:443" {
+			destino = receptor.Addr().String()
+		}
+		conn, e := (&net.Dialer{}).DialContext(ctx, "tcp", destino)
+		if e == nil && addr == "1.1.1.1:443" {
+			_ = conn.(*net.TCPConn).SetWriteBuffer(32 << 10)
+		}
+		return conn, e
 	}
 	resultado := make(chan []byte, 1)
 	mux := http.NewServeMux()
 	mux.Handle("/wisp-general/", srv)
 	mux.Handle("/wisp/", srv)
+	// Fixture de transporte, no relay WISP: se detiene la lectura del
+	// WebSocket completo para ejercitar bufferedAmount del motor real.
+	mux.HandleFunc("/transporte-pausado/", func(w http.ResponseWriter, r *http.Request) {
+		upgrader := websocket.Upgrader{}
+		ws, e := upgrader.Upgrade(w, r, nil)
+		if e != nil {
+			return
+		}
+		defer ws.Close()
+		ws.SetReadLimit(tamMaxDatos + 5)
+		_ = ws.SetReadDeadline(time.Now().Add(25 * time.Second))
+		time.Sleep(time.Second)
+		h := sha256.New()
+		for i := 0; i < 512; i++ {
+			tipo, b, e := ws.ReadMessage()
+			if e != nil || tipo != websocket.BinaryMessage || len(b) != tamMaxDatos+5 {
+				return
+			}
+			h.Write(b)
+		}
+		_ = ws.SetWriteDeadline(time.Now().Add(time.Second))
+		_ = ws.WriteMessage(websocket.BinaryMessage, h.Sum(nil))
+	})
+
 	mux.HandleFunc("/test.wasm", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/wasm")
 		http.ServeFile(w, r, wasm)
@@ -214,6 +287,20 @@ async function fin(code,error=""){await fetch("/resultado",{method:"POST",body:J
 		if got.Code != 0 || got.Error != "" {
 			t.Fatalf("WASM code=%d err=%s", got.Code, got.Error)
 		}
+		select {
+		case e := <-subidaFin:
+			if e != nil {
+				t.Fatal(e)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("el receptor TCP de subida no terminó")
+		}
+		esperarCondicion(t, func() bool {
+			m := srv.resumen()
+			return m.SesionesActivas == 0 && m.FlujosAdmitidos == m.FlujosTerminados && m.EntradaBytes == 0 && m.SalidaPaquetes == 0
+		})
+		m := srv.resumen()
+		t.Logf("relay navegador: sesiones=%d flujos admitidos/terminados=%d/%d reservas entrada/salida=%d/%d", m.SesionesActivas, m.FlujosAdmitidos, m.FlujosTerminados, m.EntradaBytes, m.SalidaPaquetes)
 		if m := rechazo.resumen(); m.CupoSesionesDenegado != 1 || m.SesionesAdmitidas != 0 || m.FlujosAdmitidos != 0 {
 			t.Fatalf("fixture de rechazo no ejercitada: %+v", m)
 		}

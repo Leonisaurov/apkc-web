@@ -27,7 +27,7 @@ import (
 const plazoAperturaWISP = 30 * time.Second
 
 // umbralBufferWISP es el máximo de bytes que se dejan encolados en el propio
-// WebSocket (`bufferedAmount`) antes de esperar a que drenen. `ws.send` nunca
+// WebSocket (`bufferedAmount`), incluida la próxima trama. `ws.send` nunca
 // falla por tamaño: el navegador acepta el mensaje y lo guarda en memoria, así
 // que sin esta espera un Write grande crece el heap de la pestaña sin que nadie
 // lo acote. 1 MiB son 64 mensajes del tamaño máximo de DATA.
@@ -228,6 +228,9 @@ func (t *transporteWebSocket) Enviar(b []byte) error {
 // ya entró al transporte pero todavía está esperando bufferedAmount. Una
 // vez llamado send no se presume que sea seguro devolver crédito.
 func (t *transporteWebSocket) enviarComprobado(b []byte, comprobar func() error) (bool, error) {
+	if len(b) > umbralBufferWISP {
+		return true, fmt.Errorf("%w: trama de salida de %d bytes con tope %d", ErrColaDesbordada, len(b), umbralBufferWISP)
+	}
 	t.envioMu.Lock()
 	defer t.envioMu.Unlock()
 	estado := func() error {
@@ -241,7 +244,7 @@ func (t *transporteWebSocket) enviarComprobado(b []byte, comprobar func() error)
 		}
 		return comprobar()
 	}
-	if err := t.esperarDrenaje(estado); err != nil {
+	if err := t.esperarDrenaje(len(b), estado); err != nil {
 		return true, err
 	}
 	arreglo := js.Global().Get("Uint8Array").New(len(b))
@@ -273,7 +276,7 @@ func (t *transporteWebSocket) entregarFallo(err error) {
 // esperarDrenaje espera a que `bufferedAmount` baje del umbral. En wasm,
 // `time.Sleep` devuelve el control al bucle de eventos de JavaScript, que es
 // quien vacía el búfer del socket; no es una espera activa.
-func (t *transporteWebSocket) esperarDrenaje(comprobar func() error) error {
+func (t *transporteWebSocket) esperarDrenaje(largo int, comprobar func() error) error {
 	pendiente := func() (int, bool) {
 		valor := t.ws.Get("bufferedAmount")
 		if valor.IsUndefined() || valor.IsNull() {
@@ -281,7 +284,10 @@ func (t *transporteWebSocket) esperarDrenaje(comprobar func() error) error {
 		}
 		return int(valor.Float()), true
 	}
-	return esperarDrenajeComprobadoWISP(pendiente, umbralBufferWISP, comprobar, time.Now, time.Sleep)
+	// Solo este envío posee envioMu; entre la lectura y send no hay
+	// otro productor que incremente bufferedAmount. Reservar la trama
+	// completa antes de asignar/copiar su Uint8Array.
+	return esperarDrenajeComprobadoWISP(pendiente, umbralBufferWISP-largo, comprobar, time.Now, time.Sleep)
 }
 
 // enviarSeguro convierte en error la excepción de JavaScript que lanza `send`

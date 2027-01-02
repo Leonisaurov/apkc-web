@@ -8,8 +8,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -209,6 +211,139 @@ func TestWISPNavegadorRelayReal(t *testing.T) {
 			t.Logf("atasco=%t, %d flujos sanos, %d B exactos y recuperación en la misma sesión; tiempo=%s TotalAlloc=%d B", atasco, sanos, sanos*len(carga), time.Since(inicio), despues.TotalAlloc-antes.TotalAlloc)
 		})
 	}
+	t.Run("subida-contrapresion", func(t *testing.T) {
+		cfgSubida := cfg
+		cfgSubida.DestinosExtra = append([]string(nil), cfg.DestinosExtra...)
+		cfgSubida.DestinosExtra = append(cfgSubida.DestinosExtra, "subida.fixture.test:443")
+		c, e := ConectarWISP(cfgSubida)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer c.Cerrar()
+		lento, e := c.AbrirTCPAutorizado(cfgSubida, "subida.fixture.test", 443)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer lento.Close()
+		datos := bytes.Repeat(want, (8<<20)/len(want)+1)[:8<<20]
+		_ = lento.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		type escrito struct {
+			n int
+			e error
+		}
+		fin := make(chan escrito, 1)
+		go func() { n, e := lento.Write(datos); fin <- escrito{n, e} }()
+		f := lento.(*flujoWISP)
+		comienzo := time.Now()
+		for {
+			f.mu.Lock()
+			sinCredito := f.credito == 0
+			f.mu.Unlock()
+			if sinCredito {
+				break
+			}
+			if time.Since(comienzo) > 2*time.Second {
+				t.Fatal("el escritor no agotó su ventana de crédito")
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		select {
+		case r := <-fin:
+			t.Fatalf("escritor terminó antes del hermano: %d %v", r.n, r.e)
+		default:
+		}
+		inicioHermano := time.Now()
+
+		// El otro flujo HTTPS debe progresar mientras el escritor está
+		// limitado por el destino; el receptor no se libera aún.
+		sano, e := AbrirTLSWISP(c, "example.com", 443, cfgSubida)
+		if e != nil {
+			t.Fatal(e)
+		}
+		_ = sano.SetDeadline(time.Now().Add(5 * time.Second))
+		got, e := getHTTPGeneral(sano, "example.com", "/largo")
+		_ = sano.Close()
+		if e != nil || got.Codigo != 200 || !bytes.Equal(got.Cuerpo, want) {
+			t.Fatalf("hermano bloqueado/corrupto: %d %v", len(got.Cuerpo), e)
+		}
+		t.Logf("hermano TLS terminó durante crédito agotado en %s", time.Since(inicioHermano))
+		select {
+		case r := <-fin:
+			t.Fatalf("hermano no progresó antes del plazo del escritor: %d %v", r.n, r.e)
+		default:
+		}
+		var parcial escrito
+		select {
+		case parcial = <-fin:
+		case <-time.After(5 * time.Second):
+			t.Fatal("Write no respetó plazo")
+		}
+		if parcial.n <= 0 || parcial.n >= len(datos) || !errors.Is(parcial.e, os.ErrDeadlineExceeded) {
+			t.Fatalf("escritura con atasco: %d/%d %v", parcial.n, len(datos), parcial.e)
+		}
+		// Señal de recuperación via otra petición HTTPS en la misma sesión.
+		sano, e = AbrirTLSWISP(c, "example.com", 443, cfgSubida)
+		if e != nil {
+			t.Fatal(e)
+		}
+		_ = sano.SetDeadline(time.Now().Add(5 * time.Second))
+		got, e = getHTTPGeneral(sano, "example.com", "/reanudar-subida")
+		_ = sano.Close()
+		if e != nil || got.Codigo != 200 || !bytes.Equal(got.Cuerpo, want) {
+			t.Fatalf("no se reanudó destino: %v", e)
+		}
+		_ = lento.SetDeadline(time.Now().Add(20 * time.Second))
+		n, e := lento.Write(datos[parcial.n:])
+		if e != nil || n+parcial.n != len(datos) {
+			t.Fatalf("reanudación: %d+%d %v", parcial.n, n, e)
+		}
+		h := sha256.Sum256(datos)
+		respuesta := make([]byte, len(h))
+		if _, e := io.ReadFull(lento, respuesta); e != nil || !bytes.Equal(respuesta, h[:]) {
+			t.Fatalf("SHA256 subida: %x %v", respuesta, e)
+		}
+		_ = lento.Close()
+		if n := c.topeGlobal.enUso(); n != 0 {
+			t.Fatalf("reservas de subida: %d", n)
+		}
+		t.Logf("subida íntegra %d B SHA-256 %x; plazo parcial %d B; hermano TLS %d B y mismo flujo recuperado", len(datos), h, parcial.n, len(want))
+	})
+
+	t.Run("bufferedAmount-real", func(t *testing.T) {
+		cfgPausa := cfg
+		cfgPausa.Relay = strings.TrimSuffix(relay, "wisp-general/") + "transporte-pausado/"
+		tp, e := AbrirWebSocketWISP(cfgPausa)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer tp.Cerrar()
+		tr := tp.(*transporteWebSocket)
+		trama := make([]byte, tamMaxDatosWISP+cabeceraWISP)
+		copy(trama, want)
+		h := sha256.New()
+		pico := 0
+		inicio := time.Now()
+		for i := 0; i < 512; i++ {
+			binary.LittleEndian.PutUint32(trama, uint32(i))
+			h.Write(trama)
+			if e := tp.Enviar(trama); e != nil {
+				t.Fatalf("envío %d: %v", i, e)
+			}
+			pico = max(pico, tr.ws.Get("bufferedAmount").Int())
+		}
+		got, e := tp.Recibir()
+		if e != nil || !bytes.Equal(got, h.Sum(nil)) {
+			t.Fatalf("integridad de transporte: %x %v", got, e)
+		}
+		t.Logf("bufferedAmount real pico=%d B umbral=%d B; %d B exactos SHA-256 %x en %s", pico, umbralBufferWISP, 512*len(trama), got, time.Since(inicio))
+		if pico < umbralBufferWISP/2 {
+			t.Fatalf("no se ejercitó la contrapresión real: %d B", pico)
+		}
+		if pico > umbralBufferWISP {
+			t.Fatalf("bufferedAmount sobrepasa cota: %d > %d", pico, umbralBufferWISP)
+		}
+	})
+
 	t.Run("rechazo-sesion", func(t *testing.T) {
 		rechazo := cfg
 		rechazo.Relay = os.Getenv("APKC_WISP_BROWSER_RECHAZO")
