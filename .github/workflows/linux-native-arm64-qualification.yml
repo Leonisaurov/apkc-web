@@ -3,11 +3,15 @@ on:
   push:
     branches: [review/linux-native-arm64-20270102]
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
   fixture:
-    if: github.ref == 'refs/heads/review/linux-native-arm64-20270102'
+    if: >-
+      github.repository == 'Leonisaurov/apkc-web' &&
+      (github.ref == 'refs/heads/review/linux-native-arm64-20270102' ||
+       github.ref == 'refs/heads/review/linux-native-parity-20270102')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
     steps:
@@ -266,5 +270,5 @@ jobs:
             ${{ runner.temp }}/linux-native/architecture-test.txt
             ${{ runner.temp }}/linux-native/arm-install.txt
           if-no-files-found: warn
-      # This independent review branch produces qualification evidence only;
-      # it cannot publish a public prerelease or alter the amd64 channel.
+      # This workflow always produces qualification artifacts only. The
+      # multi-architecture publisher is a separate job in the parity workflow.

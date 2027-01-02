@@ -1,4 +1,4 @@
-# Preparación del canal Linux ARM64 (no publicación)
+# Canal de revisión Linux ARM64 y AMD64
 
 Las denominaciones amd64 históricas permanecen intactas:
 `apkc-linux-x86_64.zip`, `apkc-linux-x86_64.json` y
@@ -45,3 +45,43 @@ pero con ELF de la arquitectura opuesta y no ejecuta ese binario. Una
 compilación cruzada o dicho rechazo no constituyen una prueba de ejecución
 ARM64. Se debe esperar la calificación GTK y del paquete en un entorno
 ARM64 nativo antes de publicar esos assets. No añade otra copia del núcleo.
+
+## Publicación reproducible
+
+La rama independiente `review/linux-native-arm64-20270102` genera
+evidencia y artefactos privados de CI, no releases. En la rama de revisión
+`review/linux-native-parity-20270102`, el workflow de paridad exige las
+pruebas GTK, Arch Linux x86_64 y el workflow reutilizable de calificación
+ARM64 (runner Ubuntu ARM64 nativo, Xvfb y Weston headless), todos del mismo
+commit. La arquitectura, pines, tamaño e integridad de los seis assets se
+comprueban antes de crear el prerelease inmutable; nunca se marca latest.
+
+ARM64 no implica calificación de Arch Linux ARM, compositor GNOME físico,
+o arquitecturas distintas de AMD64 y ARM64. El binario de instalación
+no requiere compilar en la máquina del usuario.
+
+### Instalación de paquetes precompilados
+
+Descarga uno de los dos archivos `tar.gz` del mismo prerelease según la
+arquitectura de tu sistema:
+
+- `uname -m` = `x86_64`: `apkc-linux-x86_64.tar.gz`.
+- `uname -m` = `aarch64`: `apkc-linux-aarch64.tar.gz`.
+
+En ARM64 Ubuntu, si faltan dependencias de escritorio, instala
+`libgtk-3-0t64 libvte-2.91-0 desktop-file-utils` mediante APT. En Arch
+Linux x86_64, las dependencias correspondientes son `gtk3 vte3
+desktop-file-utils`. El instalador del paquete no eleva privilegios para
+instalar dependencias del sistema.
+
+Ejemplo ARM64, sin compilador ni Git:
+
+```sh
+tar -xzf apkc-linux-aarch64.tar.gz
+cd apkc-linux-arm64
+./install.sh --no-global
+~/.local/bin/apkc-emulator
+```
+
+Sin `--no-global` se ofrece opcionalmente el comando global con sudo.
+El comando local y el launcher del menú se instalan aunque no haya sudo.

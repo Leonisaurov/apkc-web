@@ -233,19 +233,35 @@ jobs:
           chmod a+rx /tmp/apkc-path-gate
           chmod a+r /tmp/apkc-path-gate/path_integration_test.sh
           runuser -u apkctest -- sh /tmp/apkc-path-gate/path_integration_test.sh /tmp/apkc-release/apkc-linux-amd64
+  arm64-native-smoke:
+    if: github.ref == 'refs/heads/review/linux-native-parity-20270102'
+    # A local reusable workflow is resolved from this exact calling commit.
+    # No remote ref, alternate checkout, or publication in the ARM workflow.
+    uses: ./.github/workflows/linux-native-arm64-qualification.yml
+    permissions:
+      contents: read
   publish-review-binary:
-    needs: [fixture, arch-linux-smoke]
+    needs: [fixture, arch-linux-smoke, arm64-native-smoke]
     if: github.ref == 'refs/heads/review/linux-native-parity-20270102'
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          submodules: recursive
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: linux-x86_64-review-release
-          path: binary-release
-      - name: Publish immutable review prerelease (never latest stable)
+          path: binary-release/amd64
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-arm64-qualification-binaries
+          path: binary-release/arm64
+      - name: Publish immutable dual-architecture review prerelease (never latest stable)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -254,32 +270,93 @@ jobs:
           test "$GITHUB_REF" = refs/heads/review/linux-native-parity-20270102
           test "$GITHUB_REPOSITORY" = Leonisaurov/apkc-web
           TAG="apkc-linux-review-$GITHUB_SHA"
-          # Nunca publica un commit obsoleto si la rama avanzó durante CI.
-          HEAD_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/review/linux-native-parity-20270102" --jq .object.sha)
-          test "$HEAD_SHA" = "$GITHUB_SHA"
+          # Never publish a stale commit after the review branch has advanced.
+          assert_current_head() {
+            HEAD_SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/review/linux-native-parity-20270102" --jq .object.sha)
+            test "$HEAD_SHA" = "$GITHUB_SHA"
+          }
+          assert_current_head
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          export EXPECTED_STUDIO="$(git -C studio rev-parse HEAD)"
+          export EXPECTED_EMULATOR="$(git -C studio/apkc-emulador rev-parse HEAD)"
+          test "$(git ls-tree HEAD -- studio | awk '{print $1,$2,$3,$4}')" = "160000 commit $EXPECTED_STUDIO studio"
+          test "$(git -C studio ls-tree HEAD -- apkc-emulador | awk '{print $1,$2,$3,$4}')" = "160000 commit $EXPECTED_EMULATOR apkc-emulador"
           cd binary-release
           python3 - <<'PYVERIFY'
-          import hashlib,json,os,pathlib
-          p=pathlib.Path("apkc-linux-x86_64.json");m=json.loads(p.read_text())
-          assert m["schema"]==1 and m["commit"]==os.environ["GITHUB_SHA"] and m["os"]=="linux" and m["arch"]=="amd64"
-          for name,key in (("apkc-linux-x86_64.zip","archive"),("apkc-linux-x86_64.tar.gz","installer")):
-            f=pathlib.Path(name)
-            assert f.stat().st_size==m[key+"_bytes"]
-            assert hashlib.sha256(f.read_bytes()).hexdigest()==m[key+"_sha256"]
+          import hashlib,json,os,pathlib,struct,tarfile,zipfile
+
+          expected={"commit":os.environ["GITHUB_SHA"],"studio":os.environ["EXPECTED_STUDIO"],"emulator":os.environ["EXPECTED_EMULATOR"],"schema":1,"os":"linux"}
+          payload={"apkc","apkc-gtk","android-default-app-icon-api34.png"}
+
+          def digest(f):
+              return hashlib.file_digest(f,"sha256").hexdigest()
+          def check_elf(f,machine):
+              header=f.read(20)
+              assert len(header)==20 and header[:7]==b"\x7fELF\x02\x01\x01"
+              assert struct.unpack_from("<HH",header,16) in ((2,machine),(3,machine))
+
+          for arch,suffix,machine in (("amd64","x86_64",62),("arm64","aarch64",183)):
+              directory=pathlib.Path(arch)
+              stem=f"apkc-linux-{suffix}"
+              archive,manifest,installer=[directory/(stem+ext) for ext in (".zip",".json",".tar.gz")]
+              assert set(directory.iterdir())=={archive,manifest,installer}, arch
+              m=json.loads(manifest.read_text())
+              assert all(m[k]==v for k,v in expected.items()), (arch,m)
+              assert m["arch"]==arch and set(m["sha256"])==payload, arch
+              for f,key in ((archive,"archive"),(installer,"installer")):
+                  assert f.is_file() and f.stat().st_size==m[key+"_bytes"], f
+                  with f.open("rb") as src:
+                      assert digest(src)==m[key+"_sha256"], f
+
+              # Both asset formats must contain the exact binaries that were
+              # qualified, and not the opposite architecture's build.
+              with zipfile.ZipFile(archive) as z:
+                  assert set(z.namelist())==payload and len(z.namelist())==len(payload), archive
+                  for name in payload:
+                      with z.open(name) as src:
+                          assert digest(src)==m["sha256"][name], name
+                      if name.startswith("apkc"):
+                          with z.open(name) as src:
+                              check_elf(src,machine)
+              with tarfile.open(installer,"r:gz") as t:
+                  root=f"apkc-linux-{arch}"
+                  for name in payload:
+                      path=f"{root}/{name}"
+                      assert t.getmember(path).isfile(), path
+                      with t.extractfile(path) as src:
+                          assert digest(src)==m["sha256"][name], path
+                  assert t.extractfile(f"{root}/VERSION").read().decode().strip()==expected["commit"]
+                  assert t.extractfile(f"{root}/ARCH").read().decode().strip()==arch
+              print("PASS release artifact architecture, source pins, sizes and digests:",arch)
           PYVERIFY
-          # Ref ligera, exacta e inmutable: no force-push, no tags estables.
+          assert_current_head
+          # Immutable lightweight tag at the exact qualified commit.
           if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/tmp/apkc-tag.json 2>/dev/null; then
             gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
           fi
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.type)" = commit
-          # No se pisa un prerelease ya publicado ni se marca latest.
+          # Never overwrite an existing release or select it as stable/latest.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "El prerelease ya existe: se conserva sin sobreescribir." >&2
             exit 1
           fi
-          gh release create "$TAG" apkc-linux-x86_64.zip apkc-linux-x86_64.json apkc-linux-x86_64.tar.gz \
+          gh release create "$TAG" \
+            amd64/apkc-linux-x86_64.zip amd64/apkc-linux-x86_64.json amd64/apkc-linux-x86_64.tar.gz \
+            arm64/apkc-linux-aarch64.zip arm64/apkc-linux-aarch64.json arm64/apkc-linux-aarch64.tar.gz \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --verify-tag --draft --prerelease --latest=false \
-            --title "APKC Emulator Linux x86_64 — revisión $GITHUB_SHA" \
-            --notes "Canal de revisión Linux nativo GTK; binarios precompilados para Linux x86_64, validados en Arch Linux (X11 virtual). No contiene APK ni claves."
+            --title "APKC Emulator Linux x86_64 + ARM64 — revisión $GITHUB_SHA" \
+            --notes "Canal de revisión Linux nativo GTK. Binarios x86_64 validados en Arch Linux y ARM64 validados en Ubuntu ARM64 (Xvfb y compositor Wayland software). No afirma validación física GNOME ARM ni contiene APK de usuario o claves."
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets > "$RUNNER_TEMP/draft-release.json"
+          python3 - "$RUNNER_TEMP/draft-release.json" <<'PYDRAFT'
+          import json,pathlib,sys
+          r=json.loads(pathlib.Path(sys.argv[1]).read_text())
+          assert r["isDraft"] and r["isPrerelease"]
+          expected={p.name:p.stat().st_size for folder in ("amd64","arm64") for p in pathlib.Path(folder).iterdir()}
+          assert len(expected)==6
+          assert len(r["assets"])==6
+          assert {a["name"]:a["size"] for a in r["assets"]}==expected
+          print("PASS draft contains exactly six assets with verified sizes")
+          PYDRAFT
+          assert_current_head
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
