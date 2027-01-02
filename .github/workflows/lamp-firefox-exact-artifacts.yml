@@ -67,18 +67,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          (cd "$RUNNER_TEMP/lamp-pair" && sha256sum -c SHA256SUMS)
-          test -s "$RUNNER_TEMP/lamp-pair/lamp.apk"
-          test -s "$RUNNER_TEMP/lamp-pair/controller.apk"
-          echo "Signature verification was performed by APKC verify in the exact producer step; this job checks the producer artifact's internal APK digests before Firefox use."
-          grep -q 'com.apkc.lamp' "$RUNNER_TEMP/lamp-pair/README.txt"
-          grep -q 'com.apkc.lampcontrol' "$RUNNER_TEMP/lamp-pair/README.txt"
+          find "$RUNNER_TEMP/lamp-pair" -maxdepth 4 -type f -print
+          sum_file="$(find "$RUNNER_TEMP/lamp-pair" -name SHA256SUMS -type f -print -quit)"
+          test -n "$sum_file"
+          pair_dir="$(dirname "$sum_file")"
+          (cd "$pair_dir" && sha256sum -c SHA256SUMS)
+          test -s "$pair_dir/lamp.apk"
+          test -s "$pair_dir/controller.apk"
+          echo "Signature verification was performed by APKC verify in the exact producer step; these hashes bind the same bytes used in Firefox."
+          grep -q 'com.apkc.lamp' "$pair_dir/README.txt"
+          grep -q 'com.apkc.lampcontrol' "$pair_dir/README.txt"
           for role in server client scanner denied scan-denied; do
             test -s "$RUNNER_TEMP/radio-fixtures/$role/build/app.apk"
           done
           mkdir -p "$RUNNER_TEMP/lamp-fixtures/lamp/build" "$RUNNER_TEMP/lamp-fixtures/controller/build"
-          cp "$RUNNER_TEMP/lamp-pair/lamp.apk" "$RUNNER_TEMP/lamp-fixtures/lamp/build/app.apk"
-          cp "$RUNNER_TEMP/lamp-pair/controller.apk" "$RUNNER_TEMP/lamp-fixtures/controller/build/app.apk"
+          cp "$pair_dir/lamp.apk" "$RUNNER_TEMP/lamp-fixtures/lamp/build/app.apk"
+          cp "$pair_dir/controller.apk" "$RUNNER_TEMP/lamp-fixtures/controller/build/app.apk"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "22"
