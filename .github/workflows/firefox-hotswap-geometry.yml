@@ -71,6 +71,11 @@ jobs:
       - name: Build a fresh site from the exact current Web and Studio pins
         run: |
           set -euo pipefail
+          # studio owns the canonical emulator submodule. The outer recursive checkout may
+          # leave this nested gitlink uninitialized, so materialize and byte-check it before
+          # compiling the Go files that depend on its VM types.
+          git -C studio submodule update --init --recursive
+          sh tools/materializar-emulador.sh . studio/apkc-emulador
           wasm="$RUNNER_TEMP/apkc.wasm"
           (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o "$wasm" .)
           APKC_WASM="$wasm" APKC_GOROOT="$(go env GOROOT)" sh tools/sitio.sh "$RUNNER_TEMP/sitio"
