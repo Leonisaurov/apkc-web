@@ -11,6 +11,20 @@ import (
 	"time"
 )
 
+// El constructor retorna antes de que AbrirWebSocketWISP instale los
+// manejadores. No simular open hasta que el contrato del mock esté listo.
+func abrirMockWISPUnaVezInstalado(ws js.Value) {
+	hasta := time.Now().Add(time.Second)
+	for time.Now().Before(hasta) {
+		abrir := ws.Get("onopen")
+		if abrir.Type() == js.TypeFunction && ws.Get("onerror").Type() == js.TypeFunction {
+			abrir.Invoke()
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestWISPTransporteConservaOrdenDeFallos(t *testing.T) {
 	tr := &transporteWebSocket{cerrada: make(chan struct{}), aviso: make(chan struct{}, 1)}
 	fallo := &errorFlujoWISP{flujo: 1, err: ErrColaDesbordada}
@@ -55,7 +69,7 @@ func TestWISPTransporteRetiraEventosAlCerrar(t *testing.T) {
 	defer cerrar.Release()
 	ws.Set("close", cerrar)
 	fabrica := js.FuncOf(func(js.Value, []js.Value) any {
-		go func() { time.Sleep(time.Millisecond); ws.Get("onopen").Invoke() }()
+		go abrirMockWISPUnaVezInstalado(ws)
 		return ws
 	})
 	global.Set("WebSocket", fabrica)
@@ -201,7 +215,7 @@ func TestWISPTransporteGrandePreservaControlAnterior(t *testing.T) {
 	defer cerrar.Release()
 	ws.Set("close", cerrar)
 	fabrica := js.FuncOf(func(js.Value, []js.Value) any {
-		go func() { time.Sleep(time.Millisecond); ws.Get("onopen").Invoke() }()
+		go abrirMockWISPUnaVezInstalado(ws)
 		return ws
 	})
 	global.Set("WebSocket", fabrica)

@@ -117,11 +117,17 @@ func AbrirWebSocketWISP(cfg ConfigWISP) (TransporteWISP, error) {
 			cabecera := t.cabeceraDe(datos)
 			if flujo, control, ok := prefijoTramaGrandeWISP(cabecera); ok {
 				// El prefijo pudo renovar crédito o cerrar otros flujos.
-				// Entregarlo antes del fallo del DATA, en orden de llegada.
+				// Admitir ambos eventos juntos antes de entregar el control.
+				fallo := eventoTransporteWISP{err: &errorFlujoWISP{flujo: flujo, err: err}}
 				if control > 0 {
-					t.encolar(cabecera[:control:control])
+					// Un slice reducido aún retiene el backing completo de
+					// cabecera. Copiar sólo los bytes útiles contabilizados.
+					trozos := make([]byte, control)
+					copy(trozos, cabecera[:control])
+					t.encolarEventos(eventoTransporteWISP{mensaje: trozos}, fallo)
+				} else {
+					t.encolarEventos(fallo)
 				}
-				t.entregarFallo(&errorFlujoWISP{flujo: flujo, err: err})
 			} else {
 				t.cerrarCon(err)
 			}
@@ -194,10 +200,12 @@ func (t *transporteWebSocket) encolar(mensaje []byte) {
 		t.cerrarCon(errors.New("wisp: mensaje WebSocket vacío"))
 		return
 	}
-	t.encolarEvento(eventoTransporteWISP{mensaje: mensaje})
+	t.encolarEventos(eventoTransporteWISP{mensaje: mensaje})
 }
 
-func (t *transporteWebSocket) encolarEvento(evento eventoTransporteWISP) {
+// La admisión de un mensaje del WebSocket es atómica, incluso si se
+// representa como control seguido de un error de flujo.
+func (t *transporteWebSocket) encolarEventos(eventos ...eventoTransporteWISP) {
 	t.colaMu.Lock()
 	select {
 	case <-t.cerrada:
@@ -205,13 +213,22 @@ func (t *transporteWebSocket) encolarEvento(evento eventoTransporteWISP) {
 		return
 	default:
 	}
-	if len(t.cola) >= topeEventosTransporteWISP || len(evento.mensaje) > topeColaTransporteWISP-t.bytesCola {
+	saldo := topeColaTransporteWISP - t.bytesCola
+	cabe := len(eventos) <= topeEventosTransporteWISP-len(t.cola)
+	for _, evento := range eventos {
+		if len(evento.mensaje) > saldo {
+			cabe = false
+			break
+		}
+		saldo -= len(evento.mensaje)
+	}
+	if !cabe {
 		t.colaMu.Unlock()
 		t.cerrarCon(fmt.Errorf("%w: cola de eventos WebSocket", ErrColaDesbordada))
 		return
 	}
-	t.cola = append(t.cola, evento)
-	t.bytesCola += len(evento.mensaje)
+	t.cola = append(t.cola, eventos...)
+	t.bytesCola = topeColaTransporteWISP - saldo
 	t.colaMu.Unlock()
 	select {
 	case t.aviso <- struct{}{}:
@@ -272,7 +289,7 @@ func (t *transporteWebSocket) cabeceraDe(datos js.Value) []byte {
 func (t *transporteWebSocket) entregarFallo(err error) {
 	// Un fallo ocupa su posición cronológica; no puede adelantarse ni
 	// perderse ante DATA o CLOSE de mensajes posteriores.
-	t.encolarEvento(eventoTransporteWISP{err: err})
+	t.encolarEventos(eventoTransporteWISP{err: err})
 }
 
 // esperarDrenaje espera a que `bufferedAmount` baje del umbral. En wasm,

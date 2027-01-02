@@ -268,7 +268,7 @@ func TestNavegadorWISPReal(t *testing.T) {
 		fmt.Fprintf(w, `<!doctype html><meta charset=utf-8><title>APKC WISP gate</title><script src="/wasm_exec.js"></script><script>
 const logs=[];const log=console.log;console.log=(...args)=>{logs.push(args.join(" "));log(...args)};
 async function fin(code,error=""){await fetch("/resultado",{method:"POST",body:JSON.stringify({code,error,logs})})}
-(async()=>{const go=new Go();go.env=%s;go.argv=["test.wasm","-test.run=^(TestWISPNavegadorRelayReal|TestWISPTransportePrefijoGrandeControlCompleto)$","-test.v","-test.count=1"];go.exit=code=>{void fin(code)};const {instance}=await WebAssembly.instantiateStreaming(fetch("/test.wasm"),go.importObject);await go.run(instance)})().catch(e=>fin(99,String(e)));
+(async()=>{const go=new Go();go.env=%s;go.argv=["test.wasm","-test.run=^(TestWISPNavegadorRelayReal|TestWISPTransportePrefijoGrande(ControlCompleto|AdmisionAtomica|MemoriaRetenida))$","-test.v","-test.count=1"];go.exit=code=>{void fin(code)};const {instance}=await WebAssembly.instantiateStreaming(fetch("/test.wasm"),go.importObject);await go.run(instance)})().catch(e=>fin(99,String(e)));
 </script>`, env)
 	})
 	// Configurar por completo la fixture antes de publicar el listener:
