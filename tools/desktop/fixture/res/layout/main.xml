@@ -1,0 +1,6 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="12dp">
+ <ImageView android:id="@+id/icon" android:layout_width="48dp" android:layout_height="48dp"/>
+ <EditText android:id="@+id/search" android:layout_width="match_parent" android:layout_height="56dp" android:hint="Search installed APKs" android:inputType="text"/>
+ <TextView android:id="@+id/count" android:layout_width="match_parent" android:layout_height="40dp"/>
+ <ListView android:id="@+id/apps" android:layout_width="match_parent" android:layout_height="wrap_content" android:dividerHeight="1dp"/>
+</LinearLayout>

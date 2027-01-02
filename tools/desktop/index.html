@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>APKC Emulator · Linux</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><h1>APKC Emulator</h1><span>Linux · Go nativo</span></header>
+<main>
+ <aside>
+  <h2>APK instalados</h2>
+  <form id="import-form"><label for="apk">Seleccionar APK</label><input type="file" id="apk" name="apk" accept=".apk,application/vnd.android.package-archive" required><button id="install" type="submit">Importar e instalar</button></form>
+  <ul id="apps" aria-label="Aplicaciones instaladas"></ul>
+  <button id="close" disabled>Cerrar aplicación</button>
+  <p id="status" role="status" aria-live="polite">Sin aplicación abierta</p>
+  <section id="share" hidden><h2>Archivo ofrecido por Android</h2><p id="offer"></p><button id="save">Autorizar descarga al host</button> <button id="cancel-share">Cancelar</button></section>
+ </aside>
+ <section class="device" aria-label="Pantalla del invitado Android">
+  <div id="screen"><canvas id="guest" width="360" height="640" tabindex="0" aria-label="Pantalla Android renderizada por APKC"></canvas><input id="edit" aria-label="Campo de texto Android" autocomplete="off" hidden></div>
+  <p id="screen-description" aria-live="polite"></p>
+ </section>
+</main>
+<script type="module" src="/app.mjs"></script>
+</body></html>
