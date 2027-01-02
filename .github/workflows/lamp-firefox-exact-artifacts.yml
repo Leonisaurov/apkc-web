@@ -61,6 +61,10 @@ jobs:
           repository: Leonisaurov/apkc-web
           run-id: 53231529158
           github-token: ${{ github.token }}
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
       - name: Verify exact APK bytes and signatures
         shell: bash
         run: |
