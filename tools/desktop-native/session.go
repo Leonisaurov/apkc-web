@@ -341,12 +341,13 @@ func (r *registry) install(source string) (appRecord, error) {
 }
 
 type session struct {
-	cmd      *exec.Cmd
-	in       io.WriteCloser
-	out      *bufio.Reader
-	serial   uint64
-	cancel   context.CancelFunc
-	swapRoot string
+	cmd       *exec.Cmd
+	in        io.WriteCloser
+	out       *bufio.Reader
+	serial    uint64
+	cancel    context.CancelFunc
+	swapRoot  string
+	exactUndo string // selector exacto de la última revisión de esta sesión
 }
 
 func (r *registry) open(packageName string) (*session, *model, error) {
@@ -557,13 +558,17 @@ func (s *session) event(args []string) (*model, error) {
 	b, e := s.order(args)
 	if e != nil {
 		// Preserve real evidence of rejected runtime events for diagnosis.
-		trace(map[string]any{"argv": args, "errorOrden": e.Error()})
+		trace(map[string]any{"argv": exactTraceArgs(args), "errorOrden": e.Error()})
+		if len(args) > 0 && args[0] == exactUndoCommand {
+			s.exactUndo = ""
+		}
 		return nil, e
 	}
 	var m model
 	e = json.Unmarshal(b, &m)
-	trace(map[string]any{"argv": args, "modelo": json.RawMessage(b)})
+	trace(map[string]any{"argv": exactTraceArgs(args), "modelo": json.RawMessage(b)})
 	if e == nil {
+		s.updateExactUndo(args)
 		prepareGuestModel(&m)
 	}
 	return &m, e

@@ -1,0 +1,8 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+ <TextView android:id="@+id/result" android:layout_width="match_parent" android:layout_height="48dp" android:text="INIT"/>
+ <LinearLayout android:id="@+id/parent" android:layout_width="match_parent" android:layout_height="140dp" android:orientation="vertical" android:onClick="parent">
+   <EditText android:id="@+id/first" android:layout_width="match_parent" android:layout_height="48dp" android:hint="first hint"/>
+   <EditText android:id="@+id/second" android:layout_width="match_parent" android:layout_height="48dp" android:hint="second hint"/>
+ </LinearLayout>
+ <Button android:id="@+id/save" android:layout_width="match_parent" android:layout_height="48dp" android:onClick="save" android:text="SAVE"/>
+</LinearLayout>

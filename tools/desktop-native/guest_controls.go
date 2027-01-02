@@ -39,6 +39,10 @@ func (a *frontend) addGuestControls() {
 	})
 	a.hostControl(row3, "resources", "Recursos", a.swapResources)
 	boxPackEnd(a.sidebar, row3, 0, 0, 0)
+	exactRow := box(false, 4)
+	a.hostControl(exactRow, "exactMethod", "Método exacto", a.openExactMethod)
+	a.hostControl(exactRow, "undoExact", "Deshacer exacto", a.undoExactMethod)
+	boxPackEnd(a.sidebar, exactRow, 0, 0, 0)
 	row4 := box(false, 4)
 	a.hostControl(row4, "last", "Última APK", a.openLast)
 	a.hostControl(row4, "restart", "Reiniciar", func() {

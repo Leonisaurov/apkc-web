@@ -43,7 +43,7 @@ func measureText(w widget, n *node) (int, int) {
 	defer unref(layout)
 	desc := pangoDesc()
 	defer pangoFree(desc)
-	pangoFamily(desc, "Sans")
+	pangoFamily(desc, "Roboto,Noto Sans,Sans")
 	size := textDP(n)
 	if n.ScaleX > 0 {
 		size *= n.ScaleX
@@ -118,4 +118,29 @@ func (a *frontend) presentation(m *model) *model {
 		copy.Dialogo = &d
 	}
 	return &copy
+}
+
+// GTK size requests are minimums; an unconstrained GtkLabel may allocate
+// beyond its Android rectangle and overpaint siblings. Studio's canvas clips
+// each fixed box. Keep GTK's accessible text and approximate that clip via
+// the real Pango line height and native ellipsizing, not additional guest data.
+func boundGuestLabel(parent, labelWidget widget, n *node) {
+	if n == nil || n.text() == "" {
+		return
+	}
+	// Measure an actual glyph with the same font/size as the rendered node.
+	probe := *n
+	probe.Texto, probe.TextoDinamico = "Mg", nil
+	_, lineHeight := measureText(parent, &probe)
+	if lineHeight < 1 {
+		return
+	}
+	available := max(1, n.Rect.Alto-n.Padding.Arr-n.Padding.Aba)
+	lines := max(1, available/lineHeight)
+	labelLines(labelWidget, int32(lines))
+	labelEllipsize(labelWidget, 3)    // PANGO_ELLIPSIZE_END
+	labelLineWrapMode(labelWidget, 2) // PANGO_WRAP_WORD_CHAR
+	if width, _ := measureText(parent, n); width > n.Rect.Ancho {
+		widgetTooltip(labelWidget, n.text())
+	}
 }

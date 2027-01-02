@@ -26,7 +26,7 @@ fuera del alcance acordado originalmente.
 | Canvas onDraw (color, línea, rectángulo, círculo, texto) | PASS para cinco ops | Fixture DEX real y traza Cairo/Pango |
 | Diálogo editable, cursor y acción de aceptación | PASS para fixture | Escribir Dialog123 mediante teclado y callback real |
 | Scroll vertical y clic en botón fuera de primera pantalla | PASS para fixture | Rueda X11 y botón inferior ejecutado |
-| Recrear actividad | Implementación; prueba completa pendiente | Acepta evento seguro del núcleo |
+| Recrear actividad | PASS | DEX real: guarda Bundle=1, onCreate restaura, siguiente pulsación=2 |
 | Gestos táctiles/arrastre interno del guest | PASS | X11 real entrega ACTION_UP al listener DEX |
 | Consentimiento, exportación y revocación de oferta | PASS previo | Gate vertical anterior, debe conservarse |
 | Canal de actualización binaria, consentimiento y compatibilidad GNOME Arch x86_64 | PASS Arch CI en ee37 | ELF precompilado, PATH sin Git/Go, launcher GTK; ee37→be775 detectó/canceló; GitHub 403 límite anónimo impidió aceptar |
@@ -92,3 +92,12 @@ El control de texto wrap_content usa métricas Pango y conserva el centro de la 
 - Controles anidados: se reprodujo que GTK anterior enviaba el clic del hijo al padre. La corrección separa las zonas con oyente propio, manteniendo el área del padre. Gate DEX real: hijo → Parent: 0; Child: 1; padre → Parent: 1; Child: 1; hijo → Parent: 1; Child: 2. ApkShare del propietario volvió a pasar el gate de registro, búsqueda, diálogo y exportación idéntica sin subir el APK.
 - XDND: gate espera fuente GTK visible, evento drag-end y dos eventos de importación diferenciados incluso para el mismo APK; cierran ventana exacta con foco verificado.
 - Smoke Wayland añadido a CI Arch: Weston headless/pixman real y GDK_BACKEND=wayland, exige que el cliente envíe xdg_toplevel app-id y adjunte un buffer. El intento local se bloqueó por la política de sockets AF_UNIX del entorno, no por un diagnóstico de la aplicación. No equivale a calificación física GNOME ni prueba de entrada Wayland.
+
+- Comparación adicional real del mismo Go compilado a WASM, ejecutado por el Worker de Studio en un navegador local de prueba con OPFS (no es el frontend Linux): F-Droid, NewPipe, Libre Memory Game y GBA2APK, cada ejecución terminó código 0 y su JSON canónico fue idéntico al Go nativo. Esto no elimina errores del guest. No se publicó ninguna APK privada.
+- Tras salir de fullscreen, el viewport puede desplazarse aunque no cambie de tamaño. La traza registra la asignación de la ventana y el gate exige recuperar posición/controles originales antes del tercer clic; no se reduce ninguna aserción DEX.
+- Texto fijo: el GtkLabel ya no puede crecer y superponerse a vistas contiguas. Se limita a las líneas que caben en la caja, usando Pango, elipsis y tooltip del texto completo si desborda, con la misma familia Roboto/Noto Sans/sans que Studio. GBA2APK real ya no superpone el texto inicial con el estado de la ROM; el modelo y los listeners son intactos.
+
+- Entrada anidada: una capa GTK persistente de GtkEntry por encima de controles reconstruidos conserva foco, cursor y selección sin robar clics al padre; fixture real verifica dos EditText, Unicode, borrado, reinserción y dos callbacks independientes. No se afirma calificar composición IME completa.
+- Las barras de diagnóstico de contenedores no resueltos siguen la decoración genérica medida en Studio, sin añadir vistas, datos ni oyentes. NewPipe conserva el mismo error. Comparación de viewport 360×640: 99.35% píxeles idénticos frente al renderer web real.
+
+- Método exacto de Studio: inventario y búsqueda de firmas DEX del paquete activo mediante el lector Go existente, consentimiento de DEX propio, cambio solo del cuerpo en la sesión y deshacer exacto. Gate GTK real Original→Updated→Original sin modificar el registro ni reiniciar. Canal local acotado 2 MiB DEX bruto, sin lectura de rutas ni volcado del DEX a traza.

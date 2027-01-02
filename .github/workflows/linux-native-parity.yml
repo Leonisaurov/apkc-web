@@ -19,7 +19,7 @@ jobs:
           go-version: '1.24.0'
           cache: false
       - name: GTK and X11
-        run: sudo apt-get update && sudo apt-get install -y libgtk-3-0t64 libvte-2.91-0 xvfb xdotool xauth x11-utils openbox imagemagick python3-gi python3-pil gir1.2-gtk-3.0
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-0t64 libvte-2.91-0 xvfb xdotool xauth x11-utils x11-xserver-utils openbox imagemagick python3-gi python3-pil gir1.2-gtk-3.0
       - name: Build and run shared-core gates
         shell: bash
         run: |
@@ -30,10 +30,12 @@ jobs:
           sh tools/materializar-emulador.sh "$PWD"
           mkdir -p "$RUNNER_TEMP/linux-native"
           OUT="$RUNNER_TEMP/linux-native"
-          go test -C apkc -run 'Test(Dialogo(Fuera|Atras)|PuenteCompartir|ExternalFilesDirRespeta|LeeSourceDirPropio|OrdenNativaEventosDeParidad|IntercambioNativoConfinado|ExtraeOrdenesPTY|LeeTablaSinPaquetesValidada|SolicitudesPermisos|LaSesionPublicaErrorInicialUnaVez|LaSesionNoPegaElErrorDeUnaOrdenMala|ElPreviewAbreElMenuDeOpciones|ElPreviewPulsaUnItemDelMenu)' -v . | tee "$OUT/core-tests.txt"
+          go test -C apkc -run 'Test(SesionIntercambia(MetodoExacto|SoloMetodoExacto)|InventarioMetodosExactosNative|Dialogo(Fuera|Atras)|PuenteCompartir|ExternalFilesDirRespeta|LeeSourceDirPropio|OrdenNativaEventosDeParidad|IntercambioNativoConfinado|ExtraeOrdenesPTY|LeeTablaSinPaquetesValidada|SolicitudesPermisos|LaSesionPublicaErrorInicialUnaVez|LaSesionNoPegaElErrorDeUnaOrdenMala|ElPreviewAbreElMenuDeOpciones|ElPreviewPulsaUnItemDelMenu)' -v . | tee "$OUT/core-tests.txt"
           go test -C tools/desktop-native -v . | tee "$OUT/frontend-tests.txt"
           go vet -C tools/desktop-native .
           go build -C apkc -o "$OUT/apkc" .
+          GOOS=js GOARCH=wasm go build -C apkc -o "$OUT/apkc-shared.wasm" .
+          file "$OUT/apkc-shared.wasm" | tee "$OUT/wasm-build.txt"
           go build -C tools/desktop-native -ldflags "-X main.releaseCommit=$(git rev-parse HEAD)" -o "$OUT/apkc-gtk" .
           { git rev-parse HEAD; git submodule status --recursive; go version; dpkg-query -W libgtk-3-0t64; file "$OUT/apkc" "$OUT/apkc-gtk"; readelf -h "$OUT/apkc"; readelf -h "$OUT/apkc-gtk"; sha256sum "$OUT/apkc" "$OUT/apkc-gtk"; } > "$OUT/build.txt"
       - name: Build signed synthetic fixture, no owner APK
@@ -59,7 +61,7 @@ jobs:
           build_fixture() {
             (cd "$1"; "$OUT/apkc" build --linker go --compiler go --signer go --android-jar "$ANDROID_HOME/platforms/android-34/android.jar" --sdk-version 34 --keystore "$RUNNER_TEMP/fixture.p12" --keyalias androiddebugkey --storepass android "${@:2}")
           }
-          for f in permissions-ui touch-ui device-ui swap-ui centered-counter nested-actions; do
+          for f in permissions-ui touch-ui device-ui swap-ui centered-counter nested-actions editor-input; do
             cp -r "tools/desktop-native/fixtures/$f" "$RUNNER_TEMP/$f"
             build_fixture "$RUNNER_TEMP/$f"
           done
@@ -102,8 +104,10 @@ jobs:
           gate permissions --fixture "$RUNNER_TEMP/permissions-ui/build/app.apk"
           gate aab --aab "$RUNNER_TEMP/aab-ui/build/app.aab"
           gate swap --apk "$RUNNER_TEMP/swap-ui/build/app.apk" --dex "$RUNNER_TEMP/swap-patched/build/classes.dex" --resources "$RUNNER_TEMP/swap-patched/build/app.apk"
+          gate exact_swap --apk "$RUNNER_TEMP/swap-ui/build/app.apk" --dex "$RUNNER_TEMP/swap-patched/build/classes.dex"
           gate touch --fixture "$RUNNER_TEMP/touch-ui/build/app.apk"
           gate device --fixture "$RUNNER_TEMP/device-ui/build/app.apk"
+          gate editor_input --fixture "$RUNNER_TEMP/editor-input/build/app.apk"
           gate nested --fixture "$RUNNER_TEMP/nested-actions/build/app.apk"
           gate manage --first "$RUNNER_TEMP/device-ui/build/app.apk" --second "$RUNNER_TEMP/centered-counter/build/app.apk"
           xvfb-run -a -s '-screen 0 1100x950x24' /usr/bin/python3 tools/desktop-native/center_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --icon "$ICON" --out "$OUT/center" --fixture "$RUNNER_TEMP/centered-counter/build/app.apk" | tee "$OUT/center.txt"

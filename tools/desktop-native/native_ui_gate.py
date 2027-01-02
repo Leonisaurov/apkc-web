@@ -16,7 +16,11 @@ def xdo(*args):
 def pause(): time.sleep(.45)
 def shot(name): pause();sp.run(['import','-window','root',str(a.out/(name+'.png'))],check=True)
 def records():
-    return [json.loads(s) for s in trace.read_text().splitlines() if s.strip()] if trace.exists() else []
+    if not trace.exists():return []
+    # Trace JSONL is written while this gate reads it. A partial final line
+    # is not yet a record; parse all committed newline-terminated records.
+    data=trace.read_bytes();end=data.rfind(b'\n')
+    return [json.loads(s) for s in data[:end+1].splitlines() if s.strip()] if end>=0 else []
 def model():
     return [e['modelo'] for e in records() if 'modelo' in e][-1]
 def assert_guest(pkg): assert model()['paquete']==pkg,model()['paquete']

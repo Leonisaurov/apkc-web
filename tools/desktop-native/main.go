@@ -28,7 +28,7 @@ type frontend struct {
 	paused, fullscreen                                                                      bool
 	consentID                                                                               string
 	saving                                                                                  bool
-	guestFrame                                                                              widget
+	guestFrame, guestInputLayer                                                             widget
 	transient                                                                               []widget
 	seenEntries                                                                             map[string]bool
 	syncingEntry                                                                            bool
@@ -185,6 +185,7 @@ func (a *frontend) closeGuest() {
 		widgetDestroy(a.guestFrame)
 		a.guestFrame = 0
 		a.guest = 0
+		a.guestInputLayer = 0
 		a.overlay, a.dim, a.modal, a.baseClip = 0, 0, 0, 0
 		a.menuBackdrop, a.menuPanel, a.toastWidget = 0, 0, 0
 		a.menuVisible = false
@@ -420,7 +421,7 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 				}
 				entryHint(existing, n.Pista)
 				widgetSize(existing, int32(n.Rect.Ancho), int32(n.Rect.Alto))
-				fixedMove(parent, existing, int32(n.Rect.X-ox), int32(n.Rect.Y-oy))
+				fixedMove(a.guestInputLayer, existing, int32(n.Rect.X-ox), int32(n.Rect.Y-oy))
 				return
 			}
 		}
@@ -435,6 +436,7 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 		}
 		if dialog == nil && parent == a.guest && n.IDRef != "" {
 			a.entries[n.IDRef] = w
+			parent = a.guestInputLayer
 		}
 		if id != "" {
 			epoch := a.epoch
@@ -493,6 +495,7 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 			connect(w, "clicked", func(widget) { press() })
 		} else {
 			w = label(n.text())
+			boundGuestLabel(a.window, w, n)
 			if naturallyWide(n) {
 				labelWrap(w, 0)
 			}
@@ -580,6 +583,7 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 		// a clickable model leaf an inert text label merely due to its class.
 		if len(n.Hijos) == 0 && (n.text() != "" || n.Imagen != nil || n.Oyente) {
 			l := label(n.text())
+			boundGuestLabel(a.window, l, n)
 			style(l, "guest-text")
 			nodeStyle(l, n)
 			if naturallyWide(n) {
@@ -652,7 +656,15 @@ func (a *frontend) render(focus string, caret int32) {
 		if traceFile != nil {
 			connectWith(a.overlay, "size-allocate", func(widget) { a.traceAllocation() }, allocationCallback)
 		}
-		a.baseClip = clipped(a.guest)
+		// Entries are persistent across repaints and need a stable overlay
+		// above the re-created guest buttons. Pass-through allows all
+		// non-editor portions to retain the underlying native hit targets.
+		canvas := overlayNew()
+		containerAdd(canvas, a.guest)
+		a.guestInputLayer = fixedNew()
+		overlayAdd(canvas, a.guestInputLayer)
+		overlayPass(canvas, a.guestInputLayer, 1)
+		a.baseClip = clipped(canvas)
 		containerAdd(a.overlay, a.baseClip)
 		containerAdd(a.guestFrame, a.overlay)
 		widgetHAlign(a.guestFrame, 3)
@@ -675,6 +687,7 @@ func (a *frontend) render(focus string, caret int32) {
 		_, contentH = contentSize(a.model.Raiz, w, h)
 	}
 	widgetSize(a.guest, int32(w), int32(contentH))
+	widgetSize(a.guestInputLayer, int32(w), int32(contentH))
 	widgetSize(a.baseClip, int32(w), int32(h))
 	widgetSize(a.overlay, int32(w), int32(h))
 	// Paint the same icon-derived fallback as Studio (not app content).
@@ -883,6 +896,8 @@ func main() {
 		if a.fullscreen {
 			later(a.fitPhone)
 		}
+		// The viewport may move while retaining its size (e.g. phone exit).
+		a.traceAllocation()
 	}, allocationCallback)
 	a.refresh()
 	a.render("", -1)
@@ -912,6 +927,18 @@ func main() {
 			later(a.toggleMenu)
 			return 1
 		} // F10
+		if key == 0xff1b {
+			// Studio reserves Escape for a focused EditText. Release that
+			// editor before considering the Android dialog/menu or phone mode.
+			for _, entries := range []map[string]widget{a.entries, a.dialogEntries} {
+				for _, entry := range entries {
+					if widgetHasFocus(entry) != 0 {
+						later(func() { windowFocus(a.window, 0) })
+						return 1
+					}
+				}
+			}
+		}
 		if key == 0xff1b && a.menuVisible {
 			later(a.closeGuestMenu)
 			return 1

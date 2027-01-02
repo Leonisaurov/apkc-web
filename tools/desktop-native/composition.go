@@ -37,7 +37,7 @@ func nodeStyle(w widget, n *node) {
 		if n.ScaleX > 0 {
 			size *= n.ScaleX
 		}
-		declarations += fmt.Sprintf("font-size:%.2fpx;", size)
+		declarations += fmt.Sprintf("font-family:Roboto,\"Noto Sans\",sans-serif;font-size:%.2fpx;", size)
 	}
 	if declarations == "" {
 		return
