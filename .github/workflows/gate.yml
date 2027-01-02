@@ -211,11 +211,16 @@ jobs:
           }
           build_pair studio/prueba-radio-gatt-guest-fixtures "$RUNNER_TEMP/gatt-fixtures" server client
           build_pair studio/prueba-radio-lamp-fixtures "$RUNNER_TEMP/lamp-fixtures" lamp controller
+          mkdir -p "$RUNNER_TEMP/radio-apk-fixtures"
+          for role in server client scanner denied scan-denied; do
+            mkdir -p "$RUNNER_TEMP/radio-apk-fixtures/$role/build"
+            cp "$RUNNER_TEMP/radio-fixtures/$role/build/app.apk" "$RUNNER_TEMP/radio-apk-fixtures/$role/build/app.apk"
+          done
           mkdir -p "$RUNNER_TEMP/lamp-pair"
           cp "$RUNNER_TEMP/lamp-fixtures/lamp/build/app.apk" "$RUNNER_TEMP/lamp-pair/lamp.apk"
           cp "$RUNNER_TEMP/lamp-fixtures/controller/build/app.apk" "$RUNNER_TEMP/lamp-pair/controller.apk"
-          sha256sum "$RUNNER_TEMP/lamp-pair/"*.apk | tee "$RUNNER_TEMP/lamp-pair/SHA256SUMS"
-          printf '%s\n' 'Synthetic API34 BLE lamp pair. lamp.apk is the GATT server; controller.apk is the GATT client. Built and verified by APKC in this workflow with a disposable test-only key. No signing key is included. These are test fixtures, not production apps.' > "$RUNNER_TEMP/lamp-pair/README.txt"
+          (cd "$RUNNER_TEMP/lamp-pair" && sha256sum lamp.apk controller.apk > SHA256SUMS)
+          printf '%s\n' 'Synthetic API34 BLE lamp pair. lamp.apk (com.apkc.lamp) is the GATT server; controller.apk (com.apkc.lampcontrol) is the GATT client. Built and verified by APKC with a disposable test-only key. No signing key is included. Test fixtures only.' > "$RUNNER_TEMP/lamp-pair/README.txt"
       - name: Install pinned Playwright Chromium
         run: |
           npm install --no-save --no-package-lock playwright@1.62.1
@@ -230,6 +235,11 @@ jobs:
           APKC_CHROME: ${{ steps.chrome.outputs.chrome-path }}
           APKC_LAB_SCREENSHOT: ${{ runner.temp }}/lamp-lab.png
         run: node studio/prueba-radio-bluetooth-lab.cjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: radio-apk-synthetic-fixtures
+          path: ${{ runner.temp }}/radio-apk-fixtures
+          if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: apk-share-synthetic-fixtures
@@ -249,6 +259,8 @@ jobs:
           SITIO_DIR: ${{ runner.temp }}/sitio
           APK_FIXTURE_INSTALLED_SELF: ${{ runner.temp }}/tmp/studio-e2e-inventory-self/com.ejemplo.notas/build/app.apk
           APK_FIXTURE_DUPLICATE_LABEL: ${{ runner.temp }}/tmp/studio-e2e-inventory-twin/com.hola.apkcstudio/build/app.apk
+          APK_FIXTURE_SHARE_A: ${{ runner.temp }}/apk-share-fixtures/alpha.apk
+          APK_FIXTURE_SHARE_B: ${{ runner.temp }}/apk-share-fixtures/beta.apk
           CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
         run: node studio/prueba-inventory-lifecycle.mjs
       - name: fixtures de ciclo de vida para Firefox
@@ -422,6 +434,34 @@ jobs:
         with:
           name: exact-method-fixtures
           path: ${{ runner.temp }}/exact-method-fixtures
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: synthetic-lamp-apk-pair
+          path: ${{ runner.temp }}/lamp-pair
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: radio-apk-synthetic-fixtures
+          path: ${{ runner.temp }}/radio-apk-fixtures
+      - name: Materialize only verified lamp APK fixture files
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/lamp-pair" && sha256sum -c SHA256SUMS)
+          mkdir -p "$RUNNER_TEMP/lamp-fixtures/lamp/build" "$RUNNER_TEMP/lamp-fixtures/controller/build"
+          cp "$RUNNER_TEMP/lamp-pair/lamp.apk" "$RUNNER_TEMP/lamp-fixtures/lamp/build/app.apk"
+          cp "$RUNNER_TEMP/lamp-pair/controller.apk" "$RUNNER_TEMP/lamp-fixtures/controller/build/app.apk"
+      - name: Install pinned Playwright Firefox for lamp scenario
+        run: |
+          npm install --no-save --no-package-lock playwright@1.62.1
+          npx playwright install firefox
+      - name: Firefox visual lamp APKs with normal service worker
+        env:
+          APKC_SITE: sitio
+          APKC_GUEST_FIXTURES: ${{ runner.temp }}/radio-apk-fixtures
+          APKC_LAMP_FIXTURES: ${{ runner.temp }}/lamp-fixtures
+          APKC_BROWSER: firefox
+          APKC_LAB_SCREENSHOT: ${{ runner.temp }}/lamp-lab-firefox.png
+        run: node studio/prueba-radio-bluetooth-lab.cjs
       - name: Firefox método exacto, deshacer y rechazos
         env:
           FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
