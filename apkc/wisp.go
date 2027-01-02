@@ -908,8 +908,11 @@ func (r *reservaColaCerrada) liberar() {
 }
 
 type colaBytes struct {
-	mu        sync.Mutex
-	trozos    []trozoColaWISP
+	mu     sync.Mutex
+	trozos []trozoColaWISP
+	// Capacidad del array de descriptores cuando nació. cap(trozos)
+	// disminuye al avanzar la cabeza, pero el backing sigue vivo.
+	capTrozos int
 	usado     int
 	reservado int
 
@@ -991,7 +994,11 @@ func (q *colaBytes) ponerConPropiedad(b []byte, asignados int) error {
 		copy(copia, b)
 		b = copia
 	}
+	crece := len(q.trozos) == cap(q.trozos)
 	q.trozos = append(q.trozos, trozoColaWISP{datos: b, asignados: asignados})
+	if crece {
+		q.capTrozos = cap(q.trozos)
+	}
 	q.mu.Unlock()
 	q.despertar()
 	return nil
@@ -1033,9 +1040,7 @@ func (q *colaBytes) leer(b []byte) (int, error) {
 		q.reservado -= asignados
 		q.trozos[0] = trozoColaWISP{}
 		q.trozos = q.trozos[1:]
-		if len(q.trozos) == 0 {
-			q.trozos = nil
-		}
+		q.compactarMetadatos()
 	} else {
 		trozo.datos = trozo.datos[n:]
 	}
@@ -1044,6 +1049,24 @@ func (q *colaBytes) leer(b []byte) (int, error) {
 	}
 	q.actualizarReservaCerrada()
 	return n, nil
+}
+
+// compactarMetadatos se llama con q.mu tomado después de retirar un
+// descriptor. Una cola casi vacía no debe retener el array de miles de
+// trozos de una ráfaga anterior. No copiar la carga ni modificar reservas.
+// Compactar solo al caer a un cuarto de capacidad y dejar holgura evita
+// reasignar repetidamente las colas pequeñas o las descargas continuas.
+func (q *colaBytes) compactarMetadatos() {
+	n := len(q.trozos)
+	if n == 0 {
+		q.trozos = nil
+		q.capTrozos = 0
+	} else if q.capTrozos >= 128 && n <= q.capTrozos/4 {
+		trozos := make([]trozoColaWISP, n, n*2)
+		copy(trozos, q.trozos)
+		q.trozos = trozos
+		q.capTrozos = cap(trozos)
+	}
 }
 
 // errorCierreEnCaja lee el motivo con la cola ya bloqueada.
@@ -1102,6 +1125,7 @@ func (q *colaBytes) soltar() {
 		q.topeGlobal.liberar(q.usado, q.reservado, len(q.trozos))
 	}
 	q.trozos = nil
+	q.capTrozos = 0
 	q.usado = 0
 	q.reservado = 0
 	q.actualizarReservaCerrada()

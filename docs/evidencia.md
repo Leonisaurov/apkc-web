@@ -1370,3 +1370,5 @@ sigue bloqueada por `APK_FDROID`, `APKC_STUB_JAR` y el `preview-post.json` que e
 **WISP — ventana absoluta en salida relay (incremento aislado)**: revalida crédito antes de entregar DATA, escritor FIFO sin bloqueo global y drenaje de reservas al abortar; 40/40 race, cuatro cargas pareadas 2,06 GB verificados. [Pruebas y límites](evidencia/334-wisp-credito-salida-2027-01-02.md). CI exacta pendiente.
 
 **WISP — despacho coalescido sin vector de metadatos (incremento aislado)**: el lector real asignaba 422.464 B por mensaje de 4096 CLOSE; ahora 0 B/op en el banco de IDs ausentes, mantiene validación atómica y límite. [Pruebas y límites](evidencia/335-wisp-despacho-coalescido-2027-01-02.md). CI exacta pendiente.
+
+**WISP — compactación de metadatos de las colas cliente (incremento aislado)**: 64 colas casi vacías retenían ~8,41 MB en Go/WASM; 169 KB en Node, 165,8 KB en Chromium; mismos bytes, límites y reservas. [Pruebas y límites](evidencia/336-wisp-metadatos-colas-2027-01-02.md). CI exacta pendiente.
