@@ -500,7 +500,18 @@ func (c *ClienteWISP) abrirTCPCrudo(host string, puerto uint16) (net.Conn, error
 	c.mu.Unlock()
 
 	if err := c.enviar(paqueteConnect(id, host, puerto)); err != nil {
-		f.cerrarCon(err)
+		// Un error de envío no demuestra que el CONNECT no llegó al relay.
+		// Igual que con DATA de entrega ambigua, cancelar el flujo remoto
+		// si sigue abierto, sin bloquear a los demás flujos.
+		primero := f.cerrarCon(err)
+		// No se devuelve net.Conn: nadie podrá drenar ni llamar a Close.
+		// Cerrar la cola incluso si el cierre remoto ganó y devolver el
+		// presupuesto ahora, sin depender de la recolección de basura.
+		f.cola.cerrar(err)
+		f.cola.soltar()
+		if primero {
+			c.avisarSinBloquear(paqueteClose(id, motivoCierreGenerico))
+		}
 		return nil, err
 	}
 	return f, nil

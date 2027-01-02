@@ -87,8 +87,51 @@ func TestNavegadorWISPReal(t *testing.T) {
 		_, e = conn.Write(h.Sum(nil))
 		subidaFin <- e
 	}()
+	// Peer real para un CONNECT cuya entrega al transporte se simula
+	// ambigua. Envía datos antes de recibir nada y exige EOF mientras
+	// la sesión WISP sigue viva (el GET hermano confirma el orden).
+	saludo, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer saludo.Close()
+	cierreAmbiguo := make(chan error, 1)
+	go func() {
+		conn, e := saludo.AcceptTCP()
+		if e != nil {
+			cierreAmbiguo <- e
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+		if n, e := conn.Write(bytes.Repeat([]byte{0x5a}, 64<<10)); e != nil || n != 64<<10 {
+			cierreAmbiguo <- fmt.Errorf("saludo incompleto %d: %v", n, e)
+			return
+		}
+		var b [1]byte
+		if n, e := conn.Read(b[:]); n != 0 || e != io.EOF {
+			cierreAmbiguo <- fmt.Errorf("sin EOF del relay: %d %v", n, e)
+			return
+		}
+		cierreAmbiguo <- nil
+	}()
 	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/connect-sano":
+			select {
+			case e := <-cierreAmbiguo:
+				if e != nil {
+					http.Error(w, e.Error(), http.StatusBadGateway)
+					return
+				}
+			case <-time.After(3 * time.Second):
+				http.Error(w, "sin cierre del CONNECT ambiguo", http.StatusGatewayTimeout)
+				return
+			}
+			w.Header().Set("Content-Length", "4")
+			w.Header().Set("Connection", "close")
+			_, _ = io.WriteString(w, "sano")
+			return
 		case "/carga", "/atascado":
 			// Mismo patrón verificable, repetido sin reservar un cuerpo enorme.
 			n := 2 << 20
@@ -145,6 +188,9 @@ func TestNavegadorWISPReal(t *testing.T) {
 	srv := nuevoServidor(allow, 64, 8)
 	srv.generalHabilitado = true
 	srv.resolver = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		if host == "connect.fixture.test" {
+			return resolverFijo("8.8.8.8")(ctx, host)
+		}
 		if host == "subida.fixture.test" {
 			return resolverFijo("1.1.1.1")(ctx, host)
 		}
@@ -154,6 +200,9 @@ func TestNavegadorWISPReal(t *testing.T) {
 		destino := upstream.Listener.Addr().String()
 		if addr == "1.1.1.1:443" {
 			destino = receptor.Addr().String()
+		}
+		if addr == "8.8.8.8:443" {
+			destino = saludo.Addr().String()
 		}
 		conn, e := (&net.Dialer{}).DialContext(ctx, "tcp", destino)
 		if e == nil && addr == "1.1.1.1:443" {

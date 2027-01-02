@@ -408,6 +408,73 @@ func TestWISPNavegadorRelayReal(t *testing.T) {
 		t.Logf("ciclo-vida 12 sesiones, 12 descargas abandonadas recogidas y 12 íntegras de 2097152 B; manejadores/colas/sockets cerrados; heap Go antes/después=%d/%d B, goroutines antes/después=%d/%d", antes.HeapAlloc, despues.HeapAlloc, goroutines, runtime.NumGoroutine())
 	})
 
+	t.Run("connect-ambiguo", func(t *testing.T) {
+		// Se usa el WebSocket del motor y el relay reales, inyectando
+		// únicamente el resultado ambiguo de Enviar tras el primer CONNECT.
+		ambigua := cfg
+		ambigua.DestinosExtra = []string{"example.com:443", "connect.fixture.test:443"}
+		ws, e := AbrirWebSocketWISP(ambigua)
+		if e != nil {
+			t.Fatal(e)
+		}
+		tr := &transporteWISPConnectAmbiguo{TransporteWISP: ws, entrado: make(chan uint32, 1), resolver: make(chan error, 1)}
+		ac := NuevoClienteWISP(&transporteWISPConnectAmbiguoPropio{tr})
+		defer ac.Cerrar()
+		fallo := errors.New("resultado ambiguo tras CONNECT real")
+		defer func() {
+			select {
+			case tr.resolver <- fallo:
+			default:
+			}
+		}()
+		fin := make(chan error, 1)
+		go func() {
+			conn, e := ac.AbrirTCPAutorizado(ambigua, "connect.fixture.test", 443)
+			if conn != nil {
+				_ = conn.Close()
+			}
+			fin <- e
+		}()
+		var id uint32
+		select {
+		case id = <-tr.entrado:
+		case <-time.After(5 * time.Second):
+			t.Fatal("CONNECT no salió al relay")
+		}
+		flujo := ac.flujo(id)
+		if flujo == nil {
+			t.Fatal("CONNECT sin flujo local")
+		}
+		limite := time.Now().Add(5 * time.Second)
+		for ac.topeGlobal.enUso() != 64<<10 && time.Now().Before(limite) {
+			time.Sleep(time.Millisecond)
+		}
+		if n := ac.topeGlobal.enUso(); n != 64<<10 {
+			t.Fatalf("saludo TCP incompleto: %d", n)
+		}
+		tr.resolver <- fallo
+		select {
+		case e := <-fin:
+			if !errors.Is(e, fallo) {
+				t.Fatalf("error de apertura: %v", e)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("apertura no terminó")
+		}
+		verificarPresupuestoConnect(t, ac)
+		runtime.KeepAlive(flujo)
+		conn, e := AbrirTLSWISP(ac, "example.com", 443, ambigua)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		got, e := getHTTPGeneral(conn, "example.com", "/connect-sano")
+		if e != nil || got.Codigo != 200 || string(got.Cuerpo) != "sano" {
+			t.Fatalf("no se confirmó EOF TCP y hermano TLS sano: %d %q %v", got.Codigo, got.Cuerpo, e)
+		}
+		t.Log("CONNECT ambiguo real: 65536 B liberados sin GC, EOF TCP confirmado mientras hermano TLS sano sigue en la misma sesión")
+	})
 	t.Run("rechazo-sesion", func(t *testing.T) {
 		rechazo := cfg
 		rechazo.Relay = os.Getenv("APKC_WISP_BROWSER_RECHAZO")
@@ -465,3 +532,9 @@ func abandonarDescargaWISPNavegador(t *testing.T, c *ClienteWISP, cfg ConfigWISP
 	runtime.KeepAlive(conn)
 	return p
 }
+
+// En esta prueba el WebSocket real entrega arrays nuevos, por lo que se
+// conserva la ruta de adopción usada en producción, sin una segunda copia.
+type transporteWISPConnectAmbiguoPropio struct{ *transporteWISPConnectAmbiguo }
+
+func (*transporteWISPConnectAmbiguoPropio) mensajesPropiosWISP() {}
