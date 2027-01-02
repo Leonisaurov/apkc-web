@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -55,6 +57,21 @@ func TestUpdateHTTPSRef(t *testing.T) {
 	}
 }
 
+func TestUpdateRateLimitHeaders(t *testing.T) {
+	for _, code := range []int{403, 429} {
+		r := &http.Response{StatusCode: code, Header: http.Header{"Retry-After": []string{"60"}}}
+		var limited *updateRateLimitError
+		if err := updateHTTPError(r); !errors.As(err, &limited) || time.Until(limited.retry) < time.Minute || time.Until(limited.retry) > 70*time.Second {
+			t.Fatalf("rate limit %v", err)
+		}
+	}
+	r := &http.Response{StatusCode: 403, Header: make(http.Header)}
+	var limited *updateRateLimitError
+	if err := updateHTTPError(r); errors.As(err, &limited) || !strings.Contains(err.Error(), "HTTP 403") {
+		t.Fatalf("403 no es rate limit %v", err)
+	}
+}
+
 type binaryFixture struct {
 	channel                        binaryChannel
 	server                         *httptest.Server
@@ -63,8 +80,16 @@ type binaryFixture struct {
 	archive                        []byte
 	mode                           string
 	archiveRequests                int
+	apiRequests, metadataRequests  int
+	mu                             sync.Mutex
 }
 
+func (f *binaryFixture) setMode(mode string) { f.mu.Lock(); defer f.mu.Unlock(); f.mode = mode }
+func (f *binaryFixture) counts() (int, int, int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.apiRequests, f.metadataRequests, f.archiveRequests
+}
 func newBinaryFixture(t *testing.T) *binaryFixture {
 	t.Helper()
 	f := &binaryFixture{base: strings.Repeat("a", 40), target: strings.Repeat("b", 40), studio: strings.Repeat("c", 40), emulator: strings.Repeat("d", 40)}
@@ -107,7 +132,12 @@ func newBinaryFixture(t *testing.T) *binaryFixture {
 	f.archive = archive.Bytes()
 	f.manifest = releaseManifest{Schema: 1, Commit: f.target, Studio: f.studio, Emulator: f.emulator, OS: "linux", Arch: "amd64", ArchiveSHA256: digest(f.archive), ArchiveBytes: int64(len(f.archive)), Files: fileHashes}
 	f.server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
 		path := r.URL.Path
+		if strings.HasPrefix(path, "/web/") || strings.HasPrefix(path, "/studio/") {
+			f.apiRequests++
+		}
 		tag := binaryTagPrefix + f.target
 		manifest := f.manifest
 		if f.mode == "wrong-pin" {
@@ -121,7 +151,17 @@ func newBinaryFixture(t *testing.T) *binaryFixture {
 		jsonOut := func(v any) { w.Header().Set("Content-Type", "application/json"); _ = json.NewEncoder(w).Encode(v) }
 		switch path {
 		case "/web/git/ref/heads/" + updateBranch:
-			jsonOut(map[string]any{"ref": "refs/heads/" + updateBranch, "object": map[string]string{"sha": f.target, "type": "commit"}})
+			if f.mode == "rate-limited" {
+				w.Header().Set("X-RateLimit-Remaining", "0")
+				w.Header().Set("X-RateLimit-Reset", fmt.Sprint(time.Now().Add(3*time.Minute).Unix()))
+				w.WriteHeader(403)
+				return
+			}
+			sha := f.target
+			if f.mode == "changed-head" {
+				sha = f.base
+			}
+			jsonOut(map[string]any{"ref": "refs/heads/" + updateBranch, "object": map[string]string{"sha": sha, "type": "commit"}})
 		case "/web/releases/tags/" + tag:
 			if f.mode == "missing" {
 				http.NotFound(w, r)
@@ -157,6 +197,7 @@ func newBinaryFixture(t *testing.T) *binaryFixture {
 		case "/studio/git/trees/" + f.studio:
 			jsonOut(map[string]any{"sha": f.studio, "truncated": false, "tree": []map[string]string{{"path": "apkc-emulador", "mode": "160000", "type": "commit", "sha": f.emulator}}})
 		case "/download/" + tag + "/" + binaryManifestName:
+			f.metadataRequests++
 			_, _ = w.Write(metadata)
 		case "/download/" + tag + "/" + binaryArchive:
 			f.archiveRequests++
@@ -183,8 +224,8 @@ func TestBinaryUpdateInstallWithoutGitOrGo(t *testing.T) {
 	if err != nil || sha != f.target || offer == nil {
 		t.Fatalf("oferta %q %v", sha, err)
 	}
-	if f.archiveRequests != 0 {
-		t.Fatal("descargó ejecutables antes del consentimiento")
+	if a, m, z := f.counts(); a != 8 || m != 1 || z != 0 {
+		t.Fatalf("presupuesto inicial api=%d manifest=%d zip=%d", a, m, z)
 	}
 	root := t.TempDir()
 	if err = os.WriteFile(filepath.Join(root, "apps.json"), []byte("[]"), 0600); err != nil {
@@ -200,8 +241,8 @@ func TestBinaryUpdateInstallWithoutGitOrGo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.archiveRequests != 1 {
-		t.Fatalf("descargas: %d", f.archiveRequests)
+	if a, m, z := f.counts(); a != 11 || m != 1 || z != 1 {
+		t.Fatalf("presupuesto total api=%d manifest=%d zip=%d", a, m, z)
 	}
 	selected, err := selectInstalledUpdate(root, f.base)
 	if err != nil || selected != dir {
@@ -238,26 +279,69 @@ func TestBinaryUpdateRejectsWrongRelease(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	for _, mode := range []string{"wrong-tag", "diverged", "bad-url", "wrong-pin", "wrong-digest", "wrong-arch"} {
-		f.mode = mode
+		f.setMode(mode)
 		if _, o, e := discoverBinaryUpdate(ctx, f.channel, f.base); e == nil || o != nil {
 			t.Errorf("aceptó %s", mode)
 		}
 	}
-	f.mode = "missing"
+	f.setMode("missing")
 	if sha, o, e := discoverBinaryUpdate(ctx, f.channel, f.base); e != nil || o != nil || sha != f.target {
 		t.Fatalf("release pendiente %s %v %v", sha, o, e)
 	}
-	f.mode = ""
+	f.setMode("")
 	_, o, e := discoverBinaryUpdate(ctx, f.channel, f.base)
 	if e != nil {
 		t.Fatal(e)
 	}
 	root := t.TempDir()
-	f.mode = "tamper-download"
+	f.setMode("tamper-download")
 	if _, e = installBinaryUpdate(ctx, f.channel, root, f.base, o); e == nil {
 		t.Fatal("aceptó descarga alterada")
 	}
 	if _, e = os.Stat(filepath.Join(root, "updates", "current")); !os.IsNotExist(e) {
+		t.Fatal("activó fallida")
+	}
+}
+func TestBinaryUpdateRevalidatesMutableRelease(t *testing.T) {
+	f := newBinaryFixture(t)
+	ctx := context.Background()
+	_, o, err := discoverBinaryUpdate(ctx, f.channel, f.base)
+	if err != nil || o == nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	for _, mode := range []string{"changed-head", "wrong-tag", "wrong-digest", "wrong-pin", "missing"} {
+		f.setMode(mode)
+		if _, err = installBinaryUpdate(ctx, f.channel, root, f.base, o); err == nil {
+			t.Errorf("aceptó %s", mode)
+		}
+	}
+	f.setMode("")
+	before, _, z := f.counts()
+	if z != 0 {
+		t.Fatal("descargó antes de revalidar")
+	}
+	copyOffer := *o
+	copyOffer.Metadata.Arch = "arm64"
+	if _, err = installBinaryUpdate(ctx, f.channel, root, f.base, &copyOffer); err == nil {
+		t.Fatal("oferta manipulada")
+	}
+	copyOffer = *o
+	copyOffer.verifiedAt = time.Now().Add(-maxOfferAge - time.Minute)
+	copyOffer.seal = copyOffer.fingerprint()
+	if _, err = installBinaryUpdate(ctx, f.channel, root, f.base, &copyOffer); err == nil {
+		t.Fatal("oferta caducada")
+	}
+	if after, _, _ := f.counts(); after != before {
+		t.Fatal("consultó API con oferta no válida")
+	}
+	f.setMode("rate-limited")
+	_, err = installBinaryUpdate(ctx, f.channel, root, f.base, o)
+	var limited *updateRateLimitError
+	if !errors.As(err, &limited) || !strings.Contains(err.Error(), "Límite temporal de GitHub") || !limited.retry.After(time.Now()) {
+		t.Fatalf("rate limit %v", err)
+	}
+	if _, err = os.Stat(filepath.Join(root, "updates", "current")); !os.IsNotExist(err) {
 		t.Fatal("activó fallida")
 	}
 }

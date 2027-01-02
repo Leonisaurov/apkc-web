@@ -102,7 +102,7 @@ func nativeTextTree(parent widget, n *node, outer rect, count *int, dark bool) *
 	return &c
 }
 func (a *frontend) presentation(m *model) *model {
-	m = scaleModel(m, a.screen)
+	m = scaleModel(m, a.displaySize())
 	if m == nil || a.window == 0 {
 		return m
 	}

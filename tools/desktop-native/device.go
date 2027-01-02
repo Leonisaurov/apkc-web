@@ -142,9 +142,25 @@ func (a *frontend) togglePause() {
 func (a *frontend) toggleFullscreen() {
 	a.fullscreen = !a.fullscreen
 	if a.fullscreen {
+		windowGetSize(a.window, &a.windowedWidth, &a.windowedHeight)
+		widgetHide(a.sidebar)
+		widgetShowAll(a.phoneBar)
 		windowFullscreen(a.window)
+		later(a.fitPhone)
 	} else {
+		a.phoneScreen = screenSize{}
+		widgetHide(a.phoneBar)
+		widgetShowAll(a.sidebar)
+		a.model = a.presentation(a.rawModel)
+		a.revision++
+		a.render("", -1)
 		windowUnfullscreen(a.window)
+		later(func() {
+			if !a.fullscreen && a.windowedWidth > 0 && a.windowedHeight > 0 {
+				windowResize(a.window, a.windowedWidth, a.windowedHeight)
+			}
+		})
 	}
 	a.say(fmt.Sprintf("Pantalla completa: %t (F11)", a.fullscreen))
+	trace(map[string]any{"phoneFullscreen": a.fullscreen})
 }

@@ -143,3 +143,46 @@ func (a *frontend) openScreen() {
 	a.setScreen(size)
 	a.say(fmt.Sprintf("Framebuffer: %d×%d", w, h))
 }
+
+// The phone view fits the selected framebuffer aspect ratio into the actual
+// native window; it never changes the saved device settings or guest metrics.
+func fitScreen(base screenSize, width, height int) screenSize {
+	base = base.effective()
+	if width < 1 || height < 1 {
+		return base
+	}
+	factor := math.Min(float64(width)/float64(base.Width), float64(height)/float64(base.Height))
+	factor = math.Min(factor, math.Min(1600/float64(base.Width), 2000/float64(base.Height)))
+	result := screenSize{int(math.Floor(float64(base.Width) * factor)), int(math.Floor(float64(base.Height) * factor))}
+	if !result.valid() {
+		return base
+	}
+	return result
+}
+func (a *frontend) displaySize() screenSize {
+	if a.fullscreen && a.phoneScreen.valid() {
+		return a.phoneScreen
+	}
+	return a.screen.effective()
+}
+func (a *frontend) fitPhone() {
+	if !a.fullscreen {
+		return
+	}
+	var al gtkAllocation
+	widgetGetAllocation(a.window, &al)
+	// Border and the real exit bar; reserve enough room for the explicit share offer.
+	reserved := a.geometry(a.phoneBar).Alto + 40
+	if a.consent != 0 {
+		reserved += a.geometry(a.consent).Alto + 8
+	}
+	target := fitScreen(a.screen, int(al.Width)-28, int(al.Height)-reserved)
+	if target == a.phoneScreen {
+		return
+	}
+	a.phoneScreen = target
+	a.model = a.presentation(a.rawModel)
+	a.revision++
+	a.render("", -1)
+	trace(map[string]any{"phoneViewport": target})
+}

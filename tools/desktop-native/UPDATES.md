@@ -73,3 +73,6 @@ Wayland en hardware físico del propietario. Sólo se distribuye Linux x86_64.
 
 
 Validación de desarrollo: `go test -C tools/desktop-native .`. El usuario final no compila nada.
+
+### Límite de API
+La oferta se valida en memoria (ascendencia, pines de submódulos, manifiesto y digest) y caduca tras seis horas. Antes de descargar se revalidan HEAD, tag y los dos assets publicados (3 consultas adicionales en vez de repetir las 8 iniciales). Si GitHub responde HTTP 403 con límite agotado o 429, la interfaz indica la hora local de reintento y espera el reset de la API; no rebaja la validación ni intenta descargar/activar por otro servidor.

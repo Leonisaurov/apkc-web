@@ -29,7 +29,7 @@ fuera del alcance acordado originalmente.
 | Recrear actividad | Implementación; prueba completa pendiente | Acepta evento seguro del núcleo |
 | Gestos táctiles/arrastre interno del guest | PASS | X11 real entrega ACTION_UP al listener DEX |
 | Consentimiento, exportación y revocación de oferta | PASS previo | Gate vertical anterior, debe conservarse |
-| Canal de actualización binaria, consentimiento y compatibilidad GNOME Arch x86_64 | PASS Arch CI en ee37 | ELF precompilado, PATH sin Git/Go, launcher GTK; actualización desde versión oficial anterior por verificar |
+| Canal de actualización binaria, consentimiento y compatibilidad GNOME Arch x86_64 | PASS Arch CI en ee37 | ELF precompilado, PATH sin Git/Go, launcher GTK; ee37→be775 detectó/canceló; GitHub 403 límite anónimo impidió aceptar |
 | Permisos declarados, persistencia por identidad, solicitudes | PASS panel manual y helper explícito | GTK, manifiesto, denegar/conceder/revocar; Little File Explorer real Grant → helper → Download y leeme.txt, sin persistir permiso helper |
 | Importar y convertir AAB/perfil módulos | PASS base y multi-módulo local | XDND y selector de perfil; Go aab-plan/aab-apk |
 | Hot swap DEX explícito y recursos | PASS | Selector GTK real, firma, DEX y recurso cambian; registro inalterado |
@@ -37,7 +37,7 @@ fuera del alcance acordado originalmente.
 | Controles de reloj/pausa, reinicio, última APK, exportación | PASS | Device fixture, persistencia y exportación byte a byte |
 | Idioma y características virtuales | PASS | es-MX y hasSystemFeature(watch) en guest DEX |
 | Perfil Android y terminal PTY | PASS parcial equivalente al Web | Termux oficial ARM64 con libc Bionic API26, comando vía teclado GTK/VTE y resize real; error onGlobalLayout inicial permanece |
-| Framebuffer configurable/pantalla completa | PASS escala 411×823 y estado conservado; fullscreen pendiente de gate | Escala presentación, no métricas del guest |
+| Framebuffer configurable/pantalla completa | PASS escala 411×823 y modo teléfono fullscreen X11/Openbox | Escala presentación, no métricas del guest; F11/Esc restaura la ventana y sesión |
 | Navegación y gestos/superficies avanzadas, listas complejas | NOT TESTED | Se necesitan apps de referencia y casos adversariales |
 | Selector Android de aplicaciones (ResolverActivity) | NO IMPLEMENTADO en el núcleo | Puente de archivo no es ResolverActivity |
 | Fid. visual exacta, estilos/mediciones, decor del sistema | NOT TESTED de forma general | GTK nativo aproximado, no igualdad de píxeles |
@@ -85,3 +85,6 @@ El control de texto wrap_content usa métricas Pango y conserva el centro de la 
 
 - Gestión del inventario: selector GTK, cancelación y eliminación explícita de copias instaladas, con comprobación de identidad. Los APK originales permanecen intactos; prueba local y gate CI añadido.
 - Conversión AAB real multi-módulo: fixture público bundletool 1.18.3, módulos java e initialInstall seleccionados, salida idéntica al pipeline web (SHA-256 4ac3149eadf9650c004eda51f554efd0e8c59453e2b019603a9deda6764b9051). La conversión no demuestra ejecución de todos sus módulos.
+
+- Modo teléfono: ventana GTK a pantalla completa, proporción preservada (492×876 en 1100×950), sidebar oculto, barra de salida, y regreso a la ventana 800×710 sin reiniciar el guest (tres pulsaciones DEX reales). Gate con Openbox EWMH en X11, no calificación GNOME/Wayland. WM_CLASS estable `apkc-emulator`, `apkc-gtk`; icono de tema registrado.
+- El cliente de actualización conserva la oferta validada en memoria hasta seis horas y revalida HEAD, tag y assets al aceptar. Pruebas HTTP sintéticas con TLS verifican 8+3 llamadas, checksums, rechazo de alteraciones, caducidad, y reintento tras HTTP 403/429. El recorrido completo entre dos releases oficiales sigue pendiente de repetir tras el límite de GitHub; no se declara PASS real de instalación.

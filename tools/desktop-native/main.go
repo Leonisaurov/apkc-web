@@ -22,7 +22,9 @@ type frontend struct {
 	requestPending                                                                          bool
 	ephemeralGrants                                                                         []string
 	rawModel                                                                                *model
-	screen                                                                                  screenSize
+	screen, phoneScreen                                                                     screenSize
+	windowedWidth, windowedHeight                                                           int32
+	phoneBar                                                                                widget
 	paused, fullscreen                                                                      bool
 	consentID                                                                               string
 	saving                                                                                  bool
@@ -645,7 +647,7 @@ func (a *frontend) render(focus string, caret int32) {
 		a.transient = nil
 	}
 	a.seenEntries = map[string]bool{}
-	d := a.screen.effective()
+	d := a.displaySize()
 	w, h := d.Width, d.Height
 	if a.model != nil && a.model.Pantalla.Ancho > 0 && a.model.Pantalla.Alto > 0 {
 		w, h = a.model.Pantalla.Ancho, a.model.Pantalla.Alto
@@ -840,7 +842,10 @@ func main() {
 			a.install(path)
 		}
 	})
-	pack(a.sidebar, a.importButton, false)
+	importRow := box(false, 4)
+	pack(importRow, a.importButton, true)
+	a.hostControl(importRow, "manage", "Gestionar", a.manageInstalled)
+	pack(a.sidebar, importRow, false)
 	a.closeButton = button("Cerrar aplicación", a.closeGuest)
 	widgetSensitive(a.closeButton, 0)
 	pack(a.sidebar, a.closeButton, false)
@@ -851,6 +856,16 @@ func main() {
 	pack(a.sidebar, a.status, false)
 	a.guestBox = box(true, 6)
 	pack(layout, a.guestBox, true)
+	a.phoneBar = box(false, 6)
+	pack(a.phoneBar, button("Salir de pantalla completa (F11/Esc)", a.toggleFullscreen), true)
+	pack(a.phoneBar, button("Menú Android", a.toggleMenu), false)
+	pack(a.phoneBar, button("Consola", a.openConsole), false)
+	boxPackEnd(a.guestBox, a.phoneBar, 0, 0, 0)
+	connectWith(a.window, "size-allocate", func(widget) {
+		if a.fullscreen {
+			later(a.fitPhone)
+		}
+	}, allocationCallback)
 	a.refresh()
 	a.render("", -1)
 	a.addGuestControls()
@@ -889,6 +904,10 @@ func main() {
 			}
 			return 1
 		}
+		if key == 0xff1b && a.fullscreen {
+			later(a.toggleFullscreen)
+			return 1
+		}
 		return 0
 	}), 0, 0, 0)
 	signalConnect(a.window, "destroy", purego.NewCallback(func(_, _ uintptr) { mainQuit() }), 0, 0, 0)
@@ -902,6 +921,7 @@ func main() {
 	}
 	timeoutAdd(100, timerCallback, 0)
 	widgetShowAll(a.window)
+	widgetHide(a.phoneBar)
 	mainLoop()
 	updates.cancel()
 	if a.session != nil {

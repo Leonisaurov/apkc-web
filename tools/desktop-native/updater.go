@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -55,7 +56,7 @@ func checkUpdate(ctx context.Context, client *http.Client, url, branch string) (
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("canal de revisión HTTP %d", resp.StatusCode)
+		return "", updateHTTPError(resp)
 	}
 	raw, err := readBounded(resp.Body, 64<<10)
 	if err != nil {
@@ -72,6 +73,40 @@ func checkUpdate(ctx context.Context, client *http.Client, url, branch string) (
 		return "", errors.New("referencia de actualización no válida")
 	}
 	return ref.Object.SHA, nil
+}
+
+type updateRateLimitError struct{ retry time.Time }
+
+func (e *updateRateLimitError) Error() string {
+	return fmt.Sprintf("Límite temporal de GitHub. Reintento a las %s (hora local).", e.retry.Local().Format("15:04"))
+}
+func updateHTTPError(resp *http.Response) error {
+	if resp.StatusCode != http.StatusTooManyRequests && !(resp.StatusCode == http.StatusForbidden && (resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "")) {
+		return fmt.Errorf("canal de revisión HTTP %d", resp.StatusCode)
+	}
+	now := time.Now()
+	var retry time.Time
+	if n, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil && n > now.Unix() {
+		retry = time.Unix(n, 0).Add(5 * time.Second)
+	}
+	if h := resp.Header.Get("Retry-After"); h != "" {
+		if n, err := strconv.Atoi(h); err == nil && n > 0 && n <= 86400 {
+			if t := now.Add(time.Duration(n)*time.Second + 5*time.Second); t.After(retry) {
+				retry = t
+			}
+		} else if t, err := http.ParseTime(h); err == nil && t.After(now) {
+			if t = t.Add(5 * time.Second); t.After(retry) {
+				retry = t
+			}
+		}
+	}
+	if retry.IsZero() {
+		retry = now.Add(15 * time.Minute)
+	}
+	if retry.After(now.Add(24 * time.Hour)) {
+		retry = now.Add(24 * time.Hour)
+	}
+	return &updateRateLimitError{retry}
 }
 
 // Se respeta un proxy configurado por el anfitrión sin extraer credenciales.
@@ -299,7 +334,7 @@ type updaterUI struct {
 	current, restart       string
 	available              *binaryOffer
 	busy, disabled         bool
-	next                   time.Time
+	next, rateUntil        time.Time
 	results                chan updateResult
 	cancel                 context.CancelFunc
 	ctx                    context.Context
@@ -334,7 +369,7 @@ func createUpdaterUI(a *frontend, disabled bool) *updaterUI {
 }
 
 func (u *updaterUI) check() {
-	if u.disabled || u.busy || u.current == "" || u.restart != "" {
+	if u.disabled || u.busy || u.current == "" || u.restart != "" || time.Now().Before(u.rateUntil) {
 		return
 	}
 	u.busy = true
@@ -361,17 +396,19 @@ func (u *updaterUI) clicked(root string) {
 		mainQuit()
 		return
 	}
-	if u.available == nil {
+	if u.available == nil || !u.available.valid(u.current, time.Now()) {
 		u.check()
 		return
 	}
+	target := u.available
+	u.busy = true // GTK ejecuta un bucle anidado mientras el diálogo está abierto.
 	d := dialogNew()
 	windowTitle(d, "Actualizar APKC Emulator (revisión)")
 	windowTransient(d, u.parent)
 	windowModal(d, 1)
 	contents := dialogContent(d)
 	borderWidth(contents, 12)
-	message := label(fmt.Sprintf("Nueva revisión %s.\n\nPaquete compilado Linux x86_64 (%d MiB).\nSe verificará SHA-256 y procedencia.\nNo necesitas Git ni Go.\nLas APK instaladas se conservan.\n\n¿Descargar e instalar ahora?", u.available.Commit[:12], (u.available.Archive.Size+(1<<20)-1)>>20))
+	message := label(fmt.Sprintf("Nueva revisión %s.\n\nPaquete compilado Linux x86_64 (%d MiB).\nSe verificará SHA-256 y procedencia.\nNo necesitas Git ni Go.\nLas APK instaladas se conservan.\n\n¿Descargar e instalar ahora?", target.Commit[:12], (target.Archive.Size+(1<<20)-1)>>20))
 	widgetSize(message, 390, -1)
 	labelLineWrapMode(message, 2)
 	pack(contents, message, false)
@@ -381,12 +418,11 @@ func (u *updaterUI) clicked(root string) {
 	answer := dialogRun(d)
 	widgetDestroy(d)
 	if answer != 1 {
+		u.busy = false
 		return
 	}
-	u.busy = true
 	widgetSensitive(u.button, 0)
 	labelText(u.status, "Descargando binarios de revisión…")
-	target := u.available
 	go func() {
 		ctx, cancel := context.WithTimeout(u.ctx, 5*time.Minute)
 		defer cancel()
@@ -413,7 +449,11 @@ func (u *updaterUI) tick() {
 			labelText(u.status, "Actualización: "+msg)
 			u.setButton(u.button, "Comprobar actualización")
 			u.available = nil
-			if r.installed {
+			var limited *updateRateLimitError
+			if errors.As(r.err, &limited) {
+				u.rateUntil, u.next = limited.retry, limited.retry
+				widgetSensitive(u.button, 0)
+			} else if r.installed {
 				u.next = time.Now().Add(6 * time.Hour)
 			}
 		case r.installed:

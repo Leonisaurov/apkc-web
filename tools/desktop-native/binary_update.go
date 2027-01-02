@@ -27,6 +27,7 @@ const binaryArchive = "apkc-linux-x86_64.zip"
 const binaryManifestName = "apkc-linux-x86_64.json"
 const binaryInstallArchive = "apkc-linux-x86_64.tar.gz"
 const maxBinaryArchive = 256 << 20
+const maxOfferAge = 6 * time.Hour
 
 type releaseAsset struct {
 	Name   string `json:"name"`
@@ -49,7 +50,25 @@ type binaryOffer struct {
 	Commit            string
 	Archive, Manifest releaseAsset
 	Metadata          releaseManifest
+	verifiedFrom      string
+	verifiedAt        time.Time
+	seal              [32]byte
 }
+
+// La oferta vive únicamente en memoria tras validar ascendencia, pines y
+// manifiesto. El sello detecta modificaciones accidentales de cualquier campo.
+func (o *binaryOffer) fingerprint() [32]byte {
+	b, _ := json.Marshal(struct {
+		Offer *binaryOffer
+		From  string
+		At    time.Time
+	}{o, o.verifiedFrom, o.verifiedAt})
+	return sha256.Sum256(b)
+}
+func (o *binaryOffer) valid(from string, now time.Time) bool {
+	return o != nil && o.verifiedFrom == from && !o.verifiedAt.IsZero() && !now.Before(o.verifiedAt) && now.Sub(o.verifiedAt) <= maxOfferAge && o.seal == o.fingerprint()
+}
+
 type binaryChannel struct {
 	web, studio, download string
 	api, fetch            *http.Client
@@ -87,7 +106,7 @@ func getBinaryJSON(ctx context.Context, c *http.Client, url string, v any, max i
 		return false, nil
 	}
 	if r.StatusCode != 200 {
-		return false, fmt.Errorf("canal GitHub HTTP %d", r.StatusCode)
+		return false, updateHTTPError(r)
 	}
 	b, e := readBounded(r.Body, max)
 	if e != nil {
@@ -147,7 +166,7 @@ func fetchVerifiedAsset(ctx context.Context, c *http.Client, a releaseAsset, w i
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return fmt.Errorf("descarga GitHub HTTP %d", resp.StatusCode)
+		return updateHTTPError(resp)
 	}
 	if resp.ContentLength >= 0 && resp.ContentLength != a.Size {
 		return errors.New("tamaño publicado no coincide")
@@ -159,6 +178,64 @@ func fetchVerifiedAsset(ctx context.Context, c *http.Client, a releaseAsset, w i
 	}
 	if n != a.Size || "sha256:"+hex.EncodeToString(h.Sum(nil)) != a.Digest {
 		return errors.New("digest o longitud del asset no coincide")
+	}
+	return nil
+}
+
+func loadReleaseAssets(ctx context.Context, c binaryChannel, target string) (*binaryOffer, error) {
+	tag := binaryTagPrefix + target
+	var release struct {
+		Tag        string `json:"tag_name"`
+		Draft      bool
+		Prerelease bool
+		Assets     []releaseAsset
+	}
+	ok, err := getBinaryJSON(ctx, c.api, c.web+"/releases/tags/"+tag, &release, 256<<10)
+	if err != nil {
+		return nil, err
+	}
+	if !ok || release.Draft {
+		return nil, nil
+	}
+	if release.Tag != tag || !release.Prerelease {
+		return nil, errors.New("release no es el prerelease de revisión")
+	}
+	o := &binaryOffer{Commit: target}
+	for _, a := range release.Assets {
+		switch a.Name {
+		case binaryArchive:
+			if o.Archive.Name != "" {
+				return nil, errors.New("asset duplicado")
+			}
+			o.Archive = a
+		case binaryManifestName:
+			if o.Manifest.Name != "" {
+				return nil, errors.New("manifiesto duplicado")
+			}
+			o.Manifest = a
+		}
+	}
+	prefix := c.download + "/" + tag
+	if err = validateAsset(o.Archive, binaryArchive, prefix, maxBinaryArchive); err != nil {
+		return nil, err
+	}
+	if err = validateAsset(o.Manifest, binaryManifestName, prefix, 32<<10); err != nil {
+		return nil, err
+	}
+	return o, nil
+}
+func verifyReleaseTag(ctx context.Context, c binaryChannel, target string) error {
+	tag := binaryTagPrefix + target
+	var ref struct {
+		Ref    string
+		Object struct{ SHA, Type string }
+	}
+	ok, err := getBinaryJSON(ctx, c.api, c.web+"/git/ref/tags/"+tag, &ref, 64<<10)
+	if err != nil {
+		return err
+	}
+	if !ok || ref.Ref != "refs/tags/"+tag || ref.Object.Type != "commit" || ref.Object.SHA != target {
+		return errors.New("tag no apunta al SHA de revisión")
 	}
 	return nil
 }
@@ -176,67 +253,24 @@ func discoverBinaryUpdate(ctx context.Context, c binaryChannel, from string) (st
 	if err != nil || target == from {
 		return target, nil, err
 	}
-	tag := binaryTagPrefix + target
-	var release struct {
-		Tag        string `json:"tag_name"`
-		Draft      bool
-		Prerelease bool
-		Assets     []releaseAsset
+	o, err := loadReleaseAssets(ctx, c, target)
+	if err != nil || o == nil {
+		return target, nil, err
 	}
-	ok, err := getBinaryJSON(ctx, c.api, c.web+"/releases/tags/"+tag, &release, 256<<10)
-	if err != nil {
+	if err = verifyReleaseTag(ctx, c, target); err != nil {
 		return "", nil, err
-	}
-	if !ok || release.Draft {
-		return target, nil, nil
-	}
-	if release.Tag != tag || !release.Prerelease {
-		return "", nil, errors.New("release no es el prerelease de revisión")
-	}
-	var ref struct {
-		Ref    string
-		Object struct{ SHA, Type string }
-	}
-	ok, err = getBinaryJSON(ctx, c.api, c.web+"/git/ref/tags/"+tag, &ref, 64<<10)
-	if err != nil {
-		return "", nil, err
-	}
-	if !ok || ref.Ref != "refs/tags/"+tag || ref.Object.Type != "commit" || ref.Object.SHA != target {
-		return "", nil, errors.New("tag no apunta al SHA de revisión")
 	}
 	// Compare GitHub sustituye git merge-base: sólo se instala un descendiente.
 	var compare struct {
 		Status    string
 		MergeBase struct{ SHA string } `json:"merge_base_commit"`
 	}
-	ok, err = getBinaryJSON(ctx, c.api, c.web+"/compare/"+from+"..."+target+"?per_page=1&page=1", &compare, 8<<20)
+	ok, err := getBinaryJSON(ctx, c.api, c.web+"/compare/"+from+"..."+target+"?per_page=1&page=1", &compare, 8<<20)
 	if err != nil {
 		return "", nil, err
 	}
 	if !ok || compare.Status != "ahead" || compare.MergeBase.SHA != from {
 		return "", nil, errors.New("release no desciende de la versión instalada")
-	}
-	o := &binaryOffer{Commit: target}
-	for _, a := range release.Assets {
-		switch a.Name {
-		case binaryArchive:
-			if o.Archive.Name != "" {
-				return "", nil, errors.New("asset duplicado")
-			}
-			o.Archive = a
-		case binaryManifestName:
-			if o.Manifest.Name != "" {
-				return "", nil, errors.New("manifiesto duplicado")
-			}
-			o.Manifest = a
-		}
-	}
-	prefix := c.download + "/" + tag
-	if err = validateAsset(o.Archive, binaryArchive, prefix, maxBinaryArchive); err != nil {
-		return "", nil, err
-	}
-	if err = validateAsset(o.Manifest, binaryManifestName, prefix, 32<<10); err != nil {
-		return "", nil, err
 	}
 	var raw bytes.Buffer
 	if err = fetchVerifiedAsset(ctx, c.fetch, o.Manifest, &raw, 32<<10); err != nil {
@@ -267,6 +301,8 @@ func discoverBinaryUpdate(ctx context.Context, c binaryChannel, from string) (st
 	if studio != m.Studio || emulator != m.Emulator {
 		return "", nil, errors.New("pines del manifiesto no coinciden con commits Git")
 	}
+	o.verifiedFrom, o.verifiedAt = from, time.Now()
+	o.seal = o.fingerprint()
 	return target, o, nil
 }
 func extractBinaryArchive(path, out string, m releaseManifest) error {
@@ -310,7 +346,7 @@ func extractBinaryArchive(path, out string, m releaseManifest) error {
 		syncErr := f.Sync()
 		closeErr := f.Close()
 		if err != nil || syncErr != nil || closeErr != nil || n != int64(entry.UncompressedSize64) || hex.EncodeToString(h.Sum(nil)) != m.Files[name] {
-			return errors.New("fichero de ZIP alterado")
+			return fmt.Errorf("fichero de ZIP alterado (%s): bytes %d/%d; escritura %v; sync %v; cierre %v; hash coincide %t", name, n, entry.UncompressedSize64, err, syncErr, closeErr, hex.EncodeToString(h.Sum(nil)) == m.Files[name])
 		}
 		if name == "apkc" || name == "apkc-gtk" {
 			if err = verifyELF(filepath.Join(out, name)); err != nil {
@@ -327,16 +363,29 @@ func extractBinaryArchive(path, out string, m releaseManifest) error {
 	return err
 }
 func installBinaryUpdate(ctx context.Context, c binaryChannel, root, from string, approved *binaryOffer) (string, error) {
-	if approved == nil {
-		return "", errors.New("falta consentimiento para el binario")
+	if !approved.valid(from, time.Now()) {
+		return "", errors.New("oferta de actualización caducada o inválida; vuelve a comprobar")
 	}
-	target, fresh, err := discoverBinaryUpdate(ctx, c, from)
+	// Sólo revalidamos refs mutables y assets. Ascendencia y árboles Git
+	// están ligados al SHA exacto, y el manifiesto se liga a su digest.
+	target, err := checkUpdate(ctx, c.api, c.web+"/git/ref/heads/"+updateBranch, updateBranch)
 	if err != nil {
 		return "", err
 	}
-	if fresh == nil || target != approved.Commit || fresh.Archive != approved.Archive || fresh.Manifest != approved.Manifest {
+	if target != approved.Commit {
+		return "", errors.New("rama cambió desde el consentimiento; vuelve a comprobar")
+	}
+	if err = verifyReleaseTag(ctx, c, target); err != nil {
+		return "", err
+	}
+	assets, err := loadReleaseAssets(ctx, c, target)
+	if err != nil {
+		return "", err
+	}
+	if assets == nil || assets.Archive != approved.Archive || assets.Manifest != approved.Manifest {
 		return "", errors.New("release cambió desde el consentimiento; vuelve a comprobar")
 	}
+	fresh := approved
 	dir := filepath.Join(root, "updates")
 	if err = privateDirectory(dir); err != nil {
 		return "", err
