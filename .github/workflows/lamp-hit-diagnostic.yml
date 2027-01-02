@@ -92,6 +92,21 @@ jobs:
             APKC_BROWSER="$browser" APKC_LAB_SCREENSHOT="$RUNNER_TEMP/lamp-$browser.png" \
               node studio/prueba-radio-bluetooth-lab.cjs 2>&1 | tee "$RUNNER_TEMP/lamp-$browser.log"
           done
+      - name: Hold a real GATT reply and prove click delivery and close cancellation
+        env:
+          APKC_SITE: ${{ runner.temp }}/sitio
+          APKC_GUEST_FIXTURES: ${{ runner.temp }}/radio-fixtures
+          APKC_LAMP_FIXTURES: ${{ runner.temp }}/lamp-fixtures
+        run: |
+          set -euo pipefail
+          for browser in chromium firefox; do
+            for case in busy-click busy-close; do
+              echo "=== source-matched held GATT reply: $browser $case ==="
+              APKC_BROWSER="$browser" APKC_LAB_SCREENSHOT="$RUNNER_TEMP/lamp-$browser-$case.png" \
+                node "studio/prueba-radio-bluetooth-$case.cjs" 2>&1 | \
+                tee "$RUNNER_TEMP/lamp-$browser-$case.log"
+            done
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -101,4 +116,10 @@ jobs:
             ${{ runner.temp }}/lamp-firefox.log
             ${{ runner.temp }}/lamp-chromium.png*
             ${{ runner.temp }}/lamp-firefox.png*
+            ${{ runner.temp }}/lamp-chromium-busy-click.log
+            ${{ runner.temp }}/lamp-firefox-busy-click.log
+            ${{ runner.temp }}/lamp-chromium-busy-close.log
+            ${{ runner.temp }}/lamp-firefox-busy-close.log
+            ${{ runner.temp }}/lamp-chromium-busy-*.png*
+            ${{ runner.temp }}/lamp-firefox-busy-*.png*
           if-no-files-found: ignore
