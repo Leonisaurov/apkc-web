@@ -396,15 +396,18 @@ func (c *conexion) atender() {
 			c.srv.metricas.mensajesInvalidos.Add(1)
 			return
 		}
-		mensaje := buffer.Bytes()
+		p, resto, err := decodificarPaquete(buffer.Bytes())
+		if err != nil || validarRestoPaquetes(resto) != nil {
+			c.srv.metricas.mensajesInvalidos.Add(1)
+			return
+		}
 		c.actualizarPlazo()
-		for len(mensaje) > 0 {
-			p, resto, err := decodificarPaquete(mensaje)
-			if err != nil {
-				c.srv.metricas.mensajesInvalidos.Add(1)
-				return
-			}
-			mensaje = resto
+		c.procesar(p)
+		for len(resto) > 0 {
+			// El mensaje es inmutable durante esta iteración y el resto
+			// ya está validado; no se retiene al aplicar los paquetes.
+			p, siguiente, _ := decodificarPaquete(resto)
+			resto = siguiente
 			c.procesar(p)
 		}
 		// Una trama grande no debe fijar la capacidad para toda la sesión.

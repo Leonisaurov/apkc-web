@@ -69,13 +69,15 @@ Los CONNECT denegados reciben `CLOSE 0x41` (datos inválidos/reservados) o `0x48
 
 ## Cotas y crédito
 
-Trama máxima de lectura 1 MiB + 5 bytes; cola de 64 paquetes de 16 KiB por flujo
+Trama máxima de lectura 1 MiB + 5 bytes y 4096 paquetes coalescidos por
+mensaje (se rechaza el mensaje completo antes de aplicar un exceso o un resto
+malformado); cola de 64 paquetes de 16 KiB por flujo
 (1 MiB) y 1024 paquetes globales (16 MiB), con contrapresión en el socket;
 8 flujos por conexión y 16 sesiones (la reserva incluye el handshake);
 dos plazas adicionales solo para entregar `CLOSE 0x49` en stream 0 por
 compatibilidad; saturadas ambas, HTTP 503 con Retry-After sin Upgrade.
 64 sockets aceptados en total, incluidos HTTP y TLS previos a Upgrade;
-handshake WebSocket de 5 s y escritura de rechazo de 1 s; lectura de
+handshake WebSocket de 5 s y cierre de rechazo de 1 s en total; lectura de
 cabeceras y escritura HTTP de 10 s;
 DNS y dial comparten un tope de 5 s; en TCP de doble pila, se prueba la
 familia alternativa a los 300 ms (o antes si falla la preferida), como máximo
@@ -181,3 +183,22 @@ El listener limita a 64 sockets aceptados antes de HTTP/TLS; la cola TCP
 del kernel queda fuera de esta cota. Las cotas no autentican al cliente ni
 garantizan disponibilidad ante saturación; el perímetro necesita sus propios
 límites y controles de acceso.
+
+
+### Banco local de carga sostenida
+
+Con Go fijado, sin red exterior, WebSocket TLS autenticado con la CA de prueba
+y destinos TCP loopback reales:
+
+```sh
+GOMAXPROCS=2 APKC_WISP_CARGA_RONDAS=512 go test -v -run '^TestCargaSostenidaWISP$' -count=1 .
+GOMAXPROCS=2 APKC_WISP_CARGA_SESIONES=16 APKC_WISP_CARGA_RONDAS=2048 go test -v -run '^TestCargaSostenidaWISP$' -count=1 .
+```
+
+Ocho flujos por sesión, dos pequeños y seis de 16 KiB; cada eco se compara
+byte por byte, incluido el número de ronda y de flujo. Mide RTT p50/p95/p99,
+caudal útil en ambas direcciones, presión de colas, HeapAlloc, RSS (Linux)
+y liberación de sesiones/flujos. Un destino tiene retraso controlado de
+15 ms y luego se recupera sin cerrar los flujos. Los procesos cliente, relay
+y destinos comparten el proceso Go: heap/RSS no representan solo al relay;
+el retraso de aplicación no equivale a pérdida de paquetes ni a WAN.

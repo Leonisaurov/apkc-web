@@ -41,17 +41,19 @@ const (
 	motivoDestinoBloqueado     byte = 0x48
 	motivoLimitado             byte = 0x49
 
-	cabeceraPaquete = 5
-	tamMaxDatos     = 16 << 10
-	tamMaxHost      = 253
+	cabeceraPaquete     = 5
+	tamMaxDatos         = 16 << 10
+	tamMaxHost          = 253
+	topePaquetesMensaje = 4096
 )
 
 var (
-	errPaqueteCorto     = errors.New("wispd: paquete WISP demasiado corto")
-	errTipoDesconocido  = errors.New("wispd: tipo de paquete WISP desconocido")
-	errConnectCorto     = errors.New("wispd: CONNECT sin tipo de flujo, puerto o nombre")
-	errHostVacio        = errors.New("wispd: CONNECT con nombre de host vacío o no válido")
-	errFlujoDesconocido = errors.New("wispd: tipo de flujo no soportado")
+	errDemasiadosPaquetes = errors.New("wispd: demasiados paquetes coalescidos")
+	errPaqueteCorto       = errors.New("wispd: paquete WISP demasiado corto")
+	errTipoDesconocido    = errors.New("wispd: tipo de paquete WISP desconocido")
+	errConnectCorto       = errors.New("wispd: CONNECT sin tipo de flujo, puerto o nombre")
+	errHostVacio          = errors.New("wispd: CONNECT con nombre de host vacío o no válido")
+	errFlujoDesconocido   = errors.New("wispd: tipo de flujo no soportado")
 )
 
 type paquete struct {
@@ -108,6 +110,24 @@ func decodificarPaquete(mensaje []byte) (paquete, []byte, error) {
 	default:
 		return paquete{}, nil, fmt.Errorf("%w: 0x%02x", errTipoDesconocido, p.tipo)
 	}
+}
+
+// Validar el resto antes de aplicar el primer paquete. La ruta usual de
+// un solo DATA/CONNECT/CONTINUE/CLOSE no se decodifica dos veces. La
+// segunda pasada solo se usa para mensajes coalescidos, sin asignar un
+// slice de paquetes ni permitir efectos parciales por exceso de control.
+func validarRestoPaquetes(resto []byte) error {
+	for n := 1; len(resto) > 0; n++ {
+		if n >= topePaquetesMensaje {
+			return errDemasiadosPaquetes
+		}
+		_, siguiente, err := decodificarPaquete(resto)
+		if err != nil {
+			return err
+		}
+		resto = siguiente
+	}
+	return nil
 }
 
 func decodificarConnect(carga []byte) (solicitudConnect, error) {

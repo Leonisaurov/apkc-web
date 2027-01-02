@@ -1,0 +1,209 @@
+Go 1.27.5 linux/amd64; GOMAXPROCS=2; stdout real, no reformatting.
+Paired base 62f280089b3def05e7f35d08be67f67be69cfe6a vs fab5f3ff9816c8275d177b7c773042272a668408.
+
+==== paired-1-base.log ====
+=== RUN   TestCargaSostenidaWISP
+    carga_sostenida_test.go:269: fase=calentamiento rondas=8 duración=131.38073ms bytes/dirección=6299648 MiB/s ambas direcciones=91.46 demora=0s; pequeño n=64 p50=11.689525ms p95=22.593307ms p99=29.863275ms max=29.863275ms; lento n=64 p50=11.762986ms p95=22.588951ms p99=29.855062ms max=29.855062ms; bulk n=384 p50=11.928694ms p95=25.223694ms p99=32.057626ms max=32.182183ms
+    carga_sostenida_test.go:269: fase=sostenida rondas=512 duración=6.39700231s bytes/dirección=403177472 MiB/s ambas direcciones=120.21 demora=0s; pequeño n=4096 p50=8.44889ms p95=24.030044ms p99=43.329701ms max=110.305985ms; lento n=4096 p50=8.439796ms p95=24.270721ms p99=43.317994ms max=109.270167ms; bulk n=24576 p50=8.402361ms p95=24.309556ms p99=44.049284ms max=130.173972ms
+    carga_sostenida_test.go:269: fase=degradada rondas=64 duración=1.699430009s bytes/dirección=50397184 MiB/s ambas direcciones=56.56 demora=15ms; pequeño n=512 p50=5.780646ms p95=29.689393ms p99=94.799058ms max=213.419429ms; lento n=512 p50=20.842203ms p95=40.719915ms p99=211.914545ms max=227.158076ms; bulk n=3072 p50=5.833335ms p95=28.71135ms p99=134.609794ms max=227.18724ms
+    carga_sostenida_test.go:269: fase=recuperada rondas=128 duración=1.673556988s bytes/dirección=100794368 MiB/s ambas direcciones=114.88 demora=0s; pequeño n=1024 p50=9.443736ms p95=23.698009ms p99=33.227003ms max=42.187532ms; lento n=1024 p50=9.48587ms p95=23.132408ms p99=32.373039ms max=41.176492ms; bulk n=6144 p50=9.469955ms p95=24.252453ms p99=32.974995ms max=47.707517ms
+    carga_sostenida_test.go:289: TOTAL sesiones=8 flujos=64 bytes/dirección=560668672 pico entrada=590720 pico salida=58 heap antes/pico/después=235840/10459552/1178192 total alloc delta=3207883736 goroutines antes/pico/después=5/286/6 RSS antes/pico/después=10592256/25612288/21995520
+--- PASS: TestCargaSostenidaWISP (10.07s)
+PASS
+ok  	wispd	10.076s
+
+==== paired-2-candidate.log ====
+=== RUN   TestCargaSostenidaWISP
+    carga_sostenida_test.go:269: fase=calentamiento rondas=8 duración=203.482995ms bytes/dirección=6299648 MiB/s ambas direcciones=59.05 demora=0s; pequeño n=64 p50=18.712074ms p95=57.463352ms p99=64.572216ms max=64.572216ms; lento n=64 p50=18.621046ms p95=57.450021ms p99=64.683113ms max=64.683113ms; bulk n=384 p50=18.599645ms p95=57.34931ms p99=64.480958ms max=64.69503ms
+    carga_sostenida_test.go:269: fase=sostenida rondas=512 duración=5.611113499s bytes/dirección=403177472 MiB/s ambas direcciones=137.05 demora=0s; pequeño n=4096 p50=7.958387ms p95=19.222376ms p99=32.961638ms max=72.080884ms; lento n=4096 p50=7.923401ms p95=19.063933ms p99=32.957963ms max=72.071551ms; bulk n=24576 p50=7.904931ms p95=19.584892ms p99=31.772019ms max=75.810448ms
+    carga_sostenida_test.go:269: fase=degradada rondas=64 duración=1.136915623s bytes/dirección=50397184 MiB/s ambas direcciones=84.55 demora=15ms; pequeño n=512 p50=1.512245ms p95=7.250928ms p99=12.414626ms max=13.394831ms; lento n=512 p50=16.762267ms p95=21.65377ms p99=26.396239ms max=27.578608ms; bulk n=3072 p50=1.592606ms p95=7.2793ms p99=12.050067ms max=15.168849ms
+    carga_sostenida_test.go:269: fase=recuperada rondas=128 duración=1.41880711s bytes/dirección=100794368 MiB/s ambas direcciones=135.50 demora=0s; pequeño n=1024 p50=7.817675ms p95=17.630593ms p99=25.849437ms max=132.13563ms; lento n=1024 p50=7.836238ms p95=17.490988ms p99=26.077084ms max=132.106496ms; bulk n=6144 p50=7.796188ms p95=17.743192ms p99=26.822846ms max=138.965886ms
+    carga_sostenida_test.go:289: TOTAL sesiones=8 flujos=64 bytes/dirección=560668672 pico entrada=689152 pico salida=57 heap antes/pico/después=236400/10227168/1182024 total alloc delta=3207533368 goroutines antes/pico/después=5/286/6 RSS antes/pico/después=11014144/25403392/23175168
+--- PASS: TestCargaSostenidaWISP (8.48s)
+PASS
+ok  	wispd	8.493s
+
+==== paired-3-candidate.log ====
+=== RUN   TestCargaSostenidaWISP
+    carga_sostenida_test.go:269: fase=calentamiento rondas=8 duración=204.710866ms bytes/dirección=6299648 MiB/s ambas direcciones=58.70 demora=0s; pequeño n=64 p50=17.341277ms p95=49.84874ms p99=62.759111ms max=62.759111ms; lento n=64 p50=16.191578ms p95=49.803812ms p99=62.72429ms max=62.72429ms; bulk n=384 p50=15.51489ms p95=50.402402ms p99=62.309225ms max=66.01497ms
+    carga_sostenida_test.go:269: fase=sostenida rondas=512 duración=5.539386114s bytes/dirección=403177472 MiB/s ambas direcciones=138.82 demora=0s; pequeño n=4096 p50=7.800701ms p95=18.89847ms p99=28.216452ms max=108.162694ms; lento n=4096 p50=7.745481ms p95=18.842081ms p99=29.237132ms max=108.15961ms; bulk n=24576 p50=7.769017ms p95=18.930339ms p99=28.90263ms max=121.615137ms
+    carga_sostenida_test.go:269: fase=degradada rondas=64 duración=1.227791832s bytes/dirección=50397184 MiB/s ambas direcciones=78.29 demora=15ms; pequeño n=512 p50=2.026799ms p95=12.307827ms p99=22.799401ms max=30.717562ms; lento n=512 p50=17.331815ms p95=28.798487ms p99=35.586304ms max=47.631741ms; bulk n=3072 p50=2.183615ms p95=12.125591ms p99=22.95784ms max=31.078617ms
+    carga_sostenida_test.go:269: fase=recuperada rondas=128 duración=2.007018136s bytes/dirección=100794368 MiB/s ambas direcciones=95.79 demora=0s; pequeño n=1024 p50=10.304939ms p95=32.700297ms p99=53.04844ms max=88.673969ms; lento n=1024 p50=10.333506ms p95=32.626697ms p99=53.044304ms max=88.598125ms; bulk n=6144 p50=10.211454ms p95=33.551477ms p99=52.493346ms max=88.631595ms
+    carga_sostenida_test.go:289: TOTAL sesiones=8 flujos=64 bytes/dirección=560668672 pico entrada=541312 pico salida=57 heap antes/pico/después=236560/10409840/1179640 total alloc delta=3207611880 goroutines antes/pico/después=5/286/6 RSS antes/pico/después=11059200/25624576/24338432
+--- PASS: TestCargaSostenidaWISP (9.13s)
+PASS
+ok  	wispd	9.156s
+
+==== paired-4-base.log ====
+=== RUN   TestCargaSostenidaWISP
+    carga_sostenida_test.go:269: fase=calentamiento rondas=8 duración=173.125404ms bytes/dirección=6299648 MiB/s ambas direcciones=69.40 demora=0s; pequeño n=64 p50=8.625137ms p95=55.69339ms p99=67.366072ms max=67.366072ms; lento n=64 p50=8.816133ms p95=54.50395ms p99=67.347584ms max=67.347584ms; bulk n=384 p50=9.280393ms p95=60.764399ms p99=72.061706ms max=74.584482ms
+    carga_sostenida_test.go:269: fase=sostenida rondas=512 duración=5.743541572s bytes/dirección=403177472 MiB/s ambas direcciones=133.89 demora=0s; pequeño n=4096 p50=7.152987ms p95=22.02245ms p99=52.091425ms max=129.62896ms; lento n=4096 p50=7.120552ms p95=21.845151ms p99=52.294407ms max=129.622059ms; bulk n=24576 p50=7.131549ms p95=22.310594ms p99=53.380824ms max=129.638084ms
+    carga_sostenida_test.go:269: fase=degradada rondas=64 duración=1.540728563s bytes/dirección=50397184 MiB/s ambas direcciones=62.39 demora=15ms; pequeño n=512 p50=4.382613ms p95=30.013361ms p99=48.274453ms max=57.234911ms; lento n=512 p50=19.625173ms p95=40.702772ms p99=59.16764ms max=75.731768ms; bulk n=3072 p50=4.498678ms p95=28.121224ms p99=48.26648ms max=60.796339ms
+    carga_sostenida_test.go:269: fase=recuperada rondas=128 duración=2.200285779s bytes/dirección=100794368 MiB/s ambas direcciones=87.38 demora=0s; pequeño n=1024 p50=12.218707ms p95=32.994015ms p99=42.019091ms max=65.874348ms; lento n=1024 p50=12.253364ms p95=32.858601ms p99=41.571829ms max=65.867128ms; bulk n=6144 p50=12.148887ms p95=33.687339ms p99=45.20825ms max=65.924193ms
+    carga_sostenida_test.go:289: TOTAL sesiones=8 flujos=64 bytes/dirección=560668672 pico entrada=574336 pico salida=60 heap antes/pico/después=235904/10277544/1189616 total alloc delta=3207385432 goroutines antes/pico/después=5/286/6 RSS antes/pico/después=10924032/25808896/24326144
+--- PASS: TestCargaSostenidaWISP (9.82s)
+PASS
+ok  	wispd	9.838s
+
+==== paired-5-base.log ====
+=== RUN   TestCargaSostenidaWISP
+    carga_sostenida_test.go:269: fase=calentamiento rondas=8 duración=154.20823ms bytes/dirección=6299648 MiB/s ambas direcciones=77.92 demora=0s; pequeño n=64 p50=12.514415ms p95=51.727492ms p99=57.410311ms max=57.410311ms; lento n=64 p50=12.507054ms p95=51.69308ms p99=57.374087ms max=57.374087ms; bulk n=384 p50=12.05165ms p95=51.185076ms p99=56.112309ms max=57.473696ms
+    carga_sostenida_test.go:269: fase=sostenida rondas=512 duración=5.577660426s bytes/dirección=403177472 MiB/s ambas direcciones=137.87 demora=0s; pequeño n=4096 p50=7.848732ms p95=19.410581ms p99=29.799875ms max=106.966189ms; lento n=4096 p50=7.834196ms p95=19.460776ms p99=29.793807ms max=109.390992ms; bulk n=24576 p50=7.816203ms p95=19.506405ms p99=29.810011ms max=109.427085ms
+    carga_sostenida_test.go:269: fase=degradada rondas=64 duración=1.13779228s bytes/dirección=50397184 MiB/s ambas direcciones=84.48 demora=15ms; pequeño n=512 p50=1.26954ms p95=7.641836ms p99=17.380082ms max=21.312367ms; lento n=512 p50=16.520754ms p95=22.2482ms p99=31.326958ms max=35.376415ms; bulk n=3072 p50=1.309686ms p95=7.771031ms p99=17.011797ms max=26.077766ms
+    carga_sostenida_test.go:269: fase=recuperada rondas=128 duración=1.200016419s bytes/dirección=100794368 MiB/s ambas direcciones=160.21 demora=0s; pequeño n=1024 p50=6.630764ms p95=16.987316ms p99=25.167311ms max=49.331594ms; lento n=1024 p50=6.537484ms p95=16.781211ms p99=25.572972ms max=49.325775ms; bulk n=6144 p50=6.569253ms p95=17.197751ms p99=27.340275ms max=50.285249ms
+    carga_sostenida_test.go:289: TOTAL sesiones=8 flujos=64 bytes/dirección=560668672 pico entrada=689152 pico salida=59 heap antes/pico/después=235952/10615408/1163408 total alloc delta=3206926720 goroutines antes/pico/después=5/286/6 RSS antes/pico/después=10911744/26288128/23642112
+--- PASS: TestCargaSostenidaWISP (8.21s)
+PASS
+ok  	wispd	8.242s
+
+==== paired-6-candidate.log ====
+=== RUN   TestCargaSostenidaWISP
+    carga_sostenida_test.go:269: fase=calentamiento rondas=8 duración=127.529815ms bytes/dirección=6299648 MiB/s ambas direcciones=94.22 demora=0s; pequeño n=64 p50=9.377158ms p95=33.79307ms p99=42.828375ms max=42.828375ms; lento n=64 p50=9.2732ms p95=33.737508ms p99=42.813041ms max=42.813041ms; bulk n=384 p50=9.702738ms p95=33.776596ms p99=42.747964ms max=43.473906ms
+    carga_sostenida_test.go:269: fase=sostenida rondas=512 duración=4.417613329s bytes/dirección=403177472 MiB/s ambas direcciones=174.08 demora=0s; pequeño n=4096 p50=6.485202ms p95=14.18478ms p99=23.241377ms max=75.349231ms; lento n=4096 p50=6.491711ms p95=14.231602ms p99=23.204536ms max=75.343102ms; bulk n=24576 p50=6.445487ms p95=14.366053ms p99=23.189393ms max=71.888975ms
+    carga_sostenida_test.go:269: fase=degradada rondas=64 duración=1.180713236s bytes/dirección=50397184 MiB/s ambas direcciones=81.41 demora=15ms; pequeño n=512 p50=1.878366ms p95=9.83415ms p99=18.682933ms max=25.723064ms; lento n=512 p50=16.993226ms p95=24.953727ms p99=32.08071ms max=37.493833ms; bulk n=3072 p50=2.011832ms p95=10.337683ms p99=19.641325ms max=28.354028ms
+    carga_sostenida_test.go:269: fase=recuperada rondas=128 duración=1.859281952s bytes/dirección=100794368 MiB/s ambas direcciones=103.40 demora=0s; pequeño n=1024 p50=10.310662ms p95=26.482966ms p99=35.452126ms max=79.634763ms; lento n=1024 p50=10.239595ms p95=26.399156ms p99=35.445847ms max=71.579839ms; bulk n=6144 p50=10.19304ms p95=26.304109ms p99=36.668616ms max=79.582595ms
+    carga_sostenida_test.go:289: TOTAL sesiones=8 flujos=64 bytes/dirección=560668672 pico entrada=607104 pico salida=52 heap antes/pico/después=236400/10081448/1181672 total alloc delta=3207233328 goroutines antes/pico/después=5/286/6 RSS antes/pico/después=10985472/25665536/24428544
+--- PASS: TestCargaSostenidaWISP (7.72s)
+PASS
+ok  	wispd	7.725s
+
+==== carga-16-race.log ====
+=== RUN   TestCargaSostenidaWISP
+    carga_sostenida_test.go:277: fase=calentamiento rondas=8 duración=976.185311ms bytes/dirección=12599296 MiB/s ambas direcciones=24.62 demora=0s; pequeño n=128 p50=89.207221ms p95=155.19848ms p99=170.780144ms max=198.449119ms; lento n=128 p50=90.141557ms p95=151.968456ms p99=160.82646ms max=176.938873ms; bulk n=768 p50=87.888738ms p95=150.302395ms p99=171.226385ms max=198.337321ms
+    carga_sostenida_test.go:277: fase=sostenida rondas=128 duración=13.796194658s bytes/dirección=201588736 MiB/s ambas direcciones=27.87 demora=0s; pequeño n=2048 p50=82.808865ms p95=160.790837ms p99=217.295703ms max=277.617525ms; lento n=2048 p50=82.692447ms p95=163.938059ms p99=218.755361ms max=272.812457ms; bulk n=12288 p50=81.202364ms p95=162.840984ms p99=217.308203ms max=366.981162ms
+    carga_sostenida_test.go:277: fase=degradada rondas=64 duración=6.729289588s bytes/dirección=100794368 MiB/s ambas direcciones=28.57 demora=15ms; pequeño n=1024 p50=73.754189ms p95=141.133869ms p99=168.443843ms max=230.819484ms; lento n=1024 p50=92.891189ms p95=162.387783ms p99=188.136013ms max=252.413981ms; bulk n=6144 p50=72.362386ms p95=136.672335ms p99=166.429674ms max=231.213489ms
+    carga_sostenida_test.go:277: fase=recuperada rondas=128 duración=17.013555028s bytes/dirección=201588736 MiB/s ambas direcciones=22.60 demora=0s; pequeño n=2048 p50=94.282133ms p95=208.941025ms p99=360.188319ms max=532.117019ms; lento n=2048 p50=93.683873ms p95=212.843216ms p99=343.612105ms max=532.28385ms; bulk n=12288 p50=93.008394ms p95=209.997068ms p99=358.457767ms max=531.472981ms
+    carga_sostenida_test.go:297: TOTAL sesiones=16 flujos=128 bytes/dirección=516571136 pico entrada=1000960 pico salida=52 heap antes/pico/después=244472/18872016/1846392 total alloc delta=4687148936 goroutines antes/pico/después=5/566/6 RSS antes/pico/después=29044736/261890048/261029888
+--- PASS: TestCargaSostenidaWISP (39.06s)
+PASS
+ok  	wispd	40.150s
+
+==== carga-16-sostenida-final.log ====
+=== RUN   TestCargaSostenidaWISP
+    carga_sostenida_test.go:277: fase=calentamiento rondas=8 duración=496.976224ms bytes/dirección=12599296 MiB/s ambas direcciones=48.35 demora=0s; pequeño n=128 p50=27.286376ms p95=244.923543ms p99=253.790707ms max=259.964307ms; lento n=128 p50=27.43197ms p95=244.916172ms p99=253.79922ms max=259.947982ms; bulk n=768 p50=27.278905ms p95=245.478228ms p99=259.235804ms max=262.872909ms
+    carga_sostenida_test.go:277: fase=sostenida rondas=2048 duración=43.153152322s bytes/dirección=3225419776 MiB/s ambas direcciones=142.56 demora=0s; pequeño n=32768 p50=14.900736ms p95=40.566584ms p99=75.952275ms max=483.004577ms; lento n=32768 p50=14.872721ms p95=40.527216ms p99=76.035629ms max=483.642702ms; bulk n=196608 p50=14.725467ms p95=40.253303ms p99=75.391551ms max=483.719809ms
+    carga_sostenida_test.go:277: fase=degradada rondas=64 duración=1.493371269s bytes/dirección=100794368 MiB/s ambas direcciones=128.74 demora=15ms; pequeño n=1024 p50=5.543783ms p95=18.095816ms p99=28.920013ms max=44.227948ms; lento n=1024 p50=20.855063ms p95=32.724066ms p99=52.212938ms max=62.995608ms; bulk n=6144 p50=5.617178ms p95=18.082622ms p99=27.730173ms max=46.558299ms
+    carga_sostenida_test.go:277: fase=recuperada rondas=128 duración=3.868202578s bytes/dirección=201588736 MiB/s ambas direcciones=99.40 demora=0s; pequeño n=2048 p50=22.070466ms p95=52.592825ms p99=109.553129ms max=182.817366ms; lento n=2048 p50=21.896665ms p95=52.572494ms p99=109.939246ms max=187.518728ms; bulk n=12288 p50=21.646449ms p95=51.993058ms p99=109.558777ms max=187.628011ms
+    carga_sostenida_test.go:297: TOTAL sesiones=16 flujos=128 bytes/dirección=3540402176 pico entrada=1000960 pico salida=103 heap antes/pico/después=238320/22317984/1863960 total alloc delta=20221370912 goroutines antes/pico/después=5/566/6 RSS antes/pico/después=10973184/44318720/34103296
+--- PASS: TestCargaSostenidaWISP (49.36s)
+PASS
+ok  	wispd	49.381s
+
+==== malformed-base.log ====
+=== RUN   TestRestoMalformadoNoAplicaCierreVoluntario
+    coalescencia_test.go:114: aplicación parcial: {ErroresHTTP:0 SesionesAdmitidas:1 SesionesActivas:0 OrigenDenegado:0 RutaDenegada:0 UpgradeFallido:0 CupoSesionesDenegado:0 MensajesInvalidos:1 FlujosAdmitidos:1 FlujosTerminados:1 CierresVoluntarios:1 CierresLimitados:0 CierresRed:0 CierresOtros:0 BytesTramasCompletasAred:3 BytesDATAAwebsocket:3 ErroresEscrituraWS:0 EntradaBytes:0 SalidaPaquetes:0 PicoEntradaBytes:3 PicoObservadoSalidaPaquetes:1}
+--- FAIL: TestRestoMalformadoNoAplicaCierreVoluntario (0.00s)
+FAIL
+FAIL	wispd	0.012s
+FAIL
+
+==== coalescencia-final.log ====
+=== RUN   TestCotaPaquetesCoalescidosRelay
+=== RUN   TestCotaPaquetesCoalescidosRelay/limite
+=== RUN   TestCotaPaquetesCoalescidosRelay/exceso
+--- PASS: TestCotaPaquetesCoalescidosRelay (0.02s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/limite (0.01s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/exceso (0.00s)
+=== RUN   TestRestoMalformadoNoAplicaCierreVoluntario
+--- PASS: TestRestoMalformadoNoAplicaCierreVoluntario (0.00s)
+=== RUN   TestCotaPaquetesCoalescidosRelay
+=== RUN   TestCotaPaquetesCoalescidosRelay/limite
+=== RUN   TestCotaPaquetesCoalescidosRelay/exceso
+--- PASS: TestCotaPaquetesCoalescidosRelay (0.02s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/limite (0.01s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/exceso (0.01s)
+=== RUN   TestRestoMalformadoNoAplicaCierreVoluntario
+--- PASS: TestRestoMalformadoNoAplicaCierreVoluntario (0.00s)
+=== RUN   TestCotaPaquetesCoalescidosRelay
+=== RUN   TestCotaPaquetesCoalescidosRelay/limite
+=== RUN   TestCotaPaquetesCoalescidosRelay/exceso
+--- PASS: TestCotaPaquetesCoalescidosRelay (0.01s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/limite (0.01s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/exceso (0.01s)
+=== RUN   TestRestoMalformadoNoAplicaCierreVoluntario
+--- PASS: TestRestoMalformadoNoAplicaCierreVoluntario (0.00s)
+=== RUN   TestCotaPaquetesCoalescidosRelay
+=== RUN   TestCotaPaquetesCoalescidosRelay/limite
+=== RUN   TestCotaPaquetesCoalescidosRelay/exceso
+--- PASS: TestCotaPaquetesCoalescidosRelay (0.02s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/limite (0.01s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/exceso (0.01s)
+=== RUN   TestRestoMalformadoNoAplicaCierreVoluntario
+--- PASS: TestRestoMalformadoNoAplicaCierreVoluntario (0.00s)
+=== RUN   TestCotaPaquetesCoalescidosRelay
+=== RUN   TestCotaPaquetesCoalescidosRelay/limite
+=== RUN   TestCotaPaquetesCoalescidosRelay/exceso
+--- PASS: TestCotaPaquetesCoalescidosRelay (0.03s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/limite (0.02s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/exceso (0.01s)
+=== RUN   TestRestoMalformadoNoAplicaCierreVoluntario
+--- PASS: TestRestoMalformadoNoAplicaCierreVoluntario (0.01s)
+=== RUN   TestCotaPaquetesCoalescidosRelay
+=== RUN   TestCotaPaquetesCoalescidosRelay/limite
+=== RUN   TestCotaPaquetesCoalescidosRelay/exceso
+--- PASS: TestCotaPaquetesCoalescidosRelay (0.03s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/limite (0.02s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/exceso (0.01s)
+=== RUN   TestRestoMalformadoNoAplicaCierreVoluntario
+--- PASS: TestRestoMalformadoNoAplicaCierreVoluntario (0.01s)
+=== RUN   TestCotaPaquetesCoalescidosRelay
+=== RUN   TestCotaPaquetesCoalescidosRelay/limite
+=== RUN   TestCotaPaquetesCoalescidosRelay/exceso
+--- PASS: TestCotaPaquetesCoalescidosRelay (0.03s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/limite (0.02s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/exceso (0.01s)
+=== RUN   TestRestoMalformadoNoAplicaCierreVoluntario
+--- PASS: TestRestoMalformadoNoAplicaCierreVoluntario (0.01s)
+=== RUN   TestCotaPaquetesCoalescidosRelay
+=== RUN   TestCotaPaquetesCoalescidosRelay/limite
+=== RUN   TestCotaPaquetesCoalescidosRelay/exceso
+--- PASS: TestCotaPaquetesCoalescidosRelay (0.01s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/limite (0.01s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/exceso (0.00s)
+=== RUN   TestRestoMalformadoNoAplicaCierreVoluntario
+--- PASS: TestRestoMalformadoNoAplicaCierreVoluntario (0.00s)
+=== RUN   TestCotaPaquetesCoalescidosRelay
+=== RUN   TestCotaPaquetesCoalescidosRelay/limite
+=== RUN   TestCotaPaquetesCoalescidosRelay/exceso
+--- PASS: TestCotaPaquetesCoalescidosRelay (0.04s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/limite (0.02s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/exceso (0.02s)
+=== RUN   TestRestoMalformadoNoAplicaCierreVoluntario
+--- PASS: TestRestoMalformadoNoAplicaCierreVoluntario (0.00s)
+=== RUN   TestCotaPaquetesCoalescidosRelay
+=== RUN   TestCotaPaquetesCoalescidosRelay/limite
+=== RUN   TestCotaPaquetesCoalescidosRelay/exceso
+--- PASS: TestCotaPaquetesCoalescidosRelay (0.01s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/limite (0.01s)
+    --- PASS: TestCotaPaquetesCoalescidosRelay/exceso (0.00s)
+=== RUN   TestRestoMalformadoNoAplicaCierreVoluntario
+--- PASS: TestRestoMalformadoNoAplicaCierreVoluntario (0.00s)
+PASS
+ok  	wispd	1.320s
+
+==== relay-race-final.log ====
+ok  	wispd	15.244s
+?   	wispd/cmd/wispcheck	[no test files]
+
+==== fuzz-general-final.log ====
+fuzz: elapsed: 0s, gathering baseline coverage: 0/5 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 5/5 completed, now fuzzing with 2 workers
+fuzz: elapsed: 3s, execs: 8989 (2994/sec), new interesting: 17 (total: 22)
+fuzz: elapsed: 6s, execs: 24420 (5148/sec), new interesting: 27 (total: 32)
+fuzz: elapsed: 9s, execs: 38512 (4697/sec), new interesting: 32 (total: 37)
+fuzz: elapsed: 12s, execs: 51425 (4303/sec), new interesting: 37 (total: 42)
+fuzz: elapsed: 15s, execs: 65648 (4742/sec), new interesting: 42 (total: 47)
+fuzz: elapsed: 18s, execs: 80292 (4878/sec), new interesting: 46 (total: 51)
+fuzz: elapsed: 20s, execs: 90709 (5037/sec), new interesting: 48 (total: 53)
+PASS
+ok  	wispd	20.101s
+
+==== fuzz-coalescidos-final.log ====
+fuzz: elapsed: 0s, gathering baseline coverage: 0/4 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 4/4 completed, now fuzzing with 2 workers
+fuzz: elapsed: 3s, execs: 8150 (2717/sec), new interesting: 10 (total: 14)
+fuzz: elapsed: 6s, execs: 18987 (3611/sec), new interesting: 10 (total: 14)
+fuzz: elapsed: 9s, execs: 31529 (4182/sec), new interesting: 10 (total: 14)
+fuzz: elapsed: 10s, execs: 37505 (5408/sec), new interesting: 10 (total: 14)
+PASS
+ok  	wispd	10.136s

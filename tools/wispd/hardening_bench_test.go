@@ -117,11 +117,23 @@ func FuzzDecodificarTramaWISP(f *testing.F) {
 		f.Add(p)
 	}
 	f.Fuzz(func(t *testing.T, m []byte) {
+		// Comparar el nuevo preflight acotado contra el parser original
+		// (sin efectos ni una reserva por paquete).
+		_, resto, err := decodificarPaquete(m)
+		var preflight error
+		if err == nil {
+			preflight = validarRestoPaquetes(resto)
+		}
+		n := 0
 		for len(m) > 0 {
 			p, r, e := decodificarPaquete(m)
 			if e != nil {
+				if n > 0 && preflight == nil {
+					t.Fatal("preflight aceptó resto malformado")
+				}
 				return
 			}
+			n++
 			if len(r) >= len(m) {
 				t.Fatal("sin progreso")
 			}
@@ -129,6 +141,33 @@ func FuzzDecodificarTramaWISP(f *testing.F) {
 				_, _ = decodificarConnect(p.carga)
 			}
 			m = r
+		}
+		if n > 0 && (preflight == nil) != (n <= topePaquetesMensaje) {
+			t.Fatalf("preflight n=%d err=%v", n, preflight)
+		}
+	})
+}
+
+// Corpus numérico pequeño: explorar el límite real sin que semillas de
+// 24 KiB ralenticen la minimización del fuzz general de tramas.
+func FuzzCotaCoalescidosRelay(f *testing.F) {
+	f.Add(uint16(0), false)
+	f.Add(uint16(topePaquetesMensaje-1), false)
+	f.Add(uint16(topePaquetesMensaje), false)
+	f.Add(uint16(topePaquetesMensaje-1), true)
+	f.Fuzz(func(t *testing.T, cantidad uint16, malformado bool) {
+		n := int(cantidad)%(topePaquetesMensaje+129) + 1
+		msg := bytes.Repeat(codificarPaquete(tipoClose, 1, []byte{motivoCierreVoluntario}), n)
+		if malformado {
+			msg = append(msg, 0xff)
+		}
+		_, resto, err := decodificarPaquete(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = validarRestoPaquetes(resto)
+		if (err == nil) != (n <= topePaquetesMensaje && !malformado) {
+			t.Fatalf("preflight n=%d resto malformado=%v err=%v", n, malformado, err)
 		}
 	})
 }
