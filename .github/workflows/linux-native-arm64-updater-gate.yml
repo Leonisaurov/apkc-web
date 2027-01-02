@@ -1,0 +1,170 @@
+name: ARM64 native updater gate (review only)
+on:
+  push:
+    branches: [review/linux-native-arm64-20270102]
+    paths:
+      - .github/workflows/linux-native-arm64-updater-gate.yml
+      - tools/desktop-native/arm64_update_ui_gate.py
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-updater:
+    if: github.repository == 'Leonisaurov/apkc-web' && github.ref == 'refs/heads/review/linux-native-arm64-20270102'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      BASE_SHA: 229a1746531453f14bcc3935968acdf949dcca1d
+      TARGET_SHA: 59efbdc47743c49c3875bc364a5708ad292fba0c
+      BASE_ARTIFACT_ID: '18456516393'
+      BASE_RUN_ID: '53274346724'
+      BASE_ARTIFACT_DIGEST: 'sha256:80024cc020d675074e68ec12e51610aa9ed8c3d4632f686ece8226cc784ec093'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Verify exact base artifact and published dual release provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          test "$(dpkg --print-architecture)" = arm64
+          OUT="$RUNNER_TEMP/arm64-update-evidence"
+          mkdir -p "$OUT"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$BASE_ARTIFACT_ID" > "$OUT/base-artifact.json"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/apkc-linux-review-$TARGET_SHA" > "$OUT/target-release.json"
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/apkc-linux-review-$TARGET_SHA" > "$OUT/target-tag.json"
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/review/linux-native-parity-20270102" > "$OUT/target-branch.json"
+          gh api "repos/$GITHUB_REPOSITORY/compare/$BASE_SHA...$TARGET_SHA?per_page=1&page=1" > "$OUT/target-compare.json"
+          python3 - "$OUT" <<'PY'
+          import json, os, pathlib, re, sys
+          p=pathlib.Path(sys.argv[1]); env=os.environ
+          load=lambda n:json.loads((p/n).read_text())
+          a=load('base-artifact.json')
+          assert a['id']==int(env['BASE_ARTIFACT_ID']) and a['name']=='linux-arm64-qualification-binaries' and not a['expired']
+          assert a['digest']==env['BASE_ARTIFACT_DIGEST'] and a['workflow_run']['id']==int(env['BASE_RUN_ID'])
+          assert a['workflow_run']['head_sha']==env['BASE_SHA'] and a['workflow_run']['head_branch']=='review/linux-native-arm64-20270102'
+          r=load('target-release.json'); tag='apkc-linux-review-'+env['TARGET_SHA']
+          assert r['tag_name']==tag and r['prerelease'] and not r['draft']
+          t=load('target-tag.json'); assert t['ref']=='refs/tags/'+tag and t['object']['type']=='commit' and t['object']['sha']==env['TARGET_SHA']
+          assert load('target-branch.json')['object']['sha']==env['TARGET_SHA'], 'review HEAD changed before gate'
+          c=load('target-compare.json'); assert c['status']=='ahead' and c['merge_base_commit']['sha']==env['BASE_SHA']
+          expected={f'apkc-linux-{arch}.{ext}' for arch in ('x86_64','aarch64') for ext in ('json','zip','tar.gz')}
+          assets={a['name']:a for a in r['assets']}; assert len(r['assets'])==len(assets)==6 and set(assets)==expected
+          for n,a in assets.items():
+              assert a['size']>0 and re.fullmatch('sha256:[0-9a-f]{64}',a['digest'])
+              assert a['browser_download_url']==f'https://github.com/{env["GITHUB_REPOSITORY"]}/releases/download/{tag}/{n}'
+          (p/'target-manifest.sha256').write_text(assets['apkc-linux-aarch64.json']['digest'][7:]+'\n')
+          (p/'target-zip.sha256').write_text(assets['apkc-linux-aarch64.zip']['digest'][7:]+'\n')
+          print('PASS exact CI base, published dual prerelease, ancestry and immutable tag; runtime itself will use public anonymous HTTPS')
+          PY
+          # Do not pass credentials to the application. Only GH API preflight
+          # above has GH_TOKEN, scoped read-only by the job permissions.
+          unset GH_TOKEN GITHUB_TOKEN
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 2 \
+            -o "$OUT/target-arm64.json" "https://github.com/$GITHUB_REPOSITORY/releases/download/apkc-linux-review-$TARGET_SHA/apkc-linux-aarch64.json"
+          printf '%s  %s\n' "$(cat "$OUT/target-manifest.sha256")" "$OUT/target-arm64.json" | sha256sum -c -
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-arm64-qualification-binaries
+          run-id: 53274346724
+          repository: Leonisaurov/apkc-web
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/arm64-base-artifact
+      - name: Native GTK and synthetic fixture tooling
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-0t64 libvte-2.91-0 xvfb xdotool xauth x11-utils imagemagick tesseract-ocr python3 unzip curl binutils
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify and install qualified ARM64 base (not a public release)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/arm64-base-artifact"
+          OUT="$RUNNER_TEMP/arm64-update-evidence"
+          python3 - "$SRC" "$BASE_SHA" <<'PY'
+          import pathlib, hashlib, json, sys
+          p=pathlib.Path(sys.argv[1]); m=json.loads((p/'apkc-linux-aarch64.json').read_text())
+          assert m['commit']==sys.argv[2] and m['os']=='linux' and m['arch']=='arm64' and m['schema']==1
+          for suffix,digest_key,size_key in [('zip','archive_sha256','archive_bytes'),('tar.gz','installer_sha256','installer_bytes')]:
+              f=p/f'apkc-linux-aarch64.{suffix}'
+              assert f.stat().st_size==m[size_key] and hashlib.sha256(f.read_bytes()).hexdigest()==m[digest_key]
+          print('PASS exact downloaded qualified ARM64 artifact tar and ZIP')
+          PY
+          mkdir "$RUNNER_TEMP/arm64-base-extracted"
+          tar -xzf "$SRC/apkc-linux-aarch64.tar.gz" -C "$RUNNER_TEMP/arm64-base-extracted"
+          PKG="$RUNNER_TEMP/arm64-base-extracted/apkc-linux-arm64"
+          test "$(cat "$PKG/ARCH")" = arm64
+          test "$(cat "$PKG/VERSION")" = "$BASE_SHA"
+          python3 - "$PKG" "$SRC/apkc-linux-aarch64.json" <<'PY'
+          import pathlib, hashlib, json, struct, sys
+          p=pathlib.Path(sys.argv[1]); m=json.loads(pathlib.Path(sys.argv[2]).read_text())
+          for name,digest in m['sha256'].items():
+              b=(p/name).read_bytes(); assert hashlib.sha256(b).hexdigest()==digest
+              if name in ('apkc','apkc-gtk'):
+                  assert b[:6]==b'\x7fELF\x02\x01' and struct.unpack_from('<H',b,18)[0]==183
+          print('PASS native AArch64 base ELF and hashes')
+          PY
+          HOME_DIR="$RUNNER_TEMP/arm64-update-home"
+          mkdir "$HOME_DIR"
+          HOME="$HOME_DIR" XDG_DATA_HOME="$HOME_DIR/data" XDG_CONFIG_HOME="$HOME_DIR/config" XDG_CACHE_HOME="$HOME_DIR/cache" "$PKG/install.sh" --no-global | tee "$OUT/install.log"
+          test "$(HOME="$HOME_DIR" XDG_DATA_HOME="$HOME_DIR/data" "$HOME_DIR/.local/bin/apkc-emulator" --version)" = "APKC Emulator Linux $BASE_SHA"
+          file "$HOME_DIR/data/apkc-emulator/bootstrap-arm64/$BASE_SHA/apkc-gtk" | tee "$OUT/base-ELF.txt"
+          sha256sum "$HOME_DIR/data/apkc-emulator/bootstrap-arm64/$BASE_SHA/apkc-gtk" | tee -a "$OUT/base-ELF.txt"
+      - name: Build original synthetic dialogs fixture with qualified Go core (no private APK)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG="$RUNNER_TEMP/arm64-base-extracted/apkc-linux-arm64"
+          SDK="$RUNNER_TEMP/android-sdk-private"
+          mkdir -p "$SDK/cmdline-tools"
+          ZIP="$RUNNER_TEMP/android-cmdline-tools.zip"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 \
+            -o "$ZIP" https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip
+          printf '%s  %s\n' 4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583 "$ZIP" | sha256sum -c -
+          unzip -q "$ZIP" -d "$SDK/cmdline-tools"
+          mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          (set +o pipefail; yes | "$SDKM" --sdk_root="$SDK" --licenses) >"$RUNNER_TEMP/sdk-licenses-private.txt"
+          "$SDKM" --sdk_root="$SDK" --install 'platforms;android-34'
+          cp -r tools/desktop-native/fixtures/dialogs "$RUNNER_TEMP/fixture"
+          keytool -genkeypair -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 30 -storetype PKCS12 -keystore "$RUNNER_TEMP/fixture.p12" -storepass android -keypass android -dname 'CN=Temporary CI Fixture'
+          cd "$RUNNER_TEMP/fixture"
+          "$PKG/apkc" build --linker go --compiler go --signer go --android-jar "$SDK/platforms/android-34/android.jar" --sdk-version 34 --keystore "$RUNNER_TEMP/fixture.p12" --keyalias androiddebugkey --storepass android
+          test -s build/app.apk
+          sha256sum build/app.apk | tee "$RUNNER_TEMP/arm64-update-evidence/fixture-digest.txt"
+      - name: Actual native ARM64 GTK consent, cancellation, download and restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset GH_TOKEN GITHUB_TOKEN APKC_DESKTOP_OFFLINE
+          HOME_DIR="$RUNNER_TEMP/arm64-update-home"
+          PKG="$RUNNER_TEMP/arm64-base-extracted/apkc-linux-arm64"
+          OUT="$RUNNER_TEMP/arm64-update-evidence"
+          export HOME="$HOME_DIR" XDG_DATA_HOME="$HOME_DIR/data" XDG_CONFIG_HOME="$HOME_DIR/config" XDG_CACHE_HOME="$HOME_DIR/cache"
+          export GSETTINGS_BACKEND=memory GDK_BACKEND=x11
+          xvfb-run -a -s '-screen 0 1100x950x24 -noreset' python3 tools/desktop-native/arm64_update_ui_gate.py \
+            --gtk "$HOME/.local/bin/apkc-emulator" --core "$PKG/apkc" --icon "$PKG/android-default-app-icon-api34.png" \
+            --fixture "$RUNNER_TEMP/fixture/build/app.apk" --out "$OUT/gui" --base "$BASE_SHA" --target "$TARGET_SHA" \
+            --xdotool /usr/bin/xdotool --expected-manifest "$OUT/target-arm64.json" \
+            --expected-manifest-sha "$(cat "$OUT/target-manifest.sha256")" --expected-zip-sha "$(cat "$OUT/target-zip.sha256")" | tee "$OUT/gate.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-arm64-native-updater-evidence
+          path: |
+            ${{ runner.temp }}/arm64-update-evidence/*.json
+            ${{ runner.temp }}/arm64-update-evidence/*.sha256
+            ${{ runner.temp }}/arm64-update-evidence/*.txt
+            ${{ runner.temp }}/arm64-update-evidence/*.log
+            ${{ runner.temp }}/arm64-update-evidence/gui/*.png
+            ${{ runner.temp }}/arm64-update-evidence/gui/*.json
+            ${{ runner.temp }}/arm64-update-evidence/gui/*.log
+            ${{ runner.temp }}/arm64-update-evidence/gui/*.tsv
+          retention-days: 14
+          if-no-files-found: warn
