@@ -71,6 +71,26 @@ func TestNativeAPK(t *testing.T) {
 				s.close()
 				t.Fatalf("sin oferta verificada: %v", err)
 			}
+			withdrawn := m.Ejecucion.ArchivoCompartido
+			if err = s.withdraw(withdrawn.ID); err != nil {
+				s.close()
+				t.Fatal(err)
+			}
+			if _, err = s.share(withdrawn); err == nil {
+				s.close()
+				t.Fatal("oferta retirada todavía legible")
+			}
+			m, err = s.event([]string{"--pulsar", row})
+			if err != nil || m.Dialogo == nil {
+				s.close()
+				t.Fatalf("reapertura tras retirar: %v", err)
+			}
+			m, err = s.event([]string{"--pulsar", action})
+			if err != nil || m.Ejecucion == nil || m.Ejecucion.ArchivoCompartido == nil {
+				s.close()
+				t.Fatalf("sin nueva oferta: %v", err)
+			}
+			t.Log("PASS retirar oferta impide leerla; nueva oferta disponible")
 			b, err := s.share(m.Ejecucion.ArchivoCompartido)
 			if err != nil {
 				s.close()

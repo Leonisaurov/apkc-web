@@ -34,12 +34,13 @@ type icon struct {
 }
 type rect struct{ X, Y, Ancho, Alto int }
 type node struct {
-	Tipo, ID, IDRef, Texto, TextoDinamico, Pista, Fondo, Color, TamTexto string
-	Visible, Oyente, Tactil                                              bool
-	Marcado                                                              *bool
-	Rect                                                                 rect
-	Imagen                                                               *bitmap
-	Hijos                                                                []*node
+	Tipo, ID, IDRef, Texto, TextoDinamico, Pista, Fondo, Color, TamTexto, Gravity string
+	Padding                                                                       struct{ Izq, Arr, Der, Aba int }
+	Visible, Oyente, Tactil                                                       bool
+	Marcado                                                                       *bool
+	Rect                                                                          rect
+	Imagen                                                                        *bitmap
+	Hijos                                                                         []*node
 }
 
 func (n *node) text() string {
@@ -55,9 +56,10 @@ type offer struct {
 }
 type dialogButton struct{ Tipo, Texto string }
 type guestDialog struct {
-	Titulo, Mensaje, CancelarFuera string
-	Botones                        []dialogButton
-	Contenido                      *struct {
+	Titulo, Mensaje, CancelarFuera, CancelarAtras string
+	Botones                                       []dialogButton
+	Campos                                        []struct{ ID, Texto, Pista string }
+	Contenido                                     *struct {
 		Ancho, Alto int
 		Raiz        *node
 	}
@@ -319,7 +321,12 @@ func (r *registry) open(packageName string) (*session, *model, error) {
 	id := nonce()
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, r.bin, "preview", "--sesion", id, "--rom", romFile, r.apk(*selected))
-	cmd.Env = append(os.Environ(), "APKC_SESION_ID="+id, "APKC_INSTALADAS_ROOT="+r.installed())
+	// El invitado no hereda credenciales, proxies, HOME ni variables del host.
+	cmd.Env = []string{"APKC_SESION_ID=" + id, "APKC_INSTALADAS_ROOT=" + r.installed(), "LANG=C.UTF-8", "TZ=UTC"}
+	cmd.Dir = r.root
+	// Además del EOF y Wait del cierre normal, el núcleo se termina si cae
+	// el proceso/hilo anfitrión que creó sus tuberías.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	cmd.Stderr = io.Discard
 	in, e := cmd.StdinPipe()
 	if e != nil {
@@ -418,6 +425,17 @@ func (s *session) order(args []string) (json.RawMessage, error) {
 	}
 	return response.Modelo, nil
 }
+
+// Opcional, solo para evidencia privada: guarda el modelo real recibido, sin leer
+// archivos del invitado ni inventar respuestas.
+var traceFile *os.File
+
+func trace(v any) {
+	if traceFile != nil {
+		_ = json.NewEncoder(traceFile).Encode(v)
+	}
+}
+
 func (s *session) event(args []string) (*model, error) {
 	b, e := s.order(args)
 	if e != nil {
@@ -425,10 +443,12 @@ func (s *session) event(args []string) (*model, error) {
 	}
 	var m model
 	e = json.Unmarshal(b, &m)
+	trace(map[string]any{"argv": args, "modelo": json.RawMessage(b)})
 	return &m, e
 }
 func (s *session) withdraw(id string) error {
 	_, e := s.order([]string{"--retirar-archivo-compartido", id})
+	trace(map[string]any{"retirar": id, "aceptado": e == nil})
 	return e
 }
 func (s *session) share(o *offer) ([]byte, error) {

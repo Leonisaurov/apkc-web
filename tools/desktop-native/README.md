@@ -4,7 +4,7 @@ El lanzador de escritorio predeterminado compila **dos ELF Go**: el APKC existen
 y un frontend GTK 3 escrito en Go (purego v0.9.1, licencia Apache-2.0). No abre
 Chrome, no arranca Node, no usa HTML/Wasm ni sirve HTTP. GTK es la biblioteca
 nativa del sistema: widgets, foco, caret, teclado, ventana y selector de archivos.
-No se cambian DEX, recursos, intérprete Android, lógica del puente ni el frontend web.
+No se duplica ni reescribe el intérprete. Esta revisión añade al contrato compartido el token de Atrás para diálogos; el frontend web histórico y el puente se conservan.
 Los dos procesos se comunican solamente por las tuberías privadas stdin/stdout de
 `apkc preview --sesion`; es el mismo núcleo fijado y materializado para Wasm.
 
@@ -15,14 +15,14 @@ Go 1.24.0 y runtime GTK 3 (en Debian: libgtk-3-0t64 o libgtk-3-0 según versión
 servidor X11 o sesión Wayland. No requiere SDK Android para ejecutar APK.
 
 ```sh
-git clone --branch review/linux-native-apkc-20270102 --recurse-submodules \
+git clone --branch review/linux-native-composition-20270102 --recurse-submodules \
     https://github.com/Leonisaurov/apkc-web.git apkc-linux-review
 cd apkc-linux-review
 sh tools/desktop-linux.sh
 ```
 
 Usar **Importar e instalar APK**; después pulsar su ficha para ejecutar.
-También se admite `sh tools/desktop-linux.sh --import /ruta/app.apk`, que instala
+También se admite `sh tools/desktop-linux.sh --import /ruta/app.apk` (repetible), que instala
 pero no ejecuta automáticamente. El registro permanece en
 `$XDG_DATA_HOME/apkc-emulator` (por defecto ~/.local/share/apkc-emulator);
 `APKC_DESKTOP_DATA` y `APKC_DESKTOP_CACHE` permiten separar pruebas.
@@ -41,9 +41,10 @@ No se publican ni versionan APK, claves, datos, capturas o digests propietarios.
   selección o foco al escribir.
 - El registro confinado entrega una ROM real con los paquetes y los bytes
   instalados. Solo se carga la APK especificada por la ficha.
-- En un diálogo propio de Android, el árbol publicado por la máquina es
-  presentado en un GtkDialog modal; el botón custom conserva el id del
-  guest y Cancelar despacha el token de cancelación de ese diálogo.
+- En un diálogo propio de Android, el árbol publicado por la máquina se
+  compone dentro de GtkOverlay, centrado y recortado al viewport; el fondo
+  bloquea los eventos a la actividad. Sólo se presentan controles del
+  modelo; tocar fuera y Escape usan tokens independientes del núcleo.
 - El bridge ACTION_SEND / ACTION_CHOOSER produce una oferta del guest.
   El panel de consentimiento es **del anfitrión**, no un Android ResolverActivity.
   Guardar exige elegir explícitamente el destino en el selector GTK y verifica
@@ -75,7 +76,10 @@ Nunca se guarda la APK en el proyecto o el repositorio. El test registra
 La puerta inicial sin esas dos variables mide instalación, deduplicación,
 inicio, cierre y reapertura.
 
-## Evidencia propia, Linux x86_64, 2027-01-02 UTC
+## Evidencia histórica del port inicial, Linux x86_64, 2027-01-02 UTC
+
+Los resultados siguientes pertenecen a la revisión anterior, no son pruebas nuevas.
+Consulta [la revisión adversarial](REVIEW.md) para los resultados actuales.
 
 Go 1.24.0; ambos binarios ELF; GTK 3 del sistema; servidor X11 virtual
 Xvfb 21.1.16. Se condujo la ventana GTK real con clicks/teclas X11, sin
@@ -102,5 +106,5 @@ Con la APK de ApkShare aportada privadamente por el propietario:
   una actividad del sistema falsa.
 
 Las capturas y el hash de la APK real se entregan exclusivamente al
-propietario, no en Git. Los pins de Studio y Emulador son los mismos que
-en la revisión anterior, no se reescribe ninguna parte fundamental.
+propietario, no en Git. Los pins de Studio y Emulador de ese port eran los de la revisión
+inicial; esta nueva revisión añade la pequeña extensión compartida de Atrás.

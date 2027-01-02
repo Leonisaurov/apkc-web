@@ -30,6 +30,8 @@ type frontend struct {
 	running                                                                                 string
 	epoch                                                                                   uint64
 	showingDialog                                                                           bool
+	overlay, dim, modal, baseClip                                                           widget
+	revision                                                                                uint64
 	pendingText                                                                             map[string]string
 }
 
@@ -40,7 +42,10 @@ func (a *frontend) err(e error) {
 	}
 }
 func img(b *bitmap, fallback string, w, h int) widget {
-	filename := fallback
+	filename := ""
+	if b == nil {
+		filename = fallback
+	}
 	if b != nil && len(b.Pixeles) > 0 && len(b.Pixeles) <= 65536 {
 		bw, bh := b.MuestraAncho, b.MuestraAlto
 		if bw <= 0 || bh <= 0 || bw*bh != len(b.Pixeles) {
@@ -80,6 +85,18 @@ func img(b *bitmap, fallback string, w, h int) widget {
 	}
 	return label("")
 }
+
+// El drawable usa el área de contenido real, sin convertir el padding del
+// modelo en píxeles del icono. El control pulsable conserva su rect completo.
+func imageNode(n *node) widget {
+	inner := fixedNew()
+	w, h := max(1, n.Rect.Ancho-n.Padding.Izq-n.Padding.Der), max(1, n.Rect.Alto-n.Padding.Arr-n.Padding.Aba)
+	im := img(n.Imagen, "", w, h)
+	widgetSize(inner, int32(n.Rect.Ancho), int32(n.Rect.Alto))
+	widgetSize(im, int32(w), int32(h))
+	fixedPut(inner, im, int32(n.Padding.Izq), int32(n.Padding.Arr))
+	return inner
+}
 func (a *frontend) refresh() {
 	rows, e := a.reg.list()
 	if e != nil {
@@ -100,7 +117,11 @@ func (a *frontend) refresh() {
 		if row.Icono != nil {
 			bm = row.Icono.Imagen
 		}
-		pack(inner, img(bm, a.fallback, 36, 36), false)
+		fallback := a.fallback
+		if row.Icono != nil {
+			fallback = ""
+		}
+		pack(inner, img(bm, fallback, 36, 36), false)
 		name := label(row.Nombre + "\n" + row.Paquete)
 		pack(inner, name, true)
 		containerAdd(w, inner)
@@ -126,6 +147,7 @@ func (a *frontend) closeGuest() {
 		widgetDestroy(a.guestFrame)
 		a.guestFrame = 0
 		a.guest = 0
+		a.overlay, a.dim, a.modal, a.baseClip = 0, 0, 0, 0
 		a.entries = map[string]widget{}
 		a.transient = nil
 	}
@@ -178,18 +200,17 @@ func (a *frontend) event(args []string, focus string, caret int32) {
 		return
 	}
 	a.model = m
+	a.revision++
 	if m.Ejecucion != nil && m.Ejecucion.Error != "" {
 		a.say("Error invitado: " + m.Ejecucion.Error)
 	}
 	a.render(focus, caret)
-	if m.Dialogo != nil && !a.showingDialog {
-		a.showDialog(m.Dialogo)
-	}
+
 }
 func (a *frontend) guestEvent(args []string) {
-	epoch := a.epoch
+	epoch, revision := a.epoch, a.revision
 	later(func() {
-		if epoch == a.epoch {
+		if epoch == a.epoch && revision == a.revision {
 			a.event(args, "", -1)
 		}
 	})
@@ -218,8 +239,22 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 		return
 	}
 	id := n.IDRef
-	if dialog != nil && n.Oyente && strings.HasPrefix(id, "0x") {
-		id = "dialogo/vista-" + strings.TrimPrefix(id, "0x")
+	if dialog != nil && strings.HasPrefix(id, "0x") {
+		ref := "vista-" + strings.TrimPrefix(id, "0x")
+		id = ""
+		if n.Oyente {
+			id = "dialogo/" + ref
+		}
+		for _, b := range dialog.Botones {
+			if b.Tipo == ref && n.Oyente {
+				id = "dialogo/" + ref
+			}
+		}
+		for _, c := range dialog.Campos {
+			if c.ID == "dialogo-campo-"+ref {
+				id = c.ID
+			}
+		}
 	}
 	press := func() {
 		if id != "" {
@@ -271,11 +306,11 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 		if dialog == nil && parent == a.guest && n.IDRef != "" {
 			a.entries[n.IDRef] = w
 		}
-		if id != "" && dialog == nil {
+		if id != "" {
 			epoch := a.epoch
 			ref := id
 			connect(w, "changed", func(w widget) {
-				if epoch != a.epoch || a.syncingEntry {
+				if epoch != a.epoch || a.syncingEntry || (dialog == nil && a.showingDialog) {
 					return
 				}
 				a.pendingText[ref] = entryGet(w)
@@ -295,7 +330,7 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 	case "Button", "ImageButton":
 		if n.Imagen != nil {
 			w = buttonNew()
-			containerAdd(w, img(n.Imagen, "", n.Rect.Ancho, n.Rect.Alto))
+			containerAdd(w, imageNode(n))
 		} else {
 			w = buttonLabel(n.text())
 		}
@@ -309,7 +344,7 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 		if n.Imagen == nil {
 			return
 		}
-		im := img(n.Imagen, "", n.Rect.Ancho, n.Rect.Alto)
+		im := imageNode(n)
 		if !inside && n.Oyente && id != "" {
 			w = buttonNew()
 			style(w, "guest-image")
@@ -327,6 +362,16 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 			w = label(n.text())
 			labelEllipsize(w, 3)
 			style(w, "guest-text")
+			if strings.Contains(n.Gravity, "center_horizontal") || n.Gravity == "center" {
+				labelXAlign(w, 0.5)
+			} else if strings.Contains(n.Gravity, "right") || strings.Contains(n.Gravity, "end") {
+				labelXAlign(w, 1)
+			}
+			if strings.Contains(n.Gravity, "top") {
+				labelYAlign(w, 0)
+			} else if strings.Contains(n.Gravity, "bottom") {
+				labelYAlign(w, 1)
+			}
 		}
 	case "CheckBox", "RadioButton", "Switch":
 		w = checkNew(n.text())
@@ -348,6 +393,7 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 		}
 	}
 	if w != 0 {
+		nodeStyle(w, n)
 		a.place(parent, w, n.Rect, ox, oy)
 	}
 	for _, c := range n.Hijos {
@@ -360,7 +406,13 @@ func (a *frontend) render(focus string, caret int32) {
 		a.guestFrame = eventBoxNew()
 		style(a.guestFrame, "guest-screen")
 		a.guest = fixedNew()
-		containerAdd(a.guestFrame, a.guest)
+		a.overlay = overlayNew()
+		if traceFile != nil {
+			connectWith(a.overlay, "size-allocate", func(widget) { a.traceAllocation() }, allocationCallback)
+		}
+		a.baseClip = clipped(a.guest)
+		containerAdd(a.overlay, a.baseClip)
+		containerAdd(a.guestFrame, a.overlay)
 		widgetHAlign(a.guestFrame, 3)
 		widgetVAlign(a.guestFrame, 1)
 		pack(a.guestBox, a.guestFrame, true)
@@ -376,6 +428,8 @@ func (a *frontend) render(focus string, caret int32) {
 		w, h = a.model.Pantalla.Ancho, a.model.Pantalla.Alto
 	}
 	widgetSize(a.guest, int32(w), int32(h))
+	widgetSize(a.baseClip, int32(w), int32(h))
+	widgetSize(a.overlay, int32(w), int32(h))
 	if a.model != nil {
 		a.renderNode(a.guest, a.model.Raiz, 0, 0, false, nil)
 	}
@@ -385,7 +439,9 @@ func (a *frontend) render(focus string, caret int32) {
 			delete(a.entries, id)
 		}
 	}
+	a.composeDialog(w, h)
 	widgetShowAll(a.guestFrame)
+	a.traceAllocation()
 	var currentOffer *offer
 	if a.model != nil && a.model.Ejecucion != nil {
 		currentOffer = a.model.Ejecucion.ArchivoCompartido
@@ -397,85 +453,6 @@ func (a *frontend) render(focus string, caret int32) {
 	}
 	if currentOffer != nil {
 		a.showOffer()
-	}
-}
-func (a *frontend) showDialog(d *guestDialog) {
-	a.showingDialog = true
-	defer func() { a.showingDialog = false }()
-	win := dialogNew()
-	windowTitle(win, "Diálogo Android · APKC")
-	if d.Titulo != "" {
-		windowTitle(win, d.Titulo)
-	}
-	windowTransient(win, a.window)
-	windowModal(win, 1)
-	windowPosition(win, 4)
-	content := dialogContent(win)
-	borderWidth(content, 12)
-	if d.Titulo != "" {
-		pack(content, label(d.Titulo), false)
-	}
-	if d.Mensaje != "" {
-		pack(content, label(d.Mensaje), false)
-	}
-	// El árbol custom del guest se materializa con sus mismas posiciones.
-	// Los botones custom disparan su ID publicado y cierran el GtkDialog local.
-	responses := map[int32]string{}
-	if d.Contenido != nil && d.Contenido.Raiz != nil {
-		f := fixedNew()
-		widgetSize(f, int32(d.Contenido.Ancho), int32(d.Contenido.Alto))
-		pack(content, f, false)
-		// Un callback específico para imágenes/botones dentro del diálogo usa
-		// el id de acción del modelo, no el listener de la actividad debajo.
-		a.renderDialogNode(win, f, d.Contenido.Raiz, d, responses)
-	}
-	for i, b := range d.Botones {
-		if strings.HasPrefix(b.Tipo, "vista-") && d.Contenido != nil {
-			continue
-		}
-		id := int32(100 + i)
-		responses[id] = "dialogo/" + b.Tipo
-		dialogButtonNew(win, b.Texto, id)
-	}
-	if d.CancelarFuera != "" {
-		responses[-6] = d.CancelarFuera
-		responses[-4] = d.CancelarFuera
-		dialogButtonNew(win, "Cancelar", -6)
-	}
-	widgetShowAll(win)
-	r := dialogRun(win)
-	widgetDestroy(win)
-	if id := responses[r]; id != "" {
-		a.event([]string{"--pulsar", id}, "", -1)
-	}
-}
-
-var dialogResponse func(widget, int32)
-
-func (a *frontend) renderDialogNode(win, parent widget, n *node, d *guestDialog, responses map[int32]string) {
-	if n == nil || !n.Visible || n.Rect.Ancho <= 0 || n.Rect.Alto <= 0 {
-		return
-	}
-	if n.Oyente && strings.HasPrefix(n.IDRef, "0x") {
-		id := int32(500 + len(responses))
-		responses[id] = "dialogo/vista-" + strings.TrimPrefix(n.IDRef, "0x")
-		w := buttonNew()
-		style(w, "guest-image")
-		if n.Imagen != nil {
-			containerAdd(w, img(n.Imagen, "", n.Rect.Ancho, n.Rect.Alto))
-		} else {
-			containerAdd(w, label(n.text()))
-		}
-		connect(w, "clicked", func(widget) { dialogResponse(win, id) })
-		a.place(parent, w, n.Rect, 0, 0)
-		return
-	}
-	if len(n.Hijos) == 0 {
-		a.renderNode(parent, n, 0, 0, true, d)
-		return
-	}
-	for _, c := range n.Hijos {
-		a.renderDialogNode(win, parent, c, d, responses)
 	}
 }
 func (a *frontend) showOffer() {
@@ -539,8 +516,19 @@ func main() {
 	bin := flag.String("apkc", "", "binario Go de APKC")
 	data := flag.String("data", "", "registro privado en disco")
 	fallback := flag.String("default-icon", "", "icono Android predeterminado del repositorio")
-	importAPK := flag.String("import", "", "importar APK local al iniciar (no se ejecuta)")
+	tracePath := flag.String("trace", "", "traza privada JSONL de modelos y eventos")
+	var importAPKs []string
+	flag.Func("import", "importar APK local al iniciar (repetible; no se ejecuta)", func(path string) error { importAPKs = append(importAPKs, path); return nil })
 	flag.Parse()
+	if *tracePath != "" {
+		f, err := os.OpenFile(*tracePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		traceFile = f
+		defer f.Close()
+	}
 	if *bin == "" || *data == "" {
 		flag.Usage()
 		os.Exit(2)
@@ -557,7 +545,7 @@ func main() {
 	}
 	initSignals()
 
-	css := `.guest-screen { background-color:#ffffff; color:#202124; } .guest-text { color:#202124; font-size:14px; } .guest-button { min-height:0; min-width:0; padding:0 5px; border-radius:2px; color:#202124; background-image:none; background-color:#d6d7d7; } .guest-row { min-height:0; min-width:0; padding:0; border-radius:0; border-width:0 0 1px 0; border-color:#e2e2e2; background-image:none; background-color:#ffffff; color:#202124; } .guest-row:hover { background-color:#e2eaf2; } .guest-image { min-height:0; min-width:0; padding:0; border:0; box-shadow:none; background-image:none; background-color:#ffffff; } .guest-entry { min-height:0; min-width:0; padding:0 3px; border-width:0 0 1px 0; border-radius:0; background-color:#ffffff; color:#202124; }`
+	css := `.guest-dim { background-color:rgba(0,0,0,0.32); } .guest-dialog { background-color:#ffffff; color:#202124; } .guest-screen { background-color:#ffffff; color:#202124; } .guest-text { color:#202124; font-size:14px; } .guest-button { min-height:0; min-width:0; padding:0 5px; border-radius:2px; color:#202124; background-image:none; background-color:#d6d7d7; } .guest-row { min-height:0; min-width:0; padding:0; border-radius:0; border-width:0 0 1px 0; border-color:#e2e2e2; background-image:none; background-color:#ffffff; color:#202124; } .guest-row:hover { background-color:#e2eaf2; } .guest-image { min-height:0; min-width:0; padding:0; border:0; box-shadow:none; background-image:none; background-color:#ffffff; } .guest-entry { min-height:0; min-width:0; padding:0 3px; border-width:0 0 1px 0; border-radius:0; background-color:#ffffff; color:#202124; }`
 	provider := cssNew()
 	cssLoad(provider, css, uintptr(len(css)), 0)
 	cssAdd(screenDefault(), provider, 600)
@@ -584,17 +572,35 @@ func main() {
 	widgetSensitive(a.closeButton, 0)
 	pack(a.sidebar, a.closeButton, false)
 	a.status = label("APK instalados")
+	labelLineWrapMode(a.status, 2)
+	widgetSize(a.status, 260, -1)
 	pack(a.sidebar, a.status, false)
 	a.guestBox = box(true, 6)
 	pack(layout, a.guestBox, true)
 	a.refresh()
 	a.render("", -1)
-	if *importAPK != "" {
-		a.install(*importAPK)
+	for _, path := range importAPKs {
+		a.install(path)
 	}
+	signalConnect(a.window, "key-press-event", purego.NewCallback(func(_, e, _ uintptr) int32 {
+		var key, mods uint32
+		eventKeyval(e, &key)
+		eventState(e, &mods)
+		if key == 0x71 && mods&4 != 0 {
+			later(func() { widgetDestroy(a.window) })
+			return 1
+		}
+		if key == 0xff1b && a.model != nil && a.model.Dialogo != nil {
+			if token := a.model.Dialogo.CancelarAtras; validCancel(token, "atras") {
+				a.guestEvent([]string{"--pulsar", token})
+			}
+			return 1
+		}
+		return 0
+	}), 0, 0, 0)
 	signalConnect(a.window, "destroy", purego.NewCallback(func(_, _ uintptr) { mainQuit() }), 0, 0, 0)
 	timerFunc = func() {
-		if a.session != nil && !a.showingDialog && !a.saving && a.model != nil && a.model.Ejecucion != nil && a.model.Ejecucion.RelojPendiente {
+		if a.session != nil && !a.saving && a.model != nil && a.model.Ejecucion != nil && a.model.Ejecucion.RelojPendiente {
 			a.event([]string{"--avanzar", "50"}, "", -1)
 		}
 	}

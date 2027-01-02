@@ -11,6 +11,20 @@ type widget = uintptr
 
 var eventBoxNew func() widget
 var fixedMove func(widget, widget, int32, int32)
+var overlayNew func() widget
+var overlayAdd func(widget, widget)
+var eventBoxAbove func(widget, int32)
+var widgetEvents func(widget, int32)
+var widgetCanFocus func(widget, int32)
+var eventKeyval func(uintptr, *uint32) int32
+var eventState func(uintptr, *uint32) int32
+var widgetGetAllocation func(widget, *gtkAllocation)
+var widgetTranslate func(widget, widget, int32, int32, *int32, *int32) int32
+var styleProvider func(uintptr, uintptr, uint32)
+var labelYAlign func(widget, float32)
+var labelLineWrapMode func(widget, int32)
+
+type gtkAllocation struct{ X, Y, Width, Height int32 }
 
 var (
 	initCheck            func(uintptr, uintptr) int32
@@ -92,7 +106,7 @@ func setupGTK() error {
 		return fmt.Errorf("GTK 3 no disponible: %w", e)
 	}
 	bindings := map[string]any{
-		"gtk_event_box_new": &eventBoxNew, "gtk_fixed_move": &fixedMove, "gtk_dialog_response": &dialogResponse, "gtk_init_check": &initCheck, "gtk_main": &mainLoop, "gtk_main_quit": &mainQuit,
+		"gtk_event_box_new": &eventBoxNew, "gtk_event_box_set_above_child": &eventBoxAbove, "gtk_overlay_new": &overlayNew, "gtk_overlay_add_overlay": &overlayAdd, "gtk_widget_add_events": &widgetEvents, "gtk_widget_set_can_focus": &widgetCanFocus, "gdk_event_get_keyval": &eventKeyval, "gdk_event_get_state": &eventState, "gtk_widget_get_allocation": &widgetGetAllocation, "gtk_widget_translate_coordinates": &widgetTranslate, "gtk_style_context_add_provider": &styleProvider, "gtk_label_set_yalign": &labelYAlign, "gtk_label_set_line_wrap_mode": &labelLineWrapMode, "gtk_fixed_move": &fixedMove, "gtk_init_check": &initCheck, "gtk_main": &mainLoop, "gtk_main_quit": &mainQuit,
 		"gtk_window_new": &windowNew, "gtk_window_set_title": &windowTitle, "gtk_window_set_default_size": &windowSize, "gtk_window_set_modal": &windowModal, "gtk_window_set_transient_for": &windowTransient, "gtk_window_set_position": &windowPosition, "gtk_window_set_focus": &windowFocus,
 		"gtk_box_new": &boxNew, "gtk_box_pack_start": &boxPack, "gtk_fixed_new": &fixedNew, "gtk_fixed_put": &fixedPut, "gtk_container_add": &containerAdd, "gtk_container_set_border_width": &borderWidth,
 		"gtk_label_new": &labelNew, "gtk_label_set_text": &labelText, "gtk_label_set_xalign": &labelXAlign, "gtk_label_set_line_wrap": &labelWrap, "gtk_label_set_ellipsize": &labelEllipsize,
@@ -163,7 +177,7 @@ func pick(parent widget, save bool, name string) string {
 var callbacks = map[uintptr]func(widget){}
 var destroyIDs = map[widget][]uintptr{}
 var nextID uintptr
-var clickCallback, cleanupCallback, idleCallback, timerCallback uintptr
+var clickCallback, cleanupCallback, idleCallback, timerCallback, handledCallback, allocationCallback uintptr
 var timerFunc func()
 var tasks []func()
 var idleQueued bool
@@ -173,6 +187,17 @@ func initSignals() {
 		if f := callbacks[d]; f != nil {
 			f(w)
 		}
+	})
+	allocationCallback = purego.NewCallback(func(w, event, d uintptr) {
+		if f := callbacks[d]; f != nil {
+			f(w)
+		}
+	})
+	handledCallback = purego.NewCallback(func(w, event, d uintptr) int32 {
+		if f := callbacks[d]; f != nil {
+			f(w)
+		}
+		return 1
 	})
 	cleanupCallback = purego.NewCallback(func(w, d uintptr) {
 		for _, id := range destroyIDs[w] {
@@ -196,7 +221,11 @@ func initSignals() {
 		return 1
 	})
 }
-func connect(w widget, signal string, f func(widget)) {
+func connect(w widget, signal string, f func(widget)) { connectWith(w, signal, f, clickCallback) }
+func connectHandled(w widget, signal string, f func(widget)) {
+	connectWith(w, signal, f, handledCallback)
+}
+func connectWith(w widget, signal string, f func(widget), trampoline uintptr) {
 	nextID++
 	id := nextID
 	callbacks[id] = f
@@ -204,7 +233,7 @@ func connect(w widget, signal string, f func(widget)) {
 		signalConnect(w, "destroy", cleanupCallback, 0, 0, 0)
 	}
 	destroyIDs[w] = append(destroyIDs[w], id)
-	signalConnect(w, signal, clickCallback, id, 0, 0)
+	signalConnect(w, signal, trampoline, id, 0, 0)
 }
 func later(f func()) {
 	tasks = append(tasks, f)
