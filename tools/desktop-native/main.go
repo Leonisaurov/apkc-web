@@ -560,6 +560,7 @@ func main() {
 	windowTitle(a.window, "APKC Emulator · Linux nativo GTK")
 	windowSize(a.window, 800, 710)
 	windowPosition(a.window, 1)
+	a.enableAPKDrop(a.window)
 	layout := box(false, 16)
 	borderWidth(layout, 14)
 	containerAdd(a.window, layout)

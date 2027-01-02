@@ -209,11 +209,19 @@ func (r *registry) list() ([]appRecord, error) {
 }
 func (r *registry) install(source string) (appRecord, error) {
 	var a appRecord
-	f, e := os.Open(source)
+	f, e := os.OpenFile(source, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if e != nil {
 		return a, e
 	}
 	defer f.Close()
+	info, e := f.Stat()
+	if e != nil {
+		return a, e
+	}
+	if !info.Mode().IsRegular() {
+		return a, errors.New("sólo se admite un APK local regular")
+	}
+
 	b, e := readBounded(f, maxAPK)
 	if e != nil {
 		return a, e
