@@ -6,7 +6,7 @@ name: gate
 # pesado (docs/plan.md, fase E).
 on:
   push:
-    branches: ["web", "main", "clayton/exact-method-studio-20261231", "clayton/hotswap-toolbar-insertion-20261231"]
+    branches: ["web", "main", "clayton/exact-method-studio-20261231", "clayton/hotswap-toolbar-insertion-20261231", "clayton/review-console-cancel-predicate-20270102"]
     # `publicar` exige un ref de tag; sin esta lista el push de una tag no disparaba el workflow
     # y el artefacto de release nunca se creaba. Cualquier tag sirve: el job usa GITHUB_REF_NAME.
     tags: ["*"]
