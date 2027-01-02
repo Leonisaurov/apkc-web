@@ -21,12 +21,24 @@ jobs:
           set -euo pipefail
           test "$(git -C studio rev-parse HEAD)" = 79846b9e6bbe4f19149a0bdfa1ed81b67606bda8
           gh api repos/Leonisaurov/apkc-web/actions/runs/53231529158 > "$RUNNER_TEMP/producer.json"
-          python3 - "$RUNNER_TEMP/producer.json" <<'PY'
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53231529158/jobs > "$RUNNER_TEMP/producer-jobs.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53231529158/artifacts > "$RUNNER_TEMP/producer-artifacts.json"
+          python3 - "$RUNNER_TEMP/producer.json" "$RUNNER_TEMP/producer-jobs.json" "$RUNNER_TEMP/producer-artifacts.json" <<'PY'
           import json,sys
-          run=json.load(open(sys.argv[1]))
+          run=json.load(open(sys.argv[1])); jobs=json.load(open(sys.argv[2]))["jobs"]
+          artifacts=json.load(open(sys.argv[3]))["artifacts"]
           assert run["head_sha"] == "82e3113044801f9902b1e70ca4c5b4e192ea00bc", run["head_sha"]
-          assert run["status"] == "completed" and run["conclusion"] == "success", (run["status"],run["conclusion"])
-          print("Exact Chromium producer run and source verified")
+          assert run["status"] == "completed", (run["status"],run["conclusion"])
+          heavy=next(j for j in jobs if j["name"]=="pesado")
+          assert heavy["conclusion"]=="success", heavy["conclusion"]
+          assert any(s["name"]=="Chromium virtual BLE lab and visual lamp APKs with normal service worker" and s["conclusion"]=="success" for s in heavy["steps"])
+          expected={"sitio":(18439331525,"sha256:482c596a4ce03130f1817bce053dde1e337bb173d2ab0869617553cfeb140b97"),
+                    "synthetic-lamp-apk-pair":(18438577891,"sha256:ad8c991fb6d5f989f0ba9c12d5f4158cbbb8dda24fbc7dd5fe9df70ffc9c61c7"),
+                    "radio-apk-synthetic-fixtures":(18439087308,"sha256:e0498a036f5503333e097716b646c99f1c2c94dcb91e0f283fca9e1ad5c39aa4")}
+          by_name={a["name"]:a for a in artifacts}
+          for name,(ident,digest) in expected.items():
+              a=by_name[name]; assert a["id"]==ident and a["digest"]==digest and not a["expired"], (name,a)
+          print("Exact producer SHA, green Chromium lamp step, and artifact IDs/digests verified")
           PY
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
