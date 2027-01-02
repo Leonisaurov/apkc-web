@@ -13,10 +13,12 @@ cleanup() {
     for log in install.log uninstall.log; do
       if [ -f "$TESTROOT/$log" ]; then printf '\n--- %s ---\n' "$log" >&2; cat "$TESTROOT/$log" >&2; fi
     done
-    if [ -f "$TESTROOT/generated.env" ]; then
-      printf '\n--- systemd PATH / fixture variable ---\n' >&2
-      grep -E '^(PATH|UNRELATED)=' "$TESTROOT/generated.env" >&2 || true
-    fi
+    for generated in baseline.env generated.env restored.env; do
+      if [ -f "$TESTROOT/$generated" ]; then
+        printf '\n--- systemd %s PATH / fixture variable ---\n' "$generated" >&2
+        grep -E '^(PATH|UNRELATED)=' "$TESTROOT/$generated" >&2 || true
+      fi
+    done
   fi
   rm -rf -- "$TESTROOT"
   exit "$rc"
@@ -63,29 +65,49 @@ select_home missing
 # procesa tarde; el launcher debe conservar su PATH efectivo, no sobreescribirlo.
 EARLY=$XDG_CONFIG_HOME/environment.d/99-environment.conf
 printf 'PATH="%s:/opt/fixture-tools"\n' "$PATH" > "$EARLY"
+# Mide primero el entorno efectivo del generador real. Distribuciones como
+# Ubuntu incorporan otras rutas (p. ej. /snap/bin) mediante archivos propios.
+# No se sustituyen ni se codifican esas decisiones de la distribución.
+GEN=/usr/lib/systemd/user-environment-generators/30-systemd-environment-d-generator
+if [ -x "$GEN" ]; then "$GEN" > "$TESTROOT/baseline.env"; fi
 install_apkc
 same_bytes "$EXPECTED" "$CONF"
 verify_other
-# El generador de entorno real de systemd debe interpretar el archivo.
-GEN=/usr/lib/systemd/user-environment-generators/30-systemd-environment-d-generator
+# El generador de entorno real debe anteponer únicamente nuestro launcher
+# conservando por completo el PATH efectivo anterior, incluidas rutas distro.
 if [ -x "$GEN" ]; then
   "$GEN" > "$TESTROOT/generated.env"
-  # systemd versions quote conservatively or omit quotes for simple values.
-  # Parse just the two expected assignments, never execute generated shell.
-  python3 - "$TESTROOT/generated.env" "$HOME/.local/bin:$PATH:/opt/fixture-tools" <<'PYTHON'
+  # Parse just the expected assignments, never execute generated shell.
+  python3 - "$TESTROOT/baseline.env" "$TESTROOT/generated.env" "$HOME/.local/bin" "$PATH:/opt/fixture-tools" <<'PYTHON'
 import pathlib, shlex, sys
-values = {}
-for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
-    key, sep, raw = line.partition('=')
-    if sep and key in ('PATH', 'UNRELATED'):
-        if key in values:
-            raise AssertionError(f'duplicate systemd assignment: {key}')
-        tokens = shlex.split(raw, posix=True)
-        if len(tokens) != 1:
-            raise AssertionError(f'invalid systemd output for {key}: {raw!r}')
-        values[key] = tokens[0]
-assert values.get('PATH') == sys.argv[2], (values.get('PATH'), sys.argv[2])
-assert values.get('UNRELATED') == 'preserve', values.get('UNRELATED')
+
+def parse_assignments(path):
+    values = {}
+    for line in pathlib.Path(path).read_text().splitlines():
+        key, sep, raw = line.partition('=')
+        if sep and key in ('PATH', 'UNRELATED'):
+            if key in values:
+                raise AssertionError(f'duplicate systemd assignment: {key}')
+            tokens = shlex.split(raw, posix=True)
+            if len(tokens) != 1:
+                raise AssertionError(f'invalid systemd output for {key}: {raw!r}')
+            values[key] = tokens[0]
+    return values
+
+baseline = parse_assignments(sys.argv[1])
+actual = parse_assignments(sys.argv[2])
+# El fixture previo también debe estar presente, en orden, incluso si la
+# distribución incluye entradas adicionales antes/después/entre las suyas.
+path = baseline['PATH']
+entries = iter(path.split(':'))
+assert all(any(candidate == expected for candidate in entries)
+           for expected in sys.argv[4].split(':')), (path, sys.argv[4])
+assert sys.argv[3] not in path.split(':'), path
+assert baseline.get('UNRELATED') == 'preserve', baseline
+expected = sys.argv[3] + (':' + path if path else '')
+assert actual.get('PATH') == expected, (actual.get('PATH'), expected)
+assert actual.get('UNRELATED') == baseline['UNRELATED'], actual
+print('PASS systemd prepends launcher; baseline preserved exactly:', path)
 PYTHON
 else
   echo 'SKIP generador systemd no presente; se verifica contenido exacto.'
