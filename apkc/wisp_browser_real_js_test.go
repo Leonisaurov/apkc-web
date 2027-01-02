@@ -19,6 +19,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"weak"
 )
 
 // El servidor de pruebas de tools/wispd suministra esta configuración por
@@ -344,6 +345,69 @@ func TestWISPNavegadorRelayReal(t *testing.T) {
 		}
 	})
 
+	t.Run("ciclo-vida", func(t *testing.T) {
+		runtime.GC()
+		var antes, despues runtime.MemStats
+		runtime.ReadMemStats(&antes)
+		goroutines := runtime.NumGoroutine()
+		for ronda := 0; ronda < 12; ronda++ {
+			func() {
+				c, e := ConectarWISP(cfg)
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer c.Cerrar()
+				// Presupuesto deliberadamente pequeño para que una sola
+				// reserva huérfana afecte a otra descarga de esta sesión.
+				c.topeGlobal = nuevoTopeBytes(3 << 20)
+				p := abandonarDescargaWISPNavegador(t, c, cfg)
+				esperarReservaWISPRecogida(t, c.topeGlobal, p)
+				conn, e := AbrirTLSWISP(c, "example.com", 443, cfg)
+				if e != nil {
+					t.Fatal(e)
+				}
+				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+				got, e := getHTTPGeneral(conn, "example.com", "/carga")
+				carga := bytes.Repeat(want, (2<<20)/len(want)+1)[:2<<20]
+				if e != nil || got.Codigo != 200 || !bytes.Equal(got.Cuerpo, carga) {
+					t.Fatalf("flujo nuevo ronda %d: %d %v", ronda, len(got.Cuerpo), e)
+				}
+				_ = conn.Close()
+				if u, r, n := estadoReservaWISP(c.topeGlobal); u != 0 || r != 0 || n != 0 {
+					t.Fatalf("reserva final de ronda %d: %d/%d/%d", ronda, u, r, n)
+				}
+				tr := c.transporte.(*transporteWebSocket)
+				_ = c.Cerrar()
+				_ = c.Cerrar()
+				if len(tr.manejadores) != 0 {
+					t.Fatal("manejadores retenidos")
+				}
+				for _, nombre := range []string{"onopen", "onmessage", "onclose", "onerror"} {
+					if !tr.ws.Get(nombre).IsNull() {
+						t.Fatalf("manejador %s vivo al cerrar", nombre)
+					}
+				}
+				tr.colaMu.Lock()
+				pendientes := tr.bytesCola != 0 || len(tr.cola) != 0
+				tr.colaMu.Unlock()
+				if pendientes {
+					t.Fatal("recepción pendiente tras cerrar")
+				}
+				limite := time.Now().Add(3 * time.Second)
+				for tr.ws.Get("readyState").Int() != 3 {
+					if time.Now().After(limite) {
+						t.Fatal("WebSocket no cerrado")
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+			}()
+		}
+		runtime.GC()
+		runtime.ReadMemStats(&despues)
+		t.Logf("ciclo-vida 12 sesiones, 12 descargas abandonadas recogidas y 12 íntegras de 2097152 B; manejadores/colas/sockets cerrados; heap Go antes/después=%d/%d B, goroutines antes/después=%d/%d", antes.HeapAlloc, despues.HeapAlloc, goroutines, runtime.NumGoroutine())
+	})
+
 	t.Run("rechazo-sesion", func(t *testing.T) {
 		rechazo := cfg
 		rechazo.Relay = os.Getenv("APKC_WISP_BROWSER_RECHAZO")
@@ -367,4 +431,37 @@ func TestWISPNavegadorRelayReal(t *testing.T) {
 		t.Log("CLOSE/49 del stream 0 conservado tras rechazo real")
 	})
 	t.Log("WebSocket real, TLS verificado, HTTP de longitud y chunked, truncamiento, nombre y CA incorrectos rechazados")
+}
+
+// Retorna solo una referencia débil, sin Close de la conexión TLS: después
+// del EOF remoto la aplicación pierde el último propietario del flujo.
+func abandonarDescargaWISPNavegador(t *testing.T, c *ClienteWISP, cfg ConfigWISP) weak.Pointer[colaBytes] {
+	t.Helper()
+	conn, e := AbrirTLSWISP(c, "example.com", 443, cfg)
+	if e != nil {
+		t.Fatal(e)
+	}
+	f := conn.(*tls.Conn).NetConn().(*flujoWISP)
+	if _, e = fmt.Fprint(conn, "GET /carga HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"); e != nil {
+		t.Fatal(e)
+	}
+	limite := time.Now().Add(5 * time.Second)
+	select {
+	case <-f.cola.cerrada:
+	case <-time.After(time.Until(limite)):
+		t.Fatal("no llegó cierre remoto")
+	}
+	if !errors.Is(f.comprobarAbierta(), io.EOF) {
+		t.Fatalf("cierre inesperado: %v", f.comprobarAbierta())
+	}
+	if u := c.topeGlobal.enUso(); u < 2<<20 {
+		t.Fatalf("fixture no tiene carga pendiente: %d", u)
+	}
+	runtime.GC()
+	if u := c.topeGlobal.enUso(); u < 2<<20 {
+		t.Fatalf("GC liberó cola todavía alcanzable: %d", u)
+	}
+	p := weak.Make(f.cola)
+	runtime.KeepAlive(conn)
+	return p
 }

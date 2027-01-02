@@ -36,6 +36,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -795,14 +796,38 @@ type trozoColaWISP struct {
 	asignados int
 }
 
+// La cola cerrada y abandonada puede desaparecer sin un Close local. Su
+// cleanup debe conservar solo la contabilidad, nunca el array ni la cola.
+// Las operaciones explícitas siguen siendo deterministas y el GC es una
+// red de seguridad (no se promete que el cleanup corra inmediatamente).
+type reservaColaCerrada struct {
+	mu                       sync.Mutex
+	cleanup                  runtime.Cleanup
+	global                   *topeBytes
+	usado, reservado, trozos int
+}
+
+func (r *reservaColaCerrada) fijar(usado, reservado, trozos int) {
+	r.mu.Lock()
+	r.usado, r.reservado, r.trozos = usado, reservado, trozos
+	r.mu.Unlock()
+}
+func (r *reservaColaCerrada) liberar() {
+	r.mu.Lock()
+	r.global.liberar(r.usado, r.reservado, r.trozos)
+	r.usado, r.reservado, r.trozos = 0, 0, 0
+	r.mu.Unlock()
+}
+
 type colaBytes struct {
 	mu        sync.Mutex
 	trozos    []trozoColaWISP
 	usado     int
 	reservado int
 
-	topeFlujo  int
-	topeGlobal *topeBytes
+	topeFlujo      int
+	topeGlobal     *topeBytes
+	reservaCerrada *reservaColaCerrada
 
 	errCierre error
 	cerrada   chan struct{}
@@ -898,7 +923,10 @@ func (q *colaBytes) despertar() {
 // por lo entregado.
 func (q *colaBytes) leer(b []byte) (int, error) {
 	q.mu.Lock()
-	defer q.mu.Unlock()
+	defer func() {
+		q.mu.Unlock()
+		runtime.KeepAlive(q)
+	}()
 	if len(q.trozos) == 0 {
 		select {
 		case <-q.cerrada:
@@ -926,6 +954,7 @@ func (q *colaBytes) leer(b []byte) (int, error) {
 	if q.topeGlobal != nil {
 		q.topeGlobal.liberar(n, asignados, trozos)
 	}
+	q.actualizarReservaCerrada()
 	return n, nil
 }
 
@@ -950,9 +979,31 @@ func (q *colaBytes) cerrar(err error) {
 	// Los bytes pendientes siguen vivos en memoria hasta que el lector los
 	// consuma o los suelte: siguen contando en el tope global. Devolverlos aquí
 	// declararía libre memoria que aún está retenida (sonda del auditor: 278.528
-	// B vivos con el global a 0). La liberación real la hacen `leer` y `soltar`.
+	// B vivos con el global a 0). La liberación real la hacen leer y soltar.
+	// Si el propietario desaparece sin Close, el cleanup libera únicamente
+	// lo que quedó contabilizado cuando la cola deja de ser alcanzable.
+	if q.topeGlobal != nil && q.reservado > 0 {
+		r := &reservaColaCerrada{global: q.topeGlobal, usado: q.usado, reservado: q.reservado, trozos: len(q.trozos)}
+		q.reservaCerrada = r
+		r.cleanup = runtime.AddCleanup(q, (*reservaColaCerrada).liberar, r)
+	}
 	q.mu.Unlock()
 	q.despertar()
+	runtime.KeepAlive(q)
+}
+
+// Solo bajo q.mu. Después de cerrar no pueden añadirse más trozos; el token
+// refleja lo que queda sin devolver, evitando un doble descuento al recoger.
+func (q *colaBytes) actualizarReservaCerrada() {
+	if r := q.reservaCerrada; r != nil {
+		r.fijar(q.usado, q.reservado, len(q.trozos))
+		// El lector normal no necesita conservar ni invocar el cleanup
+		// tras drenar o cerrar explícitamente. La cola aún es alcanzable.
+		if q.reservado == 0 {
+			r.cleanup.Stop()
+			q.reservaCerrada = nil
+		}
+	}
 }
 
 // soltar descarta los trozos pendientes y devuelve su hueco al tope global. Se
@@ -965,7 +1016,9 @@ func (q *colaBytes) soltar() {
 	q.trozos = nil
 	q.usado = 0
 	q.reservado = 0
+	q.actualizarReservaCerrada()
 	q.mu.Unlock()
+	runtime.KeepAlive(q)
 }
 
 // flujoWISP es un stream concreto y cumple net.Conn.
