@@ -453,7 +453,7 @@ jobs:
       - name: Install pinned Playwright Firefox for lamp scenario
         run: |
           npm install --no-save --no-package-lock playwright@1.62.1
-          npx playwright install firefox
+          npx playwright install firefox --with-deps
       - name: Firefox visual lamp APKs with normal service worker
         env:
           APKC_SITE: sitio
@@ -462,6 +462,11 @@ jobs:
           APKC_BROWSER: firefox
           APKC_LAB_SCREENSHOT: ${{ runner.temp }}/lamp-lab-firefox.png
         run: node studio/prueba-radio-bluetooth-lab.cjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: synthetic-lamp-firefox-proof
+          path: ${{ runner.temp }}/lamp-lab-firefox.png*
+          if-no-files-found: error
       - name: Firefox método exacto, deshacer y rechazos
         env:
           FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
