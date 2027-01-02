@@ -446,10 +446,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          (cd "$RUNNER_TEMP/lamp-pair" && sha256sum -c SHA256SUMS)
+          sums="$(find "$RUNNER_TEMP/lamp-pair" -type f -name SHA256SUMS -print -quit)"
+          test -n "$sums"
+          pair="$(dirname "$sums")"
+          (cd "$pair" && sha256sum -c SHA256SUMS)
+          grep -q 'com.apkc.lamp' "$pair/README.txt"
+          grep -q 'com.apkc.lampcontrol' "$pair/README.txt"
           mkdir -p "$RUNNER_TEMP/lamp-fixtures/lamp/build" "$RUNNER_TEMP/lamp-fixtures/controller/build"
-          cp "$RUNNER_TEMP/lamp-pair/lamp.apk" "$RUNNER_TEMP/lamp-fixtures/lamp/build/app.apk"
-          cp "$RUNNER_TEMP/lamp-pair/controller.apk" "$RUNNER_TEMP/lamp-fixtures/controller/build/app.apk"
+          cp "$pair/lamp.apk" "$RUNNER_TEMP/lamp-fixtures/lamp/build/app.apk"
+          cp "$pair/controller.apk" "$RUNNER_TEMP/lamp-fixtures/controller/build/app.apk"
       - name: Install pinned Playwright Firefox for lamp scenario
         run: |
           npm install --no-save --no-package-lock playwright@1.62.1
