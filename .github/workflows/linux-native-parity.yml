@@ -1,0 +1,75 @@
+name: Linux native parity (review only)
+on:
+  push:
+    branches: [review/linux-native-parity-20270102]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixture:
+    if: github.ref == 'refs/heads/review/linux-native-parity-20270102'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.0'
+          cache: false
+      - name: GTK and X11
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-0t64 xvfb xdotool xauth imagemagick python3-gi gir1.2-gtk-3.0
+      - name: Build and run shared-core gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CGO_ENABLED=0
+          export APKC_ANDROID_JAR="${ANDROID_HOME}/platforms/android-34/android.jar"
+          test -f "$APKC_ANDROID_JAR"
+          sh tools/materializar-emulador.sh "$PWD"
+          mkdir -p "$RUNNER_TEMP/linux-native"
+          OUT="$RUNNER_TEMP/linux-native"
+          go test -C apkc -run 'Test(Dialogo(Fuera|Atras)|PuenteCompartir|ExternalFilesDirRespeta|LeeSourceDirPropio)' -v . | tee "$OUT/core-tests.txt"
+          go test -C tools/desktop-native -v . | tee "$OUT/frontend-tests.txt"
+          go vet -C tools/desktop-native .
+          go build -C apkc -o "$OUT/apkc" .
+          go build -C tools/desktop-native -ldflags "-X main.releaseCommit=$(git rev-parse HEAD)" -o "$OUT/apkc-gtk" .
+          { git rev-parse HEAD; git submodule status --recursive; go version; dpkg-query -W libgtk-3-0t64; file "$OUT/apkc" "$OUT/apkc-gtk"; readelf -h "$OUT/apkc"; readelf -h "$OUT/apkc-gtk"; sha256sum "$OUT/apkc" "$OUT/apkc-gtk"; } > "$OUT/build.txt"
+      - name: Build signed synthetic fixture, no owner APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/linux-native"
+          cp -r tools/desktop-native/fixtures/dialogs "$RUNNER_TEMP/fixture"
+          keytool -genkeypair -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 30 -storetype PKCS12 -keystore "$RUNNER_TEMP/fixture.p12" -storepass android -keypass android -dname 'CN=Temporary CI Fixture'
+          cd "$RUNNER_TEMP/fixture"
+          "$OUT/apkc" build --linker go --compiler go --signer go --android-jar "$ANDROID_HOME/platforms/android-34/android.jar" --sdk-version 34 --keystore "$RUNNER_TEMP/fixture.p12" --keyalias androiddebugkey --storepass android
+          sha256sum build/app.apk >>"$OUT/build.txt"
+      - name: Real native UI, without browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/linux-native"
+          export APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory
+          xvfb-run -a -s '-screen 0 1100x950x24' python3 tools/desktop-native/native_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --fixture "$RUNNER_TEMP/fixture/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/ui" | tee "$OUT/ui.txt"
+      - name: Real GTK XDND import
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/linux-native"
+          export APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory
+          xvfb-run -a -s '-screen 0 1100x950x24' python3 tools/desktop-native/drop_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --apk "$RUNNER_TEMP/fixture/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/drop" | tee "$OUT/drop.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-native-parity-fixture-evidence
+          path: |
+            ${{ runner.temp }}/linux-native/*.txt
+            ${{ runner.temp }}/linux-native/ui/*.png
+            ${{ runner.temp }}/linux-native/ui/*.jsonl
+            ${{ runner.temp }}/linux-native/ui/*.log
+            ${{ runner.temp }}/linux-native/drop/*.png
+            ${{ runner.temp }}/linux-native/drop/*.jsonl
+            ${{ runner.temp }}/linux-native/drop/*.log
+          if-no-files-found: warn

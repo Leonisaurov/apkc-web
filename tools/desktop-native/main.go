@@ -522,9 +522,30 @@ func main() {
 	data := flag.String("data", "", "registro privado en disco")
 	fallback := flag.String("default-icon", "", "icono Android predeterminado del repositorio")
 	tracePath := flag.String("trace", "", "traza privada JSONL de modelos y eventos")
+	noUpdates := flag.Bool("no-updates", os.Getenv("APKC_DESKTOP_OFFLINE") == "1", "desactiva consultas y selección del canal de revisión")
 	var importAPKs []string
 	flag.Func("import", "importar APK local al iniciar (repetible; no se ejecuta)", func(path string) error { importAPKs = append(importAPKs, path); return nil })
 	flag.Parse()
+	if *bin == "" || *data == "" {
+		flag.Usage()
+		os.Exit(2)
+	}
+	if !*noUpdates {
+		if dir, err := selectInstalledUpdate(*data, runningCommit()); err != nil {
+			fmt.Fprintln(os.Stderr, "Actualización:", err)
+		} else if dir != "" {
+			var args []string
+			if *tracePath != "" {
+				args = append(args, "--trace", *tracePath)
+			}
+			for _, path := range importAPKs {
+				args = append(args, "--import", path)
+			}
+			if err := execUpdate(dir, *data, args); err != nil {
+				fmt.Fprintln(os.Stderr, "Actualización:", err)
+			}
+		}
+	}
 	if *tracePath != "" {
 		f, err := os.OpenFile(*tracePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
@@ -533,10 +554,6 @@ func main() {
 		}
 		traceFile = f
 		defer f.Close()
-	}
-	if *bin == "" || *data == "" {
-		flag.Usage()
-		os.Exit(2)
 	}
 	reg, e := newRegistry(*data, *bin)
 	if e != nil {
@@ -585,6 +602,8 @@ func main() {
 	pack(layout, a.guestBox, true)
 	a.refresh()
 	a.render("", -1)
+	updates := createUpdaterUI(a, *noUpdates)
+	defer updates.cancel()
 	for _, path := range importAPKs {
 		a.install(path)
 	}
@@ -606,6 +625,7 @@ func main() {
 	}), 0, 0, 0)
 	signalConnect(a.window, "destroy", purego.NewCallback(func(_, _ uintptr) { mainQuit() }), 0, 0, 0)
 	timerFunc = func() {
+		updates.tick()
 		if a.session != nil && !a.saving && a.model != nil && a.model.Ejecucion != nil && a.model.Ejecucion.RelojPendiente {
 			a.event([]string{"--avanzar", "50"}, "", -1)
 		}
@@ -613,7 +633,14 @@ func main() {
 	timeoutAdd(100, timerCallback, 0)
 	widgetShowAll(a.window)
 	mainLoop()
+	updates.cancel()
 	if a.session != nil {
 		a.session.close()
+	}
+	if updates.restart != "" {
+		reg.Close()
+		if err := execUpdate(updates.restart, *data, nil); err != nil {
+			fmt.Fprintln(os.Stderr, "Actualización: reinicia desde el lanzador:", err)
+		}
 	}
 }
