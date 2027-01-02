@@ -388,9 +388,8 @@ func (c *ClienteWISP) bucleLectura() {
 			// flujo; cualquier otro error tumba el cliente.
 			var fallo *errorFlujoWISP
 			if errors.As(err, &fallo) {
-				if f := c.flujo(fallo.flujo); f != nil {
+				if f := c.flujo(fallo.flujo); f != nil && f.cerrarCon(fallo.err) {
 					c.avisarSinBloquear(paqueteClose(fallo.flujo, motivoCierreGenerico))
-					f.cerrarCon(fallo.err)
 				}
 				continue
 			}
@@ -465,9 +464,10 @@ func (c *ClienteWISP) despachar(p paqueteWISP) bool {
 // despacharData nunca bloquea al lector multiplexado esperando el transporte.
 func (c *ClienteWISP) despacharData(id uint32, carga []byte, asignados int) {
 	if f := c.flujo(id); f != nil {
-		if err := f.cola.ponerConPropiedad(carga, asignados); err != nil {
+		// Close/Write pueden haber ganado el cierre mientras DATA
+		// esperaba el presupuesto. Sólo el ganador envía un aviso.
+		if err := f.cola.ponerConPropiedad(carga, asignados); err != nil && f.cerrarCon(err) {
 			c.avisarSinBloquear(paqueteClose(id, motivoCierreGenerico))
-			f.cerrarCon(err)
 		}
 	}
 }
