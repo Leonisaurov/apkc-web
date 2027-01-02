@@ -1,0 +1,17 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/scroll" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#FFFFFF">
+ <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="8dp">
+  <TextView android:id="@+id/result" android:layout_width="match_parent" android:layout_height="40dp" android:text="Initial text"/>
+  <Button android:id="@+id/clear" android:layout_width="match_parent" android:layout_height="42dp" android:text="Clear text" android:onClick="clearText"/>
+  <CheckBox android:id="@+id/check" android:layout_width="match_parent" android:layout_height="40dp" android:text="Check" android:checked="true"/>
+  <RadioGroup android:id="@+id/radios" android:layout_width="match_parent" android:layout_height="80dp" android:orientation="vertical" android:checkedButton="@+id/radio2">
+   <RadioButton android:id="@+id/radio1" android:layout_width="match_parent" android:layout_height="40dp" android:text="First"/>
+   <RadioButton android:id="@+id/radio2" android:layout_width="match_parent" android:layout_height="40dp" android:text="Second"/>
+  </RadioGroup>
+  <Switch android:id="@+id/switch1" android:layout_width="match_parent" android:layout_height="42dp" android:text="Switch" android:checked="true"/>
+  <ToggleButton android:id="@+id/toggle" android:layout_width="match_parent" android:layout_height="42dp" android:textOn="Toggle on" android:textOff="Toggle off" android:checked="true"/>
+  <org.apkc.review.parity.Drawing android:id="@+id/drawing" android:layout_width="match_parent" android:layout_height="150dp"/>
+  <Button android:id="@+id/dialog" android:layout_width="match_parent" android:layout_height="42dp" android:text="Edit dialog" android:onClick="openDialog"/>
+  <TextView android:id="@+id/spacer" android:layout_width="match_parent" android:layout_height="300dp" android:text="Scroll content" android:background="#EEEEEE"/>
+  <Button android:id="@+id/bottom" android:layout_width="match_parent" android:layout_height="50dp" android:text="Bottom action" android:onClick="bottom"/>
+ </LinearLayout>
+</ScrollView>

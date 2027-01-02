@@ -34,22 +34,50 @@ type icon struct {
 }
 type rect struct{ X, Y, Ancho, Alto int }
 type node struct {
-	Tipo, ID, IDRef, Texto, TextoDinamico, Pista, Fondo, Color, TamTexto, Gravity string
-	Padding                                                                       struct{ Izq, Arr, Der, Aba int }
-	Visible, Oyente, Tactil                                                       bool
-	Marcado                                                                       *bool
-	Rect                                                                          rect
-	Imagen                                                                        *bitmap
-	Hijos                                                                         []*node
+	Tipo, ID, IDRef, Texto, Pista, Fondo, Color, ColorTexto, TamTexto, Gravity, EstiloTexto, Visibilidad, Recurso, ImagenAjuste string
+	TextoDinamico                                                                                                               *string
+	Padding                                                                                                                     struct{ Izq, Arr, Der, Aba int }
+	Visible, Oyente, Tactil                                                                                                     bool
+	Marcado                                                                                                                     *bool
+	Rect                                                                                                                        rect
+	Clip                                                                                                                        *rect
+	Imagen                                                                                                                      *bitmap
+	Dibujo                                                                                                                      *drawing
+	Hijos                                                                                                                       []*node
 }
 
 func (n *node) text() string {
-	if n.TextoDinamico != "" {
-		return n.TextoDinamico
+	if n.TextoDinamico != nil {
+		return *n.TextoDinamico
 	}
 	return n.Texto
 }
 
+type textCapture struct{ Origen, ID, IDRef, Texto string }
+type menuItem struct {
+	ID, Titulo string
+	Marcado    bool
+}
+type guestMenu struct {
+	Abierto      bool
+	Items        []menuItem
+	Seleccionado string
+}
+type consoleLine struct {
+	Origen, Texto string
+	Secuencia     int
+}
+type execution struct {
+	Error             string
+	RelojPendiente    bool
+	ArchivoCompartido *offer
+	Capturas          []textCapture
+	Dialogos          []guestDialog
+	Dialogo           *guestDialog
+	Menu              *guestMenu
+	Toast             string
+	Consola           []consoleLine
+}
 type offer struct {
 	ID, Nombre, Tipo, SHA256 string
 	Bytes                    int
@@ -71,12 +99,8 @@ type model struct {
 	Icono                               *icon
 	Raiz                                *node
 	Dialogo                             *guestDialog
-	Ejecucion                           *struct {
-		Error             string
-		RelojPendiente    bool
-		ArchivoCompartido *offer
-	}
-	Error string
+	Ejecucion                           *execution
+	Error                               string
 }
 type appRecord struct {
 	Paquete     string `json:"paquete"`
@@ -452,6 +476,9 @@ func (s *session) event(args []string) (*model, error) {
 	var m model
 	e = json.Unmarshal(b, &m)
 	trace(map[string]any{"argv": args, "modelo": json.RawMessage(b)})
+	if e == nil {
+		prepareGuestModel(&m)
+	}
 	return &m, e
 }
 func (s *session) withdraw(id string) error {

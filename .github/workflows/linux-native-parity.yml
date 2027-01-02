@@ -30,7 +30,7 @@ jobs:
           sh tools/materializar-emulador.sh "$PWD"
           mkdir -p "$RUNNER_TEMP/linux-native"
           OUT="$RUNNER_TEMP/linux-native"
-          go test -C apkc -run 'Test(Dialogo(Fuera|Atras)|PuenteCompartir|ExternalFilesDirRespeta|LeeSourceDirPropio)' -v . | tee "$OUT/core-tests.txt"
+          go test -C apkc -run 'Test(Dialogo(Fuera|Atras)|PuenteCompartir|ExternalFilesDirRespeta|LeeSourceDirPropio|OrdenNativaEventosDeParidad|ElPreviewAbreElMenuDeOpciones|ElPreviewPulsaUnItemDelMenu)' -v . | tee "$OUT/core-tests.txt"
           go test -C tools/desktop-native -v . | tee "$OUT/frontend-tests.txt"
           go vet -C tools/desktop-native .
           go build -C apkc -o "$OUT/apkc" .
@@ -44,6 +44,11 @@ jobs:
           cp -r tools/desktop-native/fixtures/dialogs "$RUNNER_TEMP/fixture"
           keytool -genkeypair -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 30 -storetype PKCS12 -keystore "$RUNNER_TEMP/fixture.p12" -storepass android -keypass android -dname 'CN=Temporary CI Fixture'
           cd "$RUNNER_TEMP/fixture"
+          "$OUT/apkc" build --linker go --compiler go --signer go --android-jar "$ANDROID_HOME/platforms/android-34/android.jar" --sdk-version 34 --keystore "$RUNNER_TEMP/fixture.p12" --keyalias androiddebugkey --storepass android
+          sha256sum build/app.apk >>"$OUT/build.txt"
+          cd "$GITHUB_WORKSPACE"
+          cp -r tools/desktop-native/fixtures/parity-ui "$RUNNER_TEMP/parity-ui"
+          cd "$RUNNER_TEMP/parity-ui"
           "$OUT/apkc" build --linker go --compiler go --signer go --android-jar "$ANDROID_HOME/platforms/android-34/android.jar" --sdk-version 34 --keystore "$RUNNER_TEMP/fixture.p12" --keyalias androiddebugkey --storepass android
           sha256sum build/app.apk >>"$OUT/build.txt"
       - name: Real native UI, without browser
@@ -60,6 +65,13 @@ jobs:
           OUT="$RUNNER_TEMP/linux-native"
           export APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory
           xvfb-run -a -s '-screen 0 1100x950x24' python3 tools/desktop-native/drop_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --apk "$RUNNER_TEMP/fixture/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/drop" | tee "$OUT/drop.txt"
+      - name: Real GTK guest parity
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/linux-native"
+          export APKC_DESKTOP_OFFLINE=1 GSETTINGS_BACKEND=memory
+          xvfb-run -a -s '-screen 0 1100x950x24' python3 tools/desktop-native/parity_ui_gate.py --gtk "$OUT/apkc-gtk" --core "$OUT/apkc" --fixture "$RUNNER_TEMP/parity-ui/build/app.apk" --icon studio/apkc-emulador/assets/android-default-app-icon-api34.png --out "$OUT/parity" | tee "$OUT/parity.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -72,4 +84,7 @@ jobs:
             ${{ runner.temp }}/linux-native/drop/*.png
             ${{ runner.temp }}/linux-native/drop/*.jsonl
             ${{ runner.temp }}/linux-native/drop/*.log
+            ${{ runner.temp }}/linux-native/parity/*.png
+            ${{ runner.temp }}/linux-native/parity/*.jsonl
+            ${{ runner.temp }}/linux-native/parity/*.log
           if-no-files-found: warn

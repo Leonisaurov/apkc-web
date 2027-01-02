@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 type frontend struct {
@@ -21,6 +22,7 @@ type frontend struct {
 	transient                                                                               []widget
 	seenEntries                                                                             map[string]bool
 	syncingEntry                                                                            bool
+	rendering                                                                               bool
 	reg                                                                                     *registry
 	fallback                                                                                string
 	window, sidebar, inventory, status, guestBox, guest, closeButton, importButton, consent widget
@@ -33,6 +35,12 @@ type frontend struct {
 	overlay, dim, modal, baseClip                                                           widget
 	revision                                                                                uint64
 	pendingText                                                                             map[string]string
+	menuVisible                                                                             bool
+	menuBackdrop, menuPanel, toastWidget                                                    widget
+	toastKey                                                                                string
+	toastUntil                                                                              time.Time
+	dialogEntries                                                                           map[string]widget
+	dialogIdentity                                                                          string
 }
 
 func (a *frontend) say(s string) { labelText(a.status, s); fmt.Println(s) }
@@ -148,6 +156,11 @@ func (a *frontend) closeGuest() {
 		a.guestFrame = 0
 		a.guest = 0
 		a.overlay, a.dim, a.modal, a.baseClip = 0, 0, 0, 0
+		a.menuBackdrop, a.menuPanel, a.toastWidget = 0, 0, 0
+		a.menuVisible = false
+		a.toastKey = ""
+		a.dialogEntries = nil
+		a.dialogIdentity = ""
 		a.entries = map[string]widget{}
 		a.transient = nil
 	}
@@ -176,6 +189,7 @@ func (a *frontend) open(pkg string) {
 	widgetSensitive(a.importButton, 0)
 	a.say("Ejecutando " + pkg + " · Go nativo")
 	a.render("", -1)
+	a.updateToast()
 }
 func (a *frontend) install(path string) {
 	if a.session != nil {
@@ -211,6 +225,7 @@ func (a *frontend) event(args []string, focus string, caret int32) {
 		a.revision++
 		a.render(focus, caret)
 	}
+	a.updateToast()
 }
 func (a *frontend) guestEvent(args []string) {
 	epoch, revision := a.epoch, a.revision
@@ -240,10 +255,10 @@ func (a *frontend) place(parent, w widget, r rect, originX, originY int) {
 	}
 }
 func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, dialog *guestDialog) {
-	if n == nil || !n.Visible || n.Rect.Ancho <= 0 || n.Rect.Alto <= 0 {
+	if !guestVisible(n) || n.Rect.Ancho <= 0 || n.Rect.Alto <= 0 {
 		return
 	}
-	id := n.IDRef
+	id := guestKey(n)
 	if dialog != nil && strings.HasPrefix(id, "0x") {
 		ref := "vista-" + strings.TrimPrefix(id, "0x")
 		id = ""
@@ -266,6 +281,26 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 			a.guestEvent([]string{"--pulsar", id})
 		}
 	}
+	if len(n.Hijos) > 0 {
+		if _, _, _, _, ok := guestRGBA(n.Fondo, false); ok {
+			a.place(parent, backgroundNode(n), n.Rect, ox, oy)
+		}
+	}
+	if n.Dibujo != nil && len(n.Dibujo.Operaciones) > 0 {
+		area := drawingNode(n)
+		if !inside && n.Oyente && id != "" {
+			b := buttonNew()
+			style(b, "guest-drawing")
+			containerAdd(b, area)
+			connect(b, "clicked", func(widget) { press() })
+			area = b
+		}
+		a.place(parent, area, n.Rect, ox, oy)
+		for _, child := range n.Hijos {
+			a.renderNode(parent, child, ox, oy, inside, dialog)
+		}
+		return
+	}
 	// Las filas conservan todos los hijos reales (icono y textos); un solo
 	// GtkButton recibe el click con el id de fila publicado por Go.
 	if n.Oyente && id != "" && len(n.Hijos) > 0 && !inside {
@@ -282,8 +317,9 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 		return
 	}
 	var w widget
-	switch n.Tipo {
-	case "EditText", "AutoCompleteTextView", "MultiAutoCompleteTextView", "TextInputEditText":
+	typ := simpleType(n.Tipo)
+	switch {
+	case typ == "EditText" || typ == "AutoCompleteTextView" || typ == "MultiAutoCompleteTextView" || typ == "TextInputEditText":
 		if dialog == nil && parent == a.guest && n.IDRef != "" {
 			a.seenEntries[n.IDRef] = true
 			if existing := a.entries[n.IDRef]; existing != 0 {
@@ -308,6 +344,9 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 		entryHint(w, n.Pista)
 		entryText(w, n.text())
 		style(w, "guest-entry")
+		if dialog != nil && strings.HasPrefix(id, "dialogo-campo-") {
+			a.dialogEntries[id] = w
+		}
 		if dialog == nil && parent == a.guest && n.IDRef != "" {
 			a.entries[n.IDRef] = w
 		}
@@ -332,12 +371,12 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 				})
 			})
 		}
-	case "Button", "ImageButton":
+	case typ == "Button" || typ == "ImageButton" || typ == "AppCompatButton" || typ == "MaterialButton":
 		if n.Imagen != nil {
 			w = buttonNew()
 			containerAdd(w, imageNode(n))
 		} else {
-			w = buttonLabel(n.text())
+			w = buttonLabel(displayText(n))
 		}
 		style(w, "guest-button")
 		if !inside && id != "" && n.Oyente {
@@ -345,7 +384,7 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 		} else {
 			widgetSensitive(w, 0)
 		}
-	case "ImageView":
+	case typ == "ImageView" || typ == "AppCompatImageView":
 		if n.Imagen == nil {
 			return
 		}
@@ -358,7 +397,7 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 		} else {
 			w = im
 		}
-	case "TextView", "CheckedTextView":
+	case typ == "TextView" || typ == "AppCompatTextView" || typ == "MaterialTextView" || (typ == "CheckedTextView" && n.Marcado == nil):
 		if !inside && n.Oyente && id != "" {
 			w = buttonLabel(n.text())
 			style(w, "guest-row")
@@ -378,20 +417,72 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 				labelYAlign(w, 1)
 			}
 		}
-	case "CheckBox", "RadioButton", "Switch":
-		w = checkNew(n.text())
-		if n.Marcado != nil && *n.Marcado {
-			checkActive(w, 1)
+	case strings.HasSuffix(typ, "CheckBox") || strings.HasSuffix(typ, "RadioButton") || typ == "CheckedTextView" || typ == "ToggleButton" || typ == "Switch" || typ == "SwitchCompat" || typ == "SwitchMaterial" || typ == "MaterialSwitch":
+		var target widget
+		marked := n.Marcado != nil && *n.Marcado
+		isSwitch := strings.Contains(typ, "Switch")
+		isRadio := strings.HasSuffix(typ, "RadioButton")
+		if isSwitch {
+			w = box(false, 4)
+			pack(w, label(n.text()), true)
+			target = switchNew()
+			if marked {
+				switchSet(target, 1)
+			}
+			pack(w, target, false)
+		} else if isRadio {
+			hidden := refSink(radioNew(0, ""))
+			w = radioNew(radioGroup(hidden), n.text())
+			radioSentinel[w] = hidden
+			destroyIDs[w] = nil
+			signalConnect(w, "destroy", cleanupCallback, 0, 0, 0)
+			// El núcleo gestiona el grupo Android; el miembro GTK invisible permite
+			// reflejar también un RadioGroup sin selección sin falsear su estado.
+			if marked {
+				checkActive(w, 1)
+			}
+			target = w
+		} else if typ == "ToggleButton" {
+			w = toggleNew(n.text())
+			if marked {
+				checkActive(w, 1)
+			}
+			target = w
+		} else {
+			w = checkNew(n.text())
+			if marked {
+				checkActive(w, 1)
+			}
+			target = w
 		}
-		if id != "" {
-			connect(w, "toggled", func(w widget) {
-				kind := "--desmarcar"
-				if checkGet(w) != 0 {
-					kind = "--marcar"
-				}
-				a.guestEvent([]string{kind, id})
-			})
+		action := func(_ widget) {
+			if a.rendering || inside || id == "" {
+				return
+			}
+			checked := checkGet
+			if isSwitch {
+				checked = switchGet
+			}
+			on := checked(target) != 0
+			if isRadio && !on {
+				return
+			}
+			kind := "--desmarcar"
+			if on {
+				kind = "--marcar"
+			}
+			a.guestEvent([]string{kind, id})
 		}
+		if id != "" && !inside {
+			if isSwitch {
+				connectWith(target, "notify::active", action, allocationCallback)
+			} else {
+				connect(target, "toggled", action)
+			}
+		} else {
+			widgetSensitive(w, 0)
+		}
+
 	default:
 		if len(n.Hijos) == 0 && n.text() != "" {
 			w = label(n.text())
@@ -406,6 +497,12 @@ func (a *frontend) renderNode(parent widget, n *node, ox, oy int, inside bool, d
 	}
 }
 func (a *frontend) render(focus string, caret int32) {
+	a.rendering = true
+	defer func() { a.rendering = false }()
+	scroll := 0.0
+	if a.baseClip != 0 {
+		scroll = adjustmentGet(scrollVAdjustment(a.baseClip))
+	}
 	if a.guest == 0 {
 		a.entries = map[string]widget{}
 		a.guestFrame = eventBoxNew()
@@ -432,7 +529,11 @@ func (a *frontend) render(focus string, caret int32) {
 	if a.model != nil && a.model.Pantalla.Ancho > 0 && a.model.Pantalla.Alto > 0 {
 		w, h = a.model.Pantalla.Ancho, a.model.Pantalla.Alto
 	}
-	widgetSize(a.guest, int32(w), int32(h))
+	contentH := h
+	if a.model != nil {
+		_, contentH = contentSize(a.model.Raiz, w, h)
+	}
+	widgetSize(a.guest, int32(w), int32(contentH))
 	widgetSize(a.baseClip, int32(w), int32(h))
 	widgetSize(a.overlay, int32(w), int32(h))
 	if a.model != nil {
@@ -445,7 +546,16 @@ func (a *frontend) render(focus string, caret int32) {
 		}
 	}
 	a.composeDialog(w, h)
+	a.composeMenu(w, h)
 	widgetShowAll(a.guestFrame)
+	if scroll > 0 {
+		epoch := a.epoch
+		later(func() {
+			if a.epoch == epoch && a.baseClip != 0 {
+				adjustmentSet(scrollVAdjustment(a.baseClip), scroll)
+			}
+		})
+	}
 	a.traceAllocation()
 	var currentOffer *offer
 	if a.model != nil && a.model.Ejecucion != nil {
@@ -572,7 +682,7 @@ func main() {
 	}
 	initSignals()
 
-	css := `.guest-dim { background-color:rgba(0,0,0,0.32); } .guest-dialog { background-color:#ffffff; color:#202124; } .guest-screen { background-color:#ffffff; color:#202124; } .guest-text { color:#202124; font-size:14px; } .guest-button { min-height:0; min-width:0; padding:0 5px; border-radius:2px; color:#202124; background-image:none; background-color:#d6d7d7; } .guest-row { min-height:0; min-width:0; padding:0; border-radius:0; border-width:0 0 1px 0; border-color:#e2e2e2; background-image:none; background-color:#ffffff; color:#202124; } .guest-row:hover { background-color:#e2eaf2; } .guest-image { min-height:0; min-width:0; padding:0; border:0; box-shadow:none; background-image:none; background-color:#ffffff; } .guest-entry { min-height:0; min-width:0; padding:0 3px; border-width:0 0 1px 0; border-radius:0; background-color:#ffffff; color:#202124; }`
+	css := `.guest-menu-block { background-color:transparent; } .guest-menu-panel { background-color:#ffffff; color:#30323a; } .guest-toast { background-color:#333333;color:#ffffff;border-radius:14px;padding:8px; } .guest-drawing { min-height:0;min-width:0;padding:0;border:0;box-shadow:none;background-image:none;background-color:transparent; } .guest-dim { background-color:rgba(0,0,0,0.32); } .guest-dialog { background-color:#ffffff; color:#202124; } .guest-screen { background-color:#ffffff; color:#202124; } .guest-text { color:#202124; font-size:14px; } .guest-button { min-height:0; min-width:0; padding:0 5px; border-radius:2px; color:#202124; background-image:none; background-color:#d6d7d7; } .guest-row { min-height:0; min-width:0; padding:0; border-radius:0; border-width:0 0 1px 0; border-color:#e2e2e2; background-image:none; background-color:#ffffff; color:#202124; } .guest-row:hover { background-color:#e2eaf2; } .guest-image { min-height:0; min-width:0; padding:0; border:0; box-shadow:none; background-image:none; background-color:#ffffff; } .guest-entry { min-height:0; min-width:0; padding:0 3px; border-width:0 0 1px 0; border-radius:0; background-color:#ffffff; color:#202124; }`
 	provider := cssNew()
 	cssLoad(provider, css, uintptr(len(css)), 0)
 	cssAdd(screenDefault(), provider, 600)
@@ -607,6 +717,7 @@ func main() {
 	pack(layout, a.guestBox, true)
 	a.refresh()
 	a.render("", -1)
+	a.addGuestControls()
 	updates := createUpdaterUI(a, *noUpdates)
 	defer updates.cancel()
 	for _, path := range importAPKs {
@@ -620,6 +731,14 @@ func main() {
 			later(func() { widgetDestroy(a.window) })
 			return 1
 		}
+		if key == 0xffc7 {
+			later(a.toggleMenu)
+			return 1
+		} // F10
+		if key == 0xff1b && a.menuVisible {
+			later(a.closeGuestMenu)
+			return 1
+		}
 		if key == 0xff1b && a.model != nil && a.model.Dialogo != nil {
 			if token := a.model.Dialogo.CancelarAtras; validCancel(token, "atras") {
 				a.guestEvent([]string{"--pulsar", token})
@@ -631,6 +750,7 @@ func main() {
 	signalConnect(a.window, "destroy", purego.NewCallback(func(_, _ uintptr) { mainQuit() }), 0, 0, 0)
 	timerFunc = func() {
 		updates.tick()
+		a.tickToast()
 		if a.session != nil && !a.saving && a.model != nil && a.model.Ejecucion != nil && a.model.Ejecucion.RelojPendiente {
 			a.event([]string{"--avanzar", "50"}, "", -1)
 		}

@@ -11,12 +11,25 @@ type widget = uintptr
 
 var eventBoxNew func() widget
 var fixedMove func(widget, widget, int32, int32)
+var scrollVAdjustment func(widget) uintptr
+var adjustmentGet func(uintptr) float64
+var adjustmentSet func(uintptr, float64)
+var boxPackEnd func(widget, widget, int32, int32, uint32)
+var radioNew func(uintptr, string) widget
+var radioGroup func(widget) uintptr
+var refSink func(widget) widget
+var radioSentinel = map[widget]widget{}
+var toggleNew func(string) widget
+var switchNew func() widget
+var switchSet func(widget, int32)
+var switchGet func(widget) int32
 var dragDestSet func(widget, int32, uintptr, int32, int32)
 var dragDestURIs func(widget)
 var selectionData func(uintptr, *int32) *byte
 var dragFinish func(uintptr, int32, int32, uint32)
 var overlayNew func() widget
 var overlayAdd func(widget, widget)
+var overlayPass func(widget, widget, int32)
 var eventBoxAbove func(widget, int32)
 var widgetEvents func(widget, int32)
 var widgetCanFocus func(widget, int32)
@@ -110,7 +123,7 @@ func setupGTK() error {
 		return fmt.Errorf("GTK 3 no disponible: %w", e)
 	}
 	bindings := map[string]any{
-		"gtk_event_box_new": &eventBoxNew, "gtk_drag_dest_set": &dragDestSet, "gtk_drag_dest_add_uri_targets": &dragDestURIs, "gtk_selection_data_get_data_with_length": &selectionData, "gtk_drag_finish": &dragFinish, "gtk_event_box_set_above_child": &eventBoxAbove, "gtk_overlay_new": &overlayNew, "gtk_overlay_add_overlay": &overlayAdd, "gtk_widget_add_events": &widgetEvents, "gtk_widget_set_can_focus": &widgetCanFocus, "gdk_event_get_keyval": &eventKeyval, "gdk_event_get_state": &eventState, "gtk_widget_get_allocation": &widgetGetAllocation, "gtk_widget_translate_coordinates": &widgetTranslate, "gtk_style_context_add_provider": &styleProvider, "gtk_label_set_yalign": &labelYAlign, "gtk_label_set_line_wrap_mode": &labelLineWrapMode, "gtk_fixed_move": &fixedMove, "gtk_init_check": &initCheck, "gtk_main": &mainLoop, "gtk_main_quit": &mainQuit,
+		"gtk_event_box_new": &eventBoxNew, "gtk_scrolled_window_get_vadjustment": &scrollVAdjustment, "gtk_adjustment_get_value": &adjustmentGet, "gtk_adjustment_set_value": &adjustmentSet, "gtk_box_pack_end": &boxPackEnd, "gtk_radio_button_new_with_label": &radioNew, "gtk_radio_button_get_group": &radioGroup, "g_object_ref_sink": &refSink, "gtk_toggle_button_new_with_label": &toggleNew, "gtk_switch_new": &switchNew, "gtk_switch_set_active": &switchSet, "gtk_switch_get_active": &switchGet, "gtk_drag_dest_set": &dragDestSet, "gtk_drag_dest_add_uri_targets": &dragDestURIs, "gtk_selection_data_get_data_with_length": &selectionData, "gtk_drag_finish": &dragFinish, "gtk_event_box_set_above_child": &eventBoxAbove, "gtk_overlay_new": &overlayNew, "gtk_overlay_add_overlay": &overlayAdd, "gtk_overlay_set_overlay_pass_through": &overlayPass, "gtk_widget_add_events": &widgetEvents, "gtk_widget_set_can_focus": &widgetCanFocus, "gdk_event_get_keyval": &eventKeyval, "gdk_event_get_state": &eventState, "gtk_widget_get_allocation": &widgetGetAllocation, "gtk_widget_translate_coordinates": &widgetTranslate, "gtk_style_context_add_provider": &styleProvider, "gtk_label_set_yalign": &labelYAlign, "gtk_label_set_line_wrap_mode": &labelLineWrapMode, "gtk_fixed_move": &fixedMove, "gtk_init_check": &initCheck, "gtk_main": &mainLoop, "gtk_main_quit": &mainQuit,
 		"gtk_window_new": &windowNew, "gtk_window_set_title": &windowTitle, "gtk_window_set_default_size": &windowSize, "gtk_window_set_modal": &windowModal, "gtk_window_set_transient_for": &windowTransient, "gtk_window_set_position": &windowPosition, "gtk_window_set_focus": &windowFocus,
 		"gtk_box_new": &boxNew, "gtk_box_pack_start": &boxPack, "gtk_fixed_new": &fixedNew, "gtk_fixed_put": &fixedPut, "gtk_container_add": &containerAdd, "gtk_container_set_border_width": &borderWidth,
 		"gtk_label_new": &labelNew, "gtk_label_set_text": &labelText, "gtk_label_set_xalign": &labelXAlign, "gtk_label_set_line_wrap": &labelWrap, "gtk_label_set_ellipsize": &labelEllipsize,
@@ -126,6 +139,7 @@ func setupGTK() error {
 	for name, target := range bindings {
 		purego.RegisterLibFunc(target, h, name)
 	}
+	setupDrawing(h)
 	if initCheck(0, 0) == 0 {
 		return fmt.Errorf("sin pantalla X11/Wayland para GTK")
 	}
@@ -208,6 +222,12 @@ func initSignals() {
 			delete(callbacks, id)
 		}
 		delete(destroyIDs, w)
+		delete(drawFns, w)
+		if hidden := radioSentinel[w]; hidden != 0 {
+			delete(radioSentinel, w)
+			widgetDestroy(hidden)
+			unref(hidden)
+		}
 	})
 	idleCallback = purego.NewCallback(func(_ uintptr) int32 {
 		idleQueued = false
@@ -218,6 +238,7 @@ func initSignals() {
 		}
 		return 0
 	})
+	initDrawingSignals()
 	timerCallback = purego.NewCallback(func(_ uintptr) int32 {
 		if timerFunc != nil {
 			timerFunc()

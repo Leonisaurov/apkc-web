@@ -14,11 +14,21 @@ var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 func nodeStyle(w widget, n *node) {
 	declarations := ""
-	if hexColor.MatchString(n.Color) {
-		declarations += "color:" + n.Color + ";"
+	txt := n.ColorTexto
+	if txt == "" {
+		txt = n.Color
 	}
-	if hexColor.MatchString(n.Fondo) {
-		declarations += "background-image:none;background-color:" + n.Fondo + ";"
+	if r, g, b, _, ok := guestRGBA(txt, false); ok {
+		declarations += fmt.Sprintf("color:rgb(%d,%d,%d);", int(r*255+.5), int(g*255+.5), int(b*255+.5))
+	}
+	if strings.Contains(strings.ToLower(n.EstiloTexto), "bold") {
+		declarations += "font-weight:700;"
+	}
+	if strings.Contains(strings.ToLower(n.EstiloTexto), "italic") {
+		declarations += "font-style:italic;"
+	}
+	if r, g, b, _, ok := guestRGBA(n.Fondo, false); ok {
+		declarations += fmt.Sprintf("background-image:none;background-color:rgb(%d,%d,%d);", int(r*255+.5), int(g*255+.5), int(b*255+.5))
 	}
 	if strings.HasSuffix(n.TamTexto, "sp") || strings.HasSuffix(n.TamTexto, "dp") {
 		if size, e := strconv.ParseFloat(n.TamTexto[:len(n.TamTexto)-2], 64); e == nil && size >= 1 && size <= 96 {
@@ -139,6 +149,33 @@ func (a *frontend) traceAllocation() {
 	})
 }
 func (a *frontend) composeDialog(w, h int) {
+	d := (*guestDialog)(nil)
+	if a.model != nil {
+		d = a.model.Dialogo
+	}
+	identity := ""
+	if d != nil {
+		identity = d.CancelarAtras
+		if identity == "" {
+			identity = d.CancelarFuera
+		}
+		if identity == "" {
+			identity = d.Titulo + "\x00" + d.Mensaje
+		}
+	}
+	focusID := ""
+	var caret int32
+	if d != nil && identity == a.dialogIdentity {
+		for id, entry := range a.dialogEntries {
+			if widgetHasFocus(entry) != 0 {
+				focusID = id
+				caret = entryGetPosition(entry)
+				break
+			}
+		}
+	}
+	a.dialogEntries = map[string]widget{}
+	a.dialogIdentity = identity
 	if a.modal != 0 {
 		widgetDestroy(a.modal)
 		a.modal = 0
@@ -146,10 +183,6 @@ func (a *frontend) composeDialog(w, h int) {
 	if a.dim != 0 {
 		widgetDestroy(a.dim)
 		a.dim = 0
-	}
-	d := (*guestDialog)(nil)
-	if a.model != nil {
-		d = a.model.Dialogo
 	}
 	a.showingDialog = d != nil
 	if d == nil {
@@ -208,7 +241,12 @@ func (a *frontend) composeDialog(w, h int) {
 	}
 	widgetCanFocus(a.modal, 1)
 	widgetShowAll(a.modal)
-	widgetFocus(a.modal)
+	if entry := a.dialogEntries[focusID]; entry != 0 {
+		widgetFocus(entry)
+		entryPosition(entry, caret)
+	} else {
+		widgetFocus(a.modal)
+	}
 	trace(map[string]any{"composicion": map[string]any{"viewport": rect{0, 0, w, h}, "dialogo": l.Box, "botones": d.Botones, "fuera": d.CancelarFuera, "atras": d.CancelarAtras}})
 	fmt.Printf("Composición guest: viewport=%dx%d dialogo=%+v\n", w, h, l.Box)
 }
@@ -220,11 +258,14 @@ func visualChanged(a, b *model) bool {
 		return a != b
 	}
 	var ao, bo *offer
+	var am, bm *guestMenu
 	if a.Ejecucion != nil {
 		ao = a.Ejecucion.ArchivoCompartido
+		am = a.Ejecucion.Menu
 	}
 	if b.Ejecucion != nil {
 		bo = b.Ejecucion.ArchivoCompartido
+		bm = b.Ejecucion.Menu
 	}
-	return a.Pantalla != b.Pantalla || !reflect.DeepEqual(a.Raiz, b.Raiz) || !reflect.DeepEqual(a.Dialogo, b.Dialogo) || !reflect.DeepEqual(ao, bo)
+	return a.Pantalla != b.Pantalla || !reflect.DeepEqual(a.Raiz, b.Raiz) || !reflect.DeepEqual(a.Dialogo, b.Dialogo) || !reflect.DeepEqual(ao, bo) || !reflect.DeepEqual(am, bm)
 }
