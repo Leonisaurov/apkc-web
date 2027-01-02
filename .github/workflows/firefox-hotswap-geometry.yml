@@ -1,0 +1,118 @@
+name: Focused Firefox HotSwap geometry on staged site
+on:
+  push:
+    branches: ["clayton/integrate-chooser-lamp-20270102"]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  firefox-hotswap-geometry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          submodules: recursive
+      - name: Require exact test harness pin
+        run: |
+          set -euo pipefail
+          test "$(git -C studio rev-parse HEAD)" = 79846b9e6bbe4f19149a0bdfa1ed81b67606bda8
+          echo "Studio geometry harness: $(git -C studio rev-parse HEAD)"
+      - name: Verify staged site and fixture artifacts from the original run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53231529158 > "$RUNNER_TEMP/producer.json"
+          gh api repos/Leonisaurov/apkc-web/actions/runs/53231529158/artifacts > "$RUNNER_TEMP/artifacts.json"
+          python3 - "$RUNNER_TEMP/producer.json" "$RUNNER_TEMP/artifacts.json" <<'PY'
+          import json,sys
+          run=json.load(open(sys.argv[1])); arts=json.load(open(sys.argv[2]))["artifacts"]
+          assert run["head_sha"] == "82e3113044801f9902b1e70ca4c5b4e192ea00bc", run["head_sha"]
+          expected={"sitio":(18439331525,"sha256:482c596a4ce03130f1817bce053dde1e337bb173d2ab0869617553cfeb140b97"),
+                    "inventory-lifecycle-fixtures":(18439481086,"sha256:75a03c1388d518dd80362c33ceea948735ed0ccc4787bb6d30995a9ff7bd7b1d"),
+                    "apk-share-synthetic-fixtures":(18438724252,"sha256:adae84e36d14b12244ccce4fb7c1b22691ba38f519d67e1a1d5ab340798dfef8")}
+          by_name={a["name"]:a for a in arts}
+          for name,(ident,digest) in expected.items():
+              a=by_name[name]
+              assert a["id"]==ident and a["digest"]==digest and not a["expired"], (name,a)
+          print("Original staged site and all four Firefox synthetic APK fixtures verified by artifact ID/digest")
+          PY
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Download the exact API 34 jar used by the staged site
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: native-go-test-api34-generated
+          path: ${{ runner.temp }}/api34
+          repository: Leonisaurov/apkc-web
+          run-id: 52639926821
+          github-token: ${{ github.token }}
+      - name: Verify API 34 stub provenance and hash
+        run: |
+          set -euo pipefail
+          jar="$RUNNER_TEMP/api34/android-34-generated/candidate/android-stub-34.jar"
+          provenance="$RUNNER_TEMP/api34/android-34-generated/candidate/PROCEDENCIA.json"
+          test -f "$jar" && test -f "$provenance"
+          echo "520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1  $jar" | sha256sum -c -
+          python3 - "$provenance" <<'PY'
+          import json,sys
+          p=json.load(open(sys.argv[1])); assert p["outputSHA256"]=="520e51f40735aef6864404382b28b2a0e718e1b6dde1a14ee18e9819fd0c6ae1",p
+          assert p["sourceRelease"]=="android-14.0.0_r75",p
+          print("API 34 provenance verified: android-14.0.0_r75")
+          PY
+          echo "ANDROID_JAR=$jar" >> "$GITHUB_ENV"
+      - uses: browser-actions/setup-firefox@0bc507ddf224827e3b1af68e014d5e42ab93e795
+        id: firefox
+        with:
+          firefox-version: latest
+      - name: Download the pinned geckodriver
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/geckodriver.tar.gz"
+          curl --fail --location --retry 2 https://github.com/mozilla/geckodriver/releases/download/v0.37.1/geckodriver-v0.37.1-linux64.tar.gz --output "$archive"
+          echo "e815130ea95983e162ae91843b48d3a3ce991735635fce83a647afde21e09f7e  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/geckodriver"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/geckodriver" geckodriver
+          chmod +x "$RUNNER_TEMP/geckodriver/geckodriver"
+          echo "GECKODRIVER=$RUNNER_TEMP/geckodriver/geckodriver" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: sitio
+          path: sitio
+          repository: Leonisaurov/apkc-web
+          run-id: 53231529158
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: inventory-lifecycle-fixtures
+          path: ${{ runner.temp }}/inventory
+          repository: Leonisaurov/apkc-web
+          run-id: 53231529158
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: apk-share-synthetic-fixtures
+          path: ${{ runner.temp }}/share
+          repository: Leonisaurov/apkc-web
+          run-id: 53231529158
+          github-token: ${{ github.token }}
+      - name: Run exact Firefox UI checks and retain geometry samples
+        env:
+          FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
+          SITIO_DIR: sitio
+          APK_FIXTURE_INSTALLED_SELF: ${{ runner.temp }}/inventory/self.apk
+          APK_FIXTURE_DUPLICATE_LABEL: ${{ runner.temp }}/inventory/twin.apk
+          APK_FIXTURE_SHARE_A: ${{ runner.temp }}/share/alpha.apk
+          APK_FIXTURE_SHARE_B: ${{ runner.temp }}/share/beta.apk
+        run: |
+          set -o pipefail
+          node studio/prueba-firefox.js 2>&1 | tee "$RUNNER_TEMP/firefox-geometry.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: firefox-hotswap-geometry-log
+          path: ${{ runner.temp }}/firefox-geometry.log
+          if-no-files-found: ignore
