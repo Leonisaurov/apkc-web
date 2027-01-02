@@ -17,7 +17,7 @@ jobs:
       - name: Require exact test harness pin
         run: |
           set -euo pipefail
-          test "$(git -C studio rev-parse HEAD)" = 28fc925f088a8da51d00dbb9c02a4aeb2b10ab53
+          test "$(git -C studio rev-parse HEAD)" = 05e957552954f9434f8bc85431e3072af30c212e
           echo "Studio geometry harness: $(git -C studio rev-parse HEAD)"
       - name: Verify staged site and fixtures from the exact combined gate
         env:
