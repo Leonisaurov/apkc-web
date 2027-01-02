@@ -17,7 +17,7 @@ jobs:
       - name: Require exact test harness pin
         run: |
           set -euo pipefail
-          test "$(git -C studio rev-parse HEAD)" = 0992a8ba084eed844318f067bd7ee62fb48ba255
+          test "$(git -C studio rev-parse HEAD)" = 565a1383684df0d38167b262f11411fc6e0a689a
           echo "Studio geometry harness: $(git -C studio rev-parse HEAD)"
       - name: Verify staged site and fixture artifacts from the original run
         env:
@@ -42,7 +42,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "22"
-      - name: Download the exact API 34 jar used by the staged site
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: "1.24.0"
+          cache-dependency-path: apkc/go.sum
+      - name: Download the exact API 34 jar for Firefox build and verification
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: native-go-test-api34-generated
@@ -64,6 +68,14 @@ jobs:
           print("API 34 provenance verified: android-14.0.0_r75")
           PY
           echo "ANDROID_JAR=$jar" >> "$GITHUB_ENV"
+      - name: Build a fresh site from the exact current Web and Studio pins
+        run: |
+          set -euo pipefail
+          wasm="$RUNNER_TEMP/apkc.wasm"
+          (cd apkc && GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -o "$wasm" .)
+          APKC_WASM="$wasm" APKC_GOROOT="$(go env GOROOT)" sh tools/sitio.sh "$RUNNER_TEMP/sitio"
+          sha256sum "$wasm"
+          cat "$RUNNER_TEMP/sitio/wasm-manifest.json"
       - uses: browser-actions/setup-firefox@0bc507ddf224827e3b1af68e014d5e42ab93e795
         id: firefox
         with:
@@ -78,13 +90,6 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/geckodriver" geckodriver
           chmod +x "$RUNNER_TEMP/geckodriver/geckodriver"
           echo "GECKODRIVER=$RUNNER_TEMP/geckodriver/geckodriver" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: sitio
-          path: sitio
-          repository: Leonisaurov/apkc-web
-          run-id: 53231529158
-          github-token: ${{ github.token }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: inventory-lifecycle-fixtures
