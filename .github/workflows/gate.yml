@@ -182,6 +182,55 @@ jobs:
           # tools/sitio.sh también verifica wasm_exec.js: fijar el GOROOT real de setup-go.
           export APKC_GOROOT="$(go env GOROOT)"
           sh tools/sitio.sh "$RUNNER_TEMP/sitio"
+      - name: compilar fixtures sintéticas verificadas de chooser y lámpara
+        env:
+          APKC: ${{ runner.temp }}/apkc-gate
+          APKC_TEST_KEYSTORE: ${{ runner.temp }}/synthetic-test.keystore
+          APK_SHARE_FIXTURE_DIR: ${{ runner.temp }}/apk-share-fixtures
+          APKC_ANDROID_JAR: ${{ env.ANDROID_SDK_ROOT }}/platforms/android-34/android.jar
+        run: |
+          set -euo pipefail
+          keytool -genkeypair -keystore "$APKC_TEST_KEYSTORE" \
+            -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 30 \
+            -dname "CN=APKC Synthetic Test Only,O=APKC,C=US"
+          node studio/preparar-fixtures-apk-share.mjs | tee "$RUNNER_TEMP/synthetic-apks.log"
+          mkdir -p "$RUNNER_TEMP/gatt-fixtures"
+          cp -R studio/prueba-radio-gatt-guest-fixtures/server studio/prueba-radio-gatt-guest-fixtures/client "$RUNNER_TEMP/gatt-fixtures/"
+          for role in server client; do
+            (cd "$RUNNER_TEMP/gatt-fixtures/$role" \
+              "$APKC" build --compiler go --linker go --signer go --android-jar "$APKC_ANDROID_JAR" \
+                --sdk-version 34 --codename 14 --keystore "$APKC_TEST_KEYSTORE" \
+                --storepass android --keyalias androiddebugkey \
+              && "$APKC" verify build/app.apk)
+          done
+          mkdir -p "$RUNNER_TEMP/lamp-pair"
+          cp "$RUNNER_TEMP/gatt-fixtures/server/build/app.apk" "$RUNNER_TEMP/lamp-pair/lamp.apk"
+          cp "$RUNNER_TEMP/gatt-fixtures/client/build/app.apk" "$RUNNER_TEMP/lamp-pair/controller.apk"
+          sha256sum "$RUNNER_TEMP/lamp-pair/"*.apk | tee "$RUNNER_TEMP/lamp-pair/SHA256SUMS"
+          printf '%s\n' 'Synthetic API34 BLE lamp pair. lamp.apk is the GATT server; controller.apk is the GATT client. Built and verified by APKC in this workflow with a disposable test-only key. No signing key is included. These are test fixtures, not production apps.' > "$RUNNER_TEMP/lamp-pair/README.txt"
+      - name: Chromium virtual GATT lamp UI with normal service worker
+        env:
+          APKC_SITE: ${{ runner.temp }}/sitio
+          APKC_GATT_FIXTURES: ${{ runner.temp }}/gatt-fixtures
+          APKC_BROWSER: chromium
+          APKC_CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          APKC_LAB_SCREENSHOT: ${{ runner.temp }}/lamp-lab.png
+        run: node studio/prueba-radio-bluetooth-lab.cjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: apk-share-synthetic-fixtures
+          path: ${{ runner.temp }}/apk-share-fixtures/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        if: always()
+        with:
+          name: synthetic-lamp-apk-pair
+          path: |
+            ${{ runner.temp }}/lamp-pair/*.apk
+            ${{ runner.temp }}/lamp-pair/README.txt
+            ${{ runner.temp }}/lamp-pair/SHA256SUMS
+          if-no-files-found: error
       - name: inventario PackageManager y última APK con service worker de producción
         env:
           SITIO_DIR: ${{ runner.temp }}/sitio
@@ -343,12 +392,18 @@ jobs:
         with:
           name: inventory-lifecycle-fixtures
           path: ${{ runner.temp }}/inventory-lifecycle-fixtures
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: apk-share-synthetic-fixtures
+          path: ${{ runner.temp }}/apk-share-synthetic-fixtures
       - name: Firefox sobre el sitio con WASM y SDK verificados
         env:
           FIREFOX_BIN: ${{ steps.firefox.outputs.firefox-path }}
           SITIO_DIR: sitio
           APK_FIXTURE_INSTALLED_SELF: ${{ runner.temp }}/inventory-lifecycle-fixtures/self.apk
           APK_FIXTURE_DUPLICATE_LABEL: ${{ runner.temp }}/inventory-lifecycle-fixtures/twin.apk
+          APK_FIXTURE_SHARE_A: ${{ runner.temp }}/apk-share-synthetic-fixtures/alpha.apk
+          APK_FIXTURE_SHARE_B: ${{ runner.temp }}/apk-share-synthetic-fixtures/beta.apk
         run: node studio/prueba-firefox.js
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
